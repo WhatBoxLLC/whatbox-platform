@@ -45,7 +45,7 @@ param webCustomDomains array = []
 @description('Custom domains already bound to the member app (app.<domain>). Same as webCustomDomains.')
 param appCustomDomains array = []
 
-@description('Dev only: email of a person to add as Platform Admin when the demo seed job runs.')
+@description('Email of the person to add as Platform Admin: by the demo seed job (dev) or the bootstrap job (prod).')
 param seedAdminEmail string = ''
 
 var prod = env == 'prod'
@@ -382,6 +382,38 @@ resource seed 'Microsoft.App/jobs@2024-03-01' = if (deployApps && !prod) {
             { name: 'ALLOW_DEMO_SEED', value: 'true' }
             { name: 'SEED_ADMIN_EMAIL', value: seedAdminEmail }
           ])
+        }
+      ]
+    }
+  }
+}
+
+// Prod first-time setup: creates the real sites (no members) and the first Platform Admin.
+// Never deletes or overwrites. Started by the deploy workflow when an admin email is given.
+resource bootstrap 'Microsoft.App/jobs@2024-03-01' = if (deployApps && prod) {
+  name: '${name}-bootstrap'
+  location: location
+  tags: tags
+  identity: { type: 'UserAssigned', userAssignedIdentities: { '${identity.id}': {} } }
+  dependsOn: [acrPull, kvRead]
+  properties: {
+    environmentId: cae.id
+    configuration: {
+      triggerType: 'Manual'
+      replicaTimeout: 600
+      replicaRetryLimit: 0
+      manualTriggerConfig: { parallelism: 1, replicaCompletionCount: 1 }
+      registries: registries
+      secrets: apiSecrets
+    }
+    template: {
+      containers: [
+        {
+          name: 'bootstrap'
+          image: '${acr.properties.loginServer}/whatbox-api:${imageTag}'
+          command: ['node', '--import', 'tsx', 'scripts/bootstrap.ts']
+          resources: { cpu: json('0.5'), memory: '1Gi' }
+          env: concat(apiEnv, [ { name: 'BOOTSTRAP_ADMIN_EMAIL', value: seedAdminEmail } ])
         }
       ]
     }

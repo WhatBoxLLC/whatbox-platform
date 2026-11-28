@@ -167,6 +167,7 @@ jobs:
           done
           [ "$status" = "Succeeded" ] || exit 1
           az storage blob download --auth-mode key -c imports -n "$report" -f "$RUNNER_TEMP/report.json" -o none
+          echo "Report (counts only):"; cat "$RUNNER_TEMP/report.json"
           {
             echo "### $MODE: $SITE on $ENV"
             echo '```json'; cat "$RUNNER_TEMP/report.json"; echo '```'

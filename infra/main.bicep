@@ -45,7 +45,10 @@ param webCustomDomains array = []
 @description('Custom domains already bound to the member app (app.<domain>). Same as webCustomDomains.')
 param appCustomDomains array = []
 
-@description('Dev only: email of a person to add as Platform Admin when the demo seed job runs.')
+@description('Optional: resource id of an existing Container Apps environment to run the apps in, instead of creating this environment\'s own. Used while the subscription allows only one environment (prod shares dev\'s). Leave empty to create <prefix>-<env>-env.')
+param sharedEnvironmentId string = ''
+
+@description('Email of the person to add as Platform Admin: by the demo seed job (dev) or the bootstrap job (prod).')
 param seedAdminEmail string = ''
 
 var prod = env == 'prod'
@@ -184,8 +187,8 @@ resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01'
   }
 }
 
-// Private hand-off area for member imports: old-site backups and the bundles made from them.
-// No public access. Delete the backups once the import is done (see infra/import-members.md).
+// Private drop box for legacy data imports (database backups, old photo archives). Never public;
+// the importer reads from it, and files can be deleted once a site has been imported.
 resource importsContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
   parent: blobService
   name: 'imports'
@@ -248,7 +251,9 @@ resource expoSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
 
 // ---------- Container Apps ----------
 
-resource cae 'Microsoft.App/managedEnvironments@2024-03-01' = {
+var useSharedEnv = !empty(sharedEnvironmentId)
+
+resource caeOwn 'Microsoft.App/managedEnvironments@2024-03-01' = if (!useSharedEnv) {
   name: '${name}-env'
   location: location
   tags: tags
@@ -259,6 +264,17 @@ resource cae 'Microsoft.App/managedEnvironments@2024-03-01' = {
     }
   }
 }
+
+// Another environment's resource (prod running in dev's environment for now). Only its address and
+// IP are read; this template never changes it.
+resource caeShared 'Microsoft.App/managedEnvironments@2024-03-01' existing = if (useSharedEnv) {
+  name: last(split(sharedEnvironmentId, '/'))
+  scope: resourceGroup(split(sharedEnvironmentId, '/')[4])
+}
+
+var caeId = useSharedEnv ? sharedEnvironmentId : caeOwn.id
+var caeDomain = useSharedEnv ? caeShared!.properties.defaultDomain : caeOwn!.properties.defaultDomain
+var caeIp = useSharedEnv ? caeShared!.properties.staticIp : caeOwn!.properties.staticIp
 
 var registries = [ { server: acr.properties.loginServer, identity: identity.id } ]
 var kvUri = kv.properties.vaultUri
@@ -271,8 +287,8 @@ var apiSecrets = [
   { name: 'oauth-clients-json', keyVaultUrl: '${kvUri}secrets/oauth-clients-json', identity: identity.id }
   { name: 'expo-access-token', keyVaultUrl: '${kvUri}secrets/expo-access-token', identity: identity.id }
 ]
-var apiHost = '${name}-api.${cae.properties.defaultDomain}'
-var memberHost = '${name}-app.${cae.properties.defaultDomain}'
+var apiHost = '${name}-api.${caeDomain}'
+var memberHost = '${name}-app.${caeDomain}'
 var apiEnv = [
   { name: 'NODE_ENV', value: 'production' }
   { name: 'PORT', value: '4000' }
@@ -305,7 +321,7 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {
   identity: { type: 'UserAssigned', userAssignedIdentities: { '${identity.id}': {} } }
   dependsOn: [acrPull, kvRead]
   properties: {
-    managedEnvironmentId: cae.id
+    managedEnvironmentId: caeId
     configuration: {
       ingress: { external: true, targetPort: 4000, transport: 'auto', allowInsecure: false }
       registries: registries
@@ -338,7 +354,7 @@ resource migrate 'Microsoft.App/jobs@2024-03-01' = if (deployApps) {
   identity: { type: 'UserAssigned', userAssignedIdentities: { '${identity.id}': {} } }
   dependsOn: [acrPull, kvRead]
   properties: {
-    environmentId: cae.id
+    environmentId: caeId
     configuration: {
       triggerType: 'Manual'
       replicaTimeout: 900
@@ -370,7 +386,7 @@ resource seed 'Microsoft.App/jobs@2024-03-01' = if (deployApps && !prod) {
   identity: { type: 'UserAssigned', userAssignedIdentities: { '${identity.id}': {} } }
   dependsOn: [acrPull, kvRead]
   properties: {
-    environmentId: cae.id
+    environmentId: caeId
     configuration: {
       triggerType: 'Manual'
       replicaTimeout: 900
@@ -396,6 +412,38 @@ resource seed 'Microsoft.App/jobs@2024-03-01' = if (deployApps && !prod) {
   }
 }
 
+// Prod first-time setup: creates the real sites (no members) and the first Platform Admin.
+// Never deletes or overwrites. Started by the deploy workflow when an admin email is given.
+resource bootstrap 'Microsoft.App/jobs@2024-03-01' = if (deployApps && prod) {
+  name: '${name}-bootstrap'
+  location: location
+  tags: tags
+  identity: { type: 'UserAssigned', userAssignedIdentities: { '${identity.id}': {} } }
+  dependsOn: [acrPull, kvRead]
+  properties: {
+    environmentId: caeId
+    configuration: {
+      triggerType: 'Manual'
+      replicaTimeout: 600
+      replicaRetryLimit: 0
+      manualTriggerConfig: { parallelism: 1, replicaCompletionCount: 1 }
+      registries: registries
+      secrets: apiSecrets
+    }
+    template: {
+      containers: [
+        {
+          name: 'bootstrap'
+          image: '${acr.properties.loginServer}/whatbox-api:${imageTag}'
+          command: ['node', '--import', 'tsx', 'scripts/bootstrap.ts']
+          resources: { cpu: json('0.5'), memory: '1Gi' }
+          env: concat(apiEnv, [ { name: 'BOOTSTRAP_ADMIN_EMAIL', value: seedAdminEmail } ])
+        }
+      ]
+    }
+  }
+}
+
 // Loads member bundles from the imports container into one site's database. Started by the
 // "Import members" workflow, which first writes what to do (load / remove, which site) to
 // imports/jobs/next.json; the job reads and deletes it. Output is counts only.
@@ -406,7 +454,7 @@ resource importJob 'Microsoft.App/jobs@2024-03-01' = if (deployApps) {
   identity: { type: 'UserAssigned', userAssignedIdentities: { '${identity.id}': {} } }
   dependsOn: [acrPull, kvRead]
   properties: {
-    environmentId: cae.id
+    environmentId: caeId
     configuration: {
       triggerType: 'Manual'
       replicaTimeout: 3600
@@ -437,7 +485,7 @@ resource web 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {
   identity: { type: 'UserAssigned', userAssignedIdentities: { '${identity.id}': {} } }
   dependsOn: [acrPull]
   properties: {
-    managedEnvironmentId: cae.id
+    managedEnvironmentId: caeId
     configuration: {
       ingress: { external: true, targetPort: 3000, transport: 'auto', allowInsecure: false, customDomains: webCustomDomains }
       registries: registries
@@ -468,7 +516,7 @@ resource member 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {
   identity: { type: 'UserAssigned', userAssignedIdentities: { '${identity.id}': {} } }
   dependsOn: [acrPull]
   properties: {
-    managedEnvironmentId: cae.id
+    managedEnvironmentId: caeId
     configuration: {
       ingress: { external: true, targetPort: 8080, transport: 'auto', allowInsecure: false, customDomains: appCustomDomains }
       registries: registries
@@ -489,14 +537,15 @@ resource member 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {
 
 // For custom domains: the TXT verification value and the addresses DNS points at on go-live day.
 output customDomainVerificationId string = deployApps ? web!.properties.customDomainVerificationId : ''
-output staticIp string = cae.properties.staticIp
-output webFqdn string = '${name}-web.${cae.properties.defaultDomain}'
+output staticIp string = caeIp
+output webFqdn string = '${name}-web.${caeDomain}'
 output appFqdn string = memberHost
+output storageAccountName string = storage.name
 output acrName string = acr.name
 output acrLoginServer string = acr.properties.loginServer
 output keyVaultName string = kv.name
 output apiUrl string = 'https://${apiHost}'
-output webUrl string = 'https://${name}-web.${cae.properties.defaultDomain}'
+output webUrl string = 'https://${name}-web.${caeDomain}'
 output memberAppUrl string = 'https://${memberHost}'
 output migrateJobName string = '${name}-migrate'
 output emailSender string = 'DoNotReply@${emailDomain.properties.mailFromSenderDomain}'

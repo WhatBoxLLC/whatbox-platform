@@ -16,7 +16,7 @@ on:
         type: boolean
         default: false
       admin_email:
-        description: "Dev only, with demo data: your email, added as Platform Admin so you can sign in"
+        description: "Your email, added as Platform Admin so you can sign in (dev: with demo data; prod: also creates the three sites if missing)"
         type: string
         default: ''
 
@@ -41,6 +41,13 @@ jobs:
       ENV: ${{ inputs.environment || 'dev' }}
       RG: ${{ vars.AZURE_RESOURCE_GROUP }}
       TAG: ${{ github.sha }}
+      # Optional AZURE_LOCATION variable picks the region; otherwise the resource group's region.
+      LOC: ${{ vars.AZURE_LOCATION }}
+      # The subscription allows one Container Apps environment for now, so prod's apps run in dev's
+      # environment (prod keeps its own database, vault, storage and identity). Once Azure raises the
+      # limit, set the AZURE_SHARED_ENVIRONMENT_ID variable on prod to "none" and redeploy: prod then
+      # creates whatbox-prod-env, and its domains are added there again (Custom domains: add, bind).
+      SHARED_ENV: ${{ vars.AZURE_SHARED_ENVIRONMENT_ID || (inputs.environment == 'prod' && format('/subscriptions/{0}/resourceGroups/whatbox-dev/providers/Microsoft.App/managedEnvironments/whatbox-dev-env', vars.AZURE_SUBSCRIPTION_ID)) || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -59,7 +66,7 @@ jobs:
           # applying). Wait and retry rather than failing the whole deploy.
           for attempt in 1 2 3 4; do
             if out=$(az deployment group create -g "$RG" -f infra/main.bicep --name "base-$TAG" \
-              -p env="$ENV" deployApps=false deployerObjectId="$deployer" postgresAdminPassword="$PG_PW" \
+              -p env="$ENV" ${LOC:+location=$LOC} deployApps=false sharedEnvironmentId="${SHARED_ENV/#none/}" deployerObjectId="$deployer" postgresAdminPassword="$PG_PW" \
                  paypalJson="$PAYPAL_JSON" oauthClientsJson="$OAUTH_JSON" expoAccessToken="$EXPO_TOKEN" \
               --query properties.outputs -o json 2>base-err.txt); then break; fi
             cat base-err.txt
@@ -70,6 +77,8 @@ jobs:
           echo "acr=$(jq -r .acrName.value <<<"$out")" >> "$GITHUB_OUTPUT"
           echo "kv=$(jq -r .keyVaultName.value <<<"$out")" >> "$GITHUB_OUTPUT"
           echo "api=$(jq -r .apiUrl.value <<<"$out")" >> "$GITHUB_OUTPUT"
+          echo "- Storage account (photos, and the private \`imports\` container): $(jq -r .storageAccountName.value <<<"$out")" >> "$GITHUB_STEP_SUMMARY"
+          echo "storage account: $(jq -r .storageAccountName.value <<<"$out")"
         env:
           PG_PW: ${{ secrets.PG_ADMIN_PASSWORD }}
           PAYPAL_JSON: ${{ secrets.PAYPAL_JSON || '{}' }}
@@ -105,7 +114,7 @@ jobs:
           app_domains=$(domains "whatbox-$ENV-app")
           echo "keeping $(jq length <<<"$web_domains") public site and $(jq length <<<"$app_domains") member app domain(s)"
           az deployment group create -g "$RG" -f infra/main.bicep --name "apps-$TAG" \
-            -p env="$ENV" deployApps=true imageTag="$TAG" deployerObjectId="${{ steps.base.outputs.deployer }}" postgresAdminPassword="$PG_PW" \
+            -p env="$ENV" ${LOC:+location=$LOC} deployApps=true sharedEnvironmentId="${SHARED_ENV/#none/}" imageTag="$TAG" deployerObjectId="${{ steps.base.outputs.deployer }}" postgresAdminPassword="$PG_PW" \
                paypalJson="$PAYPAL_JSON" oauthClientsJson="$OAUTH_JSON" expoAccessToken="$EXPO_TOKEN" \
                seedAdminEmail="$ADMIN_EMAIL" webCustomDomains="$web_domains" appCustomDomains="$app_domains" -o none
         env:
@@ -122,6 +131,20 @@ jobs:
           for i in $(seq 1 60); do
             status=$(az containerapp job execution show -g "$RG" -n "$job" --job-execution-name "$exec" --query properties.status -o tsv)
             echo "migrate: $status"
+            [ "$status" = "Succeeded" ] && exit 0
+            [ "$status" = "Failed" ] && exit 1
+            sleep 10
+          done
+          exit 1
+
+      - name: First-time setup (prod, when an admin email is given)
+        if: ${{ inputs.environment == 'prod' && inputs.admin_email != '' }}
+        run: |
+          job="whatbox-$ENV-bootstrap"
+          exec=$(az containerapp job start -g "$RG" -n "$job" --query name -o tsv)
+          for i in $(seq 1 60); do
+            status=$(az containerapp job execution show -g "$RG" -n "$job" --job-execution-name "$exec" --query properties.status -o tsv)
+            echo "bootstrap: $status"
             [ "$status" = "Succeeded" ] && exit 0
             [ "$status" = "Failed" ] && exit 1
             sleep 10

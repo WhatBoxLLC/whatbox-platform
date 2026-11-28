@@ -46,9 +46,22 @@ When the nameservers move from SmarterASP to GoDaddy, copy every record across, 
 6. Check `https://afterh.com`, `https://www.afterh.com` and `https://app.afterh.com` sign-in.
 7. Rollback: put the old A/CNAME values back. The old hosting keeps working until it's cancelled.
 
-## Dev or prod
+## Go-live runs on prod (decided 2026-11-28)
 
-Domains can be bound in one Container Apps environment at a time. If go-live is on `prod`, run
-**records** there once prod exists. If its verification value differs from dev's, add those TXT
-records too. Then run **add** on prod, and remove the names from dev first
-(`az containerapp hostname delete`).
+1. Cloud Shell: `infra/scripts/setup-azure.sh prod`, then add the printed values to the GitHub
+   `prod` environment (same as dev).
+2. Actions → Deploy to Azure → environment `prod`, with your email in the admin box. The first
+   prod deploy also creates AfterH, HFriends and DateALittle (no members) and makes you Platform Admin.
+3. Import the real data into prod.
+4. Custom domains → **records** on prod. If the TXT value differs from dev's, add those TXT records too.
+5. Custom domains → **remove** on dev, then **add** on prod.
+6. Go-live day steps above, using prod's A/CNAME values from step 4.
+
+### For now: prod runs in dev's Container Apps environment
+
+The subscription currently allows only one Container Apps environment, so prod's three apps run in
+`whatbox-dev-env` (prod still has its own database, Key Vault, storage, registry and identity). The
+prod deploy identity has Contributor on that one environment only. When Azure raises the limit,
+set the GitHub `prod` variable `AZURE_SHARED_ENVIRONMENT_ID` to `none`, run **Custom domains → remove**
+on prod, redeploy prod (it creates `whatbox-prod-env`), then **add** and **bind** on prod again and
+update the A/CNAME records to prod's new values from **records**.

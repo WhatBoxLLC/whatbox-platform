@@ -77,6 +77,8 @@ jobs:
           echo "acr=$(jq -r .acrName.value <<<"$out")" >> "$GITHUB_OUTPUT"
           echo "kv=$(jq -r .keyVaultName.value <<<"$out")" >> "$GITHUB_OUTPUT"
           echo "api=$(jq -r .apiUrl.value <<<"$out")" >> "$GITHUB_OUTPUT"
+          echo "- Storage account (photos, and the private \`imports\` container): $(jq -r .storageAccountName.value <<<"$out")" >> "$GITHUB_STEP_SUMMARY"
+          echo "storage account: $(jq -r .storageAccountName.value <<<"$out")"
         env:
           PG_PW: ${{ secrets.PG_ADMIN_PASSWORD }}
           PAYPAL_JSON: ${{ secrets.PAYPAL_JSON || '{}' }}

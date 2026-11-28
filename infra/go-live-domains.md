@@ -54,6 +54,14 @@ When the nameservers move from SmarterASP to GoDaddy, copy every record across, 
    prod deploy also creates AfterH, HFriends and DateALittle (no members) and makes you Platform Admin.
 3. Import the real data into prod.
 4. Custom domains → **records** on prod. If the TXT value differs from dev's, add those TXT records too.
-5. Remove the names from dev (`az containerapp hostname delete` on whatbox-dev-web / -app), then
-   Custom domains → **add** on prod.
+5. Custom domains → **remove** on dev, then **add** on prod.
 6. Go-live day steps above, using prod's A/CNAME values from step 4.
+
+### For now: prod runs in dev's Container Apps environment
+
+The subscription currently allows only one Container Apps environment, so prod's three apps run in
+`whatbox-dev-env` (prod still has its own database, Key Vault, storage, registry and identity). The
+prod deploy identity has Contributor on that one environment only. When Azure raises the limit,
+set the GitHub `prod` variable `AZURE_SHARED_ENVIRONMENT_ID` to `none`, run **Custom domains → remove**
+on prod, redeploy prod (it creates `whatbox-prod-env`), then **add** and **bind** on prod again and
+update the A/CNAME records to prod's new values from **records**.

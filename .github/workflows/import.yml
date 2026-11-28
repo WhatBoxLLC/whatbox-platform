@@ -61,13 +61,13 @@ jobs:
       LEGACY: ${{ inputs.legacy_backup }}
       SKADATE: ${{ inputs.skadate_dump }}
       SKAPHOTOS: ${{ inputs.skadate_photos }}
-      WORK: ${{ runner.temp }}/import
       PREFIX: bundles/${{ inputs.site }}-${{ github.run_id }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Check inputs
         run: |
+          echo "WORK=$RUNNER_TEMP/import" >> "$GITHUB_ENV"
           if [ "$MODE" != remove ] && [ -z "$LEGACY$SKADATE" ]; then echo "Give a legacy backup and/or a SkaDate dump."; exit 1; fi
           if [ -n "$SKADATE$SKAPHOTOS" ] && [ "$SITE" != afterh ]; then echo "SkaDate files belong to AfterH only."; exit 1; fi
 

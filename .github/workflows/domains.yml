@@ -35,7 +35,7 @@ concurrency:
 jobs:
   domains:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120  # bind issues certificates one name at a time, about 5 minutes each
     environment: ${{ inputs.environment }}
     env:
       ENV: ${{ inputs.environment }}

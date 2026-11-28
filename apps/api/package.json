@@ -10,10 +10,12 @@
     "test": "node --import tsx --test test/*.test.ts",
     "smoke": "tsx scripts/smoke.ts",
     "cleanup": "tsx scripts/cleanup.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "import": "tsx scripts/import.ts"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
+    "@types/mssql": "^12.3.2",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
     "typescript": "~6.0.3"
@@ -28,6 +30,8 @@
     "@whatbox/core": "^0.1.0",
     "all-the-cities": "3.1.0",
     "jose": "^6.2.18",
+    "mssql": "^12.8.3",
+    "mysql2": "^3.24.6",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",

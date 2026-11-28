@@ -1,0 +1,181 @@
+// How answers on the old sites become AfterH profile fields on the new platform.
+// Pure functions, unit tested in test/import-map.test.ts. See infra/import-members.md for the table.
+import type { Gender } from '@whatbox/core';
+import type { SrcGender } from './bundle';
+
+const uniq = <T>(xs: T[]) => [...new Set(xs)];
+/** SkaDate stores multi-choice answers as a bitmask of the option values (1, 2, 4, 8...). */
+export const bits = (n: number | null | undefined): number[] => {
+  const out: number[] = [];
+  for (let b = 1, v = Number(n ?? 0); b <= v && b > 0; b *= 2) if (v & b) out.push(b);
+  return out;
+};
+
+// ---------- STD status (AfterH "hsv_status", multi-select) ----------
+
+/** Old site "STD Type": colon-separated, e.g. "HSV 1 - Orally:HSV 2 - Genitally". */
+export function legacyStatus(answer: string | undefined): string[] | undefined {
+  if (!answer) return undefined;
+  const out = answer.split(':').map((s) => s.trim()).filter(Boolean).map((s) =>
+    /^HSV\s*1/i.test(s) ? 'HSV-1' : /^HSV\s*2/i.test(s) ? 'HSV-2' : /^HPV/i.test(s) ? 'HPV' : 'Other');
+  return out.length ? uniq(out) : undefined;
+}
+
+const SKA_STATUS: Record<number, string> = { 1: 'HSV-1', 2: 'HSV-2', 4: 'Herpes (type unsure)', 8: 'HPV', 16: 'Other' };
+export function skadateStatus(mask: number | undefined): string[] | undefined {
+  const out = bits(mask).map((b) => SKA_STATUS[b]).filter(Boolean);
+  return out.length ? uniq(out) : undefined;
+}
+
+// ---------- Relationship goal (single) ----------
+// Old sites allowed several; we keep the most committed one they picked.
+const GOAL_RANK = ['Long-term', 'Dating', 'Friendship'];
+const pickGoal = (xs: string[]) => GOAL_RANK.find((g) => xs.includes(g));
+
+export function legacyGoal(answer: string | undefined): string | undefined {
+  if (!answer) return undefined;
+  const map: Record<string, string> = { 'Something serious': 'Long-term', Dates: 'Dating', Sex: 'Dating', Friendship: 'Friendship', Chat: 'Friendship' };
+  return pickGoal(answer.split(':').map((s) => map[s.trim()]).filter(Boolean));
+}
+const SKA_GOAL: Record<number, string> = { 1: 'Dating', 4: 'Dating', 8: 'Friendship', 16: 'Long-term', 32: 'Long-term' };
+export const skadateGoal = (mask: number | undefined) => pickGoal(bits(mask).map((b) => SKA_GOAL[b]).filter(Boolean));
+
+// ---------- Kids ----------
+export function legacyKids(have: string | undefined, want: string | undefined): string | undefined {
+  if (!have) return undefined;
+  const hasKids = /^yes/i.test(have);
+  const wants = /^(yes|not sure)/i.test(want ?? '');
+  if (hasKids) return /^yes/i.test(want ?? '') ? 'Have kids, want more' : 'Have kids';
+  return wants ? 'None, open to it' : 'None';
+}
+
+// ---------- Smoking / drinking ----------
+export function legacySmoking(a: string | undefined) {
+  if (!a) return undefined;
+  return a === 'No' ? 'Never' : a === 'Sometimes' ? 'Sometimes' : 'Regularly';
+}
+export function legacyDrinking(a: string | undefined) {
+  if (!a) return undefined;
+  return a === 'No' ? 'Never' : a === 'Only in company' ? 'Socially' : 'Regularly';
+}
+// SkaDate: 1 Never, 2 Quit, 4 Rarely, 8 Socially, 16 Often, 32 Very often
+export function skadateSmoking(v: number | undefined) {
+  return !v ? undefined : v <= 2 ? 'Never' : v <= 8 ? 'Sometimes' : 'Regularly';
+}
+export function skadateDrinking(v: number | undefined) {
+  return !v ? undefined : v <= 2 ? 'Never' : v <= 8 ? 'Socially' : 'Regularly';
+}
+
+// ---------- Height (stored in cm) ----------
+export function legacyHeight(a: string | undefined): number | undefined {
+  const m = /(\d{2,3})\s*cm/i.exec(a ?? '');
+  return m ? Number(m[1]) : undefined;
+}
+/** SkaDate height option n is 3'0" + (n - 1) inches. */
+export function skadateHeight(v: number | undefined): number | undefined {
+  return v && v > 0 && v < 60 ? Math.round((35 + v) * 2.54) : undefined;
+}
+
+// ---------- Interests (SkaDate "Favorite way to spend time") ----------
+const SKA_INTERESTS: Record<number, string> = {
+  1: 'Reading', 8: 'Live music', 64: 'Hiking', 128: 'Fitness', 2048: 'Reading', 8192: 'Live music',
+  65536: 'Cooking', 131072: 'Camping', 262144: 'Fitness', 524288: 'Gaming', 1048576: 'Travel', 4194304: 'Movies',
+};
+export function skadateInterests(mask: number | undefined): string[] | undefined {
+  const out = uniq(bits(mask).map((b) => SKA_INTERESTS[b]).filter(Boolean));
+  return out.length ? out : undefined;
+}
+
+// ---------- Gender ----------
+/** Old site: 1 man, 2 woman, 3 couple. */
+export const legacyGender = (g: number | null | undefined): SrcGender | null => (g === 1 ? 'man' : g === 2 ? 'woman' : g === 3 ? 'couple' : null);
+/** SkaDate "sex" / "match_sex" bitmask: 1 male, 2 female, 4 couple. */
+export const skadateGenders = (mask: number | undefined): SrcGender[] =>
+  bits(mask).map((b): SrcGender | null => (b === 1 ? 'man' : b === 2 ? 'woman' : b === 4 ? 'couple' : null)).filter((g): g is SrcGender => !!g);
+
+/** Couples aren't a profile type on the new platform yet, so they drop out of "looking for". */
+export function seekingFor(gender: Gender, seeking: SrcGender[]): Gender[] {
+  const s = uniq(seeking.filter((g): g is Gender => g !== 'couple'));
+  if (s.length) return s;
+  return gender === 'woman' ? ['man'] : gender === 'man' ? ['woman'] : ['woman', 'man', 'nonbinary'];
+}
+
+// ---------- Text ----------
+/** Plain text from an old profile or message: tags removed, entities decoded, whitespace tidied. */
+export function cleanText(s: string | null | undefined): string {
+  return (s ?? '')
+    .replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n\n').replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/** "About me", with who they'd like to meet as a second paragraph. Kept under the new 2,000 character limit. */
+export function joinAbout(about: string[], meet: string | undefined, max = 2000): string {
+  const parts = uniq(about.map(cleanText).filter(Boolean));
+  const m = cleanText(meet);
+  if (m) parts.push(`Who I'd like to meet: ${m}`);
+  const s = parts.join('\n\n');
+  return s.length <= max ? s : s.slice(0, max - 1).trimEnd() + '…';
+}
+
+/** Display names on the new platform: the old public username, tidied and capped. */
+export function displayNameFrom(username: string): string {
+  const s = username.replace(/[_.]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return (s || 'Member').slice(0, 30);
+}
+
+// ---------- Countries ----------
+const ALIASES: Record<string, string> = {
+  'united states': 'US', usa: 'US', 'united states of america': 'US', 'russian federation': 'RU', russia: 'RU',
+  'united kingdom': 'GB', uk: 'GB', 'great britain': 'GB', 'korea, republic of': 'KR', 'south korea': 'KR',
+  'viet nam': 'VN', 'iran, islamic republic of': 'IR', 'czech republic': 'CZ', 'puerto rico': 'PR',
+};
+let byName: Map<string, string> | undefined;
+/** Country name as the old site stored it ("United States") to an ISO code ("US"). */
+export function countryCode(name: string | null | undefined): string | undefined {
+  const n = (name ?? '').trim().toLowerCase();
+  if (!n) return undefined;
+  if (/^[a-z]{2}$/.test(n)) return n.toUpperCase();
+  if (ALIASES[n]) return ALIASES[n];
+  if (!byName) {
+    byName = new Map();
+    const dn = new Intl.DisplayNames(['en'], { type: 'region' });
+    for (let a = 65; a <= 90; a++) for (let b = 65; b <= 90; b++) {
+      const code = String.fromCharCode(a, b);
+      try { const label = dn.of(code); if (label && label !== code) byName.set(label.toLowerCase(), code); } catch { /* not a region */ }
+    }
+  }
+  return byName.get(n);
+}
+
+export const isoDate = (d: Date | string | number | null | undefined): string | undefined => {
+  if (d === null || d === undefined || d === '') return undefined;
+  const t = typeof d === 'number' ? new Date(d * 1000) : new Date(d);
+  return Number.isFinite(t.getTime()) ? t.toISOString() : undefined;
+};
+
+// ---------- Site-specific question 20 (and 21) on the old sites ----------
+
+/** HFriends "Type of Disability" (q20) and "Type of Disorder" (q21) to "About my disability". */
+export function legacyAccessibility(disability: string | undefined, disorder: string | undefined): string[] | undefined {
+  const out: string[] = [];
+  for (const raw of [...(disability ?? '').split(':'), ...(disorder ?? '').split(':')]) {
+    const s = raw.trim().toLowerCase();
+    if (!s || s === 'none' || s === 'no disability') continue;
+    if (/paraplegic|quadriplegic|spinal|spina bifida/.test(s)) out.push('Wheelchair user');
+    else if (/mobility|physically|amputee|hemiplegic|polio|muscular dystrophy|arthrogryposis|brittle bone|osteogenesis|cerebral palsy|charcot/.test(s)) out.push('Uses a mobility aid');
+    else if (/hearing/.test(s)) out.push('Deaf or hard of hearing');
+    else if (/vision/.test(s)) out.push('Blind or low vision');
+    else if (/learning|asperger/.test(s)) out.push('Neurodivergent');
+    else if (/speech|other/.test(s)) continue; // no matching option; the member can add it after signing in
+    else out.push('Chronic illness');
+  }
+  return out.length ? uniq(out) : undefined;
+}
+
+/** DateALittle "Dwarfism Type" (q20) to "Stature". The exact type isn't carried over (no matching field yet). */
+export function legacyStature(answer: string | undefined): string | undefined {
+  const s = (answer ?? '').trim();
+  if (!s) return undefined;
+  return /^none$/i.test(s) ? 'Average height' : 'Little person';
+}

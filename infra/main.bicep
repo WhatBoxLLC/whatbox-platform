@@ -184,6 +184,14 @@ resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01'
   }
 }
 
+// Private hand-off area for member imports: old-site backups and the bundles made from them.
+// No public access. Delete the backups once the import is done (see infra/import-members.md).
+resource importsContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: blobService
+  name: 'imports'
+  properties: { publicAccess: 'None' }
+}
+
 resource storageKeySecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   parent: kv
   name: 'storage-key'
@@ -382,6 +390,40 @@ resource seed 'Microsoft.App/jobs@2024-03-01' = if (deployApps && !prod) {
             { name: 'ALLOW_DEMO_SEED', value: 'true' }
             { name: 'SEED_ADMIN_EMAIL', value: seedAdminEmail }
           ])
+        }
+      ]
+    }
+  }
+}
+
+// Loads member bundles from the imports container into one site's database. Started by the
+// "Import members" workflow, which first writes what to do (load / remove, which site) to
+// imports/jobs/next.json; the job reads and deletes it. Output is counts only.
+resource importJob 'Microsoft.App/jobs@2024-03-01' = if (deployApps) {
+  name: '${name}-import'
+  location: location
+  tags: tags
+  identity: { type: 'UserAssigned', userAssignedIdentities: { '${identity.id}': {} } }
+  dependsOn: [acrPull, kvRead]
+  properties: {
+    environmentId: cae.id
+    configuration: {
+      triggerType: 'Manual'
+      replicaTimeout: 3600
+      replicaRetryLimit: 0
+      manualTriggerConfig: { parallelism: 1, replicaCompletionCount: 1 }
+      registries: registries
+      secrets: apiSecrets
+    }
+    template: {
+      containers: [
+        {
+          name: 'import'
+          image: '${acr.properties.loginServer}/whatbox-api:${imageTag}'
+          command: ['node', '--import', 'tsx', 'scripts/import.ts']
+          args: ['from-blob']
+          resources: { cpu: json('1.0'), memory: '2Gi' }
+          env: apiEnv
         }
       ]
     }

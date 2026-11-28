@@ -1,0 +1,287 @@
+// Loads one or more bundles into ONE site's database, with that site's own key and photo container.
+//
+// - Members found in more than one bundle (same email) become one member. The first bundle
+//   given wins for profile answers; the others fill gaps. Joined = earliest, last active = latest.
+// - Safe to run again: ids come from a keyed hash of the email, so a re-run updates the same
+//   records instead of adding copies. A member who has signed in on the new site since the last
+//   run keeps what they changed (only new relations are added).
+// - Someone who already joined the new site with the same email is never overwritten: their old
+//   likes, messages and so on are attached to their new account, nothing else.
+// - Nothing about members is logged: the report has counts only.
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import {
+  findContactInfo, type Gender, type GeoPlace, type GeoProvider, isGender, type Member, type ModerationItem, type Photo, type PhotoKind,
+  type PhotoStore, type ProfileFieldDef, type Site, type SiteCrypto, type SiteRepo, PHOTO_LIMITS, unitsForCountry,
+} from '@whatbox/core';
+import { type Bundle, bump, photoPath, type SrcLocation, type SrcMember, type SrcPhoto } from './bundle';
+import { displayNameFrom, seekingFor } from './map';
+
+export const IMPORT_ID_PREFIX = 'm_imp_';
+
+export interface MergedMember {
+  email: string;
+  sources: string[]; // bundle sources, in priority order
+  keys: string[]; // every source key that points at this person
+  m: SrcMember; // merged view
+  photos: { bundle: Bundle; photo: SrcPhoto }[];
+}
+
+const has = (v: unknown) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length);
+const minIso = (a: string, b: string) => (a < b ? a : b);
+const maxIso = (a: string, b: string) => (a > b ? a : b);
+
+/** Groups members by email across bundles. Bundles are in priority order (newest system first). */
+export function mergeMembers(bundles: Bundle[]): MergedMember[] {
+  const byEmail = new Map<string, MergedMember>();
+  for (const b of bundles) {
+    for (const src of b.members) {
+      const email = src.email.trim().toLowerCase();
+      const cur = byEmail.get(email);
+      const photos = src.photos.map((photo) => ({ bundle: b, photo }));
+      if (!cur) {
+        byEmail.set(email, { email, sources: [b.info.source], keys: [src.key], m: structuredClone(src), photos });
+        continue;
+      }
+      const m = cur.m;
+      cur.keys.push(src.key);
+      if (!cur.sources.includes(b.info.source)) cur.sources.push(b.info.source);
+      for (const [k, v] of Object.entries(src.fields)) if (!has(m.fields[k]) && has(v)) m.fields[k] = v;
+      if (!m.gender && src.gender) m.gender = src.gender;
+      if (!m.seeking.length) m.seeking = src.seeking;
+      if (!m.birthDate) m.birthDate = src.birthDate;
+      if (m.ageMin === undefined) { m.ageMin = src.ageMin; m.ageMax = src.ageMax; }
+      if (!m.location.city && !m.location.lat && !m.location.postal) m.location = src.location;
+      if (!m.about) m.about = src.about;
+      if (!m.username) m.username = src.username;
+      m.createdAt = minIso(m.createdAt, src.createdAt);
+      m.lastActiveAt = maxIso(m.lastActiveAt, src.lastActiveAt);
+      m.flags = [...new Set([...m.flags, ...src.flags])];
+      cur.photos.push(...photos);
+    }
+  }
+  return [...byEmail.values()];
+}
+
+/** Picks up to 1 main, 6 public and 6 private. A second "main" becomes public. Same image twice is kept once. */
+export function choosePhotos<T extends { photo: SrcPhoto; hash: string }>(list: T[]): (T & { kind: PhotoKind })[] {
+  const out: (T & { kind: PhotoKind })[] = [];
+  const seen = new Set<string>();
+  const count = (k: PhotoKind) => out.filter((p) => p.kind === k).length;
+  for (const p of list) {
+    if (seen.has(p.hash)) continue;
+    let kind = p.photo.kind;
+    if (kind === 'main' && count('main') >= 1) kind = 'public';
+    if (count(kind) >= PHOTO_LIMITS[kind]) continue;
+    seen.add(p.hash);
+    out.push({ ...p, kind });
+  }
+  return out;
+}
+
+/** Only answers this site has a field for, and only options that field offers. */
+export function keepFields(defs: ProfileFieldDef[], fields: SrcMember['fields']): Member['fields'] {
+  const out: Member['fields'] = {};
+  for (const def of defs) {
+    const v = fields[def.key];
+    if (!has(v)) continue;
+    if (def.type === 'select' && typeof v === 'string' && def.options?.includes(v)) out[def.key] = v;
+    else if (def.type === 'multiselect' && Array.isArray(v)) {
+      const ok = v.filter((x) => def.options?.includes(x));
+      if (ok.length) out[def.key] = ok;
+    } else if ((def.type === 'height' || def.type === 'number') && typeof v === 'number') out[def.key] = v;
+    else if (def.type === 'text' && typeof v === 'string') out[def.key] = v;
+  }
+  return out;
+}
+
+export async function resolvePlace(geo: GeoProvider, loc: SrcLocation): Promise<GeoPlace | null> {
+  if (loc.country && loc.postal) { const p = await geo.postal(loc.country, loc.postal); if (p) return p; }
+  if (loc.lat && loc.lng && Math.abs(loc.lat) <= 90 && Math.abs(loc.lng) <= 180) { const p = await geo.nearest(loc.lat, loc.lng); if (p) return p; }
+  if (loc.city) { const [p] = await geo.search(loc.country, loc.city, 1); if (p) return p; }
+  return null;
+}
+
+export interface LoadDeps {
+  site: Site;
+  repo: SiteRepo;
+  crypto: SiteCrypto;
+  geo: GeoProvider;
+  photos?: PhotoStore; // without it, photos are counted but not copied
+  now: Date;
+  dryRun: boolean;
+}
+
+export interface LoadReport {
+  site: string;
+  dryRun: boolean;
+  bundles: { source: string; members: number }[];
+  members: Record<string, number>;
+  photos: Record<string, number>;
+  relations: Record<string, number>;
+  moderation: number;
+}
+
+const short = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 24);
+
+export async function loadBundles(bundles: Bundle[], d: LoadDeps): Promise<LoadReport> {
+  for (const b of bundles) {
+    if (b.info.site !== d.site.slug) throw new Error(`This bundle is for "${b.info.site}", not "${d.site.slug}". Sites never share data.`);
+  }
+  const at = d.now.toISOString();
+  const year = d.now.getUTCFullYear();
+  const report: LoadReport = {
+    site: d.site.slug, dryRun: d.dryRun, bundles: bundles.map((b) => ({ source: b.info.source, members: b.members.length })),
+    members: {}, photos: {}, relations: {}, moderation: 0,
+  };
+  const idByKey = new Map<string, string>();
+  const moderation: ModerationItem[] = [];
+  const flagItem = (memberId: string, refId: string, kind: ModerationItem['kind'], summary: string, reason: string, createdAt = at) =>
+    moderation.push({ id: 'mod_imp_' + short(`${kind}:${refId}:${reason}`), kind, refId, memberId, summary, reasons: [reason], status: 'pending', createdAt });
+
+  for (const g of mergeMembers(bundles)) {
+    const emailHash = await d.crypto.lookupHash(g.email);
+    const existing = await d.repo.findMemberByHash('email', emailHash);
+    if (g.sources.length > 1) bump(report.members, 'in more than one old database (merged)');
+    if (existing && !existing.imported) {
+      for (const k of g.keys) idByKey.set(k, existing.id);
+      bump(report.members, 'already joined the new site (kept as is, history attached)');
+      continue;
+    }
+    const id = existing?.id ?? IMPORT_ID_PREFIX + (await d.crypto.lookupHash('import-member:' + g.email)).slice(0, 24);
+    for (const k of g.keys) idByKey.set(k, id);
+    if (existing?.imported && existing.lastActiveAt > existing.imported.at) {
+      bump(report.members, 'used the new site since the last run (profile kept)');
+      continue;
+    }
+    const src = g.m;
+    const gender: Gender = src.gender && isGender(src.gender) ? src.gender : 'woman';
+    const place = await resolvePlace(d.geo, src.location);
+    if (!place) bump(report.members, 'no usable location (asked on first sign-in)');
+    const birthYear = src.birthDate ? Number(src.birthDate.slice(0, 4)) : NaN;
+    const age = year - birthYear;
+    const ageOk = Number.isFinite(age) && age >= 18 && age <= 100;
+    if (!ageOk) bump(report.members, 'no usable birth date (asked on first sign-in)');
+    let ageMin = src.ageMin ?? (ageOk ? age - 10 : 25);
+    let ageMax = src.ageMax ?? (ageOk ? age + 10 : 50);
+    ageMin = Math.min(99, Math.max(18, ageMin)); ageMax = Math.min(99, Math.max(18, ageMax));
+    if (ageMin > ageMax) [ageMin, ageMax] = [ageMax, ageMin];
+    const fields = keepFields(d.site.fields, src.fields);
+    const missingRequired = d.site.fields.some((f) => f.required && !has(fields[f.key]));
+    if (missingRequired) bump(report.members, 'missing a required answer (asked on first sign-in)');
+    const member: Member = {
+      ...(existing ?? {}),
+      id,
+      displayName: displayNameFrom(src.username),
+      emailHash,
+      emailEnc: existing?.emailEnc ?? await d.crypto.encrypt(g.email),
+      verifiedAt: src.createdAt,
+      // Incomplete profiles go through profile setup when the member first signs in.
+      profileComplete: !!place && ageOk && !missingRequired && src.gender !== null,
+      birthYear: ageOk ? birthYear : year - 30,
+      gender,
+      seeking: seekingFor(gender, src.seeking),
+      ageMin, ageMax,
+      city: place?.name ?? '', region: place?.region ?? '', country: place?.country ?? src.location.country ?? '',
+      postal: place?.postal ?? '', lat: place?.lat ?? 0, lng: place?.lng ?? 0,
+      units: existing?.units ?? (place ? unitsForCountry(place.country) : undefined),
+      about: src.about,
+      fields,
+      status: existing?.status ?? 'active',
+      tier: existing?.tier ?? 'free',
+      hideExplicit: existing?.hideExplicit ?? true,
+      createdAt: src.createdAt,
+      lastActiveAt: src.lastActiveAt,
+      imported: { sources: g.sources, at },
+    };
+    bump(report.members, existing ? 'updated from an earlier run' : 'new');
+    if (!member.profileComplete) bump(report.members, 'incomplete (finish profile on first sign-in)');
+    if (!d.dryRun) await d.repo.saveMember(member);
+
+    if (src.flags.includes('not_approved')) flagItem(id, id, 'profile', 'Imported member: was waiting for approval on the old site', 'not approved on the old site');
+    if (src.flags.includes('spam_suspected')) flagItem(id, id, 'profile', 'Imported member: flagged as possible spam on the old site', 'spam suspected on the old site');
+    if (src.flags.includes('suspended')) flagItem(id, id, 'profile', 'Imported member: was suspended on the old site', 'suspended on the old site');
+    if (member.about && findContactInfo(member.about).length) flagItem(id, id, 'profile', member.about.slice(0, 280), 'contact info in profile');
+
+    // Photos
+    const withHash: { bundle: Bundle; photo: SrcPhoto; hash: string; data: Buffer }[] = [];
+    for (const p of g.photos) {
+      try {
+        const data = await readFile(photoPath(p.bundle, p.photo.file));
+        withHash.push({ ...p, data, hash: createHash('sha256').update(data).digest('hex') });
+      } catch { bump(report.photos, 'file missing from bundle'); }
+    }
+    const picked = choosePhotos(withHash);
+    if (withHash.length > picked.length) bump(report.photos, 'duplicate or over the limit', withHash.length - picked.length);
+    let sort = 0;
+    for (const p of picked) {
+      const photoId = 'ph_imp_' + short(id + ':' + p.hash);
+      const blobKey = `${id}/${photoId}`;
+      const explicitBlocked = p.photo.explicit && !d.site.settings.explicitPhotosAllowed;
+      const approved = p.photo.approved && !p.photo.explicit;
+      const photo: Photo = {
+        id: photoId, memberId: id, kind: p.photo.explicit ? 'private' : p.kind,
+        rating: p.photo.explicit ? (explicitBlocked ? 'suggestive' : 'explicit') : 'safe',
+        status: approved ? 'approved' : 'pending', blobKey, sort: p.kind === 'main' ? 0 : p.kind === 'public' ? 1 + sort : 10 + sort,
+        createdAt: p.photo.createdAt,
+      };
+      sort++;
+      if (!approved) flagItem(id, photoId, 'photo', p.photo.explicit ? 'Imported photo marked explicit on the old site' : 'Imported photo not yet approved on the old site', 'imported photo needs review', p.photo.createdAt);
+      if (!d.dryRun) {
+        if (d.photos) await d.photos.put(d.site, blobKey, p.data, 'image/jpeg');
+        else { bump(report.photos, 'not copied (no photo storage configured)'); continue; }
+        await d.repo.savePhoto(photo);
+      }
+      bump(report.photos, approved ? 'approved' : 'waiting for review');
+    }
+  }
+
+  // Likes, favorites, blocks, views, private photo access, messages
+  for (const b of bundles) {
+    for (const r of b.relations) {
+      const from = idByKey.get(r.from), to = idByKey.get(r.to);
+      if (!from || !to || from === to) { bump(report.relations, `${r.type} skipped (member not imported)`); continue; }
+      bump(report.relations, r.type === 'access' ? 'private photo access' : r.type + 's');
+      if (d.dryRun) continue;
+      switch (r.type) {
+        case 'like': await d.repo.addLike({ fromId: from, toId: to, at: r.at }); break;
+        case 'favorite': await d.repo.setFavorite({ fromId: from, toId: to, at: r.at }, true); break;
+        case 'block': await d.repo.addBlock({ blockerId: from, blockedId: to, at: r.at }); break;
+        case 'view': await d.repo.recordView({ viewerId: from, viewedId: to, at: r.at }); break;
+        case 'access': await d.repo.saveAccess({ ownerId: from, viewerId: to, status: 'granted', updatedAt: r.at }); break;
+        case 'message':
+          await d.repo.saveMessage({
+            id: 'msg_imp_' + short(r.id), fromId: from, toId: to, body: r.body, flags: [], held: false, senderTier: 'free',
+            at: r.at, readAt: r.read ? r.at : undefined,
+          });
+          break;
+      }
+    }
+  }
+
+  report.moderation = moderation.length;
+  if (!d.dryRun) for (const item of moderation) {
+    const prior = await d.repo.getModeration(item.id);
+    if (!prior) await d.repo.saveModeration(item); // a moderator's earlier decision stays
+  }
+  return report;
+}
+
+/** Removes every imported member (and, through the database, their photos, likes and messages). Demo and real sign-ups are untouched. */
+export async function removeImported(repo: SiteRepo, site: Site, photos: PhotoStore | undefined, dryRun: boolean) {
+  let removed = 0;
+  const ids: string[] = [];
+  for (let offset = 0; ; offset += 500) {
+    const { rows } = await repo.listAllMembers(500, offset);
+    ids.push(...rows.filter((m) => m.id.startsWith(IMPORT_ID_PREFIX) && m.imported).map((m) => m.id));
+    if (rows.length < 500) break;
+  }
+  for (const id of ids) {
+    if (!dryRun) {
+      for (const p of await repo.listPhotos(id)) if (p.blobKey) await photos?.delete(site, p.blobKey);
+      await repo.deleteMember(id);
+    }
+    removed++;
+  }
+  return { site: site.slug, dryRun, removed };
+}

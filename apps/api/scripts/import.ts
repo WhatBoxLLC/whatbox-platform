@@ -1,0 +1,158 @@
+// Member import from the old sites. Two steps, so the old databases never need to be reachable
+// from Azure and the new database never needs to be reachable from wherever the backups are restored:
+//
+//   extract  reads a restored backup and writes a bundle folder (see src/import/bundle.ts)
+//     npm run import -w @whatbox/api -- extract-legacy  --site afterh --out <dir>     (SOURCE_MSSQL=<connection string>)
+//     npm run import -w @whatbox/api -- extract-skadate --out <dir> [--photos <ow_userfiles dir>]  (SOURCE_MYSQL=mysql://...)
+//
+//   load     writes bundles into ONE site's database (first bundle wins for profile answers)
+//     npm run import -w @whatbox/api -- load --site afterh --bundle <skadate dir> --bundle <legacy dir> [--dry-run]
+//
+//   remove   deletes every imported member on a site (not demo data, not real sign-ups)
+//     npm run import -w @whatbox/api -- remove --site afterh [--dry-run]
+//
+// In Azure (the "Import members" workflow), --bundle blob:<prefix> reads bundles from the private
+// "imports" container, and --report-blob <name> writes the counts back there for the workflow summary.
+//
+// Output is counts only. Member details never go to the console or logs.
+import { SiteCrypto } from '@whatbox/core';
+import { BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { config } from '../src/config';
+import { closePools, keyProvider, pool } from '../src/db';
+import { WorldGeo } from '../src/geo';
+import { PgControlRepo, PgSiteRepo, siteDbName } from '../src/pg-repo';
+import { createPhotoStore } from '../src/photos';
+import { readBundle } from '../src/import/bundle';
+import { extractLegacy, LEGACY_SITES, type LegacySite } from '../src/import/legacy';
+import { loadBundles, removeImported } from '../src/import/load';
+import { extractSkadate } from '../src/import/skadate';
+
+function args(argv: string[]) {
+  const out: Record<string, string[]> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) continue;
+    const k = a.slice(2);
+    const v = argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : 'true';
+    (out[k] ??= []).push(v);
+  }
+  return out;
+}
+const one = (a: Record<string, string[]>, k: string, required = true) => {
+  const v = a[k]?.[0];
+  if (!v && required) throw new Error(`--${k} is required`);
+  return v ?? '';
+};
+
+const IMPORTS_CONTAINER = 'imports';
+function importsContainer() {
+  if (!config.azureStorageAccount || !config.azureStorageKey) throw new Error('blob: bundles need AZURE_STORAGE_ACCOUNT and AZURE_STORAGE_KEY.');
+  const cred = new StorageSharedKeyCredential(config.azureStorageAccount, config.azureStorageKey);
+  return new BlobServiceClient(`https://${config.azureStorageAccount}.blob.core.windows.net`, cred).getContainerClient(IMPORTS_CONTAINER);
+}
+
+/** Copies blob:<prefix> bundles from the imports container into a private temporary folder. */
+async function fetchBlobBundles(prefix: string, into: string) {
+  const cont = importsContainer();
+  const clean = prefix.replace(/^\/+|\/+$/g, '') + '/';
+  let n = 0;
+  for await (const b of cont.listBlobsFlat({ prefix: clean })) {
+    const rel = b.name.slice(clean.length);
+    if (!rel || rel.includes('..')) continue;
+    const dest = join(into, rel);
+    await mkdir(dirname(dest), { recursive: true, mode: 0o700 });
+    await cont.getBlobClient(b.name).downloadToFile(dest);
+    n++;
+  }
+  if (!n) throw new Error(`Nothing found under ${IMPORTS_CONTAINER}/${clean}`);
+  return into;
+}
+
+/** A --bundle folder may hold one bundle, or several (one per sub-folder, loaded in name order). */
+async function bundleDirs(dirs: string[]) {
+  const out: string[] = [];
+  for (const d of dirs) {
+    const entries = await readdir(d, { withFileTypes: true });
+    if (entries.some((e) => e.name === 'info.json')) out.push(d);
+    else out.push(...entries.filter((e) => e.isDirectory()).map((e) => join(d, e.name)).sort());
+  }
+  return out;
+}
+
+/** The Azure job is started with no arguments of its own; it reads them from imports/jobs/next.json. */
+async function argsFromBlob(): Promise<string[]> {
+  const blob = importsContainer().getBlockBlobClient('jobs/next.json');
+  const task = JSON.parse((await blob.downloadToBuffer()).toString('utf8')) as { args: string[] };
+  await blob.delete(); // single use
+  if (!Array.isArray(task.args) || !['load', 'remove'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove", ...]}');
+  return task.args.map(String);
+}
+
+(async () => {
+  let argv = process.argv.slice(2);
+  if (argv[0] === 'from-blob') argv = await argsFromBlob();
+  const [cmd, ...rest] = argv;
+  const a = args(rest);
+  const dryRun = a['dry-run']?.[0] === 'true';
+
+  if (cmd === 'extract-legacy') {
+    const site = one(a, 'site') as LegacySite;
+    if (!LEGACY_SITES.includes(site)) throw new Error(`--site must be one of ${LEGACY_SITES.join(', ')}`);
+    const conn = process.env.SOURCE_MSSQL;
+    if (!conn) throw new Error('Set SOURCE_MSSQL to the restored database connection string.');
+    const info = await extractLegacy(site, conn, one(a, 'out'));
+    console.log(JSON.stringify({ source: info.source, site: info.site, counts: info.counts, skipped: info.skipped }, null, 2));
+    return;
+  }
+  if (cmd === 'extract-skadate') {
+    const url = process.env.SOURCE_MYSQL;
+    if (!url) throw new Error('Set SOURCE_MYSQL to mysql://user:pass@host:3306/database');
+    const info = await extractSkadate(url, one(a, 'out'), { photosDir: one(a, 'photos', false) || undefined });
+    console.log(JSON.stringify({ source: info.source, site: info.site, counts: info.counts, skipped: info.skipped }, null, 2));
+    return;
+  }
+
+  const slug = one(a, 'site');
+  const control = new PgControlRepo(pool(config.controlDb));
+  const site = await control.findSite(slug);
+  if (!site) throw new Error(`No site "${slug}" in the control database. Run migrations first.`);
+  const repo = new PgSiteRepo(pool(siteDbName(site.slug)));
+  const photos = createPhotoStore();
+
+  let tmp: string | undefined;
+  const output = async (result: unknown) => {
+    const text = JSON.stringify(result, null, 2);
+    console.log(text);
+    const name = one(a, 'report-blob', false);
+    if (name) await importsContainer().getBlockBlobClient(name).upload(text, Buffer.byteLength(text), { blobHTTPHeaders: { blobContentType: 'application/json' } });
+  };
+  try {
+    if (cmd === 'load') {
+      const given: string[] = [];
+      for (const b of a.bundle ?? []) {
+        if (!b.startsWith('blob:')) { given.push(b); continue; }
+        tmp ??= await mkdtemp(join(tmpdir(), 'wbx-import-'));
+        given.push(await fetchBlobBundles(b.slice(5), join(tmp, String(given.length))));
+      }
+      const dirs = await bundleDirs(given);
+      if (!dirs.length) throw new Error('Give at least one --bundle folder.');
+      const bundles = [];
+      for (const d of dirs) bundles.push(await readBundle(d));
+      const report = await loadBundles(bundles, {
+        site, repo, crypto: new SiteCrypto(keyProvider(), site.id), geo: new WorldGeo(), photos, now: new Date(), dryRun,
+      });
+      await output(report);
+    } else if (cmd === 'remove') {
+      await output(await removeImported(repo, site, photos, dryRun));
+    } else {
+      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove (see the top of scripts/import.ts)');
+    }
+  } finally {
+    if (tmp) await rm(tmp, { recursive: true, force: true }); // the downloaded bundle holds member data
+  }
+})()
+  .then(() => closePools())
+  .catch(async (e) => { console.error(e instanceof Error ? e.message : e); await closePools().catch(() => {}); process.exit(1); });

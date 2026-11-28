@@ -45,6 +45,7 @@ deploy is clean.
 1. Add its key: `infra/scripts/bootstrap-secrets.sh <vault> site_<slug>` and restart the API revision.
 2. In Platform Admin → Add a site. The API creates the site's database.
 3. Domains: Actions → **Custom domains** (records, add, then bind on go-live day). See [go-live-domains.md](go-live-domains.md).
+4. Members from the old sites: Actions → **Import members** (dry run, then load). See [import-members.md](import-members.md).
 
 ## Payments
 

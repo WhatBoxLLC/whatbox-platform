@@ -1,0 +1,181 @@
+name: Import members
+
+# Run by hand from the Actions tab. Brings members from an old site into ONE new site.
+# Before the first run, upload the backups to the private "imports" container of the
+# environment's storage account (steps in infra/import-members.md).
+#
+#   dry-run  restore, extract and check everything; nothing is written to the site
+#   load     the real import (safe to repeat: it updates rather than duplicates)
+#   remove   take every imported member off the site again (demo data and new sign-ups stay)
+#
+# Real member data goes to prod. Use dev for test runs.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment
+        type: choice
+        options: [dev, prod]
+        default: dev
+      site:
+        description: Site
+        type: choice
+        options: [afterh, hfriends, datealittle]
+        default: afterh
+      mode:
+        description: What to do
+        type: choice
+        options: [dry-run, load, remove]
+        default: dry-run
+      legacy_backup:
+        description: Old site SQL Server backup in the imports container (blank to skip)
+        type: string
+        default: ''
+      skadate_dump:
+        description: "AfterH only: current SkaDate .sql dump in the imports container (blank to skip)"
+        type: string
+        default: ''
+      skadate_photos:
+        description: "AfterH only: zip of SkaDate's ow_userfiles folder in the imports container (blank: no photos)"
+        type: string
+        default: ''
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: import-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: ${{ inputs.environment }}
+    env:
+      ENV: ${{ inputs.environment }}
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+      SITE: ${{ inputs.site }}
+      MODE: ${{ inputs.mode }}
+      LEGACY: ${{ inputs.legacy_backup }}
+      SKADATE: ${{ inputs.skadate_dump }}
+      SKAPHOTOS: ${{ inputs.skadate_photos }}
+      WORK: ${{ runner.temp }}/import
+      PREFIX: bundles/${{ inputs.site }}-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check inputs
+        run: |
+          if [ "$MODE" != remove ] && [ -z "$LEGACY$SKADATE" ]; then echo "Give a legacy backup and/or a SkaDate dump."; exit 1; fi
+          if [ -n "$SKADATE$SKAPHOTOS" ] && [ "$SITE" != afterh ]; then echo "SkaDate files belong to AfterH only."; exit 1; fi
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Storage account
+        id: st
+        run: |
+          acct=$(az resource list -g "$RG" --resource-type Microsoft.Storage/storageAccounts --query "[0].name" -o tsv)
+          key=$(az storage account keys list -g "$RG" -n "$acct" --query "[0].value" -o tsv)
+          echo "::add-mask::$key"
+          echo "acct=$acct" >> "$GITHUB_OUTPUT"
+          echo "AZURE_STORAGE_ACCOUNT=$acct" >> "$GITHUB_ENV"
+          echo "AZURE_STORAGE_KEY=$key" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        if: ${{ inputs.mode != 'remove' }}
+        with:
+          node-version: 22
+          cache: npm
+      - if: ${{ inputs.mode != 'remove' }}
+        run: npm ci
+
+      # The old databases are restored only inside this runner, which is thrown away afterwards.
+      - name: Restore the old site backup (SQL Server)
+        if: ${{ inputs.mode != 'remove' && inputs.legacy_backup != '' }}
+        run: |
+          mkdir -p "$WORK/bak" && chmod 777 "$WORK/bak"
+          az storage blob download --auth-mode key -c imports -n "$LEGACY" -f "$WORK/bak/legacy.bak" -o none
+          chmod 644 "$WORK/bak/legacy.bak"
+          SA_PW="Wb$(openssl rand -hex 16)!"; echo "::add-mask::$SA_PW"; echo "SA_PW=$SA_PW" >> "$GITHUB_ENV"
+          docker run -d --name mssql -e ACCEPT_EULA=Y -e "MSSQL_SA_PASSWORD=$SA_PW" -p 127.0.0.1:1433:1433 -v "$WORK/bak:/bak" mcr.microsoft.com/mssql/server:2022-latest
+          sq() { docker exec mssql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$SA_PW" -b -h -1 -W -s '|' -Q "SET NOCOUNT ON; $1"; }
+          for i in $(seq 1 60); do sq "SELECT 1" >/dev/null 2>&1 && break; sleep 3; done
+          files=$(sq "RESTORE FILELISTONLY FROM DISK='/bak/legacy.bak'" | cut -d'|' -f1,3)
+          data=$(grep '|D$' <<<"$files" | head -1 | cut -d'|' -f1); log=$(grep '|L$' <<<"$files" | head -1 | cut -d'|' -f1)
+          sq "RESTORE DATABASE legacy FROM DISK='/bak/legacy.bak' WITH MOVE '$data' TO '/var/opt/mssql/data/legacy.mdf', MOVE '$log' TO '/var/opt/mssql/data/legacy.ldf'"
+
+      - name: Extract the old site
+        if: ${{ inputs.mode != 'remove' && inputs.legacy_backup != '' }}
+        run: npm run import -w @whatbox/api -- extract-legacy --site "$SITE" --out "$WORK/bundles/2-legacy" | tee -a "$WORK/extract.txt"
+        env:
+          SOURCE_MSSQL: Server=localhost,1433;Database=legacy;User Id=sa;Password=${{ env.SA_PW }};Encrypt=true;TrustServerCertificate=true
+
+      - name: Restore the SkaDate dump (MariaDB)
+        if: ${{ inputs.mode != 'remove' && inputs.skadate_dump != '' }}
+        run: |
+          mkdir -p "$WORK"
+          az storage blob download --auth-mode key -c imports -n "$SKADATE" -f "$WORK/skadate.sql" -o none
+          MY_PW=$(openssl rand -hex 16); echo "::add-mask::$MY_PW"; echo "MY_PW=$MY_PW" >> "$GITHUB_ENV"
+          docker run -d --name maria -e "MARIADB_ROOT_PASSWORD=$MY_PW" -e MARIADB_DATABASE=skadate -p 127.0.0.1:3306:3306 mariadb:10.6
+          for i in $(seq 1 60); do docker exec maria mariadb -uroot "-p$MY_PW" -e "SELECT 1" >/dev/null 2>&1 && break; sleep 3; done
+          docker exec -i maria mariadb -uroot "-p$MY_PW" skadate < "$WORK/skadate.sql"
+          if [ -n "$SKAPHOTOS" ]; then
+            az storage blob download --auth-mode key -c imports -n "$SKAPHOTOS" -f "$WORK/userfiles.zip" -o none
+            mkdir -p "$WORK/userfiles" && unzip -q "$WORK/userfiles.zip" -d "$WORK/userfiles"
+          fi
+
+      - name: Extract SkaDate
+        if: ${{ inputs.mode != 'remove' && inputs.skadate_dump != '' }}
+        run: |
+          photos=(); [ -d "$WORK/userfiles" ] && photos=(--photos "$WORK/userfiles")
+          npm run import -w @whatbox/api -- extract-skadate --out "$WORK/bundles/1-skadate" "${photos[@]}" | tee -a "$WORK/extract.txt"
+        env:
+          SOURCE_MYSQL: mysql://root:${{ env.MY_PW }}@127.0.0.1:3306/skadate
+
+      # The newer system (1-skadate) wins for profile answers; the older one fills the gaps.
+      - name: Hand the bundles to Azure
+        if: ${{ inputs.mode != 'remove' }}
+        run: az storage blob upload-batch --auth-mode key -d imports --destination-path "$PREFIX" -s "$WORK/bundles" -o none --only-show-errors
+
+      - name: Run the import job
+        run: |
+          set -o pipefail
+          az extension add --name containerapp --upgrade --only-show-errors
+          job="whatbox-$ENV-import"
+          report="reports/$SITE-${{ github.run_id }}.json"
+          case "$MODE" in
+            dry-run) args=(load --site "$SITE" --bundle "blob:$PREFIX" --dry-run --report-blob "$report") ;;
+            load)    args=(load --site "$SITE" --bundle "blob:$PREFIX" --report-blob "$report") ;;
+            remove)  args=(remove --site "$SITE" --report-blob "$report") ;;
+          esac
+          # The job reads (and deletes) this file, so its own settings and secrets stay untouched.
+          printf '%s\n' "${args[@]}" | jq -R . | jq -sc '{args: .}' > "$RUNNER_TEMP/next.json"
+          az storage blob upload --auth-mode key -c imports -n jobs/next.json -f "$RUNNER_TEMP/next.json" --overwrite -o none
+          exec=$(az containerapp job start -g "$RG" -n "$job" --query name -o tsv)
+          for i in $(seq 1 360); do
+            status=$(az containerapp job execution show -g "$RG" -n "$job" --job-execution-name "$exec" --query properties.status -o tsv)
+            echo "import: $status"
+            [ "$status" = "Succeeded" ] && break
+            [ "$status" = "Failed" ] && { echo "The import job failed. Its log is in the container app job's execution history."; exit 1; }
+            sleep 10
+          done
+          [ "$status" = "Succeeded" ] || exit 1
+          az storage blob download --auth-mode key -c imports -n "$report" -f "$RUNNER_TEMP/report.json" -o none
+          {
+            echo "### $MODE: $SITE on $ENV"
+            echo '```json'; cat "$RUNNER_TEMP/report.json"; echo '```'
+            if [ -f "$WORK/extract.txt" ]; then echo "#### What the extract left behind"; echo '```'; cat "$WORK/extract.txt"; echo '```'; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The bundles hold member data in plain text. Only the original backups stay in the container.
+      - name: Remove the bundles
+        if: always()
+        run: |
+          az storage blob delete-batch --auth-mode key -s imports --pattern "$PREFIX/*" -o none --only-show-errors || true
+          rm -rf "$WORK"

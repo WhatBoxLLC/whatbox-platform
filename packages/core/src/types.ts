@@ -197,6 +197,8 @@ export interface Member {
   units?: Units; // overrides the site default
   compTier?: Tier; // granted by an admin; billing never drops a member below it
   identityHashes?: string[]; // HMACs of "apple:<sub>" / "google:<sub>" for social sign-in
+  /** Set on members brought over from an old site: which source systems and when. */
+  imported?: { sources: string[]; at: string };
   createdAt: string;
   lastActiveAt: string;
 }

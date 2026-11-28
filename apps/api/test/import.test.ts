@@ -1,0 +1,102 @@
+// Member import: answer mapping, merging people found in both AfterH databases, photo limits,
+// and the site guard. Uses made-up members only.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { DevKeyProvider, MemorySiteRepo, SiteCrypto, seedSites } from '@whatbox/core';
+import type { Bundle, SrcMember } from '../src/import/bundle';
+import {
+  bits, cleanText, countryCode, joinAbout, legacyAccessibility, legacyGoal, legacyHeight, legacyKids, legacyStatus, legacyStature,
+  seekingFor, skadateGenders, skadateGoal, skadateHeight, skadateInterests, skadateStatus,
+} from '../src/import/map';
+import { choosePhotos, keepFields, loadBundles, mergeMembers } from '../src/import/load';
+
+test('AfterH status from both old systems', () => {
+  assert.deepEqual(legacyStatus('HSV 1 - Orally:HSV 2 - Genitally:HPV (Genital Warts)'), ['HSV-1', 'HSV-2', 'HPV']);
+  assert.deepEqual(legacyStatus('HSV 1 - Orally:HSV 1 - Genitally'), ['HSV-1']);
+  assert.equal(legacyStatus(''), undefined);
+  assert.deepEqual(skadateStatus(1 | 2), ['HSV-1', 'HSV-2']);
+  assert.deepEqual(skadateStatus(4 | 16), ['Herpes (type unsure)', 'Other']);
+  assert.deepEqual(bits(21), [1, 4, 16]);
+});
+
+test('profile answers', () => {
+  assert.equal(legacyGoal('Dates:Something serious'), 'Long-term');
+  assert.equal(legacyGoal('Chat'), 'Friendship');
+  assert.equal(skadateGoal(1 | 8), 'Dating');
+  assert.equal(legacyHeight(`5' 6" - 168cm`), 168);
+  assert.equal(legacyHeight(`3' 0" - 91 cm`), 91); // DateALittle writes a space
+  assert.equal(skadateHeight(31), 168); // 5'6"
+  assert.equal(legacyKids('No', 'Not Sure'), 'None, open to it');
+  assert.equal(legacyKids('Yes - but not at home', 'Yes'), 'Have kids, want more');
+  assert.deepEqual(skadateInterests(1 | 2048 | 1048576), ['Reading', 'Travel']);
+  assert.deepEqual(legacyAccessibility('Paraplegic:Hearing Impaired', 'Multiple Sclerosis'), ['Wheelchair user', 'Deaf or hard of hearing', 'Chronic illness']);
+  assert.equal(legacyAccessibility('No Disability', 'None'), undefined);
+  assert.equal(legacyStature('Achondroplasia'), 'Little person');
+  assert.equal(legacyStature('None'), 'Average height');
+  assert.deepEqual(skadateGenders(1 | 4), ['man', 'couple']);
+  assert.deepEqual(seekingFor('man', ['couple']), ['woman']);
+  assert.equal(countryCode('United States'), 'US');
+  assert.equal(countryCode('Russian Federation'), 'RU');
+  assert.equal(countryCode('Netherlands'), 'NL');
+  assert.equal(cleanText('Hi<br>there &amp; <b>you</b>'), 'Hi\nthere & you');
+  assert.equal(joinAbout(['Same', 'Same'], 'someone kind'), "Same\n\nWho I'd like to meet: someone kind");
+});
+
+test('only fields the site has, with its options', () => {
+  const afterh = seedSites(new Date())[0];
+  const f = keepFields(afterh.fields, { hsv_status: ['HSV-2', 'Nope'], smoking: 'Never', stature: 'Little person', height: 170 });
+  assert.deepEqual(f, { hsv_status: ['HSV-2'], height: 170, smoking: 'Never' });
+});
+
+const src = (over: Partial<SrcMember>): SrcMember => ({
+  key: 'x:1', email: 'a@example.com', username: 'sunny', gender: 'woman', seeking: ['man'], birthDate: '1985-04-02',
+  location: { country: 'US', postal: '80202' }, about: '', fields: {}, createdAt: '2020-01-01T00:00:00.000Z',
+  lastActiveAt: '2021-01-01T00:00:00.000Z', flags: [], photos: [], ...over,
+});
+const bundle = (source: 'skadate' | 'aspnetdating', members: SrcMember[], site = 'afterh', relations: Bundle['relations'] = []): Bundle =>
+  ({ dir: '/nonexistent', info: { source, site, extractedAt: '', counts: {}, skipped: {} }, members, relations });
+
+test('one person in both AfterH databases becomes one member', () => {
+  const newer = bundle('skadate', [src({ key: 'skadate:7', email: 'A@Example.com ', fields: { hsv_status: ['HSV-2'] }, createdAt: '2025-11-20T00:00:00.000Z', lastActiveAt: '2026-10-01T00:00:00.000Z' })]);
+  const older = bundle('aspnetdating', [
+    src({ key: 'legacy:sunny', fields: { hsv_status: ['HSV-1'], height: 165 }, about: 'Old about', createdAt: '2009-03-01T00:00:00.000Z' }),
+    src({ key: 'legacy:other', email: 'b@example.com' }),
+  ]);
+  const merged = mergeMembers([newer, older]);
+  assert.equal(merged.length, 2);
+  const m = merged.find((x) => x.email === 'a@example.com')!;
+  assert.deepEqual(m.keys, ['skadate:7', 'legacy:sunny']);
+  assert.deepEqual(m.m.fields, { hsv_status: ['HSV-2'], height: 165 }); // newer wins, older fills gaps
+  assert.equal(m.m.about, 'Old about');
+  assert.equal(m.m.createdAt, '2009-03-01T00:00:00.000Z');
+  assert.equal(m.m.lastActiveAt, '2026-10-01T00:00:00.000Z');
+});
+
+test('photo limits and duplicates', () => {
+  const p = (kind: 'main' | 'public' | 'private', hash: string) => ({ photo: { file: hash, kind, approved: true, explicit: false, createdAt: '' }, hash });
+  const out = choosePhotos([p('main', 'a'), p('main', 'b'), p('public', 'a'), ...Array.from({ length: 8 }, (_, i) => p('public', 'p' + i))]);
+  assert.deepEqual(out.map((x) => x.kind), ['main', ...Array(6).fill('public')]);
+  assert.equal(out[1].hash, 'b'); // a second main becomes public; the duplicate "a" is dropped
+});
+
+test('loads into the named site only, and re-runs update instead of duplicating', async () => {
+  const site = seedSites(new Date())[0];
+  const repo = new MemorySiteRepo();
+  const crypto = new SiteCrypto(new DevKeyProvider('test-only'), site.id);
+  const geo = { countries: async () => [], postal: async () => ({ id: 'z', name: 'Denver', region: 'CO', country: 'US', lat: 39.7, lng: -105, postal: '80202' }), search: async () => [], place: async () => null, nearest: async () => null };
+  const deps = { site, repo: repo as any, crypto, geo, now: new Date('2026-11-28T00:00:00Z'), dryRun: false };
+  const b = bundle('skadate', [src({ key: 'skadate:1', fields: { hsv_status: ['HSV-2'] } }), src({ key: 'skadate:2', email: 'c@example.com', fields: { hsv_status: ['HSV-1'] } })], 'afterh',
+    [{ type: 'message', id: 'skadate-1', from: 'skadate:1', to: 'skadate:2', at: '2021-01-01T00:00:00.000Z', body: 'hello', read: true }]);
+
+  await assert.rejects(loadBundles([bundle('aspnetdating', [], 'hfriends')], deps), /not "afterh"/);
+  const before = (await repo.listAllMembers(1000, 0)).total;
+  const r1 = await loadBundles([b], deps);
+  assert.equal(r1.members.new, 2);
+  const r2 = await loadBundles([b], deps);
+  assert.equal(r2.members['updated from an earlier run'], 2);
+  assert.equal((await repo.listAllMembers(1000, 0)).total, before + 2);
+  const m = await repo.findMemberByHash('email', await crypto.lookupHash('a@example.com'));
+  assert.ok(m?.imported && m.profileComplete && m.city === 'Denver' && m.displayName === 'sunny');
+  assert.notEqual(m.emailEnc, 'a@example.com');
+  assert.equal((await repo.listMessagesInvolving(m.id)).length, 1);
+});

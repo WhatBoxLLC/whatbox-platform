@@ -444,6 +444,40 @@ resource bootstrap 'Microsoft.App/jobs@2024-03-01' = if (deployApps && prod) {
   }
 }
 
+// Loads member bundles from the imports container into one site's database. Started by the
+// "Import members" workflow, which first writes what to do (load / remove, which site) to
+// imports/jobs/next.json; the job reads and deletes it. Output is counts only.
+resource importJob 'Microsoft.App/jobs@2024-03-01' = if (deployApps) {
+  name: '${name}-import'
+  location: location
+  tags: tags
+  identity: { type: 'UserAssigned', userAssignedIdentities: { '${identity.id}': {} } }
+  dependsOn: [acrPull, kvRead]
+  properties: {
+    environmentId: caeId
+    configuration: {
+      triggerType: 'Manual'
+      replicaTimeout: 3600
+      replicaRetryLimit: 0
+      manualTriggerConfig: { parallelism: 1, replicaCompletionCount: 1 }
+      registries: registries
+      secrets: apiSecrets
+    }
+    template: {
+      containers: [
+        {
+          name: 'import'
+          image: '${acr.properties.loginServer}/whatbox-api:${imageTag}'
+          command: ['node', '--import', 'tsx', 'scripts/import.ts']
+          args: ['from-blob']
+          resources: { cpu: json('1.0'), memory: '2Gi' }
+          env: apiEnv
+        }
+      ]
+    }
+  }
+}
+
 resource web 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {
   name: '${name}-web'
   location: location

@@ -187,6 +187,14 @@ resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01'
   }
 }
 
+// Private drop box for legacy data imports (database backups, old photo archives). Never public;
+// the importer reads from it, and files can be deleted once a site has been imported.
+resource importsContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: blobService
+  name: 'imports'
+  properties: { publicAccess: 'None' }
+}
+
 resource storageKeySecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   parent: kv
   name: 'storage-key'
@@ -498,6 +506,7 @@ output customDomainVerificationId string = deployApps ? web!.properties.customDo
 output staticIp string = caeIp
 output webFqdn string = '${name}-web.${caeDomain}'
 output appFqdn string = memberHost
+output storageAccountName string = storage.name
 output acrName string = acr.name
 output acrLoginServer string = acr.properties.loginServer
 output keyVaultName string = kv.name

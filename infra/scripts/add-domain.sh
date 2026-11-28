@@ -14,6 +14,9 @@
 #       Go-live day, after the A and CNAME records point at Azure: issues the free managed
 #       certificates (a few minutes each) and switches each hostname to HTTPS.
 #
+#   infra/scripts/add-domain.sh remove <resource-group> <env> afterh.com
+#       Takes the names off this environment's apps (for moving a domain from dev to prod).
+#
 # A domain with more than one dot (next.afterh.com) is treated as a subdomain: the public site on
 # next.afterh.com (CNAME) and the member app on app.next.afterh.com, no www. Useful for trying the
 # real sites on a new name before go-live.
@@ -21,10 +24,14 @@
 # Also list every domain on the site in Platform Admin (Sites > Domains), or the apps won't know
 # which site a domain belongs to.
 set -euo pipefail
-STEP="${1:?step: records, add or bind}"; RG="${2:?resource group}"; ENV="${3:?env}"
+STEP="${1:?step: records, add, bind or remove}"; RG="${2:?resource group}"; ENV="${3:?env}"
 DOMAIN="${4:?domain}"; DOMAIN="${DOMAIN,,}"; DOMAIN="${DOMAIN#www.}"
 PREFIX="${PREFIX:-whatbox}"
-CAE="$PREFIX-$ENV-env"; WEB="$PREFIX-$ENV-web"; APP="$PREFIX-$ENV-app"
+WEB="$PREFIX-$ENV-web"; APP="$PREFIX-$ENV-app"
+# The apps' Container Apps environment: its own, or another one given by resource id in CAE_ID
+# (prod runs in dev's environment while the subscription allows only one).
+if [ -n "${CAE_ID:-}" ]; then CAE="$CAE_ID"; envshow() { az containerapp env show --ids "$CAE_ID" "$@"; }
+else CAE="$PREFIX-$ENV-env"; envshow() { az containerapp env show -g "$RG" -n "$CAE" "$@"; }; fi
 
 sub=false; [ "$(tr -cd . <<<"$DOMAIN" | wc -c)" -ge 2 ] && sub=true
 # name|container app|validation
@@ -38,7 +45,7 @@ bound() { az containerapp hostname list -g "$RG" -n "$2" --query "[?name=='$1'].
 case "$STEP" in
 records)
   id=$(az containerapp show -g "$RG" -n "$WEB" --query properties.customDomainVerificationId -o tsv)
-  ip=$(az containerapp env show -g "$RG" -n "$CAE" --query properties.staticIp -o tsv)
+  ip=$(envshow --query properties.staticIp -o tsv)
   webf=$(fqdn "$WEB"); appf=$(fqdn "$APP")
   echo "Add now (ownership only, changes nothing for visitors):"
   for h in "${hosts[@]}"; do n="${h%%|*}"; echo "  TXT    asuid.$n    $id"; done
@@ -64,5 +71,13 @@ bind)
     echo "bound $n -> $a with a managed certificate"
   done
   ;;
-*) echo "unknown step $STEP (use records, add or bind)" >&2; exit 2 ;;
+remove)
+  for h in "${hosts[@]}"; do
+    IFS='|' read -r n a v <<<"$h"
+    if [ -z "$(bound "$n" "$a")" ]; then echo "not on $a: $n"; continue; fi
+    az containerapp hostname delete -g "$RG" -n "$a" --hostname "$n" --yes --output none
+    echo "removed $n from $a"
+  done
+  ;;
+*) echo "unknown step $STEP (use records, add, bind or remove)" >&2; exit 2 ;;
 esac

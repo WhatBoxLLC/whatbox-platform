@@ -5,6 +5,7 @@ name: Custom domains
 #   add:     add the domains to the apps ahead of go-live, no certificate (safe any time)
 #   bind:    go-live day, after DNS points at Azure: issue certificates and turn on HTTPS
 #   status:  show every bound domain and its certificate state
+#   remove:  take the domains off this environment's apps (moving them from dev to prod)
 on:
   workflow_dispatch:
     inputs:
@@ -16,7 +17,7 @@ on:
       step:
         description: Step
         type: choice
-        options: [records, add, bind, status]
+        options: [records, add, bind, status, remove]
         default: records
       domains:
         description: Domains, space-separated
@@ -41,6 +42,8 @@ jobs:
       RG: ${{ vars.AZURE_RESOURCE_GROUP }}
       STEP: ${{ inputs.step }}
       DOMAINS: ${{ inputs.domains }}
+      # Same rule as the deploy workflow: prod's apps run in dev's environment for now.
+      SHARED_ENV: ${{ vars.AZURE_SHARED_ENVIRONMENT_ID || (inputs.environment == 'prod' && format('/subscriptions/{0}/resourceGroups/whatbox-dev/providers/Microsoft.App/managedEnvironments/whatbox-dev-env', vars.AZURE_SUBSCRIPTION_ID)) || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -54,6 +57,8 @@ jobs:
         run: |
           set -o pipefail
           az extension add --name containerapp --upgrade --only-show-errors
+          [ "$SHARED_ENV" = none ] && SHARED_ENV=''
+          export CAE_ID="$SHARED_ENV"
           if [ "$STEP" = status ]; then
             for a in "whatbox-$ENV-web" "whatbox-$ENV-app"; do
               echo "## $a"

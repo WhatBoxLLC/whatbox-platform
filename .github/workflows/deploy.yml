@@ -16,7 +16,7 @@ on:
         type: boolean
         default: false
       admin_email:
-        description: "Dev only, with demo data: your email, added as Platform Admin so you can sign in"
+        description: "Your email, added as Platform Admin so you can sign in (dev: with demo data; prod: also creates the three sites if missing)"
         type: string
         default: ''
 
@@ -122,6 +122,20 @@ jobs:
           for i in $(seq 1 60); do
             status=$(az containerapp job execution show -g "$RG" -n "$job" --job-execution-name "$exec" --query properties.status -o tsv)
             echo "migrate: $status"
+            [ "$status" = "Succeeded" ] && exit 0
+            [ "$status" = "Failed" ] && exit 1
+            sleep 10
+          done
+          exit 1
+
+      - name: First-time setup (prod, when an admin email is given)
+        if: ${{ inputs.environment == 'prod' && inputs.admin_email != '' }}
+        run: |
+          job="whatbox-$ENV-bootstrap"
+          exec=$(az containerapp job start -g "$RG" -n "$job" --query name -o tsv)
+          for i in $(seq 1 60); do
+            status=$(az containerapp job execution show -g "$RG" -n "$job" --job-execution-name "$exec" --query properties.status -o tsv)
+            echo "bootstrap: $status"
             [ "$status" = "Succeeded" ] && exit 0
             [ "$status" = "Failed" ] && exit 1
             sleep 10

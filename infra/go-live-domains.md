@@ -46,9 +46,14 @@ When the nameservers move from SmarterASP to GoDaddy, copy every record across, 
 6. Check `https://afterh.com`, `https://www.afterh.com` and `https://app.afterh.com` sign-in.
 7. Rollback: put the old A/CNAME values back. The old hosting keeps working until it's cancelled.
 
-## Dev or prod
+## Go-live runs on prod (decided 2026-11-28)
 
-Domains can be bound in one Container Apps environment at a time. If go-live is on `prod`, run
-**records** there once prod exists. If its verification value differs from dev's, add those TXT
-records too. Then run **add** on prod, and remove the names from dev first
-(`az containerapp hostname delete`).
+1. Cloud Shell: `infra/scripts/setup-azure.sh prod`, then add the printed values to the GitHub
+   `prod` environment (same as dev).
+2. Actions → Deploy to Azure → environment `prod`, with your email in the admin box. The first
+   prod deploy also creates AfterH, HFriends and DateALittle (no members) and makes you Platform Admin.
+3. Import the real data into prod.
+4. Custom domains → **records** on prod. If the TXT value differs from dev's, add those TXT records too.
+5. Remove the names from dev (`az containerapp hostname delete` on whatbox-dev-web / -app), then
+   Custom domains → **add** on prod.
+6. Go-live day steps above, using prod's A/CNAME values from step 4.

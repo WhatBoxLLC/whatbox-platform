@@ -41,6 +41,10 @@ jobs:
       ENV: ${{ inputs.environment || 'dev' }}
       RG: ${{ vars.AZURE_RESOURCE_GROUP }}
       TAG: ${{ github.sha }}
+      # Azure region for the resources. A new subscription allows one Container Apps environment per
+      # region, and dev already uses Central US, so prod defaults to East US 2. Override with the
+      # AZURE_LOCATION variable. Dev keeps its resource group's region.
+      LOC: ${{ vars.AZURE_LOCATION || (inputs.environment == 'prod' && 'eastus2') || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -59,7 +63,7 @@ jobs:
           # applying). Wait and retry rather than failing the whole deploy.
           for attempt in 1 2 3 4; do
             if out=$(az deployment group create -g "$RG" -f infra/main.bicep --name "base-$TAG" \
-              -p env="$ENV" deployApps=false deployerObjectId="$deployer" postgresAdminPassword="$PG_PW" \
+              -p env="$ENV" ${LOC:+location=$LOC} deployApps=false deployerObjectId="$deployer" postgresAdminPassword="$PG_PW" \
                  paypalJson="$PAYPAL_JSON" oauthClientsJson="$OAUTH_JSON" expoAccessToken="$EXPO_TOKEN" \
               --query properties.outputs -o json 2>base-err.txt); then break; fi
             cat base-err.txt
@@ -105,7 +109,7 @@ jobs:
           app_domains=$(domains "whatbox-$ENV-app")
           echo "keeping $(jq length <<<"$web_domains") public site and $(jq length <<<"$app_domains") member app domain(s)"
           az deployment group create -g "$RG" -f infra/main.bicep --name "apps-$TAG" \
-            -p env="$ENV" deployApps=true imageTag="$TAG" deployerObjectId="${{ steps.base.outputs.deployer }}" postgresAdminPassword="$PG_PW" \
+            -p env="$ENV" ${LOC:+location=$LOC} deployApps=true imageTag="$TAG" deployerObjectId="${{ steps.base.outputs.deployer }}" postgresAdminPassword="$PG_PW" \
                paypalJson="$PAYPAL_JSON" oauthClientsJson="$OAUTH_JSON" expoAccessToken="$EXPO_TOKEN" \
                seedAdminEmail="$ADMIN_EMAIL" webCustomDomains="$web_domains" appCustomDomains="$app_domains" -o none
         env:

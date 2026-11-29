@@ -25,7 +25,9 @@ export class AcsNotifier implements Notifier {
   private sms: SmsClient;
   constructor(
     connectionString: string,
-    private emailFrom: Record<string, string>, // site id -> verified sender, e.g. "DoNotReply@mail.afterh.com"
+    // Site id or site domain -> verified sender, e.g. {"afterh.com":"DoNotReply@mail.afterh.com"};
+    // "*" is the fallback (Azure's shared sender) and "admin" the sender for admin codes.
+    private emailFrom: Record<string, string>,
     private smsFrom: Record<string, string>, // site id -> number; "*" is the shared toll-free number
   ) {
     this.email = new EmailClient(connectionString);
@@ -34,9 +36,9 @@ export class AcsNotifier implements Notifier {
 
   async sendCode({ site, channel, target, code }: Parameters<Notifier['sendCode']>[0]) {
     if (channel === 'email') {
-      const from = this.emailFrom[site.id] ?? this.emailFrom['*'];
+      const from = this.siteSender(site);
       if (!from) throw new Error(`No email sender configured for ${site.id}`);
-      const poller = await this.email.beginSend({
+      await this.sendEmail(`${site.slug} email ${mask(target)}`, from, {
         senderAddress: from,
         recipients: { to: [{ address: target }] },
         content: {
@@ -47,8 +49,6 @@ export class AcsNotifier implements Notifier {
 <p style="font:14px/1.5 sans-serif;color:#555">It expires in 10 minutes. If you didn't ask for it, you can ignore this email.</p>`,
         },
       });
-      // Wait only for acceptance; delivery is asynchronous.
-      await poller.poll();
       return;
     }
     const from = this.smsFrom[site.id] ?? this.smsFrom['*'];
@@ -60,13 +60,40 @@ export class AcsNotifier implements Notifier {
   async sendAdminCode({ email, code }: { email: string; code: string }) {
     const from = this.emailFrom['admin'] ?? this.emailFrom['*'];
     if (!from) throw new Error('No admin email sender configured');
-    const poller = await this.email.beginSend({
+    await this.sendEmail(`admin email ${mask(email)}`, from, {
       senderAddress: from,
       recipients: { to: [{ address: email }] },
       content: { subject: `WhatBox admin code: ${code}`, plainText: `${code} is your WhatBox admin sign-in code. It expires in 10 minutes.` },
     });
-    await poller.poll();
   }
+
+  private siteSender(site: Site) {
+    if (this.emailFrom[site.id]) return this.emailFrom[site.id];
+    for (const d of site.domains ?? []) {
+      const key = d.toLowerCase().replace(/^www\./, '');
+      if (this.emailFrom[key]) return this.emailFrom[key];
+    }
+    return this.emailFrom['*'];
+  }
+
+  // Waits only for Azure to accept the message (delivery is asynchronous) and logs the outcome
+  // with the address masked, so a missing code can be traced in the API log.
+  private async sendEmail(label: string, from: string, message: Parameters<EmailClient['beginSend']>[0]) {
+    try {
+      const poller = await this.email.beginSend(message);
+      await poller.poll();
+      const st = poller.getOperationState() as { status?: string; result?: { id?: string; status?: string } };
+      console.log(`[notify] ${label} from ${from.replace(/^.*@/, '@')} accepted id=${st.result?.id ?? '?'} status=${st.result?.status ?? st.status ?? '?'}`);
+    } catch (e) {
+      const err = e as { statusCode?: number; code?: string; message?: string };
+      console.error(`[notify] ${label} from ${from.replace(/^.*@/, '@')} FAILED ${err.statusCode ?? ''} ${err.code ?? ''} ${err.message ?? e}`);
+      throw e;
+    }
+  }
+}
+
+function mask(email: string) {
+  return email.replace(/^(.).*@/, '$1•••@');
 }
 
 function escapeHtml(s: string) {

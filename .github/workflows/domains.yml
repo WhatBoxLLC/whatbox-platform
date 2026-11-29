@@ -6,6 +6,11 @@ name: Custom domains
 #   bind:    go-live day, after DNS points at Azure: issue certificates and turn on HTTPS
 #   status:  show every bound domain and its certificate state
 #   remove:  take the domains off this environment's apps (moving them from dev to prod)
+# Sign-in email from each site's own domain (infra/scripts/email-domain.sh):
+#   email-check:   recent email errors and delivery results
+#   email-records: create mail.<domain> sending domains and print their DNS records
+#   email-verify:  after the records are in DNS, have Azure check them
+#   email-link:    switch each verified site's codes to DoNotReply@mail.<domain>
 on:
   workflow_dispatch:
     inputs:
@@ -17,7 +22,7 @@ on:
       step:
         description: Step
         type: choice
-        options: [records, add, bind, status, remove]
+        options: [records, add, bind, status, remove, email-check, email-records, email-verify, email-link]
         default: records
       domains:
         description: Domains, space-separated
@@ -59,7 +64,12 @@ jobs:
           az extension add --name containerapp --upgrade --only-show-errors
           [ "$SHARED_ENV" = none ] && SHARED_ENV=''
           export CAE_ID="$SHARED_ENV"
-          if [ "$STEP" = status ]; then
+          if [[ "$STEP" == email-* ]]; then
+            az extension add --name communication --upgrade --only-show-errors
+            set -f; doms=()
+            for d in $DOMAINS; do [[ "$d" =~ ^[A-Za-z0-9.-]+$ ]] && doms+=("$d"); done
+            infra/scripts/email-domain.sh "${STEP#email-}" "$RG" "$ENV" "${doms[@]}" | tee out.txt
+          elif [ "$STEP" = status ]; then
             for a in "whatbox-$ENV-web" "whatbox-$ENV-app"; do
               echo "## $a"
               az containerapp hostname list -g "$RG" -n "$a" -o table

@@ -20,6 +20,8 @@ export interface SiteTheme {
   radius: number; // button radius, 999 = pill
   fontsHref?: string; // Google Fonts stylesheet for the web
   style?: SiteLandingStyle; // public site layout; sensitive sites are always 'discreet'
+  heroImage?: string; // landing photo (https URL or a path on the public site); replaces the illustration. Never on sensitive sites.
+  heroAlt?: string; // its description for screen readers
 }
 
 /** Public site layouts: discreet (sensitive sites), accessible (larger text, strong focus, plain shapes), warm (rounded, playful). */

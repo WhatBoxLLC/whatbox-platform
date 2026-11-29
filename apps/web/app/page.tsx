@@ -38,8 +38,10 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-function Art({ style }: { style: string }) {
-  // Illustrations only: no member photos on the public page, and none on sensitive sites.
+function Art({ style, image, alt }: { style: string; image?: string; alt?: string }) {
+  // Stock or illustrated people only, never member photos, and no imagery at all on sensitive sites.
+  if (style === 'discreet') return null;
+  if (image && /^(https:\/\/|\/(?!\/))\S+$/.test(image)) return <img className="scene photo" src={image} alt={alt ?? ''} />;
   if (style === 'accessible') return <FriendsScene />;
   if (style === 'warm') return <MeetupScene />;
   return null;
@@ -72,7 +74,7 @@ export default async function Home() {
             {checks.length ? <ul className="checks">{checks.map((c) => <li key={c}>{c}</li>)}</ul> : null}
           </div>
           <div className="hero-side">
-            <Art style={style} />
+            <Art style={style} image={site.theme.heroImage} alt={site.theme.heroAlt} />
             <div className="card join">
               <h2>Join free</h2>
               <p className="muted" style={{ margin: 0 }}>We send a 6-digit code to confirm it is really you. Joining takes about two minutes.</p>

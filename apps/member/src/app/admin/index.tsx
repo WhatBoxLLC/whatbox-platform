@@ -570,6 +570,7 @@ function Pages({ api, site }: { api: AdminApi; site: Site }) {
 function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSite: (s: Site) => void; role: 'platform' | 'owner' }) {
   const [error, setError] = useState<string | null>(null);
   const [accent, setAccent] = useState(site.theme.accent);
+  const [hero, setHero] = useState({ url: site.theme.heroImage ?? '', alt: site.theme.heroAlt ?? '' });
   const [descriptor, setDescriptor] = useState(site.settings.billingDescriptor);
   const [plans, setPlans] = useState({ paid: site.settings.paymentPlans?.paid ?? '', vip: site.settings.paymentPlans?.vip ?? '' });
   const lim = site.settings.messageLimits;
@@ -637,6 +638,13 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
             <View style={{ width: 48, height: 48, borderRadius: 10, backgroundColor: /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#CCCCCC' }} />
             <Btn label="Save color" size="sm" onPress={() => /^#[0-9a-f]{6}$/i.test(accent) ? save({ theme: { accent } }) : setError('Use a hex color like #22655F.')} />
           </View>
+          {site.settings.mode !== 'sensitive' ? (
+            <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+              <View style={{ flex: 2, minWidth: 220 }}><Field label="Home page photo" value={hero.url} onChangeText={(v) => setHero({ ...hero, url: v })} placeholder="https://..." hint="Leave empty to show the illustration. Use licensed stock, never a member's photo." /></View>
+              <View style={{ flex: 2, minWidth: 220 }}><Field label="Photo description" value={hero.alt} onChangeText={(v) => setHero({ ...hero, alt: v })} hint="Read aloud by screen readers" /></View>
+              <Btn label="Save photo" size="sm" onPress={() => hero.url && !/^(https:\/\/|\/)/.test(hero.url.trim()) ? setError('Use an https:// address.') : save({ theme: { heroImage: hero.url.trim() || undefined, heroAlt: hero.alt.trim() || undefined } })} />
+            </View>
+          ) : null}
           <Toggle label="Members can opt in to a public teaser" hint={site.settings.mode === 'sensitive' ? 'Always off on sensitive sites. Nothing about members is ever public.' : 'A first name, age, city and main photo on a crawlable page.'} value={site.settings.publicTeasers} onChange={(v) => site.settings.mode === 'sensitive' ? setError('Sensitive sites never show public teasers.') : save({ settings: { publicTeasers: v } })} />
         </>
       ))}

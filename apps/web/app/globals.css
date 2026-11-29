@@ -54,6 +54,7 @@ main:focus{outline:none}
 details{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
 summary{font-weight:700;cursor:pointer}
 .scene{display:block;width:100%;height:auto;margin-bottom:18px;border-radius:28px;overflow:hidden}
+.scene.photo{aspect-ratio:3/2;object-fit:cover}
 
 /* Discreet (AfterH and other sensitive sites): quiet, no imagery, nothing that hints at who is a member. */
 .style-discreet .footer{background:#1E2629}

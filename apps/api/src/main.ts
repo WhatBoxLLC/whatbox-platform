@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import { json } from 'express';
+import { json, text } from 'express';
 import { buildModule, ErrorFilter } from './app';
 import { config } from './config';
 import { createPlatform } from './db';
@@ -53,6 +53,27 @@ async function main() {
   // Liveness for Azure Container Apps probes: the process is up and the control database answers.
   http.get('/healthz', async (_req, res) => {
     try { await control.listSites(); res.json({ ok: true }); } catch { res.status(503).json({ ok: false }); }
+  });
+  // Public page views from the site's own pages (navigator.sendBeacon, text/plain, so no CORS preflight
+  // and no cookies). The site comes from the page's Origin; on addresses that aren't a site domain
+  // (local dev, the default Azure address) the page names its site. Always answers 204.
+  http.post('/v1/hit', text({ type: () => true, limit: '2kb' }), async (req, res) => {
+    res.status(204).end();
+    try {
+      const b = JSON.parse(typeof req.body === 'string' ? req.body : '{}') as { s?: unknown; p?: unknown; r?: unknown };
+      let site = null;
+      const origin = req.headers.origin;
+      if (origin) {
+        try {
+          const host = new URL(origin).hostname.replace(/^www\./, '');
+          const found = await control.findSite(host);
+          if (found?.domains.includes(host)) site = found;
+        } catch { /* not a URL */ }
+      }
+      if (!site && typeof b.s === 'string' && /^[a-z][a-z0-9]{1,29}$/.test(b.s)) site = await control.findSite(b.s);
+      if (!site || site.status === 'suspended') return;
+      await platform.recordPageView(site, { path: b.p, referrer: b.r, ip: req.ip, userAgent: req.headers['user-agent'] });
+    } catch { /* counting must never break a page */ }
   });
   // Live events (server-sent events). Clients connect with their normal session header.
   http.get('/v1/events', async (req, res) => {

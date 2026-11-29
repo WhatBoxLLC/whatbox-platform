@@ -5,6 +5,7 @@ import type { Clock, IdTokenVerifier, Notifier, PaymentGateway } from './repo';
 import { DEMO_MEMBER_EMAIL, seedAdmins, seedSite, seedSites } from './seed';
 import { Platform } from './services';
 import { LocalEventHub } from './events';
+import { seedDemoAnalytics } from './demo-analytics';
 
 export interface MemoryPlatformSnapshot { v: 1; control: ControlSnapshot; sites: Record<string, SiteSnapshot> }
 
@@ -26,6 +27,7 @@ export async function createMemoryPlatform(opts: {
   allowSelfServeTier?: boolean; // default true: the in-memory platform is the preview
   payments?: Partial<Record<string, PaymentGateway>>;
   idTokens?: IdTokenVerifier;
+  demoAnalytics?: boolean; // placeholder dashboard history (the preview turns it on)
 } = {}): Promise<MemoryPlatform> {
   const keys = new DevKeyProvider(opts.masterKey ?? 'preview-master-key');
   const now = opts.clock?.now() ?? new Date();
@@ -43,7 +45,9 @@ export async function createMemoryPlatform(opts: {
       const seed = seedSite(site, now, {
         demoMemberHash: { emailHash: await crypto.lookupHash(DEMO_MEMBER_EMAIL), emailEnc: await crypto.encrypt(DEMO_MEMBER_EMAIL) },
       });
-      sites.set(site.id, new MemorySiteRepo(seed));
+      const repo = new MemorySiteRepo(seed);
+      if (opts.demoAnalytics) { await seedDemoAnalytics(repo, site, now, seed.members.map((m) => m.id)); await repo.cleanup(now.toISOString()); }
+      sites.set(site.id, repo);
     }
   }
 

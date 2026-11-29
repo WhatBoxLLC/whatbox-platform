@@ -4,7 +4,7 @@
 import type { AdminChallenge, AdminSession, ControlRepo, MemberQuery, MemberSession, SiteRepo } from './repo';
 import type { UsageKind, AuditEntry, EventRsvp, SiteEvent,
   AdminUser, Block, Favorite, Pass, ContactOptIn, ContentPage, Like, Member, Message, ModerationItem, Photo,
-  PrivateAccess, PushToken, Report, Subscription, ReviewStatus, Site, VerificationChallenge, View,
+  PrivateAccess, SiteKpiRaw, TrafficDay, TrafficHit, PushToken, Report, Subscription, ReviewStatus, Site, VerificationChallenge, View,
 } from './types';
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
@@ -89,6 +89,23 @@ export interface SiteSnapshot {
   moderation: ModerationItem[]; pages: ContentPage[]; challenges: VerificationChallenge[];
   sessions: MemberSession[]; push?: PushToken[]; subscriptions?: Subscription[];
   events?: SiteEvent[]; rsvps?: EventRsvp[];
+  analytics?: MemoryAnalytics;
+}
+export interface MemoryAnalytics {
+  activeDays: string[]; // "day|memberId"
+  daily: Record<string, number>; // "metric|day" -> count
+  salts: { day: string; salt: string }[];
+  visitors: { day: string; visitor: string; lastAt: string }[];
+  traffic: TrafficDay[];
+  pages: { day: string; path: string; views: number }[];
+  refs: { day: string; host: string; views: number }[];
+}
+const emptyAnalytics = (): MemoryAnalytics => ({ activeDays: [], daily: {}, salts: [], visitors: [], traffic: [], pages: [], refs: [] });
+const dayOf = (iso: string) => iso.slice(0, 10);
+function countByDay<T>(rows: T[], day: (r: T) => string | undefined, since: string): { day: string; n: number }[] {
+  const m = new Map<string, number>();
+  for (const r of rows) { const d = day(r); if (d && d >= since) m.set(d, (m.get(d) ?? 0) + 1); }
+  return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([d, n]) => ({ day: d, n }));
 }
 
 export class MemorySiteRepo implements SiteRepo {
@@ -102,6 +119,7 @@ export class MemorySiteRepo implements SiteRepo {
     this.d.events ??= [];
     this.d.rsvps ??= [];
     this.d.favorites ??= [];
+    this.d.analytics ??= emptyAnalytics();
   }
   snapshot(): SiteSnapshot { return clone(this.d); }
 
@@ -297,6 +315,11 @@ export class MemorySiteRepo implements SiteRepo {
     const d = this.d;
     d.sessions = d.sessions.filter((s) => s.expiresAt > now);
     d.challenges = d.challenges.filter((c) => c.expiresAt > now);
+    // Visitor hashes and their salts are only needed for today's counts; daily totals stay.
+    const a = (d.analytics ??= emptyAnalytics());
+    const keep = new Date(Date.parse(now) - 2 * 86400e3).toISOString().slice(0, 10);
+    a.salts = a.salts.filter((x) => x.day >= keep);
+    a.visitors = a.visitors.filter((x) => x.day >= keep);
     const stale = new Date(Date.parse(now) - 2 * 86400e3).toISOString();
     d.subscriptions = (d.subscriptions ?? []).filter((s) => !(s.status === 'pending' && s.createdAt < stale));
     const lapsed: string[] = [];
@@ -311,6 +334,74 @@ export class MemorySiteRepo implements SiteRepo {
   }
   async listPushTokens(id: string) { return clone((this.d.push ?? []).filter((x) => x.memberId === id)); }
   async deletePushToken(token: string) { this.d.push = (this.d.push ?? []).filter((x) => x.token !== token); }
+
+  async markActive(memberId: string, day: string) {
+    const a = this.d.analytics!, k = day + '|' + memberId;
+    if (!a.activeDays.includes(k)) a.activeDays.push(k);
+  }
+  async bumpDaily(metric: 'sign_ins', day: string, n = 1) {
+    const a = this.d.analytics!, k = metric + '|' + day;
+    a.daily[k] = (a.daily[k] ?? 0) + n;
+  }
+  async trafficSalt(day: string, fresh: string) {
+    const a = this.d.analytics!;
+    const hit = a.salts.find((x) => x.day === day);
+    if (hit) return hit.salt;
+    a.salts.push({ day, salt: fresh });
+    return fresh;
+  }
+  async recordHit(h: TrafficHit) {
+    const a = this.d.analytics!;
+    let t = a.traffic.find((x) => x.day === h.day);
+    if (!t) { t = { day: h.day, views: 0, visitors: 0, visits: 0 }; a.traffic.push(t); }
+    t.views++;
+    const v = a.visitors.find((x) => x.day === h.day && x.visitor === h.visitor);
+    if (!v) { a.visitors.push({ day: h.day, visitor: h.visitor, lastAt: h.at }); t.visitors++; t.visits++; }
+    else { if (Date.parse(h.at) - Date.parse(v.lastAt) > 30 * 60_000) t.visits++; v.lastAt = h.at; }
+    const p = a.pages.find((x) => x.day === h.day && x.path === h.path);
+    if (p) p.views++; else a.pages.push({ day: h.day, path: h.path, views: 1 });
+    const r = a.refs.find((x) => x.day === h.day && x.host === h.refHost);
+    if (r) r.views++; else a.refs.push({ day: h.day, host: h.refHost, views: 1 });
+  }
+  async kpis(since: string, topSince: string, nowIso: string): Promise<SiteKpiRaw> {
+    const d = this.d, a = d.analytics!;
+    const now = Date.parse(nowIso);
+    const ago = (days: number) => new Date(now - days * 86_400_000).toISOString();
+    const native = d.members.filter((m) => !m.imported);
+    // An imported member counts as active only once they use the new site.
+    const seen = d.members.filter((m) => !m.imported || m.lastActiveAt > m.imported.at);
+    const sum = <T,>(rows: T[], key: (r: T) => string, val: (r: T) => number, limit: number) => {
+      const m = new Map<string, number>();
+      for (const r of rows) m.set(key(r), (m.get(key(r)) ?? 0) + val(r));
+      return [...m.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).slice(0, limit);
+    };
+    const imported = d.members.filter((m) => m.imported);
+    return {
+      members: d.members.length,
+      signups: countByDay(native, (m) => dayOf(m.createdAt), since),
+      signupsCompleted: countByDay(native.filter((m) => m.profileComplete), (m) => dayOf(m.createdAt), since),
+      imported: {
+        total: imported.length,
+        returned: imported.filter((m) => m.lastActiveAt > m.imported!.at).length,
+        days: countByDay(imported, (m) => dayOf(m.imported!.at), '0000'),
+      },
+      active: {
+        day: seen.filter((m) => m.lastActiveAt >= ago(1)).length,
+        week: seen.filter((m) => m.lastActiveAt >= ago(7)).length,
+        month: seen.filter((m) => m.lastActiveAt >= ago(30)).length,
+      },
+      activeDaily: countByDay(a.activeDays, (k) => k.slice(0, 10), since),
+      signIns: Object.entries(a.daily).filter(([k]) => k.startsWith('sign_ins|') && k.slice(9) >= since)
+        .map(([k, n]) => ({ day: k.slice(9), n })).sort((x, y) => x.day.localeCompare(y.day)),
+      messages: countByDay(d.messages.filter((m) => !m.id.startsWith('msg_imp_')), (m) => dayOf(m.at), since),
+      photos: countByDay(d.photos.filter((p) => !p.id.startsWith('ph_imp_')), (p) => p.createdAt && dayOf(p.createdAt), since),
+      moderationAdded: countByDay(d.moderation.filter((i) => !i.id.startsWith('mod_imp_')), (i) => dayOf(i.createdAt), since),
+      moderationWaiting: d.moderation.filter((i) => i.status === 'pending').length,
+      traffic: a.traffic.filter((t) => t.day >= since).sort((x, y) => x.day.localeCompare(y.day)).map((t) => ({ ...t })),
+      topPages: sum(a.pages.filter((p) => p.day >= topSince), (p) => p.path, (p) => p.views, 10).map(([path, views]) => ({ path, views })),
+      referrers: sum(a.refs.filter((r) => r.day >= topSince), (r) => r.host, (r) => r.views, 10).map(([host, views]) => ({ host, views })),
+    };
+  }
 
   async stats(nowIso: string) {
     const now = Date.parse(nowIso);

@@ -13,6 +13,7 @@ import { adminApi, IS_PREVIEW } from '../../lib/backend';
 import { storage } from '../../lib/storage';
 import { PlatformPanel } from '../../ui/PlatformPanel';
 import { AuditList } from '../../ui/AuditList';
+import { NetworkDashboardView, SiteDashboardView } from '../../ui/Dashboard';
 import {
   Avatar, Badge, Btn, Card, Check, Chip, ChipPicker, ErrorText, Field, fonts, H, Icon, Loading, Notice, PhotoTile,
   relTime, Segmented, ThemeOverrideProvider, Toggle, Txt, useTheme, useWide, type IconName,
@@ -25,7 +26,7 @@ const ADMIN_THEME: SiteTheme = {
 const TOKEN_KEY = 'whatbox.admin.token';
 type Tab = 'overview' | 'moderation' | 'members' | 'fields' | 'events' | 'pages' | 'settings';
 const TABS: { key: Tab; label: string; icon: IconName }[] = [
-  { key: 'overview', label: 'Overview', icon: 'grid' },
+  { key: 'overview', label: 'Dashboard', icon: 'grid' },
   { key: 'moderation', label: 'Moderation', icon: 'shield' },
   { key: 'members', label: 'Members', icon: 'users' },
   { key: 'fields', label: 'Profile fields', icon: 'sliders' },
@@ -184,6 +185,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
           {platformView ? (
             <>
               <H size={28}>WhatBox platform</H>
+              <NetworkDashboardView api={api} title="All sites at a glance" />
               <PlatformPanel api={api} onSitesChanged={reload} />
             </>
           ) : (<>
@@ -194,7 +196,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
           </View>
           {!site || !siteId ? <Loading /> : (
             <>
-              {tab === 'overview' ? <><Overview stats={stats} site={site} go={setTab} /><AuditList api={api} siteId={siteId} refreshKey={site} /></> : null}
+              {tab === 'overview' ? <><SiteDashboardView api={api} siteId={siteId} onModeration={() => setTab('moderation')} /><Overview stats={stats} site={site} go={setTab} /><AuditList api={api} siteId={siteId} refreshKey={site} /></> : null}
               {tab === 'moderation' ? <Moderation api={api} siteId={siteId} onChange={reloadStats} /> : null}
               {tab === 'members' ? <Members api={api} siteId={siteId} /> : null}
               {tab === 'fields' ? <Fields api={api} site={site} onSite={setSite} /> : null}
@@ -230,28 +232,18 @@ function Stat({ label, value }: { label: string; value: number | string }) {
   );
 }
 
-function Overview({ stats, site, go }: { stats: SiteStats | null; site: Site; go: (t: Tab) => void }) {
+function Overview({ stats, site }: { stats: SiteStats | null; site: Site; go: (t: Tab) => void }) {
   if (!stats) return <Loading />;
   const ms = site.settings.membership;
   return (
     <View style={{ gap: 18 }}>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
-        <Stat label="Members" value={stats.members} />
-        <Stat label="Active today" value={stats.activeToday} />
-        <Stat label="New this week" value={stats.newThisWeek} />
-        <Stat label="Paid or VIP" value={stats.paid} />
-        <Stat label="Messages today" value={stats.messagesToday} />
-      </View>
-      {stats.openModeration ? (
-        <Notice tone="warn" title={`${stats.openModeration} item${stats.openModeration === 1 ? '' : 's'} waiting for review`}>
-          <Btn size="sm" label="Open moderation queue" style={{ alignSelf: 'flex-start', marginTop: 8 }} onPress={() => go('moderation')} />
-        </Notice>
-      ) : <Notice tone="success" icon="check">The moderation queue is clear.</Notice>}
       <Card style={{ gap: 10 }}>
         <H size={18} level={2}>How {site.name} is set up</H>
+        <Txt sub size={15}>{stats.members.toLocaleString('en-US')} members, {stats.paid.toLocaleString('en-US')} on Paid or VIP.</Txt>
         <Txt sub size={15}>Mode: {site.settings.mode}. Photos are {site.settings.photoModeration === 'pre' ? 'hidden until approved' : 'visible right away and reviewed after'}. Payments: {site.settings.paymentProvider}.</Txt>
         <Txt sub size={15}>Paywall: {ms.paywallEnabled ? `on, with ${TIERS.map((x) => ms.tiers[x].label).join(', ')} levels` : 'off, so every member has full access'}.</Txt>
         <Txt sub size={15}>Public teasers: {site.settings.mode === 'sensitive' ? 'never (sensitive site)' : site.settings.publicTeasers ? 'members can opt in' : 'off'}.</Txt>
+        <Txt sub size={15}>Google tags: {site.settings.googleTags?.enabled ? 'on for the public pages, after cookie consent' : 'off'}.</Txt>
       </Card>
     </View>
   );
@@ -816,7 +808,7 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
   const [limits, setLimits] = useState({ a: String(lim.newConversationsPerHour), b: String(lim.messagesPerMinute), c: String(lim.duplicateRecipientThreshold) });
   const save = async (patch: Parameters<AdminApi['updateSite']>[1]) => {
     setError(null);
-    try { onSite(await api.updateSite(site.id, patch)); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); }
+    try { onSite(await api.updateSite(site.id, patch)); return true; } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); return false; }
   };
   const section = (title: string, children: ReactNode, hint?: string) => (
     <Card style={{ gap: 10 }}>
@@ -887,10 +879,44 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
           <Toggle label="Members can opt in to a public teaser" hint={site.settings.mode === 'sensitive' ? 'Always off on sensitive sites. Nothing about members is ever public.' : 'A first name, age, city and main photo on a crawlable page.'} value={site.settings.publicTeasers} onChange={(v) => site.settings.mode === 'sensitive' ? setError('Sensitive sites never show public teasers.') : save({ settings: { publicTeasers: v } })} />
         </>
       ))}
+      <GoogleTagsSection site={site} save={save} />
       {section('Site mode', (
         <ChipPicker options={['standard', 'sensitive', 'adult']} value={site.settings.mode} onChange={(v: any) => save({ settings: { mode: v } })} />
       ), role === 'platform' ? 'Only WhatBox can change this. Adult sites need an adult-friendly processor such as CCBill.' : 'Set by WhatBox. Ask your WhatBox contact to change it.')}
     </View>
+  );
+}
+
+function GoogleTagsSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
+  const g = site.settings.googleTags;
+  const [form, setForm] = useState({ ga4Id: g?.ga4Id ?? '', adsId: g?.adsId ?? '', adsJoinLabel: g?.adsJoinLabel ?? '' });
+  const [saved, setSaved] = useState(false);
+  const sensitive = site.settings.mode === 'sensitive', adult = site.settings.mode === 'adult';
+  const patch = (enabled: boolean) => save({ settings: { googleTags: { enabled, ga4Id: form.ga4Id, adsId: form.adsId, adsJoinLabel: form.adsJoinLabel } } }).then(setSaved);
+  return (
+    <Card style={{ gap: 10 }}>
+      <H size={18} level={2}>Google Analytics and Google Ads</H>
+      <Txt sub size={14}>Optional. The dashboard already counts visitors without cookies. Turn this on to also send public page visits to your own Google accounts. Tags load only on the public pages, only after a visitor accepts cookies, and never once someone signs in or in the apps.</Txt>
+      {sensitive || adult ? (
+        <Notice tone="warn" title={sensitive ? 'Think twice on a sensitive site' : 'Adult site'}>
+          <Txt size={14} color="#4A3410">
+            {sensitive
+              ? 'With these tags on, Google learns that a visitor opened this site. Google Ads does not allow remarketing or personalized ads based on health conditions, including sexual health, so leave remarketing off in Google Ads. WhatBox turns off ad personalization and Google signals for this site either way. Many members of a site like this expect no trackers at all.'
+              : 'Google Ads restricts adult content, and ads for this site may be limited or refused. WhatBox turns off ad personalization and Google signals for this site.'}
+          </Txt>
+        </Notice>
+      ) : null}
+      <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
+        <View style={{ flex: 1, minWidth: 180 }}><Field label="Google Analytics 4 measurement ID" value={form.ga4Id} onChangeText={(v) => { setForm({ ...form, ga4Id: v }); setSaved(false); }} placeholder="G-XXXXXXXXXX" autoCapitalize="characters" /></View>
+        <View style={{ flex: 1, minWidth: 180 }}><Field label="Google Ads tag ID" value={form.adsId} onChangeText={(v) => { setForm({ ...form, adsId: v }); setSaved(false); }} placeholder="AW-123456789" autoCapitalize="characters" /></View>
+        <View style={{ flex: 1, minWidth: 180 }}><Field label="Join click conversion label" value={form.adsJoinLabel} onChangeText={(v) => { setForm({ ...form, adsJoinLabel: v }); setSaved(false); }} placeholder="AbC-D_efG123" hint="Fires when a visitor clicks Join" /></View>
+      </View>
+      <Toggle label="Load Google tags on the public pages" hint={g?.enabled ? 'On. Visitors see a cookie choice first.' : 'Off. Nothing from Google loads.'} value={!!g?.enabled} onChange={(v) => patch(v)} />
+      <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+        <Btn label="Save IDs" size="sm" onPress={() => patch(!!g?.enabled)} />
+        {saved ? <Txt sub size={13}>Saved.</Txt> : null}
+      </View>
+    </Card>
   );
 }
 
@@ -904,7 +930,7 @@ const PERMS: { key: keyof TierPerms; label: string; kind: 'bool' | 'tiers' }[] =
   { key: 'readMessagesFrom', label: 'Read and answer messages from', kind: 'tiers' },
 ];
 
-function TierMatrix({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<void> }) {
+function TierMatrix({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<unknown> }) {
   const t = useTheme();
   const ms = site.settings.membership;
   const [labels, setLabels] = useState(() => Object.fromEntries(TIERS.map((x) => [x, { label: ms.tiers[x].label, price: ms.tiers[x].priceLabel }])) as Record<Tier, { label: string; price: string }>);

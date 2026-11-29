@@ -1,0 +1,147 @@
+// Admin dashboard helpers: cleaning up page views before they are counted, and turning one site's
+// raw daily counts into chart series and period totals. Pure functions, shared by the API and the preview.
+import { RuleError } from './rules';
+import type { DayCount, GoogleTags, KpiDay, KpiMetric, NetworkDashboard, Site, SiteDashboard, SiteKpiRaw } from './types';
+
+export const DASHBOARD_DAYS = [7, 30, 90] as const;
+export const KPI_METRICS: KpiMetric[] = ['views', 'visitors', 'visits', 'signups', 'signIns', 'active', 'messages', 'photos', 'moderation'];
+
+const DAY_MS = 86_400_000;
+export const utcDay = (d: Date | string) => (typeof d === 'string' ? new Date(d) : d).toISOString().slice(0, 10);
+export const addDays = (day: string, n: number) => utcDay(new Date(Date.parse(day + 'T00:00:00Z') + n * DAY_MS));
+
+// Crawlers, link previews and headless browsers are not visitors.
+const BOT_UA = /bot|crawl|spider|slurp|facebookexternalhit|embedly|preview|headless|lighthouse|pingdom|monitor|curl|wget|python|axios|node-fetch|go-http/i;
+export function isBotAgent(ua: string | undefined): boolean {
+  return !ua || ua.length < 20 || BOT_UA.test(ua);
+}
+
+/** The page path only: no query string (it can carry emails or tokens), no fragment, bounded length. */
+export function cleanHitPath(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  let p = raw.split(/[?#]/)[0].trim();
+  try { p = decodeURIComponent(p); } catch { return null; }
+  if (!p.startsWith('/') || p.length > 120 || !/^\/[A-Za-z0-9\-_/.~]*$/.test(p) || p.includes('//')) return null;
+  if (p.length > 1) p = p.replace(/\/+$/, '');
+  return p.toLowerCase();
+}
+
+/**
+ * Just the referring site's host name ('' = direct, or a page on this same site).
+ * Search engines and big social sites are grouped under one name each.
+ */
+export function referrerHost(raw: unknown, ownDomains: string[]): string {
+  if (typeof raw !== 'string' || !raw) return '';
+  let host: string;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    host = u.hostname.toLowerCase().replace(/^(www|m|l|lm)\./, '');
+  } catch { return ''; }
+  const own = ownDomains.map((d) => d.toLowerCase().replace(/^www\./, ''));
+  if (own.some((d) => host === d || host.endsWith('.' + d))) return '';
+  if (/(^|\.)google\.[a-z.]+$/.test(host)) return 'google';
+  if (/(^|\.)bing\.com$/.test(host)) return 'bing';
+  if (/(^|\.)duckduckgo\.com$/.test(host)) return 'duckduckgo';
+  if (/(^|\.)yahoo\.[a-z.]+$/.test(host)) return 'yahoo';
+  if (/(^|\.)(facebook\.com|fb\.com)$/.test(host)) return 'facebook';
+  if (/(^|\.)(t\.co|twitter\.com|x\.com)$/.test(host)) return 'x (twitter)';
+  if (/(^|\.)reddit\.com$/.test(host)) return 'reddit';
+  if (/(^|\.)instagram\.com$/.test(host)) return 'instagram';
+  return host.length > 80 ? host.slice(0, 80) : host;
+}
+
+// ---------- Google tags ----------
+
+export function validateGoogleTags(input: Partial<GoogleTags> | undefined, current?: GoogleTags): GoogleTags {
+  const t: GoogleTags = { enabled: false, ...current, ...input };
+  const clean = (v: string | undefined) => (v ?? '').trim() || undefined;
+  t.ga4Id = clean(t.ga4Id)?.toUpperCase();
+  t.adsId = clean(t.adsId)?.toUpperCase();
+  t.adsJoinLabel = clean(t.adsJoinLabel);
+  if (t.ga4Id && !/^G-[A-Z0-9]{4,16}$/.test(t.ga4Id)) throw new RuleError('bad_ga4', 'The Google Analytics ID looks like G-XXXXXXXXXX.');
+  if (t.adsId && !/^AW-\d{6,14}$/.test(t.adsId)) throw new RuleError('bad_ads', 'The Google Ads ID looks like AW-123456789.');
+  if (t.adsJoinLabel && !/^[A-Za-z0-9_-]{4,40}$/.test(t.adsJoinLabel)) throw new RuleError('bad_label', 'The conversion label is letters, digits, - and _ only.');
+  if (t.adsJoinLabel && !t.adsId) throw new RuleError('bad_label', 'Add the Google Ads ID for that conversion label.');
+  if (t.enabled && !t.ga4Id && !t.adsId) throw new RuleError('no_tags', 'Add a Google Analytics or Google Ads ID first.');
+  t.enabled = !!t.enabled;
+  return t;
+}
+
+/** What the public site needs to load Google tags, or undefined when they are off. */
+export function publicGoogleTags(site: Site) {
+  const g = site.settings.googleTags;
+  if (!g?.enabled || (!g.ga4Id && !g.adsId)) return undefined;
+  return { ga4Id: g.ga4Id, adsId: g.adsId, adsJoinLabel: g.adsJoinLabel, restricted: site.settings.mode !== 'standard' };
+}
+
+// ---------- Dashboard ----------
+
+const emptyDay = (day: string): KpiDay => ({ day, views: 0, visitors: 0, visits: 0, signups: 0, signIns: 0, active: 0, messages: 0, photos: 0, moderation: 0 });
+const emptyTotals = () => Object.fromEntries(KPI_METRICS.map((k) => [k, { now: 0, before: 0 }])) as SiteDashboard['totals'];
+
+/**
+ * Builds one site's dashboard. `raw` must cover 2 × days, so each total can be compared with the
+ * period before it. Active members is a daily figure, so its total is the daily average.
+ */
+export function buildSiteDashboard(site: Site, raw: SiteKpiRaw, days: number, today: string): SiteDashboard {
+  const from = addDays(today, -(days - 1));
+  const start = addDays(from, -days);
+  const byDay = new Map<string, KpiDay>();
+  for (let d = start; d <= today; d = addDays(d, 1)) byDay.set(d, emptyDay(d));
+  const put = (rows: DayCount[], key: KpiMetric) => { for (const r of rows) { const x = byDay.get(r.day); if (x) x[key] += r.n; } };
+  put(raw.signups, 'signups');
+  put(raw.signIns, 'signIns');
+  put(raw.activeDaily, 'active');
+  put(raw.messages, 'messages');
+  put(raw.photos, 'photos');
+  put(raw.moderationAdded, 'moderation');
+  for (const t of raw.traffic) {
+    const x = byDay.get(t.day);
+    if (x) { x.views += t.views; x.visitors += t.visitors; x.visits += t.visits; }
+  }
+  const all = [...byDay.values()];
+  const series = all.filter((d) => d.day >= from);
+  const prior = all.filter((d) => d.day < from);
+  const totals = emptyTotals();
+  for (const k of KPI_METRICS) {
+    totals[k].now = series.reduce((a, d) => a + d[k], 0);
+    totals[k].before = prior.reduce((a, d) => a + d[k], 0);
+  }
+  totals.active = { now: Math.round(totals.active.now / days), before: Math.round(totals.active.before / days) };
+  return {
+    siteId: site.id, name: site.name, slug: site.slug, mode: site.settings.mode, days, from, to: today, series, totals,
+    members: raw.members, active: raw.active,
+    signupsCompleted: raw.signupsCompleted.filter((r) => r.day >= from).reduce((a, r) => a + r.n, 0),
+    imported: raw.imported, moderationWaiting: raw.moderationWaiting, topPages: raw.topPages, referrers: raw.referrers,
+    trafficSince: raw.traffic.find((t) => t.views > 0)?.day,
+  };
+}
+
+export function emptySiteDashboard(site: Site, days: number, today: string, error: string): SiteDashboard {
+  const raw: SiteKpiRaw = {
+    members: 0, signups: [], signupsCompleted: [], imported: { total: 0, returned: 0, days: [] }, active: { day: 0, week: 0, month: 0 },
+    activeDaily: [], signIns: [], messages: [], photos: [], moderationAdded: [], moderationWaiting: 0, traffic: [], topPages: [], referrers: [],
+  };
+  return { ...buildSiteDashboard(site, raw, days, today), error };
+}
+
+/** Adds sites together. Each site's numbers still come only from its own database. */
+export function combineDashboards(sites: SiteDashboard[], days: number, today: string): NetworkDashboard {
+  const from = addDays(today, -(days - 1));
+  const series: KpiDay[] = [];
+  for (let d = from; d <= today; d = addDays(d, 1)) series.push(emptyDay(d));
+  const totals = emptyTotals();
+  for (const s of sites) {
+    s.series.forEach((d, i) => { for (const k of KPI_METRICS) series[i][k] += d[k]; });
+    for (const k of KPI_METRICS) { totals[k].now += s.totals[k].now; totals[k].before += s.totals[k].before; }
+  }
+  const sum = (f: (s: SiteDashboard) => number) => sites.reduce((a, s) => a + f(s), 0);
+  return {
+    days, from, to: today, series, totals,
+    members: sum((s) => s.members),
+    active: { day: sum((s) => s.active.day), week: sum((s) => s.active.week), month: sum((s) => s.active.month) },
+    moderationWaiting: sum((s) => s.moderationWaiting),
+    sites,
+  };
+}

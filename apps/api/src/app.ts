@@ -209,6 +209,11 @@ export class AdminController {
     return this.p.adminDeleteField(await this.admin(a), s, k);
   }
   @Get('sites/:site/stats') async stats(@Headers('authorization') a: string, @Param('site') s: string) { return this.p.adminStats(await this.admin(a), s); }
+  @Get('sites/:site/dashboard') async dashboard(@Headers('authorization') a: string, @Param('site') s: string, @Query('days') d?: string) {
+    return this.p.adminDashboard(await this.admin(a), s, Number(d));
+  }
+  // Every site the admin may see (all for WhatBox, their own for an owner).
+  @Get('dashboard') async dashboardAll(@Headers('authorization') a: string, @Query('days') d?: string) { return this.p.adminDashboardAll(await this.admin(a), Number(d)); }
   @Get('sites/:site/moderation') async mod(@Headers('authorization') a: string, @Param('site') s: string, @Query('status') st = 'pending') {
     return this.p.adminModeration(await this.admin(a), s, st as any);
   }

@@ -27,6 +27,7 @@ function local(): Promise<MemoryPlatform> {
         rateLimitScale: 100, // the demo signs in as the same people over and over
         snapshot,
         exposeDevCodes: true,
+        demoAnalytics: true, // placeholder traffic and activity for the admin dashboard
         onChange: () => {
           if (saveTimer) clearTimeout(saveTimer);
           saveTimer = setTimeout(() => { storage.set(SNAP_KEY, JSON.stringify(mp.snapshot())); }, 250);

@@ -124,6 +124,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
   const isPlatform = me.admin.role === 'platform';
   const [platformView, setPlatformView] = useState(isPlatform);
   const pickSite = (id: string) => { setSiteId(id); setPlatformView(false); };
+  const [dashMember, setDashMember] = useState<string | null>(null);
   const pickTab = (k: Tab) => { setTab(k); setPlatformView(false); };
   const [site, setSite] = useState<Site | null>(null);
   const [stats, setStats] = useState<SiteStats | null>(null);
@@ -191,7 +192,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
           {platformView ? (
             <>
               <H size={28}>WhatBox platform</H>
-              <NetworkDashboardView api={api} title="All sites at a glance" />
+              <NetworkDashboardView api={api} title="All sites at a glance" onPickSite={(id) => { pickSite(id); setTab('overview'); }} />
               <PlatformPanel api={api} onSitesChanged={reload} />
             </>
           ) : (<>
@@ -202,7 +203,8 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
           </View>
           {!site || !siteId ? <Loading /> : (
             <>
-              {tab === 'overview' ? <><SiteDashboardView api={api} siteId={siteId} onModeration={() => setTab('moderation')} /><Overview stats={stats} site={site} go={setTab} /><AuditList api={api} siteId={siteId} refreshKey={site} /></> : null}
+              {tab === 'overview' ? <><SiteDashboardView api={api} siteId={siteId} onModeration={() => setTab('moderation')} onOpenMember={setDashMember} memberOpen={!!dashMember} />
+                <MemberProfilePanel api={api} siteId={siteId} memberId={dashMember} onClose={() => setDashMember(null)} /><Overview stats={stats} site={site} go={setTab} /><AuditList api={api} siteId={siteId} refreshKey={site} /></> : null}
               {tab === 'moderation' ? <Moderation api={api} siteId={siteId} niche={!!site.settings.niche} onChange={reloadStats} /> : null}
               {tab === 'members' ? <Members api={api} siteId={siteId} /> : null}
               {tab === 'email' ? <EmailMembers api={api} site={site} go={setTab} /> : null}

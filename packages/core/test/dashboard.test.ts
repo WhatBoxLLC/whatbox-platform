@@ -112,3 +112,40 @@ test('Google tags: validated, off by default, reach the public site only when tu
   assert.equal(tags.ga4Id, 'G-TEST1234');
   assert.equal(tags.restricted, true); // AfterH is a sensitive site: no ad personalization
 });
+
+test('drill-down: the members, messages and pages behind a number, for one site only', async () => {
+  const mp = await createMemoryPlatform();
+  const site = await mp.platform.resolveSite('hfriends');
+  const today = utcDay(new Date());
+  const repo = mp.sites.get('site_hfriends')!;
+  const base = repo.d.members[0];
+  repo.d.members.push({ ...base, id: 'm_imp_x', displayName: 'Imported Ivy', createdAt: new Date().toISOString(), imported: { sources: ['hfriends'], at: new Date().toISOString() } });
+  const member = createLocalMemberApi(mp.platform, 'hfriends', 'web');
+  const st = await member.startVerification('email', 'drill.down@example.com');
+  await member.verify(st.challengeId, st.devCode!);
+  await mp.platform.recordPageView(site, { path: '/guides', referrer: 'https://www.bing.com/', ip: '9.9.9.9', userAgent: UA });
+
+  const owner = await adminFor(mp, DEMO_OWNER_EMAIL);
+  const signups = await owner.dashboardDetail('site_hfriends', 'signups', today);
+  assert.ok(signups.people!.length >= 1);
+  assert.ok(!signups.people!.some((p) => p.imported)); // imported members are never "new sign-ups"
+  const signIns = await owner.dashboardDetail('site_hfriends', 'signIns', today);
+  assert.equal(signIns.total, 1);
+  assert.equal(signIns.people![0].n, 1);
+  const views = await owner.dashboardDetail('site_hfriends', 'views', today);
+  assert.deepEqual(views.traffic!.pages, [{ path: '/guides', views: 1 }]);
+  assert.deepEqual(views.traffic!.referrers, [{ host: 'bing', views: 1 }]);
+
+  // messages: who wrote to whom and how many, never the text
+  const sender = repo.d.members.find((m) => m.profileComplete && m.id !== 'm_imp_x')!;
+  const to = repo.d.members.find((m) => m.profileComplete && m.id !== sender.id && m.id !== 'm_imp_x')!;
+  repo.d.messages.push({ id: 'msg_t1', fromId: sender.id, toId: to.id, body: 'secret words', at: new Date().toISOString(), flags: [], held: false } as never);
+  const msgs = await owner.dashboardDetail('site_hfriends', 'messages', today);
+  assert.equal(msgs.messages![0].fromId, sender.id);
+  assert.ok(!JSON.stringify(msgs).includes('secret words'));
+
+  await assert.rejects(owner.dashboardDetail('site_hfriends', 'signups', '2026-01-01', '2026-12-31'), /120 days/);
+  await mp.control.saveAdmin({ id: 'adm_other', email: 'other@example.com', name: 'Other', role: 'owner', siteIds: ['site_datealittle'] });
+  const other = await adminFor(mp, 'other@example.com');
+  await assert.rejects(other.dashboardDetail('site_hfriends', 'signups', today), (e: ApiError) => e.status === 403);
+});

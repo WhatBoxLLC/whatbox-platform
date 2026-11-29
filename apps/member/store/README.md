@@ -22,10 +22,10 @@ Adult sites (SwingAndScore) stay web-only: explicit photos never go to the apps.
 1. Expo account owned by WhatBox LLC (expo.dev). In `apps/member`, run `npx eas-cli@latest login`,
    then `npx eas-cli@latest init` and put the project ID it prints in `app.json` under
    `expo.extra.eas.projectId`. One EAS project serves all three apps.
-2. On expo.dev, project > Environment variables: set `EXPO_PUBLIC_API_URL` to the prod API address
-   for the `production` and `preview` environments. A build without it stops, so a phone build
-   can never fall back to the offline demo. Also set `EXPO_PUBLIC_OAUTH_JSON` (the same value the
-   website build uses) so Continue with Apple / Google appear in the apps.
+2. The prod API address is set in `eas.json` (test and store builds both use prod). A build without
+   one stops, so a phone build can never fall back to the offline demo. On expo.dev, project >
+   Environment variables, set `EXPO_PUBLIC_OAUTH_JSON` (the same value the website build uses) for
+   the `preview` and `production` environments so Continue with Apple / Google appear in the apps.
 3. Apple Developer Program (organization, WhatBox LLC): EAS creates the certificates and the
    App Store Connect app on the first iOS build. Push needs an APNs key; EAS offers to create it.
 4. Google Play Console (organization): create each app once by hand, then upload the first build.

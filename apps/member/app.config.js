@@ -7,7 +7,7 @@ module.exports = ({ config }) => {
   const app = apps[slug];
   if (!app) throw new Error(`APP_SITE "${slug}" has no store app. Choose one of: ${Object.keys(apps).join(', ')}`);
   // A phone build with no API address would quietly run the offline demo, so stop the build instead.
-  // Set EXPO_PUBLIC_API_URL once per EAS environment (preview, production) on expo.dev.
+  // eas.json sets EXPO_PUBLIC_API_URL for every build profile.
   if (process.env.EAS_BUILD && !process.env.EXPO_PUBLIC_API_URL) throw new Error('EXPO_PUBLIC_API_URL is not set for this EAS environment');
   const icons = `./store/${slug}`;
   return {

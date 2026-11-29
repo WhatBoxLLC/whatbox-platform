@@ -5,7 +5,10 @@
   },
   "build": {
     "base": {
-      "node": "22.12.0"
+      "node": "22.12.0",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io"
+      }
     },
     "phone-test": {
       "extends": "base",
@@ -24,6 +27,7 @@
     "afterh-test": {
       "extends": "phone-test",
       "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
         "APP_SITE": "afterh",
         "EXPO_PUBLIC_SITE": "afterh"
       }
@@ -31,6 +35,7 @@
     "afterh": {
       "extends": "store",
       "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
         "APP_SITE": "afterh",
         "EXPO_PUBLIC_SITE": "afterh"
       }
@@ -38,6 +43,7 @@
     "hfriends-test": {
       "extends": "phone-test",
       "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
         "APP_SITE": "hfriends",
         "EXPO_PUBLIC_SITE": "hfriends"
       }
@@ -45,6 +51,7 @@
     "hfriends": {
       "extends": "store",
       "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
         "APP_SITE": "hfriends",
         "EXPO_PUBLIC_SITE": "hfriends"
       }
@@ -52,6 +59,7 @@
     "datealittle-test": {
       "extends": "phone-test",
       "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
         "APP_SITE": "datealittle",
         "EXPO_PUBLIC_SITE": "datealittle"
       }
@@ -59,6 +67,7 @@
     "datealittle": {
       "extends": "store",
       "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
         "APP_SITE": "datealittle",
         "EXPO_PUBLIC_SITE": "datealittle"
       }

@@ -6,7 +6,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { normalizeImage } from './photos';
 import { safeReturnUrl } from './payments';
-import { type ActivityKind, type ClientPlatform, type ContentPage, type ModerationDecision, type PhotoKind, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type Tier } from '@whatbox/core';
+import { type ActivityKind, type Campaign, type MemberStatus, type ClientPlatform, type ContentPage, type ModerationDecision, type PhotoKind, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type Tier } from '@whatbox/core';
 import type { Request, Response } from 'express';
 
 export const PLATFORM = 'PLATFORM';
@@ -59,6 +59,16 @@ export class PublicController extends SiteScoped {
   }
   @Post('auth/verify') async verify(@Req() r: Request, @Body() b: { challengeId: string; code: string }) {
     return this.p.verifyCode(await this.site(r), String(b.challengeId), String(b.code));
+  }
+  // Lost access to the old email: the new address is confirmed with a code from auth/start first.
+  @Post('auth/email-change') async emailChange(@Req() r: Request, @Body() b: { challengeId?: string; code?: string; oldEmail?: string; details?: string }) {
+    return this.p.requestEmailChange(await this.site(r), {
+      challengeId: String(b.challengeId ?? ''), code: String(b.code ?? ''), oldEmail: String(b.oldEmail ?? ''), details: String(b.details ?? ''),
+    }, { ip: r.ip });
+  }
+  // From the unsubscribe page the email links to.
+  @Post('unsubscribe') async unsubscribe(@Req() r: Request, @Body() b: { m?: string; t?: string }) {
+    return this.p.unsubscribe(await this.site(r), String(b.m ?? ''), String(b.t ?? ''));
   }
   @Post('auth/sign-out') async signOut(@Req() r: Request) {
     const t = bearer(r.headers.authorization);
@@ -223,13 +233,30 @@ export class AdminController {
   @Post('sites/:site/moderation-recheck') async recheck(@Headers('authorization') a: string, @Param('site') s: string) {
     return this.p.adminRecheckModeration(await this.admin(a), s);
   }
-  @Get('sites/:site/members') async members(@Headers('authorization') a: string, @Param('site') s: string, @Query('search') q?: string, @Query('page') page?: string) {
-    return this.p.adminMembers(await this.admin(a), s, { search: q || undefined, page: Number(page) || 1 });
+  @Get('sites/:site/members') async members(@Headers('authorization') a: string, @Param('site') s: string, @Query('search') q?: string, @Query('page') page?: string, @Query('status') st?: string) {
+    return this.p.adminMembers(await this.admin(a), s, { search: q || undefined, page: Number(page) || 1, status: (st || undefined) as MemberStatus | undefined });
+  }
+  // Announcement emails. Nothing is sent until an admin presses Start.
+  @Get('sites/:site/campaigns') async campaigns(@Headers('authorization') a: string, @Param('site') s: string) { return this.p.adminCampaigns(await this.admin(a), s); }
+  @Put('sites/:site/campaigns') async saveCampaign(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: Partial<Campaign>) {
+    return this.p.adminSaveCampaign(await this.admin(a), s, b ?? {});
+  }
+  @Get('sites/:site/campaigns/:id/preview') async previewCampaign(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminCampaignPreview(await this.admin(a), s, id);
+  }
+  @Post('sites/:site/campaigns/:id/test') async testCampaign(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminCampaignTest(await this.admin(a), s, id);
+  }
+  @Post('sites/:site/campaigns/:id/start') async startCampaign(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminCampaignStart(await this.admin(a), s, id);
+  }
+  @Post('sites/:site/campaigns/:id/pause') async pauseCampaign(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminCampaignPause(await this.admin(a), s, id);
   }
   @Get('sites/:site/members/:id') async memberProfile(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
     return this.p.adminMemberProfile(await this.admin(a), s, id);
   }
-  @Patch('sites/:site/members/:id') async memberStatus(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { status: 'active' | 'suspended' }) {
+  @Patch('sites/:site/members/:id') async memberStatus(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { status: MemberStatus }) {
     return this.p.adminSetMemberStatus(await this.admin(a), s, id, b.status);
   }
   @Patch('sites/:site/members/:id/tier') async memberTier(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { tier: Tier }) {

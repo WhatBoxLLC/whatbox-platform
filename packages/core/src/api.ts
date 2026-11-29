@@ -3,10 +3,11 @@
 // or by the in-browser Platform (createLocalApis, used for the clickable preview).
 import { RuleError } from './rules';
 import type { AccessRow, Platform, ProfilePatch } from './services';
+import type { RenderedMail } from './mail';
 import type {
   ActivityKind, ActivityList, AdminMemberProfile, AdminMemberRow, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
-  SearchResult, Site, EventView, RsvpStatus, SiteEvent, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard,
+  Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard,
 } from './types';
 
 export class ApiError extends Error {
@@ -24,8 +25,12 @@ export interface MemberApi {
   page(slug: string): Promise<ContentPage | null>;
 
   startVerification(channel: 'email' | 'phone', target: string): Promise<{ challengeId: string; sentTo: string; devCode?: string }>;
-  verify(challengeId: string, code: string): Promise<{ token: string; isNew: boolean }>;
+  verify(challengeId: string, code: string): Promise<{ token: string; isNew: boolean; restored?: boolean }>;
   signOut(): Promise<void>;
+  /** Lost the old email: ask an admin to move the account to a new address (confirmed with a code from startVerification). */
+  requestEmailChange(input: { challengeId: string; code: string; oldEmail: string; details: string }): Promise<{ ok: boolean }>;
+  /** From the link in an announcement email; no sign-in needed. */
+  unsubscribe(memberId: string, sig: string): Promise<{ ok: boolean; site: string }>;
 
   me(): Promise<MyProfile>;
   updateMe(patch: ProfilePatch): Promise<MyProfile>;
@@ -60,7 +65,7 @@ export interface MemberApi {
   subscribe(onEvent: (ev: MemberEvent) => void): () => void;
   registerPush(token: string, platform: 'ios' | 'android' | 'web'): Promise<{ ok: boolean }>;
   favorite(id: string, on: boolean): Promise<{ favorite: boolean }>;
-  deleteAccount(confirm: string): Promise<{ deleted: boolean }>;
+  deleteAccount(confirm: string): Promise<{ deleted: boolean; purgeAt?: string }>;
   signInWithProvider(provider: 'apple' | 'google', idToken: string): Promise<{ token: string; isNew: boolean }>;
 
   conversations(): Promise<ConversationSummary[]>;
@@ -88,7 +93,14 @@ export interface AdminApi {
   decide(siteId: string, itemId: string, decision: ModerationDecision, text?: string): Promise<ModerationView[]>;
   /** Marks waiting "contact info in profile" items fine when today's check no longer finds contact details. */
   recheckModeration(siteId: string): Promise<{ cleared: number; items: ModerationView[] }>;
-  members(siteId: string, opts: { search?: string; page?: number }): Promise<{ total: number; page: number; rows: AdminMemberRow[] }>;
+  members(siteId: string, opts: { search?: string; page?: number; status?: MemberStatus }): Promise<{ total: number; page: number; rows: AdminMemberRow[] }>;
+  // Announcement emails (e.g. the relaunch note)
+  campaigns(siteId: string): Promise<CampaignView[]>;
+  saveCampaign(siteId: string, c: Partial<Campaign>): Promise<CampaignView>;
+  campaignPreview(siteId: string, id: string): Promise<{ mail: RenderedMail; problems: string[]; eligible: number; held: Record<string, number>; perHour: number }>;
+  testCampaign(siteId: string, id: string): Promise<{ sentTo: string }>;
+  startCampaign(siteId: string, id: string): Promise<CampaignView>;
+  pauseCampaign(siteId: string, id: string): Promise<CampaignView>;
   memberProfile(siteId: string, memberId: string): Promise<AdminMemberProfile>;
   setMemberStatus(siteId: string, memberId: string, status: MemberStatus): Promise<{ ok: boolean }>;
   setMemberTier(siteId: string, memberId: string, tier: Tier): Promise<{ ok: boolean }>;
@@ -170,6 +182,8 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
       return () => { closed = true; off?.(); };
     },
     registerPush: (t, p) => wrap(async () => platform.registerPush(await ctx(), t, p)),
+    requestEmailChange: (input) => wrap(async () => platform.requestEmailChange(await site(), input)),
+    unsubscribe: (m, sig) => wrap(async () => platform.unsubscribe(await site(), m, sig)),
     deleteAccount: (c) => wrap(async () => { const r = await platform.deleteAccount(await ctx(), c); token = null; return r; }),
     signInWithProvider: (p, t) => wrap(async () => platform.signInWithProvider(await site(), p, t)),
     conversations: () => wrap(async () => platform.conversations(await ctx())),
@@ -203,6 +217,12 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     recheckModeration: (s) => wrap(async () => platform.adminRecheckModeration(await admin(), s)),
     members: (s, o) => wrap(async () => platform.adminMembers(await admin(), s, o)),
     memberProfile: (s, m) => wrap(async () => platform.adminMemberProfile(await admin(), s, m)),
+    campaigns: (s) => wrap(async () => platform.adminCampaigns(await admin(), s)),
+    saveCampaign: (s, c) => wrap(async () => platform.adminSaveCampaign(await admin(), s, c)),
+    campaignPreview: (s, id) => wrap(async () => platform.adminCampaignPreview(await admin(), s, id)),
+    testCampaign: (s, id) => wrap(async () => platform.adminCampaignTest(await admin(), s, id)),
+    startCampaign: (s, id) => wrap(async () => platform.adminCampaignStart(await admin(), s, id)),
+    pauseCampaign: (s, id) => wrap(async () => platform.adminCampaignPause(await admin(), s, id)),
     setMemberStatus: (s, m, st) => wrap(async () => platform.adminSetMemberStatus(await admin(), s, m, st)),
     setMemberTier: (s, m, t) => wrap(async () => platform.adminSetMemberTier(await admin(), s, m, t)),
     audit: (siteId) => wrap(async () => platform.adminAudit(await admin(), siteId)),

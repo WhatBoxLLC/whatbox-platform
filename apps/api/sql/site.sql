@@ -237,3 +237,26 @@ INSERT INTO member_days (day, member_id)
   SELECT (last_active_at AT TIME ZONE 'UTC')::date, id FROM members
   WHERE NOT (doc ? 'imported') OR last_active_at > (doc->'imported'->>'at')::timestamptz
   ON CONFLICT DO NOTHING;
+
+-- Deleted accounts are kept (hidden) for about 6 months, then erased by cleanup.
+CREATE INDEX IF NOT EXISTS members_deleted_idx ON members ((doc->>'deletedAt')) WHERE status = 'deleted';
+
+-- Announcement emails (e.g. the relaunch note) and one row per member they go to.
+CREATE TABLE IF NOT EXISTS campaigns (
+  id          text PRIMARY KEY,
+  created_at  timestamptz NOT NULL,
+  doc         jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mail_sends (
+  campaign_id  text NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  member_id    text NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  status       text NOT NULL,            -- waiting | sent | delivered | bounced | retry | failed | skipped
+  attempts     integer NOT NULL DEFAULT 0,
+  next_at      timestamptz NOT NULL,
+  message_id   text,
+  sent_at      timestamptz,
+  detail       text,
+  PRIMARY KEY (campaign_id, member_id)
+);
+CREATE INDEX IF NOT EXISTS mail_sends_due_idx ON mail_sends (campaign_id, next_at) WHERE status IN ('waiting', 'retry');
+CREATE INDEX IF NOT EXISTS mail_sends_msg_idx ON mail_sends (message_id) WHERE message_id IS NOT NULL;

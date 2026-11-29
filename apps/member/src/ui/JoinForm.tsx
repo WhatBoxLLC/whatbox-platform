@@ -44,6 +44,12 @@ export function JoinForm({ title = 'Join free', signIn = false }: { title?: stri
       ) : null}
       <ErrorText error={error} />
       <Btn label="Send my code" size="lg" onPress={send} busy={busy} />
+      {signIn ? (
+        <View style={{ gap: 4 }}>
+          <Txt sub size={14}>Had a password on the old site? You don't need it anymore. Enter the same email and we'll send you a code.</Txt>
+          <Btn kind="ghost" size="sm" label="Can't get into your old email?" style={{ alignSelf: 'flex-start', paddingHorizontal: 0 }} onPress={() => router.push('/lost-email')} />
+        </View>
+      ) : null}
       <SocialSignIn />
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
         <Icon name="lock" size={16} color={t.sub} />

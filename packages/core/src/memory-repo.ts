@@ -1,8 +1,8 @@
 // In-memory repositories. Used by tests and by the browser preview, where state is
 // snapshotted to localStorage. Each site gets its own MemorySiteRepo instance, mirroring
 // the one-database-per-site layout of production.
-import type { AdminChallenge, AdminSession, ControlRepo, MemberQuery, MemberSession, SiteRepo } from './repo';
-import type { UsageKind, AuditEntry, EventRsvp, SiteEvent,
+import type { AdminChallenge, AdminSession, ControlRepo, MailKind, MailLogEntry, MemberQuery, MemberSession, SiteRepo } from './repo';
+import type { Campaign, MailSend, MailSendStatus, MemberStatus, UsageKind, AuditEntry, EventRsvp, SiteEvent,
   AdminUser, Block, Favorite, Pass, ContactOptIn, ContentPage, Like, Member, Message, ModerationItem, Photo,
   PrivateAccess, SiteKpiRaw, TrafficDay, TrafficHit, PushToken, Report, Subscription, ReviewStatus, Site, VerificationChallenge, View,
 } from './types';
@@ -70,6 +70,17 @@ export class MemoryControlRepo implements ControlRepo {
     this.counters.set(key, { window, n, at: nowIso });
     return n;
   }
+  mailLog: MailLogEntry[] = [];
+  async logMail(e: MailLogEntry) {
+    this.mailLog.push(clone(e));
+    const cutoff = new Date(Date.parse(e.at) - 30 * 86400e3).toISOString();
+    if (this.mailLog.length > 20000) this.mailLog = this.mailLog.filter((x) => x.at >= cutoff);
+  }
+  async countMailSince(since: string) { return this.mailLog.filter((x) => x.at >= since).length; }
+  async findMailMessage(id: string): Promise<{ siteId: string; kind: MailKind } | null> {
+    const e = this.mailLog.find((x) => x.messageId === id);
+    return e ? { siteId: e.siteId, kind: e.kind } : null;
+  }
   auditLog: AuditEntry[] = [];
   async audit(e: AuditEntry) { this.auditLog.push(clone(e)); if (this.auditLog.length > 5000) this.auditLog.shift(); }
   async listAudit(o: { siteIds?: string[]; limit: number }) {
@@ -90,6 +101,7 @@ export interface SiteSnapshot {
   sessions: MemberSession[]; push?: PushToken[]; subscriptions?: Subscription[];
   events?: SiteEvent[]; rsvps?: EventRsvp[];
   analytics?: MemoryAnalytics;
+  campaigns?: Campaign[]; mailSends?: MailSend[];
 }
 export interface MemoryAnalytics {
   activeDays: string[]; // "day|memberId"
@@ -157,6 +169,7 @@ export class MemorySiteRepo implements SiteRepo {
     d.sessions = d.sessions.filter((x) => x.memberId !== id);
     d.subscriptions = (d.subscriptions ?? []).filter((x) => x.memberId !== id);
     d.push = (d.push ?? []).filter((x) => x.memberId !== id);
+    d.mailSends = (d.mailSends ?? []).filter((x) => x.memberId !== id);
   }
   async saveMember(m: Member) { this.upsert(this.d.members, m, (x) => x.id === m.id); }
   async queryMembers(q: MemberQuery) {
@@ -174,8 +187,37 @@ export class MemorySiteRepo implements SiteRepo {
       ),
     );
   }
-  async listAllMembers(limit: number, offset: number, search?: string) {
+  async listDeletedBefore(before: string) {
+    return this.d.members.filter((m) => m.status === 'deleted' && !!m.deletedAt && m.deletedAt < before).map((m) => m.id);
+  }
+  async deleteSessionsOf(memberId: string) { this.d.sessions = this.d.sessions.filter((x) => x.memberId !== memberId); }
+  async pendingModerationMembers() {
+    return this.d.moderation.filter((m) => m.status === 'pending' && m.memberId).map((m) => ({ memberId: m.memberId, kind: m.kind as string }));
+  }
+  async saveCampaign(c: Campaign) { this.upsert((this.d.campaigns ??= []), c, (x) => x.id === c.id); }
+  async getCampaign(id: string) { return clone((this.d.campaigns ?? []).find((c) => c.id === id) ?? null); }
+  async listCampaigns() { return clone([...(this.d.campaigns ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt))); }
+  async addMailSends(rows: MailSend[]) {
+    const list = (this.d.mailSends ??= []);
+    const have = new Set(list.map((r) => r.campaignId + '|' + r.memberId));
+    let n = 0;
+    for (const r of rows) if (!have.has(r.campaignId + '|' + r.memberId)) { list.push(clone(r)); have.add(r.campaignId + '|' + r.memberId); n++; }
+    return n;
+  }
+  async dueMailSends(campaignId: string, now: string, limit: number) {
+    return clone((this.d.mailSends ?? []).filter((r) => r.campaignId === campaignId && (r.status === 'waiting' || r.status === 'retry') && r.nextAt <= now)
+      .sort((a, b) => a.nextAt.localeCompare(b.nextAt)).slice(0, limit));
+  }
+  async saveMailSend(r: MailSend) { this.upsert((this.d.mailSends ??= []), r, (x) => x.campaignId === r.campaignId && x.memberId === r.memberId); }
+  async findMailSend(messageId: string) { return clone((this.d.mailSends ?? []).find((r) => r.messageId === messageId) ?? null); }
+  async mailCounts(campaignId: string) {
+    const out: Partial<Record<MailSendStatus, number>> = {};
+    for (const r of this.d.mailSends ?? []) if (r.campaignId === campaignId) out[r.status] = (out[r.status] ?? 0) + 1;
+    return out;
+  }
+  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus) {
     let rows = [...this.d.members].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    if (status) rows = rows.filter((m) => m.status === status);
     if (search) {
       const s = search.toLowerCase();
       rows = rows.filter((m) => m.displayName.toLowerCase().includes(s) || m.city.toLowerCase().includes(s));
@@ -377,7 +419,7 @@ export class MemorySiteRepo implements SiteRepo {
     };
     const imported = d.members.filter((m) => m.imported);
     return {
-      members: d.members.length,
+      members: d.members.filter((m) => m.status !== 'deleted').length,
       signups: countByDay(native, (m) => dayOf(m.createdAt), since),
       signupsCompleted: countByDay(native.filter((m) => m.profileComplete), (m) => dayOf(m.createdAt), since),
       imported: {
@@ -408,7 +450,7 @@ export class MemorySiteRepo implements SiteRepo {
     const day = new Date(now - 86_400_000).toISOString();
     const week = new Date(now - 7 * 86_400_000).toISOString();
     return {
-      members: this.d.members.length,
+      members: this.d.members.filter((m) => m.status !== 'deleted').length,
       activeToday: this.d.members.filter((m) => m.lastActiveAt >= day).length,
       newThisWeek: this.d.members.filter((m) => m.createdAt >= week).length,
       paid: this.d.members.filter((m) => m.tier === 'paid' || m.tier === 'vip').length,

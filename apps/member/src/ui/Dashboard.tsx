@@ -1,10 +1,10 @@
 // KPI dashboard for Owner Admin (one site) and Platform Admin (every site added up).
 // Numbers come from each site's own database; traffic is WhatBox's own cookieless count of the public pages.
-import { ApiError, type AdminApi, type KpiDay, type KpiMetric, type NetworkDashboard, type SiteDashboard } from '@whatbox/core';
+import { addDays, ApiError, type AdminApi, type KpiDay, type KpiDetail, type KpiMetric, type NetworkDashboard, type SiteDashboard } from '@whatbox/core';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Pressable, View } from 'react-native';
+import { Modal, Pressable, ScrollView, View } from 'react-native';
 import Svg, { Line, Path } from 'react-native-svg';
-import { Card, ErrorText, H, Loading, Notice, Segmented, Txt, useTheme } from './kit';
+import { Avatar, Badge, Btn, Card, ErrorText, H, Icon, Loading, Notice, PhotoTile, Segmented, Txt, useTheme, useWide } from './kit';
 
 type Days = '7' | '30' | '90';
 const PERIODS: { value: Days; label: string }[] = [{ value: '7', label: '7 days' }, { value: '30', label: '30 days' }, { value: '90', label: '90 days' }];
@@ -36,39 +36,51 @@ function usePeriod<T>(load: (days: number) => Promise<T>, deps: unknown[]) {
   return { days, setDays, data, error };
 }
 
-export function SiteDashboardView({ api, siteId, onModeration }: { api: AdminApi; siteId: string; onModeration?: () => void }) {
+type Pick = { metric: KpiMetric; from: string; to: string };
+
+// memberOpen: the admin has a member's profile open on top, so the details sheet steps aside until it closes.
+export function SiteDashboardView({ api, siteId, onModeration, onOpenMember, memberOpen }: {
+  api: AdminApi; siteId: string; onModeration?: () => void; onOpenMember?: (memberId: string) => void; memberOpen?: boolean;
+}) {
   const { days, setDays, data, error } = usePeriod((d) => api.dashboard(siteId, d), [api, siteId]);
+  const [pick, setPick] = useState<Pick | null>(null);
+  useEffect(() => { setPick(null); }, [siteId]);
+  const open = (metric: KpiMetric, from?: string, to?: string) => data && setPick({ metric, from: from ?? data.from, to: to ?? from ?? data.to });
   return (
     <View style={{ gap: 16 }}>
       <Header days={days} setDays={setDays} range={data ? `${dayLabel(data.from)} to ${dayLabel(data.to, true)}` : ''} />
       {error ? <ErrorText error={error} /> : !data ? <Loading /> : (
         <>
           {data.error ? <Notice tone="error" title="Some numbers are missing">{data.error}</Notice> : null}
-          <Tiles d={data} onModeration={onModeration} />
+          <Tiles d={data} onModeration={onModeration} onOpen={(m) => open(m, m === 'active' ? addDays(data.to, -29) : undefined, m === 'active' ? data.to : undefined)} />
           {data.imported.total ? <ImportNote d={data} /> : null}
-          <ChartGrid series={data.series} totals={data.totals} />
+          <ChartGrid series={data.series} totals={data.totals} onDay={(m, day) => open(m, day)} onAll={(m) => open(m)} />
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
             <TopList title="Top public pages" empty="No page views yet." rows={data.topPages.map((p) => ({ label: p.path, value: p.views }))} />
             <TopList title="Where visitors came from" empty="No page views yet." rows={data.referrers.map((r) => ({ label: r.host || 'Direct or unknown', value: r.views }))} />
           </View>
           <TrafficNote since={data.trafficSince} />
+          <DetailPanel api={api} siteId={siteId} pick={pick} setPick={setPick} today={data.to} hidden={memberOpen}
+            onOpenMember={onOpenMember} onModeration={onModeration ? () => { setPick(null); onModeration(); } : undefined} />
         </>
       )}
     </View>
   );
 }
 
-export function NetworkDashboardView({ api, title = 'All sites' }: { api: AdminApi; title?: string }) {
+export function NetworkDashboardView({ api, title = 'All sites', onPickSite }: { api: AdminApi; title?: string; onPickSite?: (siteId: string) => void }) {
   const { days, setDays, data, error } = usePeriod((d) => api.dashboardAll(d), [api]);
+  const [pick, setPick] = useState<{ metric: KpiMetric; day: string } | null>(null);
   return (
     <View style={{ gap: 16 }}>
       <Header title={title} days={days} setDays={setDays} range={data ? `${dayLabel(data.from)} to ${dayLabel(data.to, true)}` : ''} />
       {error ? <ErrorText error={error} /> : !data ? <Loading /> : (
         <>
           <Tiles d={data} />
-          <SiteTable sites={data.sites} />
-          <ChartGrid series={data.series} totals={data.totals} />
+          <SiteTable sites={data.sites} onPickSite={onPickSite} />
+          <ChartGrid series={data.series} totals={data.totals} onDay={(metric, day) => setPick({ metric, day })} />
           <TrafficNote />
+          <SiteSplit data={data} pick={pick} onClose={() => setPick(null)} onPickSite={onPickSite ? (id) => { setPick(null); onPickSite(id); } : undefined} />
         </>
       )}
     </View>
@@ -99,26 +111,32 @@ function Delta({ now, before }: { now: number; before: number }) {
   );
 }
 
-function Tile({ label, value, sub }: { label: string; value: string; sub?: ReactNode }) {
-  return (
-    <Card style={{ flexGrow: 1, flexBasis: 160, gap: 4 }} pad={16}>
+function Tile({ label, value, sub, onPress, more = 'See who ›' }: { label: string; value: string; sub?: ReactNode; onPress?: () => void; more?: string }) {
+  const t = useTheme();
+  const card = (
+    <Card style={{ gap: 4, flexGrow: 1 }} pad={16}>
       <Txt sub size={13}>{label}</Txt>
       <H size={28} level={3}>{value}</H>
       {sub}
+      {onPress ? <Txt size={13} bold color={t.accent}>{more}</Txt> : null}
     </Card>
   );
+  return onPress
+    ? <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${label}: ${value}. Show details`} style={{ flexGrow: 1, flexBasis: 160 }}>{card}</Pressable>
+    : <View style={{ flexGrow: 1, flexBasis: 160 }}>{card}</View>;
 }
 
-function Tiles({ d, onModeration }: { d: SiteDashboard | NetworkDashboard; onModeration?: () => void }) {
+function Tiles({ d, onModeration, onOpen }: { d: SiteDashboard | NetworkDashboard; onModeration?: () => void; onOpen?: (m: KpiMetric) => void }) {
+  const go = (m: KpiMetric) => (onOpen ? () => onOpen(m) : undefined);
   const t = useTheme();
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-      <Tile label="Unique visitors" value={num(d.totals.visitors.now)} sub={<Delta {...d.totals.visitors} />} />
-      <Tile label="New sign-ups" value={num(d.totals.signups.now)} sub={<Delta {...d.totals.signups} />} />
-      <Tile label="Active members, last 30 days" value={num(d.active.month)} sub={<Txt sub size={13}>{`${num(d.active.day)} today · ${num(d.active.week)} this week`}</Txt>} />
-      <Tile label="Messages sent" value={num(d.totals.messages.now)} sub={<Delta {...d.totals.messages} />} />
+      <Tile label="Unique visitors" value={num(d.totals.visitors.now)} sub={<Delta {...d.totals.visitors} />} onPress={go('visitors')} more="Pages and sources ›" />
+      <Tile label="New sign-ups" value={num(d.totals.signups.now)} sub={<Delta {...d.totals.signups} />} onPress={go('signups')} />
+      <Tile label="Active members, last 30 days" value={num(d.active.month)} sub={<Txt sub size={13}>{`${num(d.active.day)} today · ${num(d.active.week)} this week`}</Txt>} onPress={go('active')} />
+      <Tile label="Messages sent" value={num(d.totals.messages.now)} sub={<Delta {...d.totals.messages} />} onPress={go('messages')} more="Who wrote to whom ›" />
       <Pressable onPress={onModeration} disabled={!onModeration} style={{ flexGrow: 1, flexBasis: 160 }} accessibilityRole={onModeration ? 'button' : undefined}>
-        <Card style={{ gap: 4, borderColor: d.moderationWaiting ? '#F0D3A6' : t.line }} pad={16}>
+        <Card style={{ gap: 4, flexGrow: 1, borderColor: d.moderationWaiting ? '#F0D3A6' : t.line }} pad={16}>
           <Txt sub size={13}>Waiting for review</Txt>
           <H size={28} level={3}>{num(d.moderationWaiting)}</H>
           <Txt size={13} color={d.moderationWaiting ? '#8A5A12' : '#23663F'} bold>{d.moderationWaiting ? (onModeration ? 'Open the queue ›' : 'In moderation queues') : 'Queue is clear'}</Txt>
@@ -140,13 +158,16 @@ function ImportNote({ d }: { d: SiteDashboard }) {
   );
 }
 
-function ChartGrid({ series, totals }: { series: KpiDay[]; totals: SiteDashboard['totals'] }) {
+function ChartGrid({ series, totals, onDay, onAll }: {
+  series: KpiDay[]; totals: SiteDashboard['totals']; onDay?: (m: KpiMetric, day: string) => void; onAll?: (m: KpiMetric) => void;
+}) {
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
       {CHARTS.map((c) => (
         <View key={c.key} style={{ flexGrow: 1, flexBasis: 340, minWidth: 0 }}>
           <BarChart title={c.title} hint={c.hint} unit={c.unit} data={series.map((d) => ({ day: d.day, n: d[c.key] }))}
-            total={c.key === 'active' ? `${num(totals.active.now)} a day on average` : `${num(totals[c.key].now)} in total`} />
+            total={c.key === 'active' ? `${num(totals.active.now)} a day on average` : `${num(totals[c.key].now)} in total`}
+            onDay={onDay ? (day) => onDay(c.key, day) : undefined} onAll={onAll ? () => onAll(c.key) : undefined} />
         </View>
       ))}
     </View>
@@ -154,7 +175,9 @@ function ChartGrid({ series, totals }: { series: KpiDay[]; totals: SiteDashboard
 }
 
 // One series, one axis: thin bars from a zero baseline, a light grid, hover or tap a day for its value.
-function BarChart({ title, hint, unit, data, total }: { title: string; hint?: string; unit: [string, string]; data: { day: string; n: number }[]; total: string }) {
+function BarChart({ title, hint, unit, data, total, onDay, onAll }: {
+  title: string; hint?: string; unit: [string, string]; data: { day: string; n: number }[]; total: string; onDay?: (day: string) => void; onAll?: () => void;
+}) {
   const t = useTheme();
   const [w, setW] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
@@ -168,9 +191,12 @@ function BarChart({ title, hint, unit, data, total }: { title: string; hint?: st
   const label = h ? `${dayLabel(h.day)}: ${num(h.n)} ${h.n === 1 ? unit[0] : unit[1]}` : total;
   return (
     <Card style={{ gap: 8 }} pad={16}>
-      <View style={{ gap: 2 }}>
-        <Txt bold size={15}>{title}</Txt>
-        <Txt size={14} color={h ? t.ink : t.sub} bold={!!h}>{label}</Txt>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+        <View style={{ gap: 2, flex: 1 }}>
+          <Txt bold size={15}>{title}</Txt>
+          <Txt size={14} color={h ? t.ink : t.sub} bold={!!h}>{label}</Txt>
+        </View>
+        {onAll ? <Btn label="Details" size="sm" kind="ghost" onPress={onAll} accessibilityLabel={`${title}: details for the whole period`} /> : null}
       </View>
       <View style={{ flexDirection: 'row', gap: 6 }}>
         <View style={{ width: 30, height: H_, justifyContent: 'space-between', alignItems: 'flex-end' }}>
@@ -194,8 +220,9 @@ function BarChart({ title, hint, unit, data, total }: { title: string; hint?: st
           ) : null}
           <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, flexDirection: 'row' }}>
             {data.map((d, i) => (
-              <Pressable key={d.day} style={{ flex: 1 }} onHoverIn={() => setHover(i)} onHoverOut={() => setHover((x) => (x === i ? null : x))}
-                onPressIn={() => setHover(i)} accessibilityLabel={`${dayLabel(d.day)}: ${d.n}`} />
+              <Pressable key={d.day} style={{ flex: 1, cursor: onDay ? 'pointer' : 'auto' } as object} onHoverIn={() => setHover(i)} onHoverOut={() => setHover((x) => (x === i ? null : x))}
+                onPressIn={() => setHover(i)} onPress={onDay ? () => onDay(d.day) : undefined}
+                accessibilityRole={onDay ? 'button' : undefined} accessibilityLabel={`${dayLabel(d.day)}: ${d.n}${onDay ? '. Show details' : ''}`} />
             ))}
           </View>
         </View>
@@ -204,7 +231,7 @@ function BarChart({ title, hint, unit, data, total }: { title: string; hint?: st
         <Txt sub size={11}>{data[0] ? dayLabel(data[0].day) : ''}</Txt>
         <Txt sub size={11}>{data.at(-1) ? dayLabel(data.at(-1)!.day) : ''}</Txt>
       </View>
-      {hint ? <Txt sub size={12}>{hint}</Txt> : null}
+      {hint || onDay ? <Txt sub size={12}>{[hint, onDay ? 'Click a day to see the details.' : ''].filter(Boolean).join(' ')}</Txt> : null}
     </Card>
   );
 }
@@ -244,7 +271,7 @@ function TopList({ title, rows, empty }: { title: string; rows: { label: string;
   );
 }
 
-function SiteTable({ sites }: { sites: SiteDashboard[] }) {
+function SiteTable({ sites, onPickSite }: { sites: SiteDashboard[]; onPickSite?: (siteId: string) => void }) {
   const t = useTheme();
   const cols: { label: string; get: (s: SiteDashboard) => string }[] = [
     { label: 'Visitors', get: (s) => num(s.totals.visitors.now) },
@@ -257,9 +284,11 @@ function SiteTable({ sites }: { sites: SiteDashboard[] }) {
     <Card style={{ gap: 4 }} pad={16}>
       <Txt bold size={15}>By site</Txt>
       {sites.map((s) => (
-        <View key={s.siteId} style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingVertical: 10, borderTopWidth: 1, borderColor: t.line }}>
+        <Pressable key={s.siteId} onPress={onPickSite ? () => onPickSite(s.siteId) : undefined} disabled={!onPickSite} accessibilityRole={onPickSite ? 'button' : undefined}
+          accessibilityLabel={onPickSite ? `Open the ${s.name} dashboard` : undefined}
+          style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingVertical: 10, borderTopWidth: 1, borderColor: t.line }}>
           <View style={{ flexBasis: 150, flexGrow: 1 }}>
-            <Txt bold size={15}>{s.name}</Txt>
+            <Txt bold size={15} color={onPickSite ? t.accent : undefined}>{s.name}{onPickSite ? ' ›' : ''}</Txt>
             <Txt sub size={12}>{`${num(s.members)} members${s.imported.total ? `, ${num(s.imported.total)} imported` : ''}${s.error ? ' · could not load' : ''}`}</Txt>
           </View>
           {cols.map((c) => (
@@ -268,7 +297,7 @@ function SiteTable({ sites }: { sites: SiteDashboard[] }) {
               <Txt bold size={15}>{c.get(s)}</Txt>
             </View>
           ))}
-        </View>
+        </Pressable>
       ))}
     </Card>
   );
@@ -279,5 +308,227 @@ function TrafficNote({ since }: { since?: string }) {
     <Txt sub size={13}>
       {`Traffic is WhatBox's own count of the public pages: no cookies, no third parties, and no IP addresses kept. Visitors are counted once a day per device.${since ? ` Counting since ${dayLabel(since, true)}.` : ' Counting starts once this update is live.'} Days are in UTC.`}
     </Txt>
+  );
+}
+
+// ---------- Drill-down ----------
+
+const TITLES = Object.fromEntries(CHARTS.map((c) => [c.key, c.title])) as Record<KpiMetric, string>;
+TITLES.visits = 'Visits';
+const rangeLabel = (p: { from: string; to: string }) => (p.from === p.to ? dayLabel(p.from, true) : `${dayLabel(p.from)} to ${dayLabel(p.to, true)}`);
+const timeLabel = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+function Sheet({ title, sub, onClose, children, nav, hidden }: { title: string; sub?: string; onClose: () => void; children: ReactNode; nav?: ReactNode; hidden?: boolean }) {
+  const t = useTheme();
+  const wide = useWide();
+  return (
+    <Modal visible={!hidden} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={{ flex: 1, backgroundColor: 'rgba(10,14,13,0.55)', alignItems: 'center', justifyContent: 'center', padding: wide ? 32 : 0 }}>
+        <View style={{ backgroundColor: t.ground, borderRadius: wide ? 18 : 0, width: '100%', maxWidth: 760, maxHeight: '100%', flex: wide ? undefined : 1, overflow: 'hidden' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderColor: t.line, gap: 10, backgroundColor: t.surface }}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <H size={20} level={2}>{title}</H>
+              {sub ? <Txt sub size={14}>{sub}</Txt> : null}
+            </View>
+            {nav}
+            <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close details" style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="x" />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>{children}</ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function DayNav({ pick, setPick, today }: { pick: Pick; setPick: (p: Pick) => void; today: string }) {
+  if (pick.from !== pick.to) return null;
+  const go = (n: number) => { const d = addDays(pick.from, n); setPick({ ...pick, from: d, to: d }); };
+  return (
+    <View style={{ flexDirection: 'row', gap: 4 }}>
+      <Btn label="‹" size="sm" kind="secondary" onPress={() => go(-1)} accessibilityLabel="Previous day" />
+      <Btn label="›" size="sm" kind="secondary" onPress={() => go(1)} disabled={pick.from >= today} accessibilityLabel="Next day" />
+    </View>
+  );
+}
+
+function DetailPanel({ api, siteId, pick, setPick, today, onOpenMember, onModeration, hidden }: {
+  api: AdminApi; siteId: string; pick: Pick | null; setPick: (p: Pick | null) => void; today: string; hidden?: boolean;
+  onOpenMember?: (id: string) => void; onModeration?: () => void;
+}) {
+  const [data, setData] = useState<KpiDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pick) return;
+    let live = true;
+    setData(null); setError(null);
+    api.dashboardDetail(siteId, pick.metric, pick.from, pick.to).then((d) => { if (live) setData(d); }, (e) => { if (live) setError(e instanceof ApiError ? e.message : 'Could not load the details.'); });
+    return () => { live = false; };
+  }, [api, siteId, pick]);
+  if (!pick) return null;
+  const metric = pick.metric === 'views' || pick.metric === 'visits' ? 'visitors' : pick.metric;
+  return (
+    <Sheet hidden={hidden} title={TITLES[pick.metric]} sub={rangeLabel(pick)} onClose={() => setPick(null)} nav={<DayNav pick={pick} setPick={setPick} today={today} />}>
+      {error ? <ErrorText error={error} /> : !data ? <Loading /> : (
+        <>
+          <DetailSummary d={data} metric={metric} />
+          {data.note ? <Txt sub size={13}>{data.note}</Txt> : null}
+          {data.people ? <PeopleList d={data} onOpenMember={onOpenMember} /> : null}
+          {data.messages ? <MessageList d={data} onOpenMember={onOpenMember} /> : null}
+          {data.photos ? <PhotoGrid d={data} onOpenMember={onOpenMember} /> : null}
+          {data.moderation ? <ModerationList d={data} onOpenMember={onOpenMember} onModeration={onModeration} /> : null}
+          {data.traffic ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+              <TopList title="Public pages" empty="No page views on these days." rows={data.traffic.pages.map((p) => ({ label: p.path, value: p.views }))} />
+              <TopList title="Where visitors came from" empty="No page views on these days." rows={data.traffic.referrers.map((r) => ({ label: r.host || 'Direct or unknown', value: r.views }))} />
+            </View>
+          ) : null}
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+function DetailSummary({ d, metric }: { d: KpiDetail; metric: KpiMetric }) {
+  if (d.traffic) {
+    return (
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+        <Tile label="Unique visitors" value={num(d.traffic.visitors)} />
+        <Tile label="Visits" value={num(d.traffic.visits)} />
+        <Tile label="Page views" value={num(d.traffic.views)} />
+      </View>
+    );
+  }
+  const what: Partial<Record<KpiMetric, string>> = {
+    signups: 'new sign-ups', active: 'active members', signIns: 'members signed in', messages: 'messages', photos: 'photos uploaded', moderation: 'items flagged',
+  };
+  const more = d.messages ? false : d.total > d.shown;
+  return <Txt bold size={15}>{`${num(d.total)} ${what[metric] ?? ''}${more ? ` · showing the first ${num(d.shown)}` : ''}`}</Txt>;
+}
+
+function MemberName({ id, name, onOpenMember, bold = true }: { id: string; name: string; onOpenMember?: (id: string) => void; bold?: boolean }) {
+  const t = useTheme();
+  if (!onOpenMember) return <Txt bold={bold} size={15}>{name}</Txt>;
+  return (
+    <Pressable onPress={() => onOpenMember(id)} accessibilityRole="link" accessibilityLabel={`Open ${name}'s profile`}>
+      <Txt bold={bold} size={15} color={t.accent}>{name}</Txt>
+    </Pressable>
+  );
+}
+
+function PeopleList({ d, onOpenMember }: { d: KpiDetail; onOpenMember?: (id: string) => void }) {
+  const t = useTheme();
+  if (!d.people!.length) return <Card pad={16}><Txt sub size={14}>Nobody on these days.</Txt></Card>;
+  const when = (p: NonNullable<KpiDetail['people']>[number]) =>
+    d.metric === 'signups' ? `Joined ${timeLabel(p.at)}`
+      : d.metric === 'active' ? (d.from === d.to ? `Last seen ${timeLabel(p.lastActiveAt)}` : `Active on ${p.n} day${p.n === 1 ? '' : 's'}`)
+        : `${p.n} sign-in${p.n === 1 ? '' : 's'}`;
+  return (
+    <Card pad={0} style={{ overflow: 'hidden' }}>
+      {d.people!.map((p, i) => (
+        <Pressable key={p.id} onPress={onOpenMember ? () => onOpenMember(p.id) : undefined} disabled={!onOpenMember}
+          accessibilityRole={onOpenMember ? 'button' : undefined} accessibilityLabel={onOpenMember ? `Open ${p.displayName}'s profile` : undefined}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderTopWidth: i ? 1 : 0, borderColor: t.line }}>
+          <Avatar photo={p.photo} size={44} />
+          <View style={{ flex: 1, gap: 2 }}>
+            <Txt bold size={15} color={onOpenMember ? t.accent : undefined}>{`${p.displayName}${p.age ? `, ${p.age}` : ''}`}</Txt>
+            <Txt sub size={13}>{[p.city, when(p)].filter(Boolean).join(' · ')}</Txt>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: 200 }}>
+            {p.imported ? <Badge label="Imported" /> : null}
+            {!p.profileComplete ? <Badge label="Profile not finished" /> : null}
+            {p.tier !== 'free' ? <Badge label={p.tier === 'vip' ? 'VIP' : 'Paid'} /> : null}
+            {p.status !== 'active' ? <Badge label={p.status === 'suspended' ? 'Suspended' : 'Deleted'} tone="alert" /> : null}
+          </View>
+        </Pressable>
+      ))}
+    </Card>
+  );
+}
+
+function MessageList({ d, onOpenMember }: { d: KpiDetail; onOpenMember?: (id: string) => void }) {
+  const t = useTheme();
+  if (!d.messages!.length) return <Card pad={16}><Txt sub size={14}>No messages on these days.</Txt></Card>;
+  return (
+    <Card pad={0} style={{ overflow: 'hidden' }}>
+      {d.messages!.map((m, i) => (
+        <View key={m.fromId + '>' + m.toId} style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, padding: 12, borderTopWidth: i ? 1 : 0, borderColor: t.line }}>
+          <MemberName id={m.fromId} name={m.fromName} onOpenMember={onOpenMember} />
+          <Txt sub size={15}>to</Txt>
+          <MemberName id={m.toId} name={m.toName} onOpenMember={onOpenMember} />
+          <View style={{ flex: 1, minWidth: 8 }} />
+          {m.held ? <Badge label={`${m.held} held`} tone="alert" /> : null}
+          {m.flagged && m.flagged !== m.held ? <Badge label={`${m.flagged} flagged`} /> : null}
+          <Txt size={14}>{`${num(m.n)} message${m.n === 1 ? '' : 's'} · last ${timeLabel(m.lastAt)}`}</Txt>
+        </View>
+      ))}
+    </Card>
+  );
+}
+
+function PhotoGrid({ d, onOpenMember }: { d: KpiDetail; onOpenMember?: (id: string) => void }) {
+  if (!d.photos!.length) return <Card pad={16}><Txt sub size={14}>No photos uploaded on these days.</Txt></Card>;
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+      {d.photos!.map((p) => (
+        <Pressable key={p.photo.id} onPress={onOpenMember ? () => onOpenMember(p.memberId) : undefined} disabled={!onOpenMember}
+          accessibilityRole={onOpenMember ? 'button' : undefined} accessibilityLabel={`Photo by ${p.memberName}`} style={{ width: 132, gap: 4 }}>
+          <PhotoTile photo={p.photo} style={{ width: 132, height: 132 }} />
+          <Txt bold size={13} numberOfLines={1}>{p.memberName}</Txt>
+          <Txt sub size={12} numberOfLines={1}>{`${p.photo.kind}${p.photo.rating !== 'safe' ? ' · ' + p.photo.rating : ''}${p.photo.status !== 'approved' ? ' · ' + p.photo.status : ''}`}</Txt>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+const KIND: Record<string, string> = { photo: 'Photo', message: 'Held message', report: 'Member report', profile: 'Profile text', risk: 'Scam risk', member: 'Account review', email: 'Email' };
+
+function ModerationList({ d, onOpenMember, onModeration }: { d: KpiDetail; onOpenMember?: (id: string) => void; onModeration?: () => void }) {
+  const t = useTheme();
+  return (
+    <>
+      {onModeration ? <Btn label="Open the moderation queue" size="sm" style={{ alignSelf: 'flex-start' }} onPress={onModeration} /> : null}
+      {!d.moderation!.length ? <Card pad={16}><Txt sub size={14}>Nothing was flagged on these days.</Txt></Card> : (
+        <Card pad={0} style={{ overflow: 'hidden' }}>
+          {d.moderation!.map((m, i) => (
+            <View key={m.id} style={{ gap: 4, padding: 12, borderTopWidth: i ? 1 : 0, borderColor: t.line }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                <Badge label={KIND[m.kind] ?? m.kind} />
+                <MemberName id={m.memberId} name={m.memberName} onOpenMember={onOpenMember} />
+                <View style={{ flex: 1 }} />
+                <Badge label={m.status === 'pending' ? 'Waiting' : m.status === 'approved' ? 'Cleared' : 'Acted on'} tone={m.status === 'pending' ? 'alert' : 'accent'} />
+              </View>
+              <Txt size={14} numberOfLines={2}>{m.summary}</Txt>
+              <Txt sub size={12}>{`${m.reasons.join(', ')} · ${timeLabel(m.createdAt)}`}</Txt>
+            </View>
+          ))}
+        </Card>
+      )}
+    </>
+  );
+}
+
+// Platform view: one day of one chart, split by site. Each row opens that site's own dashboard.
+function SiteSplit({ data, pick, onClose, onPickSite }: { data: NetworkDashboard; pick: { metric: KpiMetric; day: string } | null; onClose: () => void; onPickSite?: (id: string) => void }) {
+  const t = useTheme();
+  if (!pick) return null;
+  const rows = data.sites.map((s) => ({ s, n: s.series.find((x) => x.day === pick.day)?.[pick.metric] ?? 0 })).sort((a, b) => b.n - a.n);
+  const total = rows.reduce((a, r) => a + r.n, 0);
+  return (
+    <Sheet title={TITLES[pick.metric]} sub={`${dayLabel(pick.day, true)} · ${num(total)} across all sites`} onClose={onClose}>
+      <Card pad={0} style={{ overflow: 'hidden' }}>
+        {rows.map(({ s, n }, i) => (
+          <Pressable key={s.siteId} onPress={onPickSite ? () => onPickSite(s.siteId) : undefined} disabled={!onPickSite}
+            accessibilityRole={onPickSite ? 'button' : undefined}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderTopWidth: i ? 1 : 0, borderColor: t.line }}>
+            <Txt bold size={15} color={onPickSite ? t.accent : undefined} style={{ flex: 1 }}>{s.name}{onPickSite ? ' ›' : ''}</Txt>
+            <Txt bold size={15}>{num(n)}</Txt>
+          </Pressable>
+        ))}
+      </Card>
+      <Txt sub size={13}>Open a site to see the members, messages or pages behind its number. Each site's details come only from that site's own records.</Txt>
+    </Sheet>
   );
 }

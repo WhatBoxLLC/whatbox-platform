@@ -8,7 +8,7 @@ import type { SecurityInfo, SignInOptions } from './signin';
 import type {
   ActivityKind, ActivityList, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
-  Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard,
+  Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard, KpiDetail, KpiMetric,
 } from './types';
 
 export class ApiError extends Error {
@@ -112,6 +112,8 @@ export interface AdminApi {
   dashboard(siteId: string, days: number): Promise<SiteDashboard>;
   /** The same, added up over every site this admin may see. */
   dashboardAll(days: number): Promise<NetworkDashboard>;
+  /** The rows behind one number: one day (from) or a range (from..to), one site. */
+  dashboardDetail(siteId: string, metric: KpiMetric, from: string, to?: string): Promise<KpiDetail>;
   moderation(siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts?: { kind?: string; confidence?: string }): Promise<ModerationView[]>;
   /** Waiting possible-scammer items by confidence. */
   riskBuckets(siteId: string): Promise<Record<'high' | 'medium' | 'low' | 'unsorted', number>>;
@@ -258,6 +260,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     stats: (s) => wrap(async () => platform.adminStats(await admin(), s)),
     dashboard: (s, d) => wrap(async () => platform.adminDashboard(await admin(), s, d)),
     dashboardAll: (d) => wrap(async () => platform.adminDashboardAll(await admin(), d)),
+    dashboardDetail: (s, m, f, t) => wrap(async () => platform.adminKpiDetail(await admin(), s, m, f, t)),
     moderation: (s, st, o) => wrap(async () => platform.adminModeration(await admin(), s, st, o)),
     riskBuckets: (s) => wrap(async () => platform.adminRiskBuckets(await admin(), s)),
     bulkRisk: (s, c, d, n) => wrap(async () => platform.adminBulkRisk(await admin(), s, c, d, n)),

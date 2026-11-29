@@ -32,7 +32,9 @@ export async function seedDemoAnalytics(repo: SiteRepo, site: Site, now: Date, m
     }
     const active = memberIds.filter(() => r() < 0.25 * scale * trend);
     for (const id of active) await repo.markActive(id, day);
-    await repo.bumpDaily('sign_ins', day, Math.round(active.length * (0.4 + r() * 0.3)));
+    const signedIn = active.filter(() => r() < 0.55);
+    for (const id of signedIn) await repo.noteSignIn(id, day);
+    await repo.bumpDaily('sign_ins', day, signedIn.length);
   }
 }
 

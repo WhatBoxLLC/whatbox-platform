@@ -273,3 +273,11 @@ CREATE TABLE IF NOT EXISTS credentials (
   doc         jsonb NOT NULL
 );
 CREATE INDEX IF NOT EXISTS credentials_member_idx ON credentials (member_id);
+
+-- Who signed in on which day (for the dashboard's sign-ins drill-down). Admin only.
+CREATE TABLE IF NOT EXISTS member_sign_ins (
+  day        date NOT NULL,
+  member_id  text NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  n          integer NOT NULL DEFAULT 1,
+  PRIMARY KEY (day, member_id)
+);

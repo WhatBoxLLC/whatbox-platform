@@ -734,6 +734,39 @@ export interface SiteDashboard {
   error?: string; // the site's database could not be read
 }
 
+/** What one site's database returns for a drill-down. The service adds names and photos. */
+export interface KpiDetailRaw {
+  total: number; // all matching rows, even past the limit
+  people?: { id: string; at: string; n: number }[]; // member, latest time in the range, how many days / sign-ins
+  messagePairs?: { fromId: string; toId: string; n: number; held: number; flagged: number; lastAt: string }[];
+  photos?: Photo[];
+  moderation?: ModerationItem[];
+  traffic?: { views: number; visitors: number; visits: number; pages: { path: string; views: number }[]; referrers: { host: string; views: number }[] };
+}
+
+export interface KpiDetailPerson {
+  id: string; displayName: string; age: number; city: string; status: MemberStatus; tier: Tier;
+  createdAt: string; lastActiveAt: string; profileComplete: boolean; imported: boolean;
+  at: string; // when, within the range (joined, last active, last sign-in)
+  n: number; // days active or sign-ins in the range (1 for sign-ups)
+  photo?: PhotoView;
+}
+
+/** The rows behind one dashboard number, for one day or the whole period. Admin only, one site. */
+export interface KpiDetail {
+  metric: KpiMetric;
+  from: string; // first day, YYYY-MM-DD (UTC)
+  to: string; // last day, inclusive
+  total: number;
+  shown: number;
+  note?: string;
+  people?: KpiDetailPerson[];
+  messages?: { fromId: string; fromName: string; toId: string; toName: string; n: number; held: number; flagged: number; lastAt: string }[];
+  photos?: { memberId: string; memberName: string; createdAt: string; photo: PhotoView }[];
+  moderation?: { id: string; kind: ModerationKind; summary: string; reasons: string[]; status: ReviewStatus; createdAt: string; memberId: string; memberName: string }[];
+  traffic?: KpiDetailRaw['traffic'];
+}
+
 export interface NetworkDashboard {
   days: number;
   from: string;

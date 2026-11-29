@@ -3,7 +3,7 @@
 import type {
   Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus,
   AdminChallenge, AdminSession, AdminUser, Block, MemberCredential, EventRsvp, SiteEvent, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
-  Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
+  Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, KpiDetailRaw, KpiMetric, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
 } from '@whatbox/core';
 import type { Pool } from 'pg';
 import { NETWORK_KEEP_DAYS } from '@whatbox/core';
@@ -498,6 +498,56 @@ export class PgSiteRepo implements SiteRepo {
     );
     await this.db.query('INSERT INTO traffic_pages (day, path, views) VALUES ($1,$2,1) ON CONFLICT (day, path) DO UPDATE SET views = traffic_pages.views + 1', [h.day, h.path]);
     await this.db.query('INSERT INTO traffic_referrers (day, host, views) VALUES ($1,$2,1) ON CONFLICT (day, host) DO UPDATE SET views = traffic_referrers.views + 1', [h.day, h.refHost]);
+  }
+  async noteSignIn(memberId: string, day: string) {
+    await this.db.query('INSERT INTO member_sign_ins (day, member_id, n) VALUES ($1,$2,1) ON CONFLICT (day, member_id) DO UPDATE SET n = member_sign_ins.n + 1', [day, memberId]);
+  }
+  async kpiDetail(metric: KpiMetric, fromDay: string, toDay: string, limit: number): Promise<KpiDetailRaw> {
+    const lo = fromDay + 'T00:00:00.000Z', hi = new Date(Date.parse(toDay + 'T00:00:00Z') + 86_400_000).toISOString();
+    const q = async (sql: string, args: unknown[]) => (await this.db.query(sql, args)).rows as any[];
+    const iso2 = (v: Date | string) => new Date(v).toISOString();
+    const people = async (table: 'member_days' | 'member_sign_ins', nExpr: string) => {
+      const [c] = await q(`SELECT count(DISTINCT member_id) AS n FROM ${table} WHERE day BETWEEN $1 AND $2`, [fromDay, toDay]);
+      const rows = await q(`SELECT member_id, max(day)::text AS day, sum(${nExpr})::int AS n FROM ${table} WHERE day BETWEEN $1 AND $2
+        GROUP BY member_id ORDER BY 3 DESC, 2 DESC, 1 LIMIT $3`, [fromDay, toDay, limit]);
+      return { total: Number(c.n), people: rows.map((r) => ({ id: r.member_id, at: r.day + 'T12:00:00.000Z', n: Number(r.n) })) };
+    };
+    switch (metric) {
+      case 'signups': {
+        const where = "NOT (doc ? 'imported') AND created_at >= $1 AND created_at < $2";
+        const [c] = await q(`SELECT count(*) AS n FROM members WHERE ${where}`, [lo, hi]);
+        const rows = await q(`SELECT id, created_at FROM members WHERE ${where} ORDER BY created_at DESC LIMIT $3`, [lo, hi, limit]);
+        return { total: Number(c.n), people: rows.map((r) => ({ id: r.id, at: iso2(r.created_at), n: 1 })) };
+      }
+      case 'active': return people('member_days', '1');
+      case 'signIns': return people('member_sign_ins', 'n');
+      case 'messages': {
+        const where = "id NOT LIKE 'msg\\_imp\\_%' AND at >= $1 AND at < $2";
+        const [c] = await q(`SELECT count(*) AS n FROM messages WHERE ${where}`, [lo, hi]);
+        const rows = await q(`SELECT from_id, to_id, count(*)::int AS n, sum(held::int)::int AS held,
+            sum((jsonb_array_length(COALESCE(doc->'flags', '[]'::jsonb)) > 0)::int)::int AS flagged, max(at) AS last_at
+          FROM messages WHERE ${where} GROUP BY 1, 2 ORDER BY 3 DESC, 6 DESC LIMIT $3`, [lo, hi, limit]);
+        return { total: Number(c.n), messagePairs: rows.map((r) => ({ fromId: r.from_id, toId: r.to_id, n: r.n, held: r.held, flagged: r.flagged, lastAt: iso2(r.last_at) })) };
+      }
+      case 'photos': {
+        const where = "id NOT LIKE 'ph\\_imp\\_%' AND (doc->>'createdAt')::timestamptz >= $1 AND (doc->>'createdAt')::timestamptz < $2";
+        const [c] = await q(`SELECT count(*) AS n FROM photos WHERE ${where}`, [lo, hi]);
+        const rows = await q(`SELECT doc FROM photos WHERE ${where} ORDER BY (doc->>'createdAt')::timestamptz DESC LIMIT $3`, [lo, hi, limit]);
+        return { total: Number(c.n), photos: docs<Photo>(rows) };
+      }
+      case 'moderation': {
+        const where = "id NOT LIKE 'mod\\_imp\\_%' AND created_at >= $1 AND created_at < $2";
+        const [c] = await q(`SELECT count(*) AS n FROM moderation WHERE ${where}`, [lo, hi]);
+        const rows = await q(`SELECT doc FROM moderation WHERE ${where} ORDER BY created_at DESC LIMIT $3`, [lo, hi, limit]);
+        return { total: Number(c.n), moderation: docs<ModerationItem>(rows) };
+      }
+      default: {
+        const [t] = await q('SELECT COALESCE(sum(views),0)::int AS views, COALESCE(sum(visitors),0)::int AS visitors, COALESCE(sum(visits),0)::int AS visits FROM traffic_daily WHERE day BETWEEN $1 AND $2', [fromDay, toDay]);
+        const pages = await q('SELECT path, sum(views)::int AS views FROM traffic_pages WHERE day BETWEEN $1 AND $2 GROUP BY path ORDER BY 2 DESC, 1 LIMIT $3', [fromDay, toDay, limit]);
+        const refs = await q('SELECT host, sum(views)::int AS views FROM traffic_referrers WHERE day BETWEEN $1 AND $2 GROUP BY host ORDER BY 2 DESC, 1 LIMIT $3', [fromDay, toDay, limit]);
+        return { total: t.views, traffic: { views: t.views, visitors: t.visitors, visits: t.visits, pages: pages.map((r) => ({ path: r.path, views: r.views })), referrers: refs.map((r) => ({ host: r.host, views: r.views })) } };
+      }
+    }
   }
   async kpis(since: string, topSince: string, nowIso: string): Promise<SiteKpiRaw> {
     const q = async (sql: string, args: unknown[] = [since]) => (await this.db.query(sql, args)).rows;

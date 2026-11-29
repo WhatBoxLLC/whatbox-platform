@@ -2,7 +2,8 @@
 // so the rules a member hits are the same everywhere.
 import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
-import { builtinGeo, unitsForCountry } from './geo';
+import { builtinGeo, countryName, unitsForCountry } from './geo';
+import { type IpIntel, noteSignIn, riskFlags, riskKey, riskReasons } from './network-risk';
 import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import {
   buildSiteDashboard, cleanHitPath, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, utcDay, addDays, validateGoogleTags,
@@ -37,6 +38,7 @@ export interface PlatformDeps {
   exposeDevCodes?: boolean; // return codes to the client (dev and preview only)
   rateLimitScale?: number; // multiplies every rate limit; >1 only for local dev and test runs
   geo?: GeoProvider; // worldwide places; the preview uses a small built-in list
+  ipIntel?: IpIntel; // local IP-to-country database for sign-in risk hints; absent in the preview
   onChange?: () => void; // preview persistence hook
 }
 
@@ -196,7 +198,7 @@ export class Platform {
     return { challengeId: id, sentTo: maskTarget(channel, target), devCode: this.deps.exposeDevCodes ? code : undefined };
   }
 
-  async verifyCode(site: Site, challengeId: string, code: string) {
+  async verifyCode(site: Site, challengeId: string, code: string, meta: { ip?: string } = {}) {
     const repo = await this.repo(site);
     const crypto = this.crypto(site);
     const c = await repo.getChallenge(challengeId);
@@ -221,7 +223,38 @@ export class Platform {
       else { member.phoneHash = c.targetHash; member.phoneEnc = c.targetEnc; }
       await repo.saveMember(member);
     }
+    if (member.status !== 'suspended') await this.noteNetwork(site, repo, member, meta.ip);
     return this.startSession(site, member, isNew);
+  }
+
+  /** Looks the sign-in IP up in the local database and keeps only the country and network type.
+   *  Never throws: a missing or broken database must not stop anyone signing in. */
+  private async noteNetwork(site: Site, repo: SiteRepo, member: Member, ip?: string) {
+    if (!ip || !this.deps.ipIntel) return;
+    try {
+      const info = await this.deps.ipIntel.lookup(ip);
+      if (!info || (!info.country && !info.hosting && !info.tor)) return;
+      member.network = noteSignIn(member.network, info, this.now());
+      await this.checkRisk(site, repo, member);
+      await repo.saveMember(member);
+    } catch (e) { console.error('[network]', site.id, (e as Error).message); }
+  }
+
+  /** Puts a member in the moderation queue when their review flags are new. Saves the item, not the member. */
+  private async checkRisk(site: Site, repo: SiteRepo, member: Member) {
+    const key = riskKey(member);
+    if (!key || key === member.risk?.clearedKey) return;
+    const all = riskFlags(member), flags = all.filter((f) => f.review);
+    const open = member.risk?.openItemId ? await repo.getModeration(member.risk.openItemId) : null;
+    const reasons = riskReasons(all);
+    const summary = flags.map((f) => f.text).join(' ');
+    if (open && open.status === 'pending') {
+      if (open.summary !== summary) await repo.saveModeration({ ...open, summary, reasons });
+      return;
+    }
+    const id = randomId('mod_');
+    await repo.saveModeration({ id, kind: 'risk', refId: member.id, memberId: member.id, summary, reasons, status: 'pending', createdAt: this.iso() });
+    member.risk = { ...member.risk, openItemId: id };
   }
 
   private newMember(): Member {
@@ -276,6 +309,7 @@ export class Platform {
     if (!member) { member = this.newMember(); isNew = true; } // Apple "hide my email" without a relay address
     member.identityHashes = [...new Set([...(member.identityHashes ?? []), idHash])];
     await repo.saveMember(member);
+    if (member.status !== 'suspended') await this.noteNetwork(site, repo, member, meta.ip);
     return this.startSession(site, member, isNew);
   }
 
@@ -374,6 +408,7 @@ export class Platform {
         headline: this.headline(ctx.site, m),
         likedByMe: liked.has(m.id),
         isNew: now.getTime() - Date.parse(m.createdAt) < ctx.site.settings.discover.newMemberDays * 86_400_000,
+        vip: this.tierOf(m) === 'vip',
       };
     });
   }
@@ -396,7 +431,8 @@ export class Platform {
   // ---------------- My profile and photos ----------------
 
   async myProfile(ctx: MemberCtx): Promise<MyProfile> {
-    const { emailHash, emailEnc, phoneHash, phoneEnc, ...rest } = ctx.me;
+    // network and risk are for admins only; showing them would tell a scammer what gave them away
+    const { emailHash, emailEnc, phoneHash, phoneEnc, network, risk, ...rest } = ctx.me;
     const crypto = this.crypto(ctx.site);
     const contactRaw = emailEnc ? await crypto.decrypt(emailEnc) : phoneEnc ? await crypto.decrypt(phoneEnc) : '';
     const photos = await ctx.repo.listPhotos(ctx.me.id);
@@ -483,6 +519,8 @@ export class Platform {
       const missing = ctx.site.fields.filter((f) => f.required && (m.fields[f.key] === undefined || m.fields[f.key] === ''));
       if (m.displayName && m.city && !missing.length) m.profileComplete = true;
     }
+    // Sign-up sets the country after the first sign-in, so compare again whenever it or the profile text changes.
+    if (patch.location || patch.postal !== undefined || patch.about !== undefined) await this.checkRisk(ctx.site, ctx.repo, m);
     await ctx.repo.saveMember(m);
     if (nicheCheck && m.profileComplete) {
       for (const f of memberFlags(ctx.site, m)) await flagMember(ctx.repo, m.id, f, this.iso());
@@ -683,7 +721,8 @@ export class Platform {
     if (f.withPhoto) cards = cards.filter((c) => c.mainPhoto);
     const byId = new Map(rows.map((m) => [m.id, m]));
 
-    const sort = f.sort ?? 'best';
+    const sort = f.sort ?? 'recent';
+    if (sort !== 'recent' && !this.perms(ctx).sortBrowse) throw this.upgradeError(ctx, (p) => p.sortBrowse !== false, 'sort by distance or new members');
     const vipFrom = new Set((await ctx.repo.listLikesTo(ctx.me.id)).filter((l) => l.vip).map((l) => l.fromId));
     const score = new Map(cards.map((c) => [c.id, this.score(ctx, byId.get(c.id)!, !!c.mainPhoto, vipFrom.has(c.id))]));
     cards.sort((a, b) => {
@@ -739,7 +778,7 @@ export class Platform {
     this.changed();
     return {
       ...card,
-      about: m.about, gender: m.gender, lastActiveAt: m.lastActiveAt,
+      about: m.about, gender: m.gender,
       ...(m.hiddenPrefs?.seeking ? {} : { seeking: m.seeking }),
       ...(m.hiddenPrefs?.ages ? {} : { ageMin: m.ageMin, ageMax: m.ageMax }),
       ...(preview ? { preview: true } : {}),
@@ -1434,6 +1473,7 @@ export class Platform {
         v.profileText = about;
         v.contactMatches = findContactInfo(about);
       }
+      if (i.kind === 'risk') { const m = members.get(i.memberId); v.flags = m ? riskFlags(m) : []; }
       out.push(v);
     }
     return out;
@@ -1469,6 +1509,13 @@ export class Platform {
     } else if (item.kind === 'profile' && decision === 'reject') {
       const m = await repo.getMember(item.memberId);
       if (m) await repo.saveMember({ ...m, about: '' });
+    } else if (item.kind === 'risk') {
+      // approve = looks fine: these flags stay quiet until something new shows up. reject = suspend.
+      const m = await repo.getMember(item.memberId);
+      if (m) {
+        const risk = { ...m.risk, openItemId: undefined, ...(decision === 'approve' ? { clearedKey: riskKey(m) } : {}) };
+        await repo.saveMember({ ...m, risk, ...(decision === 'reject' ? { status: 'suspended' as const } : {}) });
+      }
     }
     await repo.saveModeration({ ...item, status, decidedAt: this.iso(), decidedBy: admin.email });
     await this.audit(admin, `moderation.${decision}`, site.id, item.memberId, item.kind);
@@ -1551,7 +1598,10 @@ export class Platform {
     const ctx: MemberCtx = { site, repo, me: m, platform: 'web' };
     const profile = await this.buildProfile(ctx, m, true);
     const photos = (await repo.listPhotos(m.id)).map((p) => this.photoView(ctx, p, { owner: true }));
-    return { profile, photos, status: m.status, profileComplete: m.profileComplete, createdAt: m.createdAt, imported: !!m.imported };
+    const network = m.network ? {
+      countries: m.network.countries.map((c) => ({ ...c, name: countryName(c.code) })), hosting: m.network.hosting, torAt: m.network.torAt,
+    } : undefined;
+    return { profile, photos, status: m.status, profileComplete: m.profileComplete, createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, imported: !!m.imported, flags: riskFlags(m), network, country: m.country };
   }
 
   async adminMembers(admin: AdminUser, siteId: string, opts: { search?: string; page?: number }) {
@@ -1565,7 +1615,7 @@ export class Platform {
       out.push({
         id: m.id, displayName: m.displayName || '(unfinished signup)', age: ageFromBirthYear(m.birthYear, this.now()),
         city: m.city, status: m.status, tier: this.tierOf(m), createdAt: m.createdAt, lastActiveAt: m.lastActiveAt,
-        photoCount: photos.filter((p) => p.memberId === m.id).length, reports: await repo.countReports(m.id),
+        photoCount: photos.filter((p) => p.memberId === m.id).length, reports: await repo.countReports(m.id), flags: riskFlags(m),
       });
     }
     return { total, page, rows: out };

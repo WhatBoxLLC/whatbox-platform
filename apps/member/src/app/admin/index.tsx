@@ -3,7 +3,7 @@
 import {
   ApiError, type AdminApi, type AdminEventRow, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView,
-  type ProfileFieldDef, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms,
+  type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
 } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
@@ -268,6 +268,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
     message: ['Held message', 'Release to recipient', 'Keep blocked'],
     report: ['Member report', 'Suspend member', 'Dismiss'],
     profile: ['Profile text', 'Looks fine', 'Clear all of "About me"'],
+    risk: ['Possible scammer', 'Looks fine', 'Suspend member'],
     member: ['Account review', 'Looks fine', 'Suspend account'],
   };
   const runNiche = async () => {
@@ -307,7 +308,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
         </View>
       ) : null}
       {nicheRun.note ? <Notice tone="success" icon="check">{nicheRun.note}</Notice> : null}
-      {!items ? <Loading /> : items.length === 0 ? <Notice tone="success" icon="check">Nothing waiting. New uploads, held messages and reports land here.</Notice> : items.map((i) => (
+      {!items ? <Loading /> : items.length === 0 ? <Notice tone="success" icon="check">Nothing waiting. New uploads, held messages, reports and sign-in location flags land here.</Notice> : items.map((i) => (
         <Card key={i.id} style={{ flexDirection: 'row', gap: 16, flexWrap: 'wrap' }}>
           {i.photo ? (
             <Pressable onPress={() => setBig(i.photo!)} accessibilityRole="button" accessibilityLabel="View photo larger">
@@ -316,7 +317,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
             </Pressable>
           ) : (
             <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: i.kind === 'message' ? '#FFF4E5' : t.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name={i.kind === 'message' ? 'chat' : i.kind === 'report' || i.kind === 'member' ? 'flag' : 'user'} color={i.kind === 'message' ? '#8A5A12' : t.accent} />
+              <Icon name={i.kind === 'message' ? 'chat' : i.kind === 'report' || i.kind === 'member' ? 'flag' : i.kind === 'risk' ? 'globe' : 'user'} color={i.kind === 'message' ? '#8A5A12' : t.accent} />
             </View>
           )}
           <View style={{ flex: 1, minWidth: 240, gap: 6 }}>
@@ -328,7 +329,21 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
             {i.messageBody ? <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Txt size={15}>"{i.messageBody}"</Txt></View> : null}
             {i.kind === 'profile' && i.profileText !== undefined
               ? <ProfileTextReview item={i} onDecide={(d, text) => decide(i.id, d, text)} rejectLabel={labels.profile[2]} approveLabel={labels.profile[1]} />
-              : (
+              : i.kind === 'risk' ? (
+                <>
+                  {/* what raised it (saved then), plus today's hints when they add something */}
+                  <Notice tone="warn" icon="globe">{i.summary}</Notice>
+                  <RiskNotes flags={(i.flags ?? []).filter((f) => !i.summary.includes(f.text))} />
+                  <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>{i.reasons.map((r) => <Badge key={r} label={r} tone="accent" />)}</View>
+                  {i.status === 'pending' ? (
+                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+                      <Btn size="sm" label="See profile" kind="secondary" onPress={() => setOpenId(i.memberId)} />
+                      <Btn size="sm" label={labels.risk[1]} onPress={() => decide(i.id, 'approve')} />
+                      <Btn size="sm" label={labels.risk[2]} kind="danger" onPress={() => decide(i.id, 'reject')} />
+                    </View>
+                  ) : null}
+                </>
+              ) : (
                 <>
                   {i.kind !== 'member' ? <Txt size={15}>{i.summary}</Txt> : null}
                   <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
@@ -354,6 +369,21 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
       ))}
       <PhotoLightbox photo={big} onClose={() => setBig(null)} />
       <MemberProfilePanel api={api} siteId={siteId} memberId={openId} onClose={() => setOpenId(null)} />
+    </View>
+  );
+}
+
+const RISK_BADGE: Record<RiskFlag['code'], string> = {
+  country_mismatch: 'Location mismatch', tor: 'Tor', hosting: 'VPN or hosting', dropped_i: 'Dropped "I"', spelling: 'British spelling', scam_phrases: 'Scam wording',
+};
+
+/** Hints from where a member signs in. They are for a person to judge; nothing is blocked automatically. */
+function RiskNotes({ flags }: { flags: RiskFlag[] }) {
+  if (!flags.length) return null;
+  return (
+    <View style={{ gap: 6 }}>
+      {flags.map((f) => <Notice key={f.code} tone={f.review ? 'warn' : 'info'} icon="globe">{f.text}</Notice>)}
+      <Txt sub size={12}>Hints, not proof: VPNs, travel and phone networks can show another country, and plenty of honest people write this way. Nothing is blocked automatically. IP country data by DB-IP (db-ip.com, CC BY 4.0); we keep only the country and network type, never the IP address.</Txt>
     </View>
   );
 }
@@ -498,8 +528,10 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
                   {m.tier !== 'free' ? <Badge label={m.tier === 'vip' ? '★ VIP' : 'Paid'} tone={m.tier === 'vip' ? 'alert' : 'accent'} /> : null}
                   {m.status === 'suspended' ? <Badge label="Suspended" tone="alert" /> : null}
                   {m.reports ? <Badge label={`${m.reports} report${m.reports > 1 ? 's' : ''}`} tone="alert" /> : null}
+                  {m.flags.map((f) => <Badge key={f.code} label={RISK_BADGE[f.code]} tone={f.review ? 'alert' : 'dark'} />)}
                 </View>
                 <Txt sub size={13}>{m.city || 'No city yet'} · {m.photoCount} photos · joined {relTime(m.createdAt)} · active {relTime(m.lastActiveAt)}</Txt>
+                {m.flags[0] ? <Txt size={13} color={t.alert}>{m.flags[0].text}</Txt> : null}
               </Pressable>
               <Segmented<Tier> value={m.tier} onChange={async (tier) => { await api.setMemberTier(siteId, m.id, tier); load(); }}
                 options={TIERS.map((x) => ({ value: x, label: x === 'free' ? 'Free' : x === 'paid' ? 'Paid' : 'VIP' }))} />
@@ -563,10 +595,17 @@ function MemberProfilePanel({ api, siteId, memberId, onClose }: { api: AdminApi;
                       {p.tier !== 'free' ? <Badge label={p.tier === 'vip' ? 'VIP' : 'Paid'} /> : null}
                     </View>
                     <Txt sub size={14}>{p.gender}{p.seeking ? ` · looking for ${p.seeking.join(', ')}` : ''}{p.ageMin ? ` · ages ${p.ageMin} to ${p.ageMax}` : ''}</Txt>
-                    <Txt sub size={14}>Joined {relTime(data.createdAt)} · active {relTime(p.lastActiveAt)}</Txt>
+                    <Txt sub size={14}>Joined {relTime(data.createdAt)} · active {relTime(data.lastActiveAt)}</Txt>
                   </View>
                 </View>
                 {p.cautions.length ? p.cautions.map((c) => <Notice key={c} tone="warn">{c}</Notice>) : null}
+                {data.flags.length ? <RiskNotes flags={data.flags} /> : null}
+                {data.network?.countries.length ? (
+                  <Txt sub size={14}>
+                    Signs in from: {data.network.countries.map((c) => `${c.name} (${c.count === 1 ? 'once' : `${c.count} times`}, last ${relTime(c.lastAt)})`).join(', ')}
+                    {data.network.hosting ? ` · last VPN or hosting network: ${data.network.hosting.org}` : ''}
+                  </Txt>
+                ) : null}
                 <View style={{ gap: 6 }}>
                   <Txt bold>About me</Txt>
                   {p.about ? <Highlighted text={p.about} matches={findContactInfo(p.about)} /> : <Txt sub size={15}>Empty.</Txt>}
@@ -951,6 +990,7 @@ const PERMS: { key: keyof TierPerms; label: string; kind: 'bool' | 'tiers' }[] =
   { key: 'seeWhoViewed', label: 'See who viewed them', kind: 'bool' },
   { key: 'startConversations', label: 'Start conversations', kind: 'bool' },
   { key: 'priorityLikes', label: 'Their likes go to the top', kind: 'bool' },
+  { key: 'sortBrowse', label: 'Sort Browse by distance or new members', kind: 'bool' },
   { key: 'seeLikesFrom', label: 'See likes from', kind: 'tiers' },
   { key: 'readMessagesFrom', label: 'Read and answer messages from', kind: 'tiers' },
 ];
@@ -981,7 +1021,7 @@ function TierMatrix({ site, save }: { site: Site; save: (p: Parameters<AdminApi[
           <View key={p.key} style={{ flexDirection: 'row', borderTopWidth: 1, borderColor: t.line, backgroundColor: i % 2 ? t.ground : t.surface, alignItems: 'center' }}>
             <View style={{ flex: 1.6, padding: 10 }}><Txt size={14}>{p.label}</Txt></View>
             {TIERS.map((x) => {
-              const v = ms.tiers[x][p.key];
+              const v = p.key === 'sortBrowse' ? canSortBrowse(ms, x) : ms.tiers[x][p.key];
               return (
                 <View key={x} style={{ flex: 1, padding: 8 }}>
                   {p.kind === 'bool' ? (

@@ -12,7 +12,7 @@ import {
 import type { ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, Notifier, PaymentGateway, PhotoStore, SiteProvisioner, SiteRepo } from './repo';
 import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
 import { systemClock } from './repo';
-import { DEFAULT_LICENSING, DELETED_RETENTION_DAYS, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
+import { DEFAULT_LICENSING, DELETED_RETENTION_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage,
@@ -21,7 +21,7 @@ import type {
   AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
   ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
-  PhotoKind, PhotoRating, PhotoView, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
+  PhotoKind, PhotoRating, PhotoView, TakedownInput, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
   Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, EventView, ProfileEvent, RsvpStatus, SiteEvent,
 } from './types';
 
@@ -163,6 +163,36 @@ export class Platform {
       couples: couplesOn(site),
       googleTags: publicGoogleTags(site),
     };
+  }
+
+  // ---------------- Content removal requests (public form) ----------------
+
+  /**
+   * Anyone, member or not, can ask for content to be removed: someone pictured without consent, a
+   * stolen photo, someone under 18. It goes to the moderation queue at once. The requester's contact
+   * address is encrypted with the site's key and only shown to admins.
+   */
+  async submitTakedown(site: Site, input: TakedownInput, meta: { ip?: string } = {}) {
+    const contact = String(input.contact ?? '').trim().toLowerCase();
+    const details = String(input.details ?? '').trim();
+    const where = String(input.where ?? '').trim().slice(0, 500);
+    const name = String(input.name ?? '').trim().slice(0, 80);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact) || contact.length > 200) throw new RuleError('bad_contact', 'Enter an email address so we can reply.');
+    if (details.length < 10) throw new RuleError('bad_details', 'Tell us a little about what should be removed and why.');
+    if (details.length > 2000) throw new RuleError('bad_details', 'Keep it under 2,000 characters.');
+    if (meta.ip) await this.limit(`takedown:${site.id}:${meta.ip}`, 3600, 5, 'Too many requests. Try again in an hour, or contact us through the help link.');
+    const crypto = this.crypto(site);
+    const repo = await this.repo(site);
+    const id = randomId('mod_');
+    await repo.saveModeration({
+      id, kind: 'takedown', refId: id, memberId: '',
+      summary: `Removal request${input.aboutMe ? ' from someone pictured' : ''}: ${details.slice(0, 200)}`,
+      reasons: [input.aboutMe ? 'about the requester' : 'reported by someone else', 'public form'],
+      status: 'pending', createdAt: this.iso(),
+      takedown: { name, contactEnc: await crypto.encrypt(contact), contactMasked: maskTarget('email', contact), where, details, aboutMe: !!input.aboutMe },
+    });
+    this.changed();
+    return { ok: true };
   }
 
   // ---------------- Public page views (cookieless) ----------------
@@ -439,6 +469,8 @@ export class Platform {
 
   private visibleToOthers(site: Site, p: Photo) {
     if (p.status === 'rejected') return false;
+    // Explicit photos are always reviewed before anyone else sees them, whatever the site's setting.
+    if (p.rating === 'explicit' && p.status !== 'approved') return false;
     if (p.status === 'pending' && site.settings.photoModeration === 'pre') return false;
     return true;
   }
@@ -653,10 +685,11 @@ export class Platform {
     }
   }
 
-  async addPhoto(ctx: MemberCtx, input: { kind: PhotoKind; rating?: PhotoRating; url?: string; tone?: [string, string]; file?: { data: Uint8Array; contentType: string } }) {
+  async addPhoto(ctx: MemberCtx, input: { kind: PhotoKind; rating?: PhotoRating; url?: string; tone?: [string, string]; file?: { data: Uint8Array; contentType: string }; consent?: boolean }) {
     const rating = input.rating ?? 'safe';
     const existing = await ctx.repo.listPhotos(ctx.me.id);
     checkPhotoAllowed(ctx.site, input.kind, rating, existing);
+    const consent = this.photoConsent(ctx, input.consent);
     const id = randomId('ph_');
     let blobKey: string | undefined;
     if (input.file) {
@@ -678,6 +711,7 @@ export class Platform {
     const photo: Photo = {
       id, memberId: ctx.me.id, kind: input.kind, rating, status: 'pending',
       url: blobKey ? undefined : input.url, blobKey, tone: input.tone, sort: Date.now(), createdAt: this.iso(),
+      ...(consent ? { consent } : {}),
     };
     await ctx.repo.savePhoto(photo);
     await ctx.repo.saveModeration({
@@ -688,7 +722,7 @@ export class Platform {
     return this.myProfile(ctx);
   }
 
-  async updatePhoto(ctx: MemberCtx, id: string, patch: { kind?: PhotoKind; rating?: PhotoRating }) {
+  async updatePhoto(ctx: MemberCtx, id: string, patch: { kind?: PhotoKind; rating?: PhotoRating; consent?: boolean }) {
     const photos = await ctx.repo.listPhotos(ctx.me.id);
     const p = photos.find((x) => x.id === id);
     if (!p) throw new RuleError('not_found', 'Photo not found.', 404);
@@ -697,6 +731,17 @@ export class Platform {
     if (kind !== p.kind || rating !== p.rating) {
       const others = photos.filter((x) => x.id !== id);
       checkPhotoAllowed(ctx.site, kind, rating, others);
+      if (rating === 'explicit' && p.rating !== 'explicit') {
+        // Newly marked explicit: needs the uploader's confirmation (on adult sites) and a fresh review.
+        const consent = p.consent ?? this.photoConsent(ctx, patch.consent);
+        await ctx.repo.savePhoto({ ...p, kind, rating, status: 'pending', ...(consent ? { consent } : {}) });
+        await ctx.repo.saveModeration({
+          id: randomId('mod_'), kind: 'photo', refId: p.id, memberId: ctx.me.id,
+          summary: `Photo re-marked explicit`, reasons: ['marked explicit'], status: 'pending', createdAt: this.iso(),
+        });
+        this.changed();
+        return this.myProfile(ctx);
+      }
       if (kind === 'main') {
         const oldMain = others.find((x) => x.kind === 'main');
         if (oldMain) await ctx.repo.savePhoto({ ...oldMain, kind: p.kind === 'private' ? 'public' : p.kind });
@@ -705,6 +750,13 @@ export class Platform {
       this.changed();
     }
     return this.myProfile(ctx);
+  }
+
+  /** Adult sites: every upload needs the uploader to confirm age and consent for everyone shown. */
+  private photoConsent(ctx: MemberCtx, given: boolean | undefined): Photo['consent'] | undefined {
+    if (ctx.site.settings.mode !== 'adult') return undefined;
+    if (given !== true) throw new RuleError('consent_required', 'Confirm that everyone in the photo is 18 or older and agreed to it being posted.');
+    return { at: this.iso(), statement: PHOTO_CONSENT_STATEMENT };
   }
 
   async deletePhoto(ctx: MemberCtx, id: string) {
@@ -1625,6 +1677,11 @@ export class Platform {
         const m = members.get(i.memberId);
         v.flags = m ? riskFlags(m) : [];
         v.confidence ??= riskConfidence(v.flags) ?? 'low';
+      }
+      if (i.kind === 'takedown' && i.takedown) {
+        v.memberName = i.takedown.name || 'someone using the public form';
+        v.takedownContact = await this.crypto(site).decrypt(i.takedown.contactEnc).catch(() => i.takedown!.contactMasked);
+        v.takedown = { ...i.takedown, contactEnc: '' }; // ciphertext stays on the server
       }
       out.push(v);
     }

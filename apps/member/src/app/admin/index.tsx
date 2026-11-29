@@ -282,6 +282,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
     risk: ['Possible scammer', 'Looks fine', 'Suspend member'],
     member: ['Account review', 'Looks fine', 'Suspend account'],
     email: ['Lost access to email', 'Move account to the new email', 'Decline'],
+    takedown: ['Removal request', 'Done: content removed', 'No action needed'],
   };
   const runNiche = async () => {
     setNicheRun({ busy: true });
@@ -332,7 +333,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
             </Pressable>
           ) : (
             <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: i.kind === 'message' ? '#FFF4E5' : t.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name={i.kind === 'message' ? 'chat' : i.kind === 'report' || i.kind === 'member' ? 'flag' : i.kind === 'risk' ? 'globe' : i.kind === 'email' ? 'send' : 'user'} color={i.kind === 'message' ? '#8A5A12' : t.accent} />
+              <Icon name={i.kind === 'message' ? 'chat' : i.kind === 'report' || i.kind === 'member' ? 'flag' : i.kind === 'risk' ? 'globe' : i.kind === 'email' ? 'send' : i.kind === 'takedown' ? 'flag' : 'user'} color={i.kind === 'message' ? '#8A5A12' : t.accent} />
             </View>
           )}
           <View style={{ flex: 1, minWidth: 240, gap: 6 }}>
@@ -356,6 +357,22 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                       <Btn size="sm" label="See profile" kind="secondary" onPress={() => setOpenId(i.memberId)} />
                       <Btn size="sm" label={labels.risk[1]} onPress={() => decide(i.id, 'approve')} />
                       <Btn size="sm" label={labels.risk[2]} kind="danger" onPress={() => decide(i.id, 'reject')} />
+                    </View>
+                  ) : null}
+                </>
+              ) : i.kind === 'takedown' && i.takedown ? (
+                <>
+                  {/* From the public "Report content" form. Find the content (See profile on the member, or Members search), remove it, then mark done. */}
+                  <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12, gap: 6 }}>
+                    <Txt size={15}>{i.takedown.details}</Txt>
+                    {i.takedown.where ? <Txt sub size={14}>Where: {i.takedown.where}</Txt> : null}
+                    <Txt sub size={14}>{i.takedown.aboutMe ? 'They say they are pictured in it.' : 'Reported on behalf of someone else.'} Reply to: {i.takedownContact}</Txt>
+                  </View>
+                  <Txt sub size={13}>Remove the content while you look into it. Anything showing someone under 18 must also be reported to the authorities (in the US, the NCMEC CyberTipline).</Txt>
+                  {i.status === 'pending' ? (
+                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+                      <Btn size="sm" label={labels.takedown[1]} onPress={() => decide(i.id, 'approve')} />
+                      <Btn size="sm" label={labels.takedown[2]} kind="secondary" onPress={() => decide(i.id, 'reject')} />
                     </View>
                   ) : null}
                 </>

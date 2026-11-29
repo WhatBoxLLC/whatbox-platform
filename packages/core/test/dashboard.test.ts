@@ -86,7 +86,7 @@ test('dashboards respect site access: owners see only their sites', async () => 
   assert.deepEqual(all.sites.map((s) => s.siteId), ['site_datealittle']);
   assert.equal(all.series.length, 30);
   const platform = await adminFor(mp, 'admin@whatbox.test');
-  assert.equal((await platform.dashboardAll(7)).sites.length, 4);
+  assert.equal((await platform.dashboardAll(7)).sites.length, 5);
   // demo member sign-in shows up only on that site's numbers
   const m = createLocalMemberApi(mp.platform, 'afterh', 'web');
   const st = await m.startVerification('email', DEMO_MEMBER_EMAIL);

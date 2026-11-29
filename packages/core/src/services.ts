@@ -846,7 +846,7 @@ export class Platform {
     if (patch.displayName !== undefined) {
       const n = patch.displayName.trim();
       if (n.length < 2 || n.length > NAME_MAX) throw new RuleError('bad_name', `Display name must be 2 to ${NAME_MAX} characters.`);
-      if (/\d{3,}|@|https?:/i.test(n)) throw new RuleError('bad_name', 'Display names cannot contain contact details.');
+      if (/\d{3,}|@|#\d|https?:/i.test(n) || findContactInfo(n).length) throw new RuleError('bad_name', 'Display names cannot contain contact details.');
       m.displayName = n;
     }
     if (patch.birthYear !== undefined) {
@@ -903,6 +903,11 @@ export class Platform {
         if (!def) throw new RuleError('bad_field', `Unknown field ${key}.`);
         if (value === undefined || value === null) { delete m.fields[key]; continue; } // a cleared answer
         validateField(def, value);
+        // Short answers (favorite games, details) can't hold contact details or gamer tags: refused, not queued,
+        // so nothing leaks while it waits. About me is longer and goes to the moderation queue instead.
+        if (def.type === 'text' && findContactInfo(value as string).length) {
+          throw new RuleError('contact_in_field', `Please keep contact details, gamer tags and usernames out of ${def.label}. You can share them in messages once you both choose to.`);
+        }
         m.fields[key] = value;
       }
     }
@@ -941,7 +946,7 @@ export class Platform {
       if (p.name !== undefined) {
         const n = String(p.name).trim();
         if (n.length > NAME_MAX) throw new RuleError('bad_name', `Keep names under ${NAME_MAX} characters.`);
-        if (/\d{3,}|@|https?:/i.test(n)) throw new RuleError('bad_name', 'Names cannot contain contact details.');
+        if (/\d{3,}|@|#\d|https?:/i.test(n) || findContactInfo(n).length) throw new RuleError('bad_name', 'Names cannot contain contact details.');
         cur.name = n || undefined;
       }
       if (p.gender !== undefined) {

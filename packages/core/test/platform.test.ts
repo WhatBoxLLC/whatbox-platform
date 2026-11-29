@@ -214,7 +214,7 @@ test('owner admin: site switcher only lists managed sites; owners cannot change 
   const st = await admin.start(DEMO_OWNER_EMAIL);
   admin.setToken((await admin.verify(st.challengeId, st.devCode!)).token);
   const me = await admin.me();
-  assert.equal(me.sites.length, 4);
+  assert.equal(me.sites.length, 5);
   await assert.rejects(admin.updateSite('site_afterh', { settings: { mode: 'standard' } }), /Only WhatBox/);
   const site = await admin.updateSite('site_afterh', { settings: { membership: { tiers: { free: { seeWhoViewed: true } } } } });
   assert.equal(site.settings.membership.tiers.free.seeWhoViewed, true);

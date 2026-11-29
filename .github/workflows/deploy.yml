@@ -97,7 +97,7 @@ jobs:
         run: |
           # A new role assignment can take a few minutes to apply.
           for i in $(seq 1 20); do
-            infra/scripts/bootstrap-secrets.sh "${{ steps.base.outputs.kv }}" site_afterh site_hfriends site_datealittle site_swingandscore \
+            infra/scripts/bootstrap-secrets.sh "${{ steps.base.outputs.kv }}" site_afterh site_hfriends site_datealittle site_swingandscore site_player2dating \
               && infra/scripts/bootstrap-ai-keys.sh "${{ steps.base.outputs.kv }}" && exit 0
             echo "waiting for Key Vault access…"; sleep 30
           done

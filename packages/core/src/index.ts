@@ -15,3 +15,4 @@ export * from './stub-payments';
 export * from './zoned-time';
 export * from './analytics';
 export * from './demo-analytics';
+export * from './update-check';

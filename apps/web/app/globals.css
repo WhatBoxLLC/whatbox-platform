@@ -107,3 +107,11 @@ summary{font-weight:700;cursor:pointer}
 .consent p{margin:0}
 .consent-actions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
 .consent .btn{min-height:44px;cursor:pointer;font:inherit;font-weight:700}
+/* "A new version is available" strip (UpdateBanner.tsx) */
+.update-banner{background:var(--accentSoft);color:var(--ink);border-bottom:1px solid var(--line);font-size:15px}
+.update-banner .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding-block:8px}
+.update-banner .wrap>span:first-child{flex:1 1 220px}
+.update-actions{display:flex;gap:8px;margin-left:auto}
+.update-banner button{min-height:36px;padding:0 14px;border-radius:min(var(--radius),18px);font:700 14px var(--body),system-ui,sans-serif;cursor:pointer}
+.update-reload{background:var(--accent);color:#fff;border:1.5px solid var(--accent)}
+.update-later{background:transparent;color:var(--ink);border:1.5px solid var(--line)}

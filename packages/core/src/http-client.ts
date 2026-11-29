@@ -115,7 +115,7 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     pass: (id) => req('POST', `/v1/members/${id}/pass`, {}),
     discover: () => req('GET', '/v1/discover'),
     block: (id, on) => req(on ? 'POST' : 'DELETE', `/v1/members/${id}/block`),
-    report: (id, reason) => req('POST', `/v1/members/${id}/report`, { reason }),
+    report: (id, reason, about) => req('POST', `/v1/members/${id}/report`, { reason, ...about }),
     activity: (kind) => req('GET', '/v1/activity/' + kind),
     subscribe: (onEvent) => {
       if (typeof XMLHttpRequest === 'undefined' || !token) return () => {};
@@ -157,7 +157,9 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     runNicheChecks: (id) => req('POST', s(id) + '/niche-checks', {}),
     members: (id, o) => req('GET', s(id) + '/members?search=' + encodeURIComponent(o.search ?? '') + '&page=' + (o.page ?? 1)),
     memberProfile: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m)),
-    setMemberStatus: (id, m, status) => req('PATCH', s(id) + '/members/' + m, { status }),
+    setMemberStatus: (id, m, status, o) => req('PATCH', s(id) + '/members/' + m, { status, ...o }),
+    memberConversations: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/conversations'),
+    memberConversation: (id, m, o) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/conversations/' + encodeURIComponent(o)),
     setMemberTier: (id, m, tier) => req('PATCH', s(id) + '/members/' + m + '/tier', { tier }),
     audit: (siteId) => req('GET', '/v1/admin/audit' + (siteId ? '?site=' + encodeURIComponent(siteId) : '')),
     platform: (month) => req('GET', '/v1/admin/platform' + (month ? '?month=' + encodeURIComponent(month) : '')),

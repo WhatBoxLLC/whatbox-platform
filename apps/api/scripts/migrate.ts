@@ -3,7 +3,7 @@
 // Also brings each site's public look up to date and adds starter public pages (landing copy, footer
 // pages, guides) that a site doesn't have yet. It never touches members, and never overwrites a page an
 // admin edited or brings back one an admin deleted.
-import { addStarterPages, seedSites, upgradeSiteFields, upgradeSiteTheme, type Site } from '@whatbox/core';
+import { addPolicyNotices, addStarterPages, seedSites, upgradeSiteFields, upgradeSiteTheme, type Site } from '@whatbox/core';
 import { Client } from 'pg';
 import { config, dbUrl } from '../src/config';
 import { closePools, pool } from '../src/db-pool';
@@ -29,6 +29,8 @@ import { applySql, ensureDb } from '../src/provision';
     if (upgradeSiteTheme(doc)) console.log(`updated look for ${doc.slug}`);
     const wrote = await addStarterPages(doc, new PgSiteRepo(pool(siteDbName(doc.slug))), new Date());
     if (wrote.length) console.log(`${doc.slug}: added pages ${wrote.join(', ')}`);
+    const notices = await addPolicyNotices(doc, new PgSiteRepo(pool(siteDbName(doc.slug))), new Date());
+    if (notices.length) console.log(`${doc.slug}: added the message-review paragraph to ${notices.join(', ')}`);
     if (JSON.stringify(doc) !== before) await c.query('UPDATE sites SET doc=$2, updated_at=now() WHERE id=$1', [doc.id, doc]);
   }
   await c.end();

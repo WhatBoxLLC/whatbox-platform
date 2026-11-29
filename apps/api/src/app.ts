@@ -6,7 +6,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { normalizeImage } from './photos';
 import { safeReturnUrl } from './payments';
-import { type ActivityKind, type ClientPlatform, type ContentPage, type ModerationDecision, type PhotoKind, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type Tier } from '@whatbox/core';
+import { type ActivityKind, type ClientPlatform, type ContentPage, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type Tier } from '@whatbox/core';
 import type { Request, Response } from 'express';
 
 export const PLATFORM = 'PLATFORM';
@@ -147,8 +147,9 @@ export class MembersController extends SiteScoped {
   @Delete(':id/like') async unlike(@Req() r: Request, @Param('id') id: string) { return this.p.like(await this.ctx(r), id, false); }
   @Post(':id/block') async block(@Req() r: Request, @Param('id') id: string) { return this.p.block(await this.ctx(r), id, true); }
   @Delete(':id/block') async unblock(@Req() r: Request, @Param('id') id: string) { return this.p.block(await this.ctx(r), id, false); }
-  @Post(':id/report') async report(@Req() r: Request, @Param('id') id: string, @Body() b: { reason?: string }) {
-    return this.p.report(await this.ctx(r), id, String(b.reason ?? ''));
+  @Post(':id/report') async report(@Req() r: Request, @Param('id') id: string, @Body() b: { reason?: string; messageId?: string; photoId?: string }) {
+    const about = { ...(typeof b.messageId === 'string' ? { messageId: b.messageId } : {}), ...(typeof b.photoId === 'string' ? { photoId: b.photoId } : {}) };
+    return this.p.report(await this.ctx(r), id, String(b.reason ?? ''), about);
   }
   @Post(':id/private-access') async request(@Req() r: Request, @Param('id') id: string) { return { status: await this.p.requestAccess(await this.ctx(r), id) }; }
 }
@@ -232,8 +233,15 @@ export class AdminController {
   @Get('sites/:site/members/:id') async memberProfile(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
     return this.p.adminMemberProfile(await this.admin(a), s, id);
   }
-  @Patch('sites/:site/members/:id') async memberStatus(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { status: 'active' | 'suspended' }) {
-    return this.p.adminSetMemberStatus(await this.admin(a), s, id, b.status);
+  @Patch('sites/:site/members/:id') async memberStatus(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { status: 'active' | 'suspended'; reason?: SuspendReason; notifyContacts?: boolean }) {
+    const reason = b.reason === 'scam' || b.reason === 'safety' || b.reason === 'other' ? b.reason : undefined;
+    return this.p.adminSetMemberStatus(await this.admin(a), s, id, b.status, { reason, notifyContacts: b.notifyContacts === true });
+  }
+  @Get('sites/:site/members/:id/conversations') async memberConversations(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminMemberConversations(await this.admin(a), s, id);
+  }
+  @Get('sites/:site/members/:id/conversations/:other') async memberConversation(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Param('other') o: string) {
+    return this.p.adminMemberConversation(await this.admin(a), s, id, o);
   }
   @Patch('sites/:site/members/:id/tier') async memberTier(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { tier: Tier }) {
     return this.p.adminSetMemberTier(await this.admin(a), s, id, b.tier);

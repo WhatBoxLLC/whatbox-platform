@@ -693,6 +693,95 @@ test('admin can open a member profile with every photo', async () => {
   const v = await admin.memberProfile('site_afterh', me.member.id);
   assert.equal(v.profile.id, me.member.id);
   assert.ok(v.photos.some((p) => p.kind === 'private' && !p.placeholder), 'admin sees private photos unlocked');
+  assert.ok(v.answers.some((x) => x.key === 'hsv_status'), 'admin sees every answer');
+  assert.deepEqual(v.nicheFlags, [], 'AfterH is not a niche-check site');
+});
+
+test('members report a message or a photo; admin sees it in the queue and the profile', async () => {
+  const { mp, api } = await signIn();
+  const convs = await api.conversations();
+  const priya = convs.find((c) => c.other.displayName === 'Priya')!.other;
+  const theirs = (await api.conversation(priya.id)).messages.find((m) => !m.fromMe)!;
+  await api.report(priya.id, 'Asked for money', { messageId: theirs.id });
+  const mine = (await api.conversation(priya.id)).messages.find((m) => m.fromMe);
+  if (mine) await assert.rejects(api.report(priya.id, 'x', { messageId: mine.id }), /not found/i);
+  const prof = await api.profile(priya.id);
+  await api.report(priya.id, 'Stolen or fake photo', { photoId: prof.mainPhoto!.id });
+
+  const admin = await ownerAdmin(mp);
+  const queue = await admin.moderation('site_afterh', 'pending');
+  const msgItem = queue.find((q) => q.kind === 'report' && q.messageId === theirs.id)!;
+  assert.equal(msgItem.messageBody, (await api.conversation(priya.id)).messages.find((m) => m.id === theirs.id)!.body);
+  assert.ok(msgItem.reasons.includes('reported a message'));
+  const photoItem = queue.find((q) => q.kind === 'report' && q.photoId === prof.mainPhoto!.id)!;
+  assert.equal(photoItem.photo?.id, prof.mainPhoto!.id);
+  await admin.decide('site_afterh', photoItem.id, 'remove_photo');
+  const view = await admin.memberProfile('site_afterh', priya.id);
+  assert.equal(view.photos.find((p) => p.id === prof.mainPhoto!.id)!.status, 'rejected');
+  assert.equal(view.reports.count, 2);
+  assert.ok(view.reports.recent.some((r) => r.about === 'message' && r.reason === 'Asked for money'));
+});
+
+test('admin reviews a member\'s messages read-only, and every look is audited', async () => {
+  const { mp, api } = await signIn();
+  const me = await api.me();
+  const priya = (await api.conversations()).find((c) => c.other.displayName === 'Priya')!.other;
+  const admin = await ownerAdmin(mp);
+  const rows = await admin.memberConversations('site_afterh', priya.id);
+  const withAlex = rows.find((r) => r.otherId === me.member.id)!;
+  assert.ok(withAlex.sent + withAlex.received > 0);
+  const msgs = await admin.memberConversation('site_afterh', priya.id, me.member.id);
+  assert.equal(msgs.length, withAlex.sent + withAlex.received);
+  const unread = msgs.filter((m) => m.fromId === priya.id && !m.readAt).length;
+  assert.equal((await admin.memberConversation('site_afterh', priya.id, me.member.id)).filter((m) => m.fromId === priya.id && !m.readAt).length, unread, 'nothing marked read');
+  const log = await admin.audit('site_afterh');
+  assert.ok(log.some((e) => e.action === 'member.messages.list' && e.target === priya.id));
+  assert.ok(log.some((e) => e.action === 'member.messages.view' && e.target === priya.id && e.detail?.includes(me.member.id)));
+  // another site's owner can't read them
+  const outsider = await adminSignIn(mp, 'nobody@example.com').catch(() => null);
+  if (outsider) await assert.rejects(outsider.memberConversations('site_afterh', priya.id));
+});
+
+test('suspending with a notice emails each contact once, with neutral wording', async () => {
+  const { mp, api } = await signIn();
+  const me = await api.me();
+  const priya = (await api.conversations()).find((c) => c.other.displayName === 'Priya')!.other;
+  const admin = await ownerAdmin(mp);
+  const r = await admin.setMemberStatus('site_afterh', priya.id, 'suspended', { reason: 'scam', notifyContacts: true });
+  assert.ok(r.notified >= 1);
+  const toAlex = mp.sentNotices.filter((n) => n.displayName === 'Priya');
+  assert.ok(toAlex.some((n) => n.email === DEMO_MEMBER_EMAIL));
+  await admin.setMemberStatus('site_afterh', priya.id, 'active');
+  const again = await admin.setMemberStatus('site_afterh', priya.id, 'suspended', { reason: 'scam', notifyContacts: true });
+  assert.equal(again.notified, 0, 'sent once per member');
+  assert.ok((await admin.memberProfile('site_afterh', priya.id)).safetyNoticeAt);
+
+  const { safetyNoticeContent, seedSites } = await import('../src/index');
+  const [afterh] = seedSites(new Date());
+  const c = safetyNoticeContent(afterh, 'Priya');
+  assert.equal(afterh.settings.mode, 'sensitive');
+  assert.ok(!c.subject.includes(afterh.name), 'discreet subject on sensitive sites');
+  assert.ok(!c.text.split('\n\n')[0].includes(afterh.name), 'discreet opening line');
+  assert.match(c.text, /violating our safety guidelines/);
+  assert.match(c.text, /Never send money/);
+  assert.doesNotMatch(c.text, /scam|fraud|criminal/i);
+  void me;
+});
+
+test('policy paragraph is added once to existing Privacy and Terms pages', async () => {
+  const { addPolicyNotices, seedSites } = await import('../src/index');
+  const site = seedSites(new Date())[0];
+  const pages = new Map<string, any>([
+    ['privacy', { slug: 'privacy', body: 'Old privacy text', updatedAt: '' }],
+    ['terms', { slug: 'terms', body: 'Old terms text', updatedAt: '' }],
+  ]);
+  const repo = { listPages: async () => [...pages.values()], savePage: async (p: any) => { pages.set(p.slug, p); } };
+  assert.deepEqual((await addPolicyNotices(site, repo, new Date())).sort(), ['privacy', 'terms']);
+  assert.match(pages.get('privacy').body, /^Old privacy text\n\nSafety reviews\./);
+  assert.match(pages.get('terms').body, /Moderators may review/);
+  pages.set('privacy', { ...pages.get('privacy'), body: 'Admin rewrote it' });
+  assert.deepEqual(await addPolicyNotices(site, repo, new Date()), [], 'never re-added');
+  assert.equal(pages.get('privacy').body, 'Admin rewrote it');
 });
 
 test('profiles never send join or last-active dates to members; admins still get them', async () => {

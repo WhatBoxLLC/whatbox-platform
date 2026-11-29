@@ -5,6 +5,9 @@
 //  - sensitive sites: nothing in the subject, preview line or footer says what the site is about
 import type { Campaign, Site } from './types';
 
+/** WhatBox LLC's postal address, the default footer address on WhatBox's own sites (Jeff, Nov 29 2026). */
+export const WHATBOX_MAILING_ADDRESS = 'WhatBox, LLC\n3400 N. Central Expy. 110-316\nRichardson, TX 75080';
+
 export interface CampaignCopy { subject: string; preheader: string; heading: string; body: string; buttonLabel: string }
 
 const SIGN_IN_NOTE = 'There are no passwords anymore. Enter your email on the sign-in page and we\'ll send you a one-time code.';

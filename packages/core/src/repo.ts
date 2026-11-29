@@ -109,6 +109,7 @@ export interface SiteRepo {
   // safety
   saveReport(r: Report): Promise<void>;
   countReports(targetId: string): Promise<number>;
+  listReportsAbout(targetId: string): Promise<Report[]>;
   saveModeration(item: ModerationItem): Promise<void>;
   getModeration(id: string): Promise<ModerationItem | null>;
   listModeration(status: ReviewStatus | 'all'): Promise<ModerationItem[]>;
@@ -182,6 +183,8 @@ export interface Notifier {
   // Sends a verification code. Dev/preview implementations just record it.
   sendCode(args: { site: Site; channel: 'email' | 'phone'; target: string; code: string }): Promise<void>;
   sendAdminCode?(args: { email: string; code: string }): Promise<void>;
+  /** Tells a member that someone they messaged was removed for breaking the safety guidelines. Sent regardless of email preferences. */
+  sendSafetyNotice?(args: { site: Site; email: string; displayName: string }): Promise<void>;
 }
 
 // Announcement email through the site's own sender. Returns Azure's message id for the delivery report.

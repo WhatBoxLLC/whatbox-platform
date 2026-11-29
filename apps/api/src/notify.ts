@@ -3,7 +3,7 @@
 // arriving on a shared phone or inbox gives nothing away (sensitive sites especially).
 import { EmailClient } from '@azure/communication-email';
 import { SmsClient } from '@azure/communication-sms';
-import type { MailSender, Notifier, Site } from '@whatbox/core';
+import { type MailSender, type Notifier, safetyNoticeContent, type Site } from '@whatbox/core';
 import { config } from './config';
 
 export function codeText(site: Site, code: string) {
@@ -14,6 +14,9 @@ export const consoleNotifier: Notifier = {
   async sendCode({ site, channel, target, code }) {
     const masked = channel === 'email' ? target.replace(/^(.).*@/, '$1•••@') : '•••' + target.slice(-2);
     console.log(`[notify] ${site.slug} ${channel} ${masked} code=${config.exposeDevCodes ? code : '(hidden)'}`);
+  },
+  async sendSafetyNotice({ site, email, displayName }) {
+    console.log(`[notify] ${site.slug} safety notice to ${email.replace(/^(.).*@/, '$1•••@')} about "${displayName}"`);
   },
   async sendAdminCode({ email, code }) {
     console.log(`[notify] admin ${email.replace(/^(.).*@/, '$1•••@')} code=${config.exposeDevCodes ? code : '(hidden)'}`);
@@ -87,6 +90,17 @@ export class AcsNotifier implements Notifier, MailSender {
       senderAddress: from,
       recipients: { to: [{ address: email }] },
       content: { subject: `WhatBox admin code: ${code}`, plainText: `${code} is your WhatBox admin sign-in code. It expires in 10 minutes.` },
+    });
+  }
+
+  async sendSafetyNotice({ site, email, displayName }: { site: Site; email: string; displayName: string }) {
+    const from = this.siteSender(site);
+    if (!from) throw new Error(`No email sender configured for ${site.id}`);
+    const c = safetyNoticeContent(site, displayName);
+    await this.sendEmail(`${site.slug} safety notice ${mask(email)}`, from, {
+      senderAddress: from,
+      recipients: { to: [{ address: email }] },
+      content: { subject: c.subject, plainText: c.text, html: c.html },
     });
   }
 

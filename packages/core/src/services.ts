@@ -17,7 +17,7 @@ import {
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage,
 } from './rules';
 import type {
-  AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminMemberProfile, AdminMemberRow, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
+  AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
   ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
   PhotoKind, PhotoRating, PhotoView, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
@@ -1094,16 +1094,30 @@ export class Platform {
     return { blocked: on };
   }
 
-  async report(ctx: MemberCtx, id: string, reason: string) {
+  /** Report a member, or one message they sent me, or one of their photos. Lands in the moderation queue. */
+  async report(ctx: MemberCtx, id: string, reason: string, about?: { messageId?: string; photoId?: string }) {
     const target = await ctx.repo.getMember(id);
-    if (!target) throw new RuleError('not_found', 'Member not found.', 404);
-    const r = { id: randomId('rp_'), reporterId: ctx.me.id, targetId: id, reason: reason.slice(0, 500), at: this.iso() };
+    if (!target || target.id === ctx.me.id) throw new RuleError('not_found', 'Member not found.', 404);
+    let what = '';
+    if (about?.messageId) {
+      const msg = await ctx.repo.getMessage(about.messageId);
+      // only the person a message was sent to can report it
+      if (!msg || msg.fromId !== id || msg.toId !== ctx.me.id) throw new RuleError('not_found', 'Message not found.', 404);
+      what = 'reported a message';
+    } else if (about?.photoId) {
+      const ph = await ctx.repo.getPhoto(about.photoId);
+      if (!ph || ph.memberId !== id) throw new RuleError('not_found', 'Photo not found.', 404);
+      what = `reported a ${ph.kind} photo`;
+    }
+    const r = { id: randomId('rp_'), reporterId: ctx.me.id, targetId: id, reason: ((what ? `[${what}] ` : '') + reason.trim()).slice(0, 500), at: this.iso() };
     await ctx.repo.saveReport(r);
     const count = await ctx.repo.countReports(id);
     await ctx.repo.saveModeration({
       id: randomId('mod_'), kind: 'report', refId: r.id, memberId: id,
-      summary: reason.slice(0, 280) || 'No reason given',
-      reasons: [`reported by ${ctx.me.displayName}`, `${count} report${count === 1 ? '' : 's'} total`],
+      summary: reason.trim().slice(0, 280) || 'No reason given',
+      reasons: [`reported by ${ctx.me.displayName}`, ...(what ? [what] : []), `${count} report${count === 1 ? '' : 's'} total`],
+      ...(about?.messageId ? { messageId: about.messageId } : {}),
+      ...(about?.photoId ? { photoId: about.photoId } : {}),
       status: 'pending', createdAt: this.iso(),
     });
     this.changed();
@@ -1517,6 +1531,11 @@ export class Platform {
       }
       if (i.kind === 'message') v.messageBody = (await repo.getMessage(i.refId))?.body;
       if (i.kind === 'email') { delete v.emailChange; if (!i.memberId) v.memberName = 'someone with no matching account'; } // never send the new address' ciphertext
+      if (i.kind === 'report' && i.messageId) v.messageBody = (await repo.getMessage(i.messageId))?.body;
+      if (i.kind === 'report' && i.photoId) {
+        const p = await repo.getPhoto(i.photoId);
+        if (p) v.photo = { id: p.id, kind: p.kind, rating: p.rating, status: p.status, url: this.fileUrl(site, p), tone: p.tone };
+      }
       if (i.kind === 'profile') {
         const about = members.get(i.memberId)?.about ?? '';
         v.profileText = about;
@@ -1534,6 +1553,17 @@ export class Platform {
     const item = await repo.getModeration(itemId);
     if (!item) throw new RuleError('not_found', 'Item not found.', 404);
     if (decision === 'redact' || decision === 'edit') return this.adminFixProfileText(admin, site, repo, item, decision, text);
+    if (decision === 'remove_photo') {
+      const photoId = item.kind === 'photo' ? item.refId : item.photoId;
+      const p = photoId ? await repo.getPhoto(photoId) : null;
+      if (!p) throw new RuleError('not_found', 'Photo not found.', 404);
+      await repo.savePhoto({ ...p, status: 'rejected' });
+      if (p.status !== 'rejected') { try { this.deps.events?.emit(site, p.memberId, { type: 'photo', photoId: p.id, status: 'rejected' }); } catch { /* best effort */ } }
+      await repo.saveModeration({ ...item, status: 'approved', decidedAt: this.iso(), decidedBy: admin.email });
+      await this.audit(admin, 'moderation.remove_photo', site.id, item.memberId, item.kind);
+      this.changed();
+      return this.adminModeration(admin, siteId, 'pending');
+    }
     if (decision !== 'approve' && decision !== 'reject') throw new RuleError('bad_decision', 'Unknown decision.');
     const status = decision === 'approve' ? 'approved' : 'rejected';
     if (item.kind === 'email') {
@@ -1649,10 +1679,57 @@ export class Platform {
     const ctx: MemberCtx = { site, repo, me: m, platform: 'web' };
     const profile = await this.buildProfile(ctx, m, true);
     const photos = (await repo.listPhotos(m.id)).map((p) => this.photoView(ctx, p, { owner: true }));
+    const reports = await repo.listReportsAbout(m.id);
+    const reporters = new Map((await repo.getMembers([...new Set(reports.map((r) => r.reporterId))])).map((x) => [x.id, x.displayName]));
+    const recent = reports.slice(0, 20).map((r) => {
+      const about = r.reason.startsWith('[reported a message]') ? 'message' as const : r.reason.startsWith('[reported a') ? 'photo' as const : undefined;
+      return { reason: r.reason.replace(/^\[reported an? [^\]]*\]\s*/, '') || 'No reason given', at: r.at, reporterName: reporters.get(r.reporterId) || 'A former member', ...(about ? { about } : {}) };
+    });
     const network = m.network ? {
       countries: m.network.countries.map((c) => ({ ...c, name: countryName(c.code) })), hosting: m.network.hosting, torAt: m.network.torAt,
     } : undefined;
-    return { profile, photos, status: m.status, ...this.deletionInfo(m), profileComplete: m.profileComplete, createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, imported: !!m.imported, flags: riskFlags(m), network, country: m.country };
+    return {
+      profile, photos, status: m.status, ...this.deletionInfo(m), profileComplete: m.profileComplete, createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, imported: !!m.imported,
+      flags: riskFlags(m), network, country: m.country,
+      nicheFlags: memberFlags(site, m),
+      answers: [...site.fields].sort((x, y) => x.order - y.order)
+        .filter((def) => m.fields[def.key] !== undefined && m.fields[def.key] !== '')
+        .map((def) => ({ key: def.key, label: def.label, value: this.fieldText(ctx, def, m.fields[def.key]), hidden: def.showOnProfile === false })),
+      reports: { count: await repo.countReports(m.id), recent },
+      ...(m.safetyNoticeAt ? { safetyNoticeAt: m.safetyNoticeAt } : {}),
+    };
+  }
+
+  /** A member's conversations, for a safety review. Read-only: nothing is marked read. Every look is in the audit log. */
+  async adminMemberConversations(admin: AdminUser, siteId: string, memberId: string): Promise<AdminConversationRow[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const m = await repo.getMember(memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    const msgs = await repo.listMessagesInvolving(m.id);
+    const rows = new Map<string, AdminConversationRow>();
+    for (const x of msgs) {
+      const otherId = x.fromId === m.id ? x.toId : x.fromId;
+      const r = rows.get(otherId) ?? { otherId, otherName: '', sent: 0, received: 0, held: 0, flagged: 0, lastAt: x.at };
+      if (x.fromId === m.id) r.sent++; else r.received++;
+      if (x.held) r.held++;
+      if (x.flags.length) r.flagged++;
+      if (x.at > r.lastAt) r.lastAt = x.at;
+      rows.set(otherId, r);
+    }
+    const names = new Map((await repo.getMembers([...rows.keys()])).map((x) => [x.id, x.displayName]));
+    await this.audit(admin, 'member.messages.list', site.id, m.id, `${rows.size} conversations`);
+    return [...rows.values()].map((r) => ({ ...r, otherName: names.get(r.otherId) || 'A former member' })).sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+  }
+
+  async adminMemberConversation(admin: AdminUser, siteId: string, memberId: string, otherId: string): Promise<AdminMessageRow[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const m = await repo.getMember(memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    const msgs = await repo.listMessagesBetween(m.id, otherId);
+    await this.audit(admin, 'member.messages.view', site.id, m.id, `with ${otherId}, ${msgs.length} messages`);
+    return msgs.map((x) => ({ id: x.id, fromId: x.fromId, body: x.body, at: x.at, flags: x.flags, held: x.held, ...(x.readAt ? { readAt: x.readAt } : {}) }));
   }
 
   private deletionInfo(m: Member) {
@@ -1681,22 +1758,40 @@ export class Platform {
     return { total, page, rows: out };
   }
 
-  async adminSetMemberStatus(admin: AdminUser, siteId: string, memberId: string, status: MemberStatus) {
+  /**
+   * Suspend or reinstate. When suspending, the admin can send a safety notice to everyone who exchanged
+   * delivered messages with the member. It is sent once per member and names only their display name.
+   */
+  async adminSetMemberStatus(admin: AdminUser, siteId: string, memberId: string, status: MemberStatus, opts: { reason?: SuspendReason; notifyContacts?: boolean } = {}): Promise<SuspendResult> {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     const m = await repo.getMember(memberId);
     if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    let notified = 0;
+    let noEmail = 0;
     if (status !== 'active' && status !== 'suspended' && status !== 'deleted') throw new RuleError('bad_status', 'Unknown status.');
-    if (status === 'deleted') {
-      await repo.saveMember({ ...m, status, deletedAt: m.deletedAt ?? this.iso(), deletedReason: m.deletedReason ?? 'admin' });
-      await repo.deleteSessionsOf(m.id);
-    } else {
-      await repo.saveMember({ ...m, status, deletedAt: undefined, deletedReason: undefined });
-      if (status === 'suspended') await repo.deleteSessionsOf(m.id);
+    let saved: Member = status === 'deleted'
+      ? { ...m, status, deletedAt: m.deletedAt ?? this.iso(), deletedReason: m.deletedReason ?? 'admin' }
+      : { ...m, status, deletedAt: undefined, deletedReason: undefined };
+    if (status === 'suspended' && opts.notifyContacts && !m.safetyNoticeAt) {
+      const msgs = (await repo.listMessagesInvolving(m.id)).filter((x) => !x.held);
+      const ids = [...new Set(msgs.map((x) => (x.fromId === m.id ? x.toId : x.fromId)))];
+      const crypto = this.crypto(site);
+      for (const c of await repo.getMembers(ids)) {
+        if (c.status !== 'active' || !c.emailEnc || c.emailBouncedAt || !this.deps.notifier.sendSafetyNotice) { noEmail++; continue; }
+        try {
+          await this.deps.notifier.sendSafetyNotice({ site, email: await crypto.decrypt(c.emailEnc), displayName: m.displayName });
+          await this.deps.control.logMail({ siteId: site.id, kind: 'notice', at: this.iso() }).catch(() => {});
+          notified++;
+        } catch (e) { noEmail++; console.error('[safety-notice] send failed', (e as Error).message); }
+      }
+      saved = { ...saved, safetyNoticeAt: this.iso() };
     }
-    await this.audit(admin, 'member.status', site.id, memberId, status);
+    await repo.saveMember(saved);
+    if (status !== 'active') await repo.deleteSessionsOf(m.id);
+    await this.audit(admin, 'member.status', site.id, memberId, [status, opts.reason, opts.notifyContacts ? `notice sent to ${notified}, ${noEmail} without email` : ''].filter(Boolean).join(', '));
     this.changed();
-    return { ok: true };
+    return { ok: true, notified, noEmail };
   }
 
   // ---------------- Lost access to the old email ----------------

@@ -67,6 +67,19 @@ const safetyTips = (n: string, extra: string[] = []): Draft => ({
   ].join('\n\n'),
 });
 
+/** Policy paragraphs added to new and existing Privacy/Terms pages. The key is recorded in site.policyNotices. */
+export const POLICY_NOTICES: { key: string; slug: 'privacy' | 'terms'; marker: string; text: string }[] = [
+  {
+    key: 'message-review-2026-11', slug: 'privacy', marker: 'Safety reviews.',
+    text: 'Safety reviews. To keep members safe, our moderators may read messages, view photos and review accounts when something is reported or looks suspicious, including messages that were not themselves reported. Only staff for this site can do this, and every review is logged.',
+  },
+  {
+    key: 'message-review-2026-11', slug: 'terms', marker: 'Moderators may review',
+    text: 'Moderators may review messages, photos and profiles to keep the community safe, including when an account is reported or looks suspicious. If we remove an account for violating our safety guidelines, we may let members who exchanged messages with it know, by display name, so they can take care.',
+  },
+];
+const notice = (slug: 'privacy' | 'terms') => POLICY_NOTICES.filter((x) => x.slug === slug).map((x) => x.text);
+
 const privacy = (n: string, descriptor: string, extra: string): Draft => ({
   slug: 'privacy', kind: 'page', title: 'Privacy policy', placement: 'footer',
   summary: 'How we handle your information, in plain language.',
@@ -78,6 +91,7 @@ const privacy = (n: string, descriptor: string, extra: string): Draft => ({
     'How we protect it. Each WhatBox site keeps its members in its own database with its own encryption key, so your information is never mixed with another site\'s. Your email address and phone number are encrypted and are never shown to other members.',
     extra,
     'How we use it. To run your account, show your profile to signed-in members, deliver messages, keep the community safe from scams and abuse, and, if you upgrade, process your payment. Payment details go straight to the payment provider. We never see or store your card number.',
+    ...notice('privacy'),
     `What we never do. We do not sell your information. Upgrades appear on your statement as "${descriptor}".`,
     'Your choices. You can edit or hide your profile, remove photos, revoke private photo access, and delete your account at any time from your settings.',
     'Questions. Contact us through the help link in the app.',
@@ -95,6 +109,7 @@ const terms = (n: string): Draft => ({
     'Be respectful. No harassment, hate, threats, or treating anyone as a fetish. No asking members for money. No advertising or recruiting for other services.',
     'Only post photos you have the right to share, of yourself. Private photos are shared only with members you approve.',
     'We may pause messages for review, remove content, or close accounts that break these rules or put members at risk.',
+    ...notice('terms'),
     'Joining is free. If you buy an upgrade, it renews until you cancel, and you can cancel any time from your settings.',
     'The service is provided as is. We work hard to keep scammers out, but please follow our safety tips and use good judgment when meeting anyone.',
   ].join('\n\n'),
@@ -430,6 +445,32 @@ export function starterPages(site: Site, now: Date): ContentPage[] {
   const at = now.toISOString();
   const drafts = site.slug === 'afterh' ? afterh(site) : site.slug === 'hfriends' ? hfriends(site) : site.slug === 'datealittle' ? datealittle(site) : generic(site);
   return drafts.map((d) => page(d, at));
+}
+
+/**
+ * Adds each policy paragraph once to an existing Privacy/Terms page (e.g. pages created before the paragraph
+ * existed, or edited by an admin). Additive only: it never changes other text, and once a key is recorded in
+ * site.policyNotices it is never added again, so an admin who removes or rewords it keeps their version.
+ */
+export async function addPolicyNotices(
+  site: Site, repo: { listPages(): Promise<ContentPage[]>; savePage(p: ContentPage): Promise<void> }, now: Date,
+): Promise<string[]> {
+  const done = new Set(site.policyNotices ?? []);
+  const pages = new Map((await repo.listPages()).map((p) => [p.slug, p]));
+  const wrote: string[] = [];
+  const keys = new Set(POLICY_NOTICES.map((x) => x.key));
+  for (const key of keys) {
+    if (done.has(key)) continue;
+    for (const n of POLICY_NOTICES.filter((x) => x.key === key)) {
+      const p = pages.get(n.slug);
+      if (!p || p.body.includes(n.marker)) continue;
+      await repo.savePage({ ...p, body: `${p.body.trimEnd()}\n\n${n.text}`, updatedAt: now.toISOString() });
+      wrote.push(n.slug);
+    }
+    done.add(key);
+  }
+  site.policyNotices = [...done].sort();
+  return wrote;
 }
 
 /**

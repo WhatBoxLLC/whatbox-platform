@@ -380,6 +380,10 @@ export class PgSiteRepo implements SiteRepo {
   async saveReport(r: Report) {
     await this.db.query('INSERT INTO reports VALUES ($1,$2,$3,$4,$5)', [r.id, r.reporterId, r.targetId, r.reason, r.at]);
   }
+  async listReportsAbout(t: string) {
+    const r = await this.db.query('SELECT id, reporter_id, target_id, reason, at FROM reports WHERE target_id=$1 ORDER BY at DESC LIMIT 100', [t]);
+    return r.rows.map((x: any) => ({ id: x.id, reporterId: x.reporter_id, targetId: x.target_id, reason: x.reason, at: new Date(x.at).toISOString() }));
+  }
   async countReports(t: string) { return Number((await this.db.query('SELECT count(*) FROM reports WHERE target_id=$1', [t])).rows[0].count); }
   async saveModeration(i: ModerationItem) {
     await this.db.query(

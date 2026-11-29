@@ -3,7 +3,7 @@
 // Also brings each site's public look up to date and adds starter public pages (landing copy, footer
 // pages, guides) that a site doesn't have yet. It never touches members, and never overwrites a page an
 // admin edited or brings back one an admin deleted.
-import { addPolicyNotices, addStarterPages, seedSites, WHATBOX_MAILING_ADDRESS, upgradeSiteFields, upgradeSiteTheme, type Site } from '@whatbox/core';
+import { accountOfSite, addPolicyNotices, addStarterPages, seedSites, WHATBOX_ACCOUNT_ID, WHATBOX_MAILING_ADDRESS, type AdminUser, upgradeSiteFields, upgradeSiteTheme, type Site } from '@whatbox/core';
 import { Client } from 'pg';
 import { config, dbUrl } from '../src/config';
 import { closePools, pool } from '../src/db-pool';
@@ -27,6 +27,8 @@ import { applySql, ensureDb } from '../src/provision';
     // Bring older field definitions and looks up to date (e.g. AfterH status became multi-select).
     if (upgradeSiteFields(doc)) console.log(`upgraded fields for ${doc.slug}`);
     if (upgradeSiteTheme(doc)) console.log(`updated look for ${doc.slug}`);
+    // Owner accounts: WhatBox's own (free) sites go into the built-in WhatBox account.
+    if (!doc.accountId && accountOfSite(doc) === WHATBOX_ACCOUNT_ID) { doc.accountId = WHATBOX_ACCOUNT_ID; console.log(`${doc.slug}: put in the WhatBox owner account`); }
     // WhatBox's own sites print WhatBox LLC's address in announcement emails unless an admin set another.
     if (doc.licensing?.owned && !doc.settings.mailingAddress) { doc.settings.mailingAddress = WHATBOX_MAILING_ADDRESS; console.log(`${doc.slug}: set email postal address`); }
     const wrote = await addStarterPages(doc, new PgSiteRepo(pool(siteDbName(doc.slug))), new Date());
@@ -34,6 +36,18 @@ import { applySql, ensureDb } from '../src/provision';
     const notices = await addPolicyNotices(doc, new PgSiteRepo(pool(siteDbName(doc.slug))), new Date());
     if (notices.length) console.log(`${doc.slug}: added the message-review paragraph to ${notices.join(', ')}`);
     if (JSON.stringify(doc) !== before) await c.query('UPDATE sites SET doc=$2, updated_at=now() WHERE id=$1', [doc.id, doc]);
+  }
+  // Older owner logins have no account yet: they join the account of the sites they manage. Sites
+  // from another account are taken off their list, so a login only ever reaches one account's sites.
+  const admins = ((await c.query('SELECT doc FROM admins')).rows as { doc: AdminUser }[]).map((r) => r.doc);
+  for (const a of admins) {
+    if (a.role !== 'owner' || a.accountId) continue;
+    const acct = sites.filter((x) => a.siteIds.includes(x.id)).map((x) => accountOfSite(x)).find(Boolean);
+    if (!acct) { console.log(`owner ${a.id}: no account yet (no sites), add one in Platform Admin`); continue; }
+    a.accountId = acct;
+    a.siteIds = a.siteIds.filter((sid) => { const x = sites.find((y) => y.id === sid); return !!x && accountOfSite(x) === acct; });
+    await c.query('UPDATE admins SET doc=$2 WHERE id=$1', [a.id, a]);
+    console.log(`owner ${a.id}: put in account ${acct}`);
   }
   await c.end();
   await closePools();

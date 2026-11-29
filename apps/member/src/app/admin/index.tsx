@@ -147,8 +147,13 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
         </Pressable>
       ) : null}
       <View style={{ gap: 6 }}>
-        <Txt sub size={12} bold style={{ letterSpacing: 0.6 }}>SITES</Txt>
-        {me.sites.map((s) => <SitePill key={s.id} s={s} on={!platformView && s.id === siteId} onPress={() => pickSite(s.id)} />)}
+        {me.sites.map((s, i) => (
+          <View key={s.id} style={{ gap: 6 }}>
+            {i === 0 || s.account !== me.sites[i - 1].account
+              ? <Txt sub size={12} bold style={{ letterSpacing: 0.6, marginTop: i ? 8 : 0 }}>{(s.account ?? me.admin.accountName ?? 'Sites').toUpperCase()}</Txt> : null}
+            <SitePill s={s} on={!platformView && s.id === siteId} onPress={() => pickSite(s.id)} />
+          </View>
+        ))}
       </View>
       <View style={{ gap: 2 }}>
         {TABS.map((tb) => {
@@ -164,7 +169,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
       </View>
       <View style={{ gap: 4, borderTopWidth: 1, borderColor: t.line, paddingTop: 14 }}>
         <Txt bold size={14}>{me.admin.name}</Txt>
-        <Txt sub size={13}>{me.admin.email} · {me.admin.role === 'platform' ? 'Platform admin' : 'Owner'}</Txt>
+        <Txt sub size={13}>{me.admin.email} · {me.admin.role === 'platform' ? 'Platform admin' : `Owner${me.admin.accountName ? ` · ${me.admin.accountName}` : ''}`}</Txt>
         <Txt sub size={12}>Stays signed in for 30 days after you last use the admin.</Txt>
         <View style={{ flexDirection: 'row', gap: 14, flexWrap: 'wrap' }}>
           <Btn label="Sign out" kind="ghost" size="sm" style={{ paddingHorizontal: 0 }} onPress={() => onOut()} />
@@ -198,7 +203,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
           ) : (<>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <H size={28}>{TABS.find((x) => x.key === tab)!.label}</H>
-            {current ? <Badge label={`${current.name} · ${current.domain}`} /> : null}
+            {current ? <Badge label={current.domain ? `${current.name} · ${current.domain}` : current.name} /> : null}
             {current?.mode === 'sensitive' ? <Badge label="Sensitive site" tone="dark" /> : null}
           </View>
           {!site || !siteId ? <Loading /> : (

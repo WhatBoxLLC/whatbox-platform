@@ -1,7 +1,8 @@
-// WhatBox Platform Admin: every site with its usage and monthly estimate, owners, adding sites,
-// domains, suspend, licensing, and the shared WhatBox AI photo service. Only platform admins reach this; the API checks again.
+// WhatBox Platform Admin: every owner account (WhatBox's own first, then customers) with its sites,
+// usage, monthly estimate and owner logins; adding sites and accounts, domains, suspend, licensing, and the
+// shared WhatBox AI photo service. Only platform admins reach this; the API checks again.
 import {
-  ApiError, type AdminApi, type AdminUser, type AiCallerRow, type AiOverview, type PlatformOverview, type PlatformSiteRow, type SiteMode, type UsageKind,
+  ApiError, type AdminApi, type AdminUser, type AiCallerRow, type AiOverview, type PlatformAccountRow, type PlatformOverview, type PlatformSiteRow, type SiteMode, type UsageKind,
 } from '@whatbox/core';
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
@@ -35,7 +36,8 @@ export function PlatformPanel({ api, onSitesChanged }: { api: AdminApi; onSitesC
   };
   if (!ov) return error ? <ErrorText error={error} /> : <Loading />;
   const now = new Date().toISOString().slice(0, 7);
-  const licensed = ov.sites.filter((s) => !s.licensing.owned);
+  const customers = ov.accounts.filter((a) => !a.builtIn);
+  const unassigned = ov.sites.filter((s) => !ov.accounts.some((a) => a.id === s.accountId));
   const total = ov.sites.reduce((a, s) => a + s.estimateCents, 0);
 
   return (
@@ -48,21 +50,27 @@ export function PlatformPanel({ api, onSitesChanged }: { api: AdminApi; onSitesC
       <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
         <Tile label="Sites" value={String(ov.sites.length)} />
         <Tile label="Members, all sites" value={ov.sites.reduce((a, s) => a + s.members, 0).toLocaleString()} />
-        <Tile label="Licensed sites" value={String(licensed.length)} />
+        <Tile label="Owner accounts" value={String(customers.length)} />
         <Tile label={ov.month === now ? 'Billing so far' : 'Billed'} value={money(total)} />
       </View>
       <ErrorText error={error} />
 
-      <H size={20} level={2}>Sites</H>
-      {ov.sites.map((s) => <SiteRow key={s.id} api={api} s={s} owners={ov.owners} run={run} />)}
-
-      <NewSite api={api} ov={ov} run={run} />
+      <H size={20} level={2}>Owner accounts</H>
+      <Txt sub size={14}>Each owner account is a business with its own sites and owner logins. Owners only ever see their own account's sites. WhatBox's own sites are free.</Txt>
+      {ov.accounts.map((a) => <AccountSection key={a.id} api={api} ov={ov} account={a} run={run} />)}
+      {unassigned.length ? (
+        <Card style={{ gap: 10 }}>
+          <H size={18} level={3}>No owner account yet</H>
+          <Txt sub size={14}>Open a site and pick its owner account.</Txt>
+          {unassigned.map((s) => <SiteRow key={s.id} api={api} s={s} ov={ov} run={run} />)}
+        </Card>
+      ) : null}
+      <NewAccount api={api} run={run} />
 
       <H size={20} level={2}>WhatBox AI</H>
       <AiSection api={api} month={ov.month} siteNames={Object.fromEntries(ov.sites.map((s) => [s.id, s.name]))} />
 
-      <H size={20} level={2}>Owners</H>
-      <Owners api={api} ov={ov} run={run} />
+      <Txt sub size={13}>{`WhatBox staff with full access to every account: ${ov.owners.filter((o) => o.role === 'platform').map((s) => s.email).join(', ')}. Owners sign in with a code sent to their email.`}</Txt>
 
       <AuditList api={api} siteNames={Object.fromEntries(ov.sites.map((s) => [s.id, s.name]))} refreshKey={ov} />
     </View>
@@ -81,12 +89,77 @@ function Tile({ label, value }: { label: string; value: string }) {
 
 type Run = (fn: () => Promise<unknown>, sitesChanged?: boolean) => Promise<boolean>;
 
-function SiteRow({ api, s, owners, run }: { api: AdminApi; s: PlatformSiteRow; owners: AdminUser[]; run: Run }) {
+function AccountSection({ api, ov, account, run }: { api: AdminApi; ov: PlatformOverview; account: PlatformAccountRow; run: Run }) {
+  const t = useTheme();
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(account.name);
+  const [notes, setNotes] = useState(account.notes ?? '');
+  const sites = ov.sites.filter((s) => s.accountId === account.id);
+  const empty = !account.siteIds.length && !account.ownerIds.length;
+  return (
+    <Card style={{ gap: 12 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <H size={19} level={3}>{account.name}</H>
+        {account.builtIn ? <Badge label="WhatBox" /> : null}
+        {account.free ? <Badge label="Free" tone="online" /> : null}
+        <View style={{ marginLeft: 'auto' }}><Txt bold>{account.free ? 'Not billed' : `${money(account.estimateCents)} this month`}</Txt></View>
+      </View>
+      <Txt sub size={14}>{`${sites.length} ${sites.length === 1 ? 'site' : 'sites'} · ${account.members.toLocaleString()} members · ${account.ownerIds.length} owner ${account.ownerIds.length === 1 ? 'login' : 'logins'}`}</Txt>
+      {account.notes ? <Txt sub size={13}>{account.notes}</Txt> : null}
+      {!account.builtIn ? (
+        editing ? (
+          <View style={{ gap: 10, borderTopWidth: 1, borderColor: t.line, paddingTop: 12 }}>
+            <Field label="Account name" value={name} onChangeText={setName} />
+            <Field label="Notes (only WhatBox sees these)" value={notes} onChangeText={setNotes} multiline />
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Btn size="sm" label="Save" onPress={() => run(() => api.saveAccount({ id: account.id, name, notes })).then((ok) => ok && setEditing(false))} />
+              <Btn size="sm" kind="ghost" label="Cancel" onPress={() => setEditing(false)} />
+            </View>
+          </View>
+        ) : (
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <Btn size="sm" kind="secondary" label="Edit account" onPress={() => setEditing(true)} accessibilityLabel={`Edit ${account.name}`} />
+            {empty ? <Btn size="sm" kind="ghost" label="Remove account" onPress={() => run(() => api.deleteAccount(account.id))} accessibilityLabel={`Remove ${account.name}`} /> : null}
+          </View>
+        )
+      ) : null}
+
+      <Txt bold size={15}>Sites</Txt>
+      {sites.length ? sites.map((s) => <SiteRow key={s.id} api={api} s={s} ov={ov} run={run} />) : <Txt sub size={14}>No sites yet.</Txt>}
+      <NewSite api={api} ov={ov} account={account} run={run} />
+
+      <Txt bold size={15}>Owner logins</Txt>
+      <Owners api={api} ov={ov} account={account} run={run} />
+    </Card>
+  );
+}
+
+function NewAccount({ api, run }: { api: AdminApi; run: Run }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  if (!open) return <Btn label="Add an owner account" icon="plus" kind="secondary" style={{ alignSelf: 'flex-start' }} onPress={() => setOpen(true)} />;
+  return (
+    <Card style={{ gap: 10 }}>
+      <H size={17} level={3}>New owner account</H>
+      <Txt sub size={14}>A business that will own one or more sites. Its sites are billed at the base fee plus usage.</Txt>
+      <Field label="Business name" value={name} onChangeText={setName} placeholder="Acme Dating LLC" />
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <Btn size="sm" label="Create account" onPress={() => run(() => api.saveAccount({ name })).then((ok) => { if (ok) { setOpen(false); setName(''); } })} />
+        <Btn size="sm" kind="ghost" label="Cancel" onPress={() => setOpen(false)} />
+      </View>
+    </Card>
+  );
+}
+
+function SiteRow({ api, s, ov, run }: { api: AdminApi; s: PlatformSiteRow; ov: PlatformOverview; run: Run }) {
+  const owners = ov.owners;
   const t = useTheme();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(s.name);
   const [domains, setDomains] = useState(s.domains.join(', '));
-  const [owned, setOwned] = useState(s.licensing.owned);
+  const [accountId, setAccountId] = useState(s.accountId ?? '');
+  const target = ov.accounts.find((a) => a.id === accountId);
+  const owned = target ? target.free : s.licensing.owned;
   const [base, setBase] = useState(String(s.licensing.baseMonthlyCents / 100));
   const [rates, setRates] = useState<Record<string, string>>(Object.fromEntries(USAGE.map((u) => [u.kind, String(s.licensing.ratesCents[u.kind] ?? 0)])));
   const [aiCheck, setAiCheck] = useState(s.aiPhotoCheck);
@@ -98,7 +171,6 @@ function SiteRow({ api, s, owners, run }: { api: AdminApi; s: PlatformSiteRow; o
         <Txt bold size={17}>{s.name}</Txt>
         <Badge label={s.mode} />
         {suspended ? <Badge label="Suspended" tone="alert" /> : null}
-        {s.licensing.owned ? <Badge label="WhatBox site" /> : null}
         {s.aiPhotoCheck ? <Badge label="Photo AI on" tone="online" /> : null}
         <View style={{ marginLeft: 'auto' }}><Txt bold>{s.licensing.owned ? 'Free' : money(s.estimateCents)}</Txt></View>
       </View>
@@ -113,7 +185,8 @@ function SiteRow({ api, s, owners, run }: { api: AdminApi; s: PlatformSiteRow; o
         <View style={{ gap: 10, borderTopWidth: 1, borderColor: t.line, paddingTop: 12 }}>
           <Field label="Name" value={name} onChangeText={setName} />
           <Field label="Domains" value={domains} onChangeText={setDomains} hint="Comma-separated. Point each domain's DNS at WhatBox first." />
-          <Toggle label="WhatBox's own site" hint="Owned sites are never billed." value={owned} onChange={setOwned} />
+          <ChipPicker label="Owner account" options={ov.accounts.map((a) => a.name)} value={target?.name} onChange={(v: string) => setAccountId(ov.accounts.find((a) => a.name === v)?.id ?? '')} />
+          {accountId && accountId !== s.accountId ? <Notice tone="warn">{`Moving ${s.name} to ${target?.name}: owner logins of its current account lose access right away.${target?.free ? ' It will no longer be billed.' : ''}`}</Notice> : null}
           <Toggle label="Check new photos with WhatBox AI" hint={owned ? 'Finds explicit photos and phone numbers, emails, handles or QR codes in photos. Free on WhatBox sites.' : 'Finds explicit photos and contact info in photos. Billed per photo at the rate below.'} value={aiCheck} onChange={setAiCheck} />
           {!owned ? (
             <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
@@ -127,6 +200,7 @@ function SiteRow({ api, s, owners, run }: { api: AdminApi; s: PlatformSiteRow; o
           ) : null}
           <Btn size="sm" label="Save" style={{ alignSelf: 'flex-start' }} onPress={() => run(() => api.platformUpdateSite(s.id, {
             name, domains: domains.split(',').map((d) => d.trim()).filter(Boolean), aiPhotoCheck: aiCheck,
+            ...(accountId && accountId !== s.accountId ? { accountId } : {}),
             licensing: { owned, baseMonthlyCents: Math.round(Number(base) * 100) || 0, ratesCents: Object.fromEntries(USAGE.map((u) => [u.kind, Number(rates[u.kind]) || 0])) },
           }), true).then((ok) => ok && setOpen(false))} />
         </View>
@@ -135,16 +209,16 @@ function SiteRow({ api, s, owners, run }: { api: AdminApi; s: PlatformSiteRow; o
   );
 }
 
-function NewSite({ api, ov, run }: { api: AdminApi; ov: PlatformOverview; run: Run }) {
+function NewSite({ api, ov, account, run }: { api: AdminApi; ov: PlatformOverview; account: PlatformAccountRow; run: Run }) {
   const t = useTheme();
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ slug: '', name: '', domains: '', mode: 'standard' as SiteMode, template: ov.sites[0]?.id ?? '', owners: [] as string[] });
-  if (!open) return <Btn label="Add a site" icon="plus" kind="secondary" style={{ alignSelf: 'flex-start' }} onPress={() => setOpen(true)} />;
-  const ownerList = ov.owners.filter((o) => o.role === 'owner');
+  if (!open) return <Btn size="sm" label="Add a site" icon="plus" kind="secondary" style={{ alignSelf: 'flex-start' }} onPress={() => setOpen(true)} accessibilityLabel={`Add a site to ${account.name}`} />;
+  const ownerList = ov.owners.filter((o) => o.role === 'owner' && o.accountId === account.id);
   return (
     <Card style={{ gap: 12 }}>
-      <H size={18} level={2}>Add a site</H>
-      <Txt sub size={14}>The new site gets its own database and encryption key. Its paywall starts off and it takes no payments until the owner picks a processor.</Txt>
+      <H size={18} level={2}>{`Add a site to ${account.name}`}</H>
+      <Txt sub size={14}>{`The new site gets its own database and encryption key. Its paywall starts off and it takes no payments until the owner picks a processor.${account.free ? '' : ' It is billed to this account.'}`}</Txt>
       <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
         <View style={{ flex: 1, minWidth: 200 }}><Field label="Name" value={f.name} onChangeText={(v) => setF({ ...f, name: v })} placeholder="SwingAndScore" /></View>
         <View style={{ flex: 1, minWidth: 200 }}><Field label="Short name" value={f.slug} onChangeText={(v) => setF({ ...f, slug: v.toLowerCase().replace(/[^a-z0-9]/g, '') })} placeholder="swingandscore" hint="Lowercase letters and digits. Can't change later." /></View>
@@ -160,20 +234,20 @@ function NewSite({ api, ov, run }: { api: AdminApi; ov: PlatformOverview; run: R
       ) : null}
       {f.mode === 'adult' ? <Notice tone="warn">Adult sites need CCBill or another adult-friendly processor. PayPal and Stripe are blocked for them.</Notice> : null}
       <View style={{ flexDirection: 'row', gap: 8, borderTopWidth: 1, borderColor: t.line, paddingTop: 12 }}>
-        <Btn label="Create site" onPress={() => run(() => api.createSite({ slug: f.slug, name: f.name, domains: f.domains.split(',').map((d) => d.trim()).filter(Boolean), mode: f.mode, ownerIds: f.owners, templateSiteId: f.template }), true).then((ok) => ok && setOpen(false))} />
+        <Btn label="Create site" onPress={() => run(() => api.createSite({ slug: f.slug, name: f.name, domains: f.domains.split(',').map((d) => d.trim()).filter(Boolean), mode: f.mode, ownerIds: f.owners, templateSiteId: f.template, accountId: account.id }), true).then((ok) => ok && setOpen(false))} />
         <Btn label="Cancel" kind="ghost" onPress={() => setOpen(false)} />
       </View>
     </Card>
   );
 }
 
-function Owners({ api, ov, run }: { api: AdminApi; ov: PlatformOverview; run: Run }) {
+function Owners({ api, ov, account, run }: { api: AdminApi; ov: PlatformOverview; account: PlatformAccountRow; run: Run }) {
   const [editing, setEditing] = useState<string | 'new' | null>(null);
-  const owners = ov.owners.filter((o) => o.role === 'owner');
-  const staff = ov.owners.filter((o) => o.role === 'platform');
+  const owners = ov.owners.filter((o) => o.role === 'owner' && o.accountId === account.id);
   return (
     <View style={{ gap: 12 }}>
-      {owners.map((o) => editing === o.id ? <OwnerForm key={o.id} api={api} ov={ov} owner={o} run={run} done={() => setEditing(null)} /> : (
+      {!owners.length && editing !== 'new' ? <Txt sub size={14}>{account.builtIn ? 'None. You manage these sites as WhatBox staff.' : 'No owner logins yet.'}</Txt> : null}
+      {owners.map((o) => editing === o.id ? <OwnerForm key={o.id} api={api} ov={ov} account={account} owner={o} run={run} done={() => setEditing(null)} /> : (
         <Card key={o.id} style={{ gap: 6 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <Txt bold>{o.name}</Txt><Txt sub size={14}>{o.email}</Txt>
@@ -185,27 +259,27 @@ function Owners({ api, ov, run }: { api: AdminApi; ov: PlatformOverview; run: Ru
           <Txt sub size={14}>{o.siteIds.map((id) => ov.sites.find((s) => s.id === id)?.name ?? id).join(', ') || 'No sites yet'}</Txt>
         </Card>
       ))}
-      {editing === 'new' ? <OwnerForm api={api} ov={ov} run={run} done={() => setEditing(null)} /> : <Btn label="Add an owner" icon="plus" kind="secondary" style={{ alignSelf: 'flex-start' }} onPress={() => setEditing('new')} />}
-      <Txt sub size={13}>{`WhatBox staff with full access: ${staff.map((s) => s.email).join(', ')}. Owners sign in with a code sent to their email.`}</Txt>
+      {editing === 'new' ? <OwnerForm api={api} ov={ov} account={account} run={run} done={() => setEditing(null)} /> : <Btn size="sm" label="Add an owner login" icon="plus" kind="secondary" style={{ alignSelf: 'flex-start' }} onPress={() => setEditing('new')} accessibilityLabel={`Add an owner login to ${account.name}`} />}
     </View>
   );
 }
 
-function OwnerForm({ api, ov, owner, run, done }: { api: AdminApi; ov: PlatformOverview; owner?: AdminUser; run: Run; done: () => void }) {
+function OwnerForm({ api, ov, account, owner, run, done }: { api: AdminApi; ov: PlatformOverview; account: PlatformAccountRow; owner?: AdminUser; run: Run; done: () => void }) {
   const [email, setEmail] = useState(owner?.email ?? '');
   const [name, setName] = useState(owner?.name ?? '');
   const [sites, setSites] = useState<string[]>(owner?.siteIds ?? []);
   return (
     <Card style={{ gap: 10 }}>
-      <H size={17} level={3}>{owner ? `Edit ${owner.name}` : 'New owner'}</H>
+      <H size={17} level={3}>{owner ? `Edit ${owner.name}` : `New owner login for ${account.name}`}</H>
+      <Txt sub size={14}>{`They can only see and manage the ${account.name} sites you tick here. They never see any other site.`}</Txt>
       <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
         <View style={{ flex: 1, minWidth: 200 }}><Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" /></View>
         <View style={{ flex: 1, minWidth: 200 }}><Field label="Name" value={name} onChangeText={setName} /></View>
       </View>
       <Txt bold size={14}>Sites they manage</Txt>
-      {ov.sites.map((s) => <Check key={s.id} label={s.name} value={sites.includes(s.id)} onChange={(v) => setSites(v ? [...sites, s.id] : sites.filter((x) => x !== s.id))} />)}
+      {ov.sites.filter((s) => s.accountId === account.id).map((s) => <Check key={s.id} label={s.name} value={sites.includes(s.id)} onChange={(v) => setSites(v ? [...sites, s.id] : sites.filter((x) => x !== s.id))} />)}
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Btn size="sm" label="Save owner" onPress={() => run(() => api.saveOwner({ id: owner?.id, email, name, siteIds: sites }), true).then((ok) => ok && done())} />
+        <Btn size="sm" label="Save owner" onPress={() => run(() => api.saveOwner({ id: owner?.id, email, name, siteIds: sites, accountId: account.id }), true).then((ok) => ok && done())} />
         <Btn size="sm" kind="ghost" label="Cancel" onPress={done} />
       </View>
     </Card>

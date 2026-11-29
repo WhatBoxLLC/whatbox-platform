@@ -463,11 +463,14 @@ test('isolation: ids and admin rights never cross sites', async () => {
   await assert.rejects(h.like(afterhPerson.id, true), (e: ApiError) => e.status === 404);
 
   const pa = await adminSignIn(mp, 'admin@whatbox.test');
-  const pat = await pa.saveOwner({ email: 'pat@example.com', name: 'Pat', siteIds: ['site_hfriends'] });
+  // HFriends belongs to WhatBox's account, so a new owner can't be handed it
+  await assert.rejects(pa.saveOwner({ email: 'pat@example.com', name: 'Pat', siteIds: ['site_hfriends'] }), (e: ApiError) => e.code === 'wrong_account');
+  const pat = await pa.saveOwner({ email: 'pat@example.com', name: 'Pat', siteIds: [] });
+  const patSite = await pa.createSite({ slug: 'patsite', name: 'PatSite', domains: [], mode: 'standard', ownerIds: [pat.id] });
   const patApi = await adminSignIn(mp, pat.email);
   await assert.rejects(patApi.members('site_afterh', {}), (e: ApiError) => e.status === 403);
   await assert.rejects(patApi.setMemberTier('site_afterh', afterhPerson.id, 'vip'), (e: ApiError) => e.status === 403);
-  await assert.rejects(patApi.setMemberTier('site_hfriends', afterhPerson.id, 'vip'), (e: ApiError) => e.status === 404);
+  await assert.rejects(patApi.setMemberTier(patSite.id, afterhPerson.id, 'vip'), (e: ApiError) => e.status === 404);
 });
 
 test('cleanup: cancelled memberships lapse at period end; expired sessions go away', async () => {
@@ -916,4 +919,71 @@ test('paywall on: Free can only sort by last active; Paid can sort by distance a
   assert.equal((await api.me()).perms.sortBrowse, false);
   await admin.updateSite('site_afterh', { settings: { membership: { tiers: { free: { sortBrowse: true } } } } });
   assert.ok((await api.search({ sort: 'newest', withinMiles: null })).people.length);
+});
+
+test('owner accounts: WhatBox holds its own free sites; owners only ever reach their own account', async () => {
+  const mp = await createMemoryPlatform();
+  const pa = await adminSignIn(mp, 'admin@whatbox.test');
+  let ov = await pa.platform();
+  const wb = ov.accounts.find((a) => a.builtIn)!;
+  assert.equal(wb.name, 'WhatBox');
+  assert.equal(wb.free, true);
+  assert.deepEqual([...wb.siteIds].sort(), ov.sites.map((x) => x.id).sort(), 'every seed site sits under WhatBox');
+  assert.equal(wb.estimateCents, 0);
+  await assert.rejects(pa.saveAccount({ id: wb.id, name: 'Other' }), (e: ApiError) => e.code === 'built_in');
+  await assert.rejects(pa.deleteAccount(wb.id), (e: ApiError) => e.code === 'built_in');
+
+  // A customer account, its site (billed) and its owner login
+  const acme = await pa.saveAccount({ name: 'Acme Dating' });
+  const site = await pa.createSite({ slug: 'acmelove', name: 'AcmeLove', domains: ['acmelove.example'], mode: 'standard', ownerIds: [], accountId: acme.id });
+  assert.equal(site.accountId, acme.id);
+  assert.equal(site.licensing?.owned, false);
+  await assert.rejects(pa.saveOwner({ email: 'ann@acme.example', name: 'Ann', siteIds: [site.id, 'site_afterh'], accountId: acme.id }), (e: ApiError) => e.code === 'wrong_account');
+  const ann = await pa.saveOwner({ email: 'ann@acme.example', name: 'Ann', siteIds: [site.id], accountId: acme.id });
+  await assert.rejects(pa.createSite({ slug: 'mixed', name: 'Mixed', domains: [], mode: 'standard', ownerIds: [ann.id], accountId: wb.id }), (e: ApiError) => e.code === 'wrong_account');
+
+  ov = await pa.platform();
+  const row = ov.accounts.find((a) => a.id === acme.id)!;
+  assert.deepEqual(row.siteIds, [site.id]);
+  assert.deepEqual(row.ownerIds, [ann.id]);
+  assert.ok(row.estimateCents > 0, 'customer sites are billed');
+  assert.ok(!ov.accounts.find((a) => a.builtIn)!.siteIds.includes(site.id));
+
+  // Ann sees only Acme's site: no WhatBox sites listed, none reachable, no platform tools
+  const annApi = await adminSignIn(mp, ann.email);
+  const me = await annApi.me();
+  assert.deepEqual(me.sites.map((x) => x.id), [site.id]);
+  assert.equal(me.admin.accountName, 'Acme Dating');
+  for (const sid of ['site_afterh', 'site_hfriends', 'site_player2dating', 'site_nope']) {
+    await assert.rejects(annApi.site(sid), (e: ApiError) => e.status === 403);
+    await assert.rejects(annApi.members(sid, {}), (e: ApiError) => e.status === 403);
+  }
+  await assert.rejects(annApi.platform(), (e: ApiError) => e.status === 403);
+  await assert.rejects(annApi.saveAccount({ name: 'Mine' }), (e: ApiError) => e.status === 403);
+  assert.ok(!(await annApi.audit()).some((e) => e.siteId && e.siteId !== site.id));
+
+  // Even a stray id on her list (e.g. written straight into the database) doesn't open another account's site
+  const raw = (await mp.control.getAdmin(ann.id))!;
+  await mp.control.saveAdmin({ ...raw, siteIds: [...raw.siteIds, 'site_afterh'] });
+  await assert.rejects(annApi.site('site_afterh'), (e: ApiError) => e.status === 403);
+  assert.deepEqual((await annApi.me()).sites.map((x) => x.id), [site.id]);
+
+  // Moving the site to WhatBox makes it free and takes it away from Acme's logins at once
+  await pa.platformUpdateSite(site.id, { accountId: wb.id });
+  assert.deepEqual((await annApi.me()).sites, []);
+  await assert.rejects(annApi.site(site.id), (e: ApiError) => e.status === 403);
+  ov = await pa.platform();
+  assert.equal(ov.sites.find((x) => x.id === site.id)!.licensing.owned, true);
+  assert.deepEqual(ov.sites.find((x) => x.id === site.id)!.ownerIds, []);
+
+  // An account can be removed only once it's empty
+  await assert.rejects(pa.deleteAccount(acme.id), (e: ApiError) => e.code === 'account_in_use');
+  await pa.deleteOwner(ann.id);
+  await pa.deleteAccount(acme.id);
+  assert.ok(!(await pa.platform()).accounts.some((a) => a.id === acme.id));
+
+  // A new owner with no account gets one of their own
+  const solo = await pa.saveOwner({ email: 'solo@example.com', name: 'Solo', siteIds: [] });
+  assert.ok(solo.accountId && solo.accountId !== wb.id);
+  assert.equal((await pa.platform()).accounts.find((a) => a.id === solo.accountId)!.name, 'Solo');
 });

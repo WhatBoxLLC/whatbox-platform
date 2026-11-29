@@ -16,7 +16,7 @@ import {
 } from './signin';
 import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
 import { systemClock } from './repo';
-import { DEFAULT_LICENSING, DELETED_RETENTION_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
+import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage,
@@ -1946,16 +1946,40 @@ export class Platform {
     return { ok: true };
   }
 
+  /**
+   * Whether an admin may open a site. WhatBox platform admins reach every site. An owner login reaches a
+   * site only when it is on their list AND belongs to their own owner account, so a site moved to another
+   * account (or a stray id on their list) is never reachable, listed or shown.
+   */
+  private canReach(admin: AdminUser, site: Site) {
+    if (admin.role === 'platform') return true;
+    return !!admin.accountId && admin.siteIds.includes(site.id) && accountOfSite(site) === admin.accountId;
+  }
+
+  /** The owner login's account name, for the admin header. */
+  async adminAccountName(admin: AdminUser): Promise<string | undefined> {
+    if (admin.role === 'platform' || !admin.accountId) return undefined;
+    return (await this.account(admin.accountId))?.name;
+  }
+
   async adminSites(admin: AdminUser) {
     const all = await this.deps.control.listSites();
-    const sites = admin.role === 'platform' ? all : all.filter((s) => admin.siteIds.includes(s.id));
-    return sites.map((s) => ({ id: s.id, slug: s.slug, name: s.name, mode: s.settings.mode, accent: s.theme.accent, domain: s.domains[0] }));
+    const sites = all.filter((s) => this.canReach(admin, s));
+    // Platform admins see every site grouped by owner account (WhatBox's own first). Owners see only theirs.
+    const accounts = admin.role === 'platform' ? await this.allAccounts() : [];
+    const rank = (s: Site) => { const i = accounts.findIndex((a) => a.id === accountOfSite(s)); return i < 0 ? accounts.length : i; };
+    if (accounts.length) sites.sort((a, b) => rank(a) - rank(b));
+    return sites.map((s) => ({
+      id: s.id, slug: s.slug, name: s.name, mode: s.settings.mode, accent: s.theme.accent, domain: s.domains[0],
+      ...(accounts.length ? { account: accounts[rank(s)]?.name ?? 'No owner account yet' } : {}),
+    }));
   }
 
   async adminSite(admin: AdminUser, siteId: string): Promise<Site> {
     if (admin.role !== 'platform' && !admin.siteIds.includes(siteId)) throw new RuleError('forbidden', 'You do not manage this site.', 403);
     const s = await this.deps.control.getSite(siteId);
-    if (!s) throw new RuleError('not_found', 'Site not found.', 404);
+    if (!s) throw new RuleError(admin.role === 'platform' ? 'not_found' : 'forbidden', admin.role === 'platform' ? 'Site not found.' : 'You do not manage this site.', admin.role === 'platform' ? 404 : 403);
+    if (!this.canReach(admin, s)) throw new RuleError('forbidden', 'You do not manage this site.', 403);
     return s;
   }
 
@@ -1976,7 +2000,7 @@ export class Platform {
   async adminDashboardAll(admin: AdminUser, days?: number): Promise<NetworkDashboard> {
     const n = this.dashboardDays(days);
     const all = await this.deps.control.listSites();
-    const mine = admin.role === 'platform' ? all : all.filter((s) => admin.siteIds.includes(s.id));
+    const mine = all.filter((s) => this.canReach(admin, s));
     const sites = await Promise.all(mine.map((s) => this.siteDashboard(s, n)));
     return combineDashboards(sites, n, utcDay(this.now()));
   }
@@ -2720,7 +2744,7 @@ export class Platform {
 
   async adminAudit(admin: AdminUser, siteId?: string) {
     if (siteId) await this.adminSite(admin, siteId);
-    const siteIds = siteId ? [siteId] : admin.role === 'platform' ? undefined : admin.siteIds;
+    const siteIds = siteId ? [siteId] : admin.role === 'platform' ? undefined : (await this.adminSites(admin)).map((x) => x.id);
     return this.deps.control.listAudit({ siteIds, limit: 100 });
   }
 
@@ -2773,6 +2797,23 @@ export class Platform {
     return Math.round(c);
   }
 
+  /** Every owner account: WhatBox's own (built in, free) first, then customers by name. */
+  private async allAccounts(): Promise<OwnerAccount[]> {
+    return [WHATBOX_ACCOUNT, ...(await this.deps.control.listAccounts()).filter((a) => a.id !== WHATBOX_ACCOUNT_ID)];
+  }
+
+  private async account(id: string | undefined): Promise<OwnerAccount | null> {
+    if (!id) return null;
+    if (id === WHATBOX_ACCOUNT_ID) return WHATBOX_ACCOUNT;
+    return this.deps.control.getAccount(id);
+  }
+
+  private async requireAccount(id: string | undefined): Promise<OwnerAccount> {
+    const a = await this.account(id);
+    if (!a) throw new RuleError('bad_account', 'Pick an owner account.', 400);
+    return a;
+  }
+
   async platformOverview(admin: AdminUser, month?: string): Promise<PlatformOverview> {
     this.requirePlatform(admin);
     const now = this.now();
@@ -2790,12 +2831,62 @@ export class Platform {
       const licensing = site.licensing ?? DEFAULT_LICENSING;
       sites.push({
         id: site.id, slug: site.slug, name: site.name, mode: site.settings.mode, status: site.status ?? 'active',
-        domains: site.domains, ownerIds: site.ownerIds, members, usage: u, licensing, estimateCents: Platform.estimateCents(licensing, u),
+        domains: site.domains, ownerIds: site.ownerIds, accountId: accountOfSite(site), members, usage: u, licensing, estimateCents: Platform.estimateCents(licensing, u),
         aiPhotoCheck: aiPhotoCheckOn(site),
       });
     }
     const owners = (await this.deps.control.listAdmins()).sort((a, b) => a.email.localeCompare(b.email));
-    return { month: m, sites, owners };
+    const accounts: PlatformAccountRow[] = (await this.allAccounts()).map((acc) => {
+      const mine = sites.filter((x) => x.accountId === acc.id);
+      return {
+        ...acc, builtIn: acc.id === WHATBOX_ACCOUNT_ID, siteIds: mine.map((x) => x.id),
+        ownerIds: owners.filter((o) => o.role === 'owner' && o.accountId === acc.id).map((o) => o.id),
+        members: mine.reduce((n, x) => n + x.members, 0), estimateCents: mine.reduce((n, x) => n + x.estimateCents, 0),
+      };
+    });
+    return { month: m, accounts, sites, owners };
+  }
+
+  /** Add or rename a customer account. WhatBox's own account is built in and can't be changed here. */
+  async platformSaveAccount(admin: AdminUser, input: { id?: string; name: string; free?: boolean; notes?: string }): Promise<OwnerAccount> {
+    this.requirePlatform(admin);
+    const name = String(input?.name ?? '').trim();
+    if (!name) throw new RuleError('bad_name', 'Give the owner account a name.');
+    if (input.id === WHATBOX_ACCOUNT_ID) throw new RuleError('built_in', 'The WhatBox account is built in.', 409);
+    const all = await this.allAccounts();
+    if (all.some((a) => a.id !== input.id && a.name.toLowerCase() === name.toLowerCase())) throw new RuleError('name_taken', 'Another owner account already has that name.', 409);
+    let acc: OwnerAccount;
+    if (input.id) {
+      const cur = await this.deps.control.getAccount(input.id);
+      if (!cur) throw new RuleError('not_found', 'Owner account not found.', 404);
+      acc = { ...cur, name, free: input.free ?? cur.free, notes: input.notes !== undefined ? String(input.notes).slice(0, 500) : cur.notes };
+    } else {
+      acc = { id: randomId('acct_'), name, free: !!input.free, createdAt: this.iso(), ...(input.notes ? { notes: String(input.notes).slice(0, 500) } : {}) };
+    }
+    await this.deps.control.saveAccount(acc);
+    // A free account's sites are never billed; turning it off bills them again.
+    for (const site of await this.deps.control.listSites()) {
+      if (accountOfSite(site) !== acc.id) continue;
+      const lic = site.licensing ?? DEFAULT_LICENSING;
+      if (lic.owned !== acc.free) await this.deps.control.saveSite({ ...site, licensing: { ...lic, owned: acc.free } });
+    }
+    await this.audit(admin, input.id ? 'platform.account_update' : 'platform.account_create', undefined, acc.id, `${acc.name}${acc.free ? ' (free)' : ''}`);
+    this.changed();
+    return acc;
+  }
+
+  /** Remove an empty customer account (no sites, no owner logins). */
+  async platformDeleteAccount(admin: AdminUser, accountId: string) {
+    this.requirePlatform(admin);
+    if (accountId === WHATBOX_ACCOUNT_ID) throw new RuleError('built_in', 'The WhatBox account is built in.', 409);
+    const acc = await this.deps.control.getAccount(accountId);
+    if (!acc) throw new RuleError('not_found', 'Owner account not found.', 404);
+    if ((await this.deps.control.listSites()).some((s) => accountOfSite(s) === accountId)) throw new RuleError('account_in_use', 'Move or remove this account\'s sites first.', 409);
+    if ((await this.deps.control.listAdmins()).some((a) => a.accountId === accountId)) throw new RuleError('account_in_use', 'Remove this account\'s owner logins first.', 409);
+    await this.deps.control.deleteAccount(accountId);
+    await this.audit(admin, 'platform.account_delete', undefined, accountId, acc.name);
+    this.changed();
+    return { ok: true };
   }
 
   async platformCreateSite(admin: AdminUser, input: NewSiteInput): Promise<Site> {
@@ -2813,7 +2904,12 @@ export class Platform {
     const tpl = all.find((x) => x.id === input.templateSiteId) ?? all.find((x) => x.settings.mode === mode) ?? all[0];
     if (!tpl) throw new RuleError('no_template', 'Create the first site from the seed.');
     const admins = await this.deps.control.listAdmins();
-    const ownerIds = (input.ownerIds ?? []).filter((oid) => admins.some((a) => a.id === oid && a.role === 'owner'));
+    const picked = (input.ownerIds ?? []).map((oid) => admins.find((a) => a.id === oid && a.role === 'owner')).filter((a): a is AdminUser => !!a);
+    // The site's account: the one picked, else its first owner login's, else WhatBox's own.
+    const account = await this.requireAccount(input.accountId || picked[0]?.accountId || WHATBOX_ACCOUNT_ID);
+    const strays = picked.filter((a) => a.accountId !== account.id);
+    if (strays.length) throw new RuleError('wrong_account', `${strays.map((a) => a.name).join(', ')} belongs to another owner account.`, 409);
+    const ownerIds = picked.map((a) => a.id);
     // Fail early if this site has no encryption key yet (production keys live in Key Vault).
     try { await this.keys.siteKey(id); } catch {
       throw new RuleError('no_key', `Add an encryption key for ${id} to Key Vault (SITE_KEYS_JSON), then try again.`, 409);
@@ -2828,12 +2924,12 @@ export class Platform {
     };
     const site: Site = {
       id, slug, name, domains, tagline: String(input.tagline ?? '').trim() || tpl.tagline, audience: String(input.audience ?? '').trim() || tpl.audience,
-      theme: structuredClone(tpl.theme), settings, fields: structuredClone(tpl.fields), ownerIds, createdAt: this.iso(),
-      status: 'active', licensing: { ...DEFAULT_LICENSING },
+      theme: structuredClone(tpl.theme), settings, fields: structuredClone(tpl.fields), ownerIds, accountId: account.id, createdAt: this.iso(),
+      status: 'active', licensing: { ...DEFAULT_LICENSING, owned: account.free },
     };
     await this.deps.provisioner?.provision(site);
     await this.deps.control.saveSite(site);
-    await this.audit(admin, 'platform.site_create', site.id, slug, `${mode}; ${domains.join(', ')}`);
+    await this.audit(admin, 'platform.site_create', site.id, slug, `${mode}; ${domains.join(', ')}; ${account.name}`);
     for (const oid of ownerIds) {
       const a = admins.find((x) => x.id === oid)!;
       if (!a.siteIds.includes(id)) await this.deps.control.saveAdmin({ ...a, siteIds: [...a.siteIds, id] });
@@ -2842,10 +2938,21 @@ export class Platform {
     return site;
   }
 
-  async platformUpdateSite(admin: AdminUser, siteId: string, patch: { name?: string; domains?: string[]; status?: SiteStatus; licensing?: Partial<SiteLicensing>; aiPhotoCheck?: boolean }): Promise<Site> {
+  async platformUpdateSite(admin: AdminUser, siteId: string, patch: { name?: string; domains?: string[]; status?: SiteStatus; licensing?: Partial<SiteLicensing>; aiPhotoCheck?: boolean; accountId?: string }): Promise<Site> {
     this.requirePlatform(admin);
     const site = await this.deps.control.getSite(siteId);
     if (!site) throw new RuleError('not_found', 'Site not found.', 404);
+    if (patch.accountId !== undefined && patch.accountId !== accountOfSite(site)) {
+      // Move the site to another owner account. Logins of the old account lose it right away.
+      const to = await this.requireAccount(patch.accountId);
+      site.accountId = to.id;
+      site.licensing = { ...(site.licensing ?? DEFAULT_LICENSING), owned: to.free };
+      for (const a of await this.deps.control.listAdmins()) {
+        if (a.role === 'owner' && a.accountId !== to.id && a.siteIds.includes(site.id)) await this.deps.control.saveAdmin({ ...a, siteIds: a.siteIds.filter((x) => x !== site.id) });
+      }
+      const keep = new Set((await this.deps.control.listAdmins()).filter((a) => a.accountId === to.id).map((a) => a.id));
+      site.ownerIds = site.ownerIds.filter((x) => keep.has(x));
+    }
     if (patch.name !== undefined) { const n = String(patch.name).trim(); if (!n) throw new RuleError('bad_name', 'Give the site a name.'); site.name = n; }
     if (patch.domains !== undefined) {
       const d = this.normDomains(patch.domains);
@@ -2917,7 +3024,11 @@ export class Platform {
     return out;
   }
 
-  async platformSaveOwner(admin: AdminUser, input: { id?: string; email: string; name: string; siteIds: string[] }): Promise<AdminUser> {
+  /**
+   * Add or edit an owner login. Every owner login belongs to one owner account and can only be given that
+   * account's sites. With no account given, a new owner gets a new account of their own (named after them).
+   */
+  async platformSaveOwner(admin: AdminUser, input: { id?: string; email: string; name: string; siteIds: string[]; accountId?: string }): Promise<AdminUser> {
     this.requirePlatform(admin);
     const email = String(input.email ?? '').trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new RuleError('bad_email', 'Enter a valid email address.');
@@ -2925,17 +3036,23 @@ export class Platform {
     const sites = await this.deps.control.listSites();
     const siteIds = [...new Set(input.siteIds ?? [])].filter((sid) => sites.some((x) => x.id === sid));
     const byEmail = await this.deps.control.getAdminByEmail(email);
-    let a: AdminUser;
+    const cur = input.id ? await this.deps.control.getAdmin(input.id) : null;
     if (input.id) {
-      const cur = await this.deps.control.getAdmin(input.id);
       if (!cur) throw new RuleError('not_found', 'Owner not found.', 404);
       if (cur.role !== 'owner') throw new RuleError('forbidden', 'Platform admins are managed separately.', 403);
       if (byEmail && byEmail.id !== cur.id) throw new RuleError('email_taken', 'Another admin already uses that email.', 409);
-      a = { ...cur, email, name, siteIds };
-    } else {
-      if (byEmail) throw new RuleError('email_taken', 'Another admin already uses that email.', 409);
-      a = { id: randomId('adm_'), email, name, role: 'owner', siteIds };
+    } else if (byEmail) throw new RuleError('email_taken', 'Another admin already uses that email.', 409);
+    let account = input.accountId || cur?.accountId ? await this.requireAccount(input.accountId || cur?.accountId) : null;
+    const strays = siteIds.map((sid) => sites.find((x) => x.id === sid)!).filter((x) => accountOfSite(x) !== (account?.id ?? null));
+    if (account && strays.length) throw new RuleError('wrong_account', `${strays.map((x) => x.name).join(', ')} belongs to another owner account. Move it to ${account.name} first.`, 409);
+    if (!account && siteIds.length) throw new RuleError('wrong_account', 'Pick the owner account these sites belong to.', 400);
+    if (!account) {
+      account = { id: randomId('acct_'), name: name, free: false, createdAt: this.iso() };
+      if ((await this.allAccounts()).some((x) => x.name.toLowerCase() === account!.name.toLowerCase())) account.name = `${name} (${email})`;
+      await this.deps.control.saveAccount(account);
+      await this.audit(admin, 'platform.account_create', undefined, account.id, account.name);
     }
+    const a: AdminUser = cur ? { ...cur, email, name, siteIds, accountId: account.id } : { id: randomId('adm_'), email, name, role: 'owner', siteIds, accountId: account.id };
     await this.deps.control.saveAdmin(a);
     await this.audit(admin, input.id ? 'platform.owner_update' : 'platform.owner_create', undefined, a.id, `${a.email}: ${siteIds.join(', ') || 'no sites'}`);
     // Keep each site's owner list in step.

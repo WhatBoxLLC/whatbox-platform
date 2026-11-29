@@ -1,6 +1,6 @@
 // Storage interfaces. The API implements these on PostgreSQL (one database per site plus
 // a control database); the clickable preview implements them in memory.
-import type {
+import type { OwnerAccount,
   AdminUser, AiCallerPatch, AiCallerRow, AiOverview, AuditEntry, Campaign, MailSend, MailSendStatus, MemberStatus, EventRsvp, SiteEvent, Block, Favorite, MemberEvent, Pass, ContactOptIn, ContentPage, Gender, Like, Member, Message, ModerationItem,
   Photo, PhotoRating, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, TrafficHit, KpiDetailRaw, KpiMetric, UsageKind, VerificationChallenge, View,
 } from './types';
@@ -46,6 +46,11 @@ export interface ControlRepo {
   listAdmins(): Promise<AdminUser[]>;
   saveAdmin(a: AdminUser): Promise<void>;
   deleteAdmin(id: string): Promise<void>;
+  // Owner accounts (businesses). WhatBox's own account is built in and never stored.
+  listAccounts(): Promise<OwnerAccount[]>;
+  getAccount(id: string): Promise<OwnerAccount | null>;
+  saveAccount(a: OwnerAccount): Promise<void>;
+  deleteAccount(id: string): Promise<void>;
   saveAdminSession(s: AdminSession): Promise<void>; // insert or update (sliding expiry)
   getAdminSession(token: string): Promise<AdminSession | null>;
   deleteAdminSession(token: string): Promise<void>;

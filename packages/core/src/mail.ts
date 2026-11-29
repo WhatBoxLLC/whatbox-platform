@@ -37,7 +37,7 @@ export function relaunchCopy(site: Site): CampaignCopy {
       body: [
         `${site.name} has been completely rebuilt, and your profile came with us.`,
         'The new site is faster, easier to use on your phone or computer, and still a place where people see you first.',
-        'For a limited time, full membership is free for everyone. Come back now, add a new photo, update your profile and say hello. New and returning members are joining every day, and fresh profiles are the ones people notice.',
+        'For a limited time, full membership is free for everyone. Come back now, add a new photo, update your profile and say hello. Fresh profiles are the ones people notice first.',
         SIGN_IN_NOTE,
       ].join('\n\n'),
       buttonLabel: 'Come back and update my profile',

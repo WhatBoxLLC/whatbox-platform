@@ -311,7 +311,14 @@ export interface Photo {
   tone?: [string, string]; // seeded placeholder silhouette colors
   sort: number;
   createdAt: string;
+  /** Adult sites: the uploader confirmed everyone shown is 18+ and agreed to the photo being taken and posted here.
+   *  Kept with the photo as a record (who and when; memberId is the uploader). */
+  consent?: { at: string; statement: string };
 }
+
+/** What an uploader confirms for each photo on an adult site. Changing the wording means a new statement. */
+export const PHOTO_CONSENT_STATEMENT =
+  'Everyone in this photo is 18 or older, agreed to the photo being taken, and agreed to it being posted on this site. I have the right to post it.';
 
 export type AccessStatus = 'requested' | 'granted' | 'denied' | 'revoked';
 export interface PrivateAccess {
@@ -353,7 +360,7 @@ export interface Report {
 /** risk: where they sign in from doesn't fit their profile (see network-risk.ts).
  *  member: the account as a whole needs a look (answers that don't add up, fetish or "third" wording). refId is the member id.
  *  email: a member who lost their old email asks to move the account to a new one. */
-export type ModerationKind = 'photo' | 'message' | 'report' | 'profile' | 'risk' | 'member' | 'email';
+export type ModerationKind = 'photo' | 'message' | 'report' | 'profile' | 'risk' | 'member' | 'email' | 'takedown';
 export interface ModerationItem {
   id: string;
   kind: ModerationKind;
@@ -370,6 +377,9 @@ export interface ModerationItem {
   decidedBy?: string;
   /** kind 'email': a member who lost their old email asks to move their account to a new, verified one. */
   emailChange?: { newEmailHash: string; newEmailEnc: string; newEmailMasked: string; oldEmailMasked: string; details: string };
+  /** kind 'takedown': a removal request from the public form (anyone, member or not). memberId is ''.
+   *  The contact address is encrypted with the site's key; admins see it decrypted in the queue. */
+  takedown?: TakedownRequest;
   /** member items: the evidence, one line each (e.g. "Stature: Average height", "Height: 3′ 4″ (102 cm)"). */
   signals?: string[];
   /** member items: a key of the evidence, so a concern marked "Looks fine" isn't raised again for the same answers. */
@@ -781,8 +791,14 @@ export interface AdminMemberProfile {
   country?: string;
 }
 
+/** A request to remove content, from the public "Report content" form. */
+export interface TakedownRequest { name: string; contactEnc: string; contactMasked: string; where: string; details: string; aboutMe: boolean }
+export interface TakedownInput { name?: string; contact: string; where?: string; details: string; aboutMe?: boolean }
+
 export interface ModerationView extends ModerationItem {
   memberName: string;
+  /** takedown items: the requester's contact address, decrypted for the admin who will reply. */
+  takedownContact?: string;
   photo?: PhotoView;
   messageBody?: string;
   /** Profile items: the member's whole About me as it is now (the summary is cut at 280 characters). */

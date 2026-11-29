@@ -1,11 +1,11 @@
 // Main photo + up to 6 public + up to 6 private, with the site's explicit-photo rules.
-import { ApiError, TONES, type MyProfile, type PhotoKind, type PhotoRating, type PhotoView } from '@whatbox/core';
+import { ApiError, PHOTO_CONSENT_STATEMENT, TONES, type MyProfile, type PhotoKind, type PhotoRating, type PhotoView } from '@whatbox/core';
 import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 import { IS_PREVIEW } from '../lib/backend';
 import { useSession } from '../lib/session';
-import { Badge, Btn, Chip, ErrorText, H, Icon, PhotoTile, Txt, useTheme } from './kit';
+import { Badge, Btn, Check, Chip, ErrorText, H, Icon, PhotoTile, Txt, useTheme } from './kit';
 
 export function PhotoManager({ only }: { only?: PhotoKind[] }) {
   const { api, me, setMe, site } = useSession();
@@ -13,6 +13,10 @@ export function PhotoManager({ only }: { only?: PhotoKind[] }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Adult sites: the uploader confirms age and consent for everyone in each photo (kept as a record).
+  const adult = site.mode === 'adult';
+  const [confirmed, setConfirmed] = useState(false);
+  const consent = adult ? { consent: true } : {};
   if (!me) return null;
   const photos = me.photos;
   const main = photos.find((p) => p.kind === 'main');
@@ -27,16 +31,17 @@ export function PhotoManager({ only }: { only?: PhotoKind[] }) {
   }
 
   async function add(kind: PhotoKind, source: 'device' | 'sample') {
+    if (adult && !confirmed) { setError('First tick the box to confirm everyone in your photos is 18 or older and agreed to them being posted.'); return; }
     if (source === 'sample') {
       const tone = TONES[Math.floor(Math.random() * TONES.length)];
-      return run(() => api.addPhoto({ kind, tone }));
+      return run(() => api.addPhoto({ kind, tone, ...consent }));
     }
     const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: IS_PREVIEW ? 0.5 : 0.9, base64: IS_PREVIEW, allowsEditing: true, aspect: [1, 1] });
     if (res.canceled || !res.assets?.[0]) return;
     const a = res.assets[0];
     // The preview keeps a data URI in the browser; the real app uploads the file itself.
     const url = IS_PREVIEW && a.base64 ? `data:${a.mimeType ?? 'image/jpeg'};base64,${a.base64}` : a.uri;
-    return run(() => api.addPhoto({ kind, url }));
+    return run(() => api.addPhoto({ kind, url, ...consent }));
   }
 
   const slot = (p: PhotoView | undefined, kind: PhotoKind, i: number) => {
@@ -107,6 +112,12 @@ export function PhotoManager({ only }: { only?: PhotoKind[] }) {
           </View>
         </View>
       ) : null}
+      {adult ? (
+        <View style={{ gap: 4 }}>
+          <Check label={PHOTO_CONSENT_STATEMENT} value={confirmed} onChange={setConfirmed} />
+          <Txt sub size={12}>We keep a record of this for each photo you add. Every photo is reviewed before other members see it.</Txt>
+        </View>
+      ) : null}
       {show('public') ? section('Public photos', 'public', pub, 'Any signed-in member can see these.') : null}
       {show('private') ? section('Private photos', 'private', priv, `Members have to ask. You approve each request and can revoke it any time.${site.explicitPhotosAllowed ? ' Explicit photos are allowed here, shown on the website only.' : ''}`) : null}
 
@@ -124,7 +135,10 @@ export function PhotoManager({ only }: { only?: PhotoKind[] }) {
               <Txt size={13} bold>Content rating</Txt>
               <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
                 {(['safe', 'suggestive', 'explicit'] as PhotoRating[]).map((r) => (
-                  <Chip key={r} label={r[0].toUpperCase() + r.slice(1)} selected={sel.rating === r} onPress={() => run(() => api.updatePhoto(sel.id, { rating: r }))} />
+                  <Chip key={r} label={r[0].toUpperCase() + r.slice(1)} selected={sel.rating === r} onPress={() => {
+                    if (adult && r === 'explicit' && !confirmed) { setError('First tick the box to confirm everyone in this photo is 18 or older and agreed to it being posted.'); return; }
+                    run(() => api.updatePhoto(sel.id, { rating: r, ...consent }));
+                  }} />
                 ))}
               </View>
               {!site.explicitPhotosAllowed ? <Txt sub size={12}>{site.name} does not allow explicit photos.</Txt> : null}

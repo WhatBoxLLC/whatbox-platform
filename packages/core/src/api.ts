@@ -4,6 +4,7 @@
 import { RuleError } from './rules';
 import type { AccessRow, Platform, ProfilePatch } from './services';
 import type { RenderedMail } from './mail';
+import type { SecurityInfo, SignInOptions } from './signin';
 import type {
   ActivityKind, ActivityList, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
@@ -25,8 +26,27 @@ export interface MemberApi {
   page(slug: string): Promise<ContentPage | null>;
 
   startVerification(channel: 'email' | 'phone', target: string): Promise<{ challengeId: string; sentTo: string; devCode?: string }>;
-  verify(challengeId: string, code: string): Promise<{ token: string; isNew: boolean; restored?: boolean }>;
+  verify(challengeId: string, code: string, opts?: SignInOptions): Promise<{ token: string; isNew: boolean; restored?: boolean }>;
+  /** Optional password, for members who set one in Settings. */
+  signInWithPassword(email: string, password: string, opts?: SignInOptions): Promise<{ token: string; isNew: boolean; restored?: boolean }>;
+  /** Passkey (Face ID, fingerprint, device PIN): get a challenge, let the browser sign it, then send it back. */
+  passkeyOptions(): Promise<{ options: unknown; ticket: string }>;
+  signInWithPasskey(ticket: string, response: unknown, opts?: SignInOptions): Promise<{ token: string; isNew: boolean; restored?: boolean }>;
   signOut(): Promise<void>;
+  /** Signs out every device, this one too. */
+  signOutEverywhere(): Promise<void>;
+  // Settings > Sign-in and security
+  security(): Promise<SecurityInfo>;
+  /** Sends a code to the member's own email so they can confirm it's them before adding a password or passkey. */
+  reauthStart(): Promise<{ challengeId: string; sentTo: string; devCode?: string }>;
+  reauth(input: { challengeId?: string; code?: string; password?: string }): Promise<{ ok: boolean }>;
+  setPassword(password: string): Promise<SecurityInfo>;
+  removePassword(): Promise<SecurityInfo>;
+  passkeyRegisterOptions(): Promise<{ options: unknown; ticket: string }>;
+  addPasskey(ticket: string, response: unknown, name?: string): Promise<SecurityInfo>;
+  removePasskey(id: string): Promise<SecurityInfo>;
+  signOutDevice(id: string): Promise<SecurityInfo>;
+  signOutOthers(): Promise<SecurityInfo>;
   /** Lost the old email: ask an admin to move the account to a new address (confirmed with a code from startVerification). */
   requestEmailChange(input: { challengeId: string; code: string; oldEmail: string; details: string }): Promise<{ ok: boolean }>;
   /** From the link in an announcement email; no sign-in needed. */
@@ -37,8 +57,8 @@ export interface MemberApi {
   geoCountries(): Promise<GeoCountry[]>;
   geoSearch(country: string | undefined, q: string): Promise<GeoPlace[]>;
   geoNear(lat: number, lng: number): Promise<GeoPlace>;
-  addPhoto(input: { kind: PhotoKind; rating?: PhotoRating; url?: string; tone?: [string, string] }): Promise<MyProfile>;
-  updatePhoto(id: string, patch: { kind?: PhotoKind; rating?: PhotoRating }): Promise<MyProfile>;
+  addPhoto(input: { kind: PhotoKind; rating?: PhotoRating; url?: string; tone?: [string, string]; consent?: boolean }): Promise<MyProfile>;
+  updatePhoto(id: string, patch: { kind?: PhotoKind; rating?: PhotoRating; consent?: boolean }): Promise<MyProfile>;
   deletePhoto(id: string): Promise<MyProfile>;
   setTier(tier: Tier): Promise<MyProfile>; // preview and dev only
   checkout(tier: 'paid' | 'vip', urls: { returnUrl: string; cancelUrl: string }): Promise<{ checkoutUrl: string; subscriptionId: string }>;
@@ -80,6 +100,8 @@ export interface AdminApi {
   setToken(token: string | null): void;
   start(email: string): Promise<{ challengeId: string; devCode?: string }>;
   verify(challengeId: string, code: string): Promise<{ token: string }>;
+  /** everywhere: every device this admin is signed in on. */
+  signOut(everywhere?: boolean): Promise<void>;
   me(): Promise<{ admin: { id: string; email: string; name: string; role: 'platform' | 'owner' }; sites: AdminSiteSummary[] }>;
   site(siteId: string): Promise<Site>;
   updateSite(siteId: string, patch: SitePatch): Promise<Site>;
@@ -92,7 +114,11 @@ export interface AdminApi {
   dashboardAll(days: number): Promise<NetworkDashboard>;
   /** The rows behind one number: one day (from) or a range (from..to), one site. */
   dashboardDetail(siteId: string, metric: KpiMetric, from: string, to?: string): Promise<KpiDetail>;
-  moderation(siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all'): Promise<ModerationView[]>;
+  moderation(siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts?: { kind?: string; confidence?: string }): Promise<ModerationView[]>;
+  /** Waiting possible-scammer items by confidence. */
+  riskBuckets(siteId: string): Promise<Record<'high' | 'medium' | 'low' | 'unsorted', number>>;
+  /** Looks fine (approve) or suspend (reject) every waiting possible-scammer item in one bucket. expected = the count the admin saw. */
+  bulkRisk(siteId: string, confidence: 'high' | 'medium' | 'low', decision: 'approve' | 'reject', expected: number): Promise<{ done: number; buckets: Record<'high' | 'medium' | 'low' | 'unsorted', number> }>;
   decide(siteId: string, itemId: string, decision: ModerationDecision, text?: string): Promise<ModerationView[]>;
   /** Marks waiting "contact info in profile" items fine when today's check no longer finds contact details. */
   recheckModeration(siteId: string): Promise<{ cleared: number; items: ModerationView[] }>;
@@ -150,8 +176,22 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     pages: () => wrap(async () => platform.publicPages(await site())),
     page: (slug) => wrap(async () => platform.publicPage(await site(), slug)),
     startVerification: (ch, t) => wrap(async () => platform.startVerification(await site(), ch, t)),
-    verify: (id, code) => wrap(async () => platform.verifyCode(await site(), id, code)),
+    verify: (id, code, o) => wrap(async () => platform.verifyCode(await site(), id, code, { platform: clientPlatform, remember: o?.remember })),
+    signInWithPassword: (email, pw, o) => wrap(async () => platform.signInWithPassword(await site(), email, pw, { platform: clientPlatform, remember: o?.remember })),
+    passkeyOptions: () => wrap(async () => platform.passkeySignInStart(await site())),
+    signInWithPasskey: (ticket, r, o) => wrap(async () => platform.signInWithPasskey(await site(), ticket, r, { platform: clientPlatform, remember: o?.remember })),
     signOut: () => wrap(async () => { if (token) await platform.signOut(await site(), token); token = null; }),
+    signOutEverywhere: () => wrap(async () => { await platform.signOutEverywhere(await ctx()); token = null; }),
+    security: () => wrap(async () => platform.security(await ctx(), token!)),
+    reauthStart: () => wrap(async () => platform.reauthStart(await ctx())),
+    reauth: (input) => wrap(async () => platform.reauth(await ctx(), token!, input)),
+    setPassword: (pw) => wrap(async () => platform.setPassword(await ctx(), token!, pw)),
+    removePassword: () => wrap(async () => platform.removePassword(await ctx(), token!)),
+    passkeyRegisterOptions: () => wrap(async () => platform.passkeyRegisterStart(await ctx(), token!)),
+    addPasskey: (ticket, r, name) => wrap(async () => platform.passkeyRegisterFinish(await ctx(), token!, ticket, r, name)),
+    removePasskey: (id) => wrap(async () => platform.removePasskey(await ctx(), token!, id)),
+    signOutDevice: (id) => wrap(async () => platform.signOutDevice(await ctx(), token!, id)),
+    signOutOthers: () => wrap(async () => platform.signOutOthers(await ctx(), token!)),
     me: () => wrap(async () => platform.myProfile(await ctx())),
     updateMe: (p) => wrap(async () => platform.updateProfile(await ctx(), p)),
     geoCountries: () => wrap(async () => { await ctx(); return platform.geoCountries(); }),
@@ -192,7 +232,7 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     requestEmailChange: (input) => wrap(async () => platform.requestEmailChange(await site(), input)),
     unsubscribe: (m, sig) => wrap(async () => platform.unsubscribe(await site(), m, sig)),
     deleteAccount: (c) => wrap(async () => { const r = await platform.deleteAccount(await ctx(), c); token = null; return r; }),
-    signInWithProvider: (p, t) => wrap(async () => platform.signInWithProvider(await site(), p, t)),
+    signInWithProvider: (p, t) => wrap(async () => platform.signInWithProvider(await site(), p, t, { platform: clientPlatform })),
     conversations: () => wrap(async () => platform.conversations(await ctx())),
     conversation: (id) => wrap(async () => platform.conversation(await ctx(), id)),
     send: (id, b) => wrap(async () => platform.send(await ctx(), id, b)),
@@ -208,6 +248,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     setToken: (t) => { token = t; },
     start: (email) => wrap(() => platform.adminStart(email)),
     verify: (id, code) => wrap(() => platform.adminVerify(id, code)),
+    signOut: (everywhere) => wrap(async () => { await platform.adminSignOut(token, everywhere); token = null; }),
     me: () => wrap(async () => {
       const a = await admin();
       return { admin: { id: a.id, email: a.email, name: a.name, role: a.role }, sites: await platform.adminSites(a) };
@@ -220,7 +261,9 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     dashboard: (s, d) => wrap(async () => platform.adminDashboard(await admin(), s, d)),
     dashboardAll: (d) => wrap(async () => platform.adminDashboardAll(await admin(), d)),
     dashboardDetail: (s, m, f, t) => wrap(async () => platform.adminKpiDetail(await admin(), s, m, f, t)),
-    moderation: (s, st) => wrap(async () => platform.adminModeration(await admin(), s, st)),
+    moderation: (s, st, o) => wrap(async () => platform.adminModeration(await admin(), s, st, o)),
+    riskBuckets: (s) => wrap(async () => platform.adminRiskBuckets(await admin(), s)),
+    bulkRisk: (s, c, d, n) => wrap(async () => platform.adminBulkRisk(await admin(), s, c, d, n)),
     decide: (s, i, d, text) => wrap(async () => platform.adminDecide(await admin(), s, i, d, text)),
     recheckModeration: (s) => wrap(async () => platform.adminRecheckModeration(await admin(), s)),
     runNicheChecks: (s) => wrap(async () => platform.adminRunNicheChecks(await admin(), s)),

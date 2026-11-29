@@ -3,16 +3,20 @@
 import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, unitsForCountry } from './geo';
-import { type IpIntel, noteSignIn, riskFlags, riskKey, riskReasons } from './network-risk';
+import { type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence } from './network-risk';
 import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import {
   buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, utcDay, addDays, validateGoogleTags,
 } from './analytics';
-import type { ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, Notifier, PaymentGateway, PhotoStore, SiteProvisioner, SiteRepo } from './repo';
+import type { ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoStore, SecurityChange, SignInMethod, SiteProvisioner, SiteRepo } from './repo';
+import {
+  ADMIN_SESSION_IDLE_MS, checkPasswordStrength, deviceLabel, MAX_SESSIONS, MEMBER_SESSION_IDLE_MS, PASSWORD_LOCK_AFTER, passwordLockMs,
+  Pbkdf2Hasher, REAUTH_WINDOW_MS, SESSION_TOUCH_MS, SHORT_SESSION_MS, type SecurityInfo,
+} from './signin';
 import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
 import { systemClock } from './repo';
-import { DEFAULT_LICENSING, DELETED_RETENTION_DAYS, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
+import { DEFAULT_LICENSING, DELETED_RETENTION_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage,
@@ -21,7 +25,7 @@ import type {
   AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
   ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
-  PhotoKind, PhotoRating, PhotoView, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
+  PhotoKind, PhotoRating, PhotoView, TakedownInput, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
   Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, KpiDetail, KpiMetric, EventView, ProfileEvent, RsvpStatus, SiteEvent,
 } from './types';
 
@@ -32,6 +36,8 @@ export interface PlatformDeps {
   notifier: Notifier;
   photos?: PhotoStore; // absent in the preview, which keeps data URIs
   idTokens?: IdTokenVerifier; // Apple and Google sign-in; absent where not configured
+  passwords?: PasswordHasher; // argon2id in the API; PBKDF2 (WebCrypto) when absent
+  passkeys?: PasskeyVerifier; // WebAuthn; absent in the preview, which then hides passkeys
   events?: EventSink;
   payments?: Partial<Record<string, PaymentGateway>>; // by provider: paypal, stripe, ccbill, stub
   allowSelfServeTier?: boolean;
@@ -100,11 +106,13 @@ export interface ProfilePatch {
 
 export interface AccessRow { member: MemberCard; status: AccessStatus; updatedAt: string }
 
-const SESSION_TTL_MS = 30 * 86_400_000;
 const NAME_MAX = 24;
 const ABOUT_MAX = 2000;
 const MESSAGE_MAX = 2000;
 const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+
+/** Where a sign-in comes from: for the device list, "stay signed in" and the network check. */
+export interface SignInMeta { ip?: string; userAgent?: string; platform?: ClientPlatform; remember?: boolean }
 
 function maskTarget(channel: 'email' | 'phone', target: string): string {
   if (channel === 'email') {
@@ -162,7 +170,38 @@ export class Platform {
       nicheIncludeLabel: site.settings.niche?.includeLabel,
       couples: couplesOn(site),
       googleTags: publicGoogleTags(site),
+      signIn: { password: true, passkeys: !!this.deps.passkeys },
     };
+  }
+
+  // ---------------- Content removal requests (public form) ----------------
+
+  /**
+   * Anyone, member or not, can ask for content to be removed: someone pictured without consent, a
+   * stolen photo, someone under 18. It goes to the moderation queue at once. The requester's contact
+   * address is encrypted with the site's key and only shown to admins.
+   */
+  async submitTakedown(site: Site, input: TakedownInput, meta: { ip?: string } = {}) {
+    const contact = String(input.contact ?? '').trim().toLowerCase();
+    const details = String(input.details ?? '').trim();
+    const where = String(input.where ?? '').trim().slice(0, 500);
+    const name = String(input.name ?? '').trim().slice(0, 80);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact) || contact.length > 200) throw new RuleError('bad_contact', 'Enter an email address so we can reply.');
+    if (details.length < 10) throw new RuleError('bad_details', 'Tell us a little about what should be removed and why.');
+    if (details.length > 2000) throw new RuleError('bad_details', 'Keep it under 2,000 characters.');
+    if (meta.ip) await this.limit(`takedown:${site.id}:${meta.ip}`, 3600, 5, 'Too many requests. Try again in an hour, or contact us through the help link.');
+    const crypto = this.crypto(site);
+    const repo = await this.repo(site);
+    const id = randomId('mod_');
+    await repo.saveModeration({
+      id, kind: 'takedown', refId: id, memberId: '',
+      summary: `Removal request${input.aboutMe ? ' from someone pictured' : ''}: ${details.slice(0, 200)}`,
+      reasons: [input.aboutMe ? 'about the requester' : 'reported by someone else', 'public form'],
+      status: 'pending', createdAt: this.iso(),
+      takedown: { name, contactEnc: await crypto.encrypt(contact), contactMasked: maskTarget('email', contact), where, details, aboutMe: !!input.aboutMe },
+    });
+    this.changed();
+    return { ok: true };
   }
 
   // ---------------- Public page views (cookieless) ----------------
@@ -224,7 +263,7 @@ export class Platform {
     return { challengeId: id, sentTo: maskTarget(channel, target), devCode: this.deps.exposeDevCodes ? code : undefined };
   }
 
-  async verifyCode(site: Site, challengeId: string, code: string, meta: { ip?: string } = {}) {
+  async verifyCode(site: Site, challengeId: string, code: string, meta: SignInMeta = {}) {
     const repo = await this.repo(site);
     const c = await this.consumeChallenge(site, challengeId, code);
     let member = await repo.findMemberByHash(c.channel, c.targetHash);
@@ -239,7 +278,8 @@ export class Platform {
       await repo.saveMember(member);
     }
     if (member.status !== 'suspended') await this.noteNetwork(site, repo, member, meta.ip);
-    return this.startSession(site, member, isNew);
+    await this.clearPasswordLock(repo, member.id); // they proved they own the email, so let them try their password again
+    return this.startSession(site, member, isNew, { ...meta, method: 'code' });
   }
 
   private async consumeChallenge(site: Site, challengeId: string, code: string) {
@@ -282,12 +322,13 @@ export class Platform {
     const open = member.risk?.openItemId ? await repo.getModeration(member.risk.openItemId) : null;
     const reasons = riskReasons(all);
     const summary = flags.map((f) => f.text).join(' ');
+    const confidence = riskConfidence(all) ?? 'low';
     if (open && open.status === 'pending') {
-      if (open.summary !== summary) await repo.saveModeration({ ...open, summary, reasons });
+      if (open.summary !== summary || open.confidence !== confidence) await repo.saveModeration({ ...open, summary, reasons, confidence });
       return;
     }
     const id = randomId('mod_');
-    await repo.saveModeration({ id, kind: 'risk', refId: member.id, memberId: member.id, summary, reasons, status: 'pending', createdAt: this.iso() });
+    await repo.saveModeration({ id, kind: 'risk', refId: member.id, memberId: member.id, summary, reasons, confidence, status: 'pending', createdAt: this.iso() });
     member.risk = { ...member.risk, openItemId: id };
   }
 
@@ -306,7 +347,7 @@ export class Platform {
     return this.crypto(site).lookupHash('session:' + token);
   }
 
-  private async startSession(site: Site, member: Member, isNew: boolean) {
+  private async startSession(site: Site, member: Member, isNew: boolean, meta: SignInMeta & { method: SignInMethod }) {
     if (member.status === 'suspended') throw new RuleError('suspended', 'This account is suspended.', 403);
     const repo = await this.repo(site);
     // Signing in within the 6 months brings a deleted account back, just as it was.
@@ -317,7 +358,14 @@ export class Platform {
       restored = true;
     }
     const token = site.slug + '.' + randomId();
-    await repo.saveSession({ token: await this.sessionKey(site, token), memberId: member.id, expiresAt: new Date(this.now().getTime() + SESSION_TTL_MS).toISOString() });
+    const remember = meta.remember !== false || meta.platform === 'ios' || meta.platform === 'android'; // the app is always a member's own phone
+    const now = this.iso();
+    await repo.saveSession({
+      token: await this.sessionKey(site, token), memberId: member.id,
+      expiresAt: new Date(this.now().getTime() + (remember ? MEMBER_SESSION_IDLE_MS : SHORT_SESSION_MS)).toISOString(),
+      id: randomId('ses_'), createdAt: now, lastUsedAt: now, method: meta.method, device: deviceLabel(meta.platform, meta.userAgent), remember,
+    });
+    await this.trimSessions(repo, member.id);
     const day = utcDay(this.now());
     await repo.bumpDaily('sign_ins', day).catch(() => {});
     await repo.noteSignIn(member.id, day).catch(() => {});
@@ -327,7 +375,7 @@ export class Platform {
   }
 
   // Apple or Google. Links to an existing account with the same verified email, otherwise creates one.
-  async signInWithProvider(site: Site, provider: 'apple' | 'google', idToken: string, meta: { ip?: string } = {}) {
+  async signInWithProvider(site: Site, provider: 'apple' | 'google', idToken: string, meta: SignInMeta = {}) {
     if (!this.deps.idTokens) throw new RuleError('provider_off', 'That sign-in option is not available yet.', 400);
     if (meta.ip) await this.limit(`idp-ip:${meta.ip}`, 3600, 60, 'Too many sign-in attempts from this network. Try again later.');
     let claims: Awaited<ReturnType<IdTokenVerifier['verify']>>;
@@ -352,7 +400,7 @@ export class Platform {
     member.identityHashes = [...new Set([...(member.identityHashes ?? []), idHash])];
     await repo.saveMember(member);
     if (member.status !== 'suspended') await this.noteNetwork(site, repo, member, meta.ip);
-    return this.startSession(site, member, isNew);
+    return this.startSession(site, member, isNew, { ...meta, method: provider });
   }
 
   // Soft delete: hidden from every member at once and never emailed again. The account is kept for
@@ -399,6 +447,13 @@ export class Platform {
     const me = await repo.getMember(s.memberId);
     if (!me || me.status === 'deleted') throw new RuleError('signed_out', 'Please sign in.', 401);
     if (me.status === 'suspended') throw new RuleError('suspended', 'This account is suspended.', 403);
+    // Stay signed in: each day the device is used pushes the end back to 90 days from now.
+    if (s.remember !== false && this.now().getTime() - Date.parse(s.lastUsedAt ?? '1970-01-01') > SESSION_TOUCH_MS) {
+      s.lastUsedAt = this.iso();
+      s.expiresAt = new Date(this.now().getTime() + MEMBER_SESSION_IDLE_MS).toISOString();
+      if (!s.id) s.id = randomId('ses_'); // sessions from before devices were listed
+      await repo.saveSession(s).catch(() => {});
+    }
     // touch activity at most once a minute, and note each day they use the site
     const today = utcDay(this.now());
     const newDay = me.lastActiveAt.slice(0, 10) !== today;
@@ -414,6 +469,266 @@ export class Platform {
     const repo = await this.repo(site);
     await repo.deleteSession(await this.sessionKey(site, token));
     this.changed();
+  }
+
+  // ---------------- Passwords, passkeys and signed-in devices ----------------
+
+  private hasher(): PasswordHasher { return this.deps.passwords ?? (this.fallbackHasher ??= new Pbkdf2Hasher()); }
+  private fallbackHasher?: PasswordHasher;
+  private dummyHash?: Promise<string>; // checked when an email has no password, so both cases take as long
+
+  private async trimSessions(repo: SiteRepo, memberId: string) {
+    const all = await repo.listSessionsOf(memberId);
+    if (all.length <= MAX_SESSIONS) return;
+    const oldest = [...all].sort((a, b) => (a.lastUsedAt ?? a.createdAt ?? '').localeCompare(b.lastUsedAt ?? b.createdAt ?? '')).slice(0, all.length - MAX_SESSIONS);
+    for (const x of oldest) await repo.deleteSession(x.token);
+  }
+
+  private async clearPasswordLock(repo: SiteRepo, memberId: string) {
+    const pw = await repo.getCredential('pw_' + memberId).catch(() => null);
+    if (pw && (pw.fails || pw.lockedUntil)) await repo.saveCredential({ ...pw, fails: 0, lockedUntil: undefined });
+  }
+
+  private async currentSession(ctx: MemberCtx, token: string): Promise<MemberSession> {
+    const s = await ctx.repo.getSession(await this.sessionKey(ctx.site, token));
+    if (!s || s.memberId !== ctx.me.id) throw new RuleError('signed_out', 'Please sign in.', 401);
+    return s;
+  }
+
+  private isRecent(s: MemberSession) {
+    const at = Math.max(Date.parse(s.createdAt ?? '') || 0, Date.parse(s.reauthAt ?? '') || 0);
+    return this.now().getTime() - at < REAUTH_WINDOW_MS;
+  }
+
+  private async requireRecent(ctx: MemberCtx, token: string) {
+    if (!this.isRecent(await this.currentSession(ctx, token))) {
+      throw new RuleError('reauth_needed', "For your security, confirm it's you first. We'll send a code to your email.", 403);
+    }
+  }
+
+  private async contactOf(site: Site, m: Member): Promise<{ channel: 'email' | 'phone'; target: string } | null> {
+    const crypto = this.crypto(site);
+    if (m.emailEnc) return { channel: 'email', target: await crypto.decrypt(m.emailEnc) };
+    if (m.phoneEnc) return { channel: 'phone', target: await crypto.decrypt(m.phoneEnc) };
+    return null;
+  }
+
+  private async securityNotice(ctx: MemberCtx, change: SecurityChange) {
+    if (!ctx.me.emailEnc || ctx.me.emailBouncedAt || !this.deps.notifier.sendSecurityNotice) return;
+    try {
+      const email = await this.crypto(ctx.site).decrypt(ctx.me.emailEnc);
+      await this.deps.notifier.sendSecurityNotice({ site: ctx.site, email, change });
+      await this.deps.control.logMail({ siteId: ctx.site.id, kind: 'notice', at: this.iso() }).catch(() => {});
+    } catch (e) { console.error('[security-notice]', ctx.site.id, (e as Error).message); }
+  }
+
+  async security(ctx: MemberCtx, token: string): Promise<SecurityInfo> {
+    const cur = await this.currentSession(ctx, token);
+    const creds = await ctx.repo.listCredentials(ctx.me.id);
+    const pw = creds.find((c) => c.kind === 'password');
+    const sessions = (await ctx.repo.listSessionsOf(ctx.me.id)).filter((s) => Date.parse(s.expiresAt) > this.now().getTime());
+    return {
+      hasPassword: !!pw, passwordSetAt: pw?.createdAt,
+      passkeysAvailable: !!this.deps.passkeys,
+      passkeys: creds.filter((c) => c.kind === 'passkey' && c.passkey).map((c) => ({ id: c.id, name: c.passkey!.name, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt })),
+      devices: sessions
+        .sort((a, b) => (b.lastUsedAt ?? '').localeCompare(a.lastUsedAt ?? ''))
+        .map((s) => ({ id: s.id ?? '', device: s.device ?? 'Signed in before November 2026', method: s.method, createdAt: s.createdAt, lastUsedAt: s.lastUsedAt, current: s.token === cur.token })),
+      recent: this.isRecent(cur),
+    };
+  }
+
+  /** Sends a code to the member's own email (or phone) so they can confirm it's them before changing sign-in options. */
+  async reauthStart(ctx: MemberCtx, meta: { ip?: string } = {}) {
+    const contact = await this.contactOf(ctx.site, ctx.me);
+    if (!contact) throw new RuleError('no_contact', 'This account has no email or phone to send a code to.');
+    return this.startVerification(ctx.site, contact.channel, contact.target, meta);
+  }
+
+  /** Confirms it's them with that code, or with their current password. Lasts 30 minutes on this device. */
+  async reauth(ctx: MemberCtx, token: string, input: { challengeId?: string; code?: string; password?: string }, meta: { ip?: string } = {}) {
+    const s = await this.currentSession(ctx, token);
+    if (input.password) {
+      await this.checkPassword(ctx.site, ctx.repo, ctx.me.id, input.password, meta);
+    } else {
+      const c = await this.consumeChallenge(ctx.site, String(input.challengeId ?? ''), String(input.code ?? ''));
+      const mine = c.channel === 'email' ? ctx.me.emailHash : ctx.me.phoneHash;
+      if (!mine || c.targetHash !== mine) throw new RuleError('code_invalid', 'That code was not sent to this account.');
+    }
+    await ctx.repo.saveSession({ ...s, reauthAt: this.iso() });
+    return { ok: true };
+  }
+
+  async setPassword(ctx: MemberCtx, token: string, password: string) {
+    await this.requireRecent(ctx, token);
+    const contact = await this.contactOf(ctx.site, ctx.me);
+    checkPasswordStrength(password, { email: contact?.channel === 'email' ? contact.target : undefined, siteName: ctx.site.name });
+    const id = 'pw_' + ctx.me.id;
+    const had = await ctx.repo.getCredential(id);
+    await ctx.repo.saveCredential({ id, memberId: ctx.me.id, kind: 'password', createdAt: this.iso(), hash: await this.hasher().hash(password), fails: 0 });
+    // A new password signs out every other device, in case someone else knew the old one.
+    if (had) await this.signOutOthers(ctx, token);
+    await this.securityNotice(ctx, had ? 'password_changed' : 'password_set');
+    this.changed();
+    return this.security(ctx, token);
+  }
+
+  async removePassword(ctx: MemberCtx, token: string) {
+    const id = 'pw_' + ctx.me.id;
+    if (await ctx.repo.getCredential(id)) {
+      await ctx.repo.deleteCredential(id);
+      await this.securityNotice(ctx, 'password_removed');
+      this.changed();
+    }
+    return this.security(ctx, token);
+  }
+
+  /** Checks a member's password, counting wrong tries. Same error for "no password" and "wrong password". */
+  private async checkPassword(site: Site, repo: SiteRepo, memberId: string | null, password: string, meta: { ip?: string }) {
+    const pw = memberId ? await repo.getCredential('pw_' + memberId) : null;
+    const wrong = new RuleError('password_wrong', "That email and password don't match. You can sign in with an emailed code instead.", 401);
+    if (pw?.lockedUntil && Date.parse(pw.lockedUntil) > this.now().getTime()) {
+      const mins = Math.max(1, Math.ceil((Date.parse(pw.lockedUntil) - this.now().getTime()) / 60_000));
+      throw new RuleError('password_locked', `Too many wrong passwords. Sign in with an emailed code, or try your password again in ${mins} minute${mins === 1 ? '' : 's'}.`, 429);
+    }
+    if (!pw?.hash) {
+      this.dummyHash ??= this.hasher().hash(randomId());
+      await this.hasher().verify(await this.dummyHash, password).catch(() => false); // same time either way, so the form doesn't reveal who has a password
+      throw wrong;
+    }
+    if (!(await this.hasher().verify(pw.hash, password))) {
+      const fails = (pw.fails ?? 0) + 1;
+      const lock = passwordLockMs(fails);
+      await repo.saveCredential({ ...pw, fails, lockedUntil: lock ? new Date(this.now().getTime() + lock).toISOString() : pw.lockedUntil });
+      if (lock && fails % PASSWORD_LOCK_AFTER === 0) console.warn('[password] locked after wrong tries', site.id, `${Math.round(lock / 60_000)} min`);
+      throw wrong;
+    }
+    await repo.saveCredential({ ...pw, fails: 0, lockedUntil: undefined, lastUsedAt: this.iso() });
+  }
+
+  async signInWithPassword(site: Site, rawEmail: string, password: string, meta: SignInMeta = {}) {
+    const email = normalizeTarget('email', rawEmail);
+    const crypto = this.crypto(site);
+    const emailHash = await crypto.lookupHash(email);
+    if (meta.ip) await this.limit(`pw-ip:${meta.ip}`, 3600, 60, 'Too many sign-in attempts from this network. Try again later.');
+    await this.limit(`pw:${site.id}:${emailHash}`, 3600, 20, 'Too many tries for this email. Sign in with an emailed code instead.');
+    if (!password) throw new RuleError('password_wrong', 'Enter your password.', 400);
+    const repo = await this.repo(site);
+    const member = await repo.findMemberByHash('email', emailHash);
+    await this.checkPassword(site, repo, member?.id ?? null, password, meta);
+    if (member!.status !== 'suspended') await this.noteNetwork(site, repo, member!, meta.ip);
+    return this.startSession(site, member!, false, { ...meta, method: 'password' });
+  }
+
+  // Passkey challenges are signed and short-lived instead of stored; each can be used once.
+  private async passkeyTicket(site: Site, challenge: string, purpose: 'reg' | 'auth', memberId = '') {
+    const exp = this.now().getTime() + 5 * 60_000;
+    const body = `${purpose}.${exp}.${memberId}.${challenge}`;
+    return `${body}.${await hmacHex(await this.keys.siteKey(site.id), 'passkey:' + body)}`;
+  }
+  private async openTicket(site: Site, ticket: string, purpose: 'reg' | 'auth', memberId = '') {
+    const parts = String(ticket ?? '').split('.');
+    const bad = new RuleError('passkey_expired', 'That took too long. Please try again.', 400);
+    if (parts.length !== 5) throw bad;
+    const [p, exp, mid, challenge, sig] = parts;
+    const body = `${p}.${exp}.${mid}.${challenge}`;
+    if (sig !== (await hmacHex(await this.keys.siteKey(site.id), 'passkey:' + body))) throw bad;
+    if (p !== purpose || mid !== memberId || Number(exp) < this.now().getTime()) throw bad;
+    if ((await this.deps.control.hit(`passkey-used:${site.id}:${challenge}`, 600, this.iso())) > 1) throw bad;
+    return challenge;
+  }
+  private passkeysOn() {
+    if (!this.deps.passkeys) throw new RuleError('passkeys_off', 'Passkeys are not available here yet.', 400);
+    return this.deps.passkeys;
+  }
+
+  async passkeyRegisterStart(ctx: MemberCtx, token: string) {
+    const pk = this.passkeysOn();
+    await this.requireRecent(ctx, token);
+    const existing = (await ctx.repo.listCredentials(ctx.me.id)).filter((c) => c.passkey);
+    const contact = await this.contactOf(ctx.site, ctx.me);
+    const { options, challenge } = await pk.registrationOptions(ctx.site, {
+      userId: ctx.me.id,
+      userName: contact?.target ?? (ctx.me.displayName || 'member'),
+      exclude: existing.map((c) => ({ id: c.passkey!.credentialId, transports: c.passkey!.transports })),
+    });
+    return { options, ticket: await this.passkeyTicket(ctx.site, challenge, 'reg', ctx.me.id) };
+  }
+
+  async passkeyRegisterFinish(ctx: MemberCtx, token: string, ticket: string, response: unknown, name?: string) {
+    const pk = this.passkeysOn();
+    await this.requireRecent(ctx, token);
+    const challenge = await this.openTicket(ctx.site, ticket, 'reg', ctx.me.id);
+    let v: Awaited<ReturnType<PasskeyVerifier['verifyRegistration']>>;
+    try { v = await pk.verifyRegistration(ctx.site, response, challenge); }
+    catch { throw new RuleError('passkey_failed', "We couldn't save that passkey. Please try again.", 400); }
+    const label = (name ?? '').trim().slice(0, 40) || 'Passkey';
+    const cred: MemberCredential = {
+      id: 'pk_' + v.credentialId, memberId: ctx.me.id, kind: 'passkey', createdAt: this.iso(),
+      passkey: { credentialId: v.credentialId, publicKey: v.publicKey, counter: v.counter, transports: v.transports, name: label, backedUp: v.backedUp },
+    };
+    const clash = await ctx.repo.getCredential(cred.id);
+    if (clash && clash.memberId !== ctx.me.id) throw new RuleError('passkey_failed', "We couldn't save that passkey. Please try again.", 400);
+    await ctx.repo.saveCredential(cred);
+    await this.securityNotice(ctx, 'passkey_added');
+    this.changed();
+    return this.security(ctx, token);
+  }
+
+  async removePasskey(ctx: MemberCtx, token: string, id: string) {
+    const c = await ctx.repo.getCredential(id);
+    if (c && c.memberId === ctx.me.id && c.kind === 'passkey') {
+      await ctx.repo.deleteCredential(id);
+      await this.securityNotice(ctx, 'passkey_removed');
+      this.changed();
+    }
+    return this.security(ctx, token);
+  }
+
+  async passkeySignInStart(site: Site, meta: { ip?: string } = {}) {
+    const pk = this.passkeysOn();
+    if (meta.ip) await this.limit(`passkey-ip:${meta.ip}`, 3600, 120, 'Too many sign-in attempts from this network. Try again later.');
+    const { options, challenge } = await pk.authenticationOptions(site);
+    return { options, ticket: await this.passkeyTicket(site, challenge, 'auth') };
+  }
+
+  async signInWithPasskey(site: Site, ticket: string, response: unknown, meta: SignInMeta = {}) {
+    const pk = this.passkeysOn();
+    const challenge = await this.openTicket(site, ticket, 'auth');
+    const credId = typeof (response as { id?: unknown })?.id === 'string' ? (response as { id: string }).id : '';
+    const repo = await this.repo(site);
+    const cred = credId ? await repo.getCredential('pk_' + credId) : null;
+    const unknown = new RuleError('passkey_unknown', "We don't recognise that passkey here. Sign in with an emailed code, then add a passkey in Settings.", 401);
+    if (!cred?.passkey) throw unknown;
+    let v: { newCounter: number };
+    try { v = await pk.verifyAuthentication(site, response, challenge, cred.passkey); }
+    catch { throw new RuleError('passkey_failed', "That passkey didn't work. Try again, or sign in with an emailed code.", 401); }
+    await repo.saveCredential({ ...cred, lastUsedAt: this.iso(), passkey: { ...cred.passkey, counter: v.newCounter } });
+    const member = await repo.getMember(cred.memberId);
+    if (!member) throw unknown;
+    if (member.status !== 'suspended') await this.noteNetwork(site, repo, member, meta.ip);
+    return this.startSession(site, member, false, { ...meta, method: 'passkey' });
+  }
+
+  async signOutDevice(ctx: MemberCtx, token: string, id: string) {
+    const cur = await this.currentSession(ctx, token);
+    for (const s of await ctx.repo.listSessionsOf(ctx.me.id)) if (s.id === id && s.token !== cur.token) await ctx.repo.deleteSession(s.token);
+    this.changed();
+    return this.security(ctx, token);
+  }
+
+  async signOutOthers(ctx: MemberCtx, token: string) {
+    const cur = await this.currentSession(ctx, token);
+    for (const s of await ctx.repo.listSessionsOf(ctx.me.id)) if (s.token !== cur.token) await ctx.repo.deleteSession(s.token);
+    this.changed();
+    return this.security(ctx, token);
+  }
+
+  /** Signs out every device, this one too. */
+  async signOutEverywhere(ctx: MemberCtx) {
+    await ctx.repo.deleteSessionsOf(ctx.me.id);
+    this.changed();
+    return { ok: true };
   }
 
   private requireComplete(ctx: MemberCtx) {
@@ -439,6 +754,8 @@ export class Platform {
 
   private visibleToOthers(site: Site, p: Photo) {
     if (p.status === 'rejected') return false;
+    // Explicit photos are always reviewed before anyone else sees them, whatever the site's setting.
+    if (p.rating === 'explicit' && p.status !== 'approved') return false;
     if (p.status === 'pending' && site.settings.photoModeration === 'pre') return false;
     return true;
   }
@@ -586,7 +903,7 @@ export class Platform {
       if (m.displayName && m.city && !missing.length && !partnerMissing && seeksSomeone && (m.kind !== 'couple' || isCouple(m))) m.profileComplete = true;
     }
     // Sign-up sets the country after the first sign-in, so compare again whenever it or the profile text changes.
-    if (patch.location || patch.postal !== undefined || patch.about !== undefined) await this.checkRisk(ctx.site, ctx.repo, m);
+    if (patch.location || patch.postal !== undefined || patch.about !== undefined || patch.displayName !== undefined) await this.checkRisk(ctx.site, ctx.repo, m);
     await ctx.repo.saveMember(m);
     if (nicheCheck && m.profileComplete) {
       for (const f of memberFlags(ctx.site, m)) await flagMember(ctx.repo, m.id, f, this.iso());
@@ -653,10 +970,11 @@ export class Platform {
     }
   }
 
-  async addPhoto(ctx: MemberCtx, input: { kind: PhotoKind; rating?: PhotoRating; url?: string; tone?: [string, string]; file?: { data: Uint8Array; contentType: string } }) {
+  async addPhoto(ctx: MemberCtx, input: { kind: PhotoKind; rating?: PhotoRating; url?: string; tone?: [string, string]; file?: { data: Uint8Array; contentType: string }; consent?: boolean }) {
     const rating = input.rating ?? 'safe';
     const existing = await ctx.repo.listPhotos(ctx.me.id);
     checkPhotoAllowed(ctx.site, input.kind, rating, existing);
+    const consent = this.photoConsent(ctx, input.consent);
     const id = randomId('ph_');
     let blobKey: string | undefined;
     if (input.file) {
@@ -678,6 +996,7 @@ export class Platform {
     const photo: Photo = {
       id, memberId: ctx.me.id, kind: input.kind, rating, status: 'pending',
       url: blobKey ? undefined : input.url, blobKey, tone: input.tone, sort: Date.now(), createdAt: this.iso(),
+      ...(consent ? { consent } : {}),
     };
     await ctx.repo.savePhoto(photo);
     await ctx.repo.saveModeration({
@@ -688,7 +1007,7 @@ export class Platform {
     return this.myProfile(ctx);
   }
 
-  async updatePhoto(ctx: MemberCtx, id: string, patch: { kind?: PhotoKind; rating?: PhotoRating }) {
+  async updatePhoto(ctx: MemberCtx, id: string, patch: { kind?: PhotoKind; rating?: PhotoRating; consent?: boolean }) {
     const photos = await ctx.repo.listPhotos(ctx.me.id);
     const p = photos.find((x) => x.id === id);
     if (!p) throw new RuleError('not_found', 'Photo not found.', 404);
@@ -697,6 +1016,17 @@ export class Platform {
     if (kind !== p.kind || rating !== p.rating) {
       const others = photos.filter((x) => x.id !== id);
       checkPhotoAllowed(ctx.site, kind, rating, others);
+      if (rating === 'explicit' && p.rating !== 'explicit') {
+        // Newly marked explicit: needs the uploader's confirmation (on adult sites) and a fresh review.
+        const consent = p.consent ?? this.photoConsent(ctx, patch.consent);
+        await ctx.repo.savePhoto({ ...p, kind, rating, status: 'pending', ...(consent ? { consent } : {}) });
+        await ctx.repo.saveModeration({
+          id: randomId('mod_'), kind: 'photo', refId: p.id, memberId: ctx.me.id,
+          summary: `Photo re-marked explicit`, reasons: ['marked explicit'], status: 'pending', createdAt: this.iso(),
+        });
+        this.changed();
+        return this.myProfile(ctx);
+      }
       if (kind === 'main') {
         const oldMain = others.find((x) => x.kind === 'main');
         if (oldMain) await ctx.repo.savePhoto({ ...oldMain, kind: p.kind === 'private' ? 'public' : p.kind });
@@ -705,6 +1035,13 @@ export class Platform {
       this.changed();
     }
     return this.myProfile(ctx);
+  }
+
+  /** Adult sites: every upload needs the uploader to confirm age and consent for everyone shown. */
+  private photoConsent(ctx: MemberCtx, given: boolean | undefined): Photo['consent'] | undefined {
+    if (ctx.site.settings.mode !== 'adult') return undefined;
+    if (given !== true) throw new RuleError('consent_required', 'Confirm that everyone in the photo is 18 or older and agreed to it being posted.');
+    return { at: this.iso(), statement: PHOTO_CONSENT_STATEMENT };
   }
 
   async deletePhoto(ctx: MemberCtx, id: string) {
@@ -1530,7 +1867,8 @@ export class Platform {
     }
     await this.deps.control.deleteAdminChallenge(challengeId);
     const token = 'adm.' + randomId();
-    await this.deps.control.saveAdminSession({ token: await this.adminSessionKey(token), adminId: c.adminId, expiresAt: new Date(this.now().getTime() + SESSION_TTL_MS).toISOString() });
+    const now = this.iso();
+    await this.deps.control.saveAdminSession({ token: await this.adminSessionKey(token), adminId: c.adminId, expiresAt: new Date(this.now().getTime() + ADMIN_SESSION_IDLE_MS).toISOString(), createdAt: now, lastUsedAt: now });
     const who = await this.deps.control.getAdmin(c.adminId);
     if (who) await this.audit(who, 'admin.sign_in');
     this.changed();
@@ -1543,7 +1881,21 @@ export class Platform {
     if (!s || Date.parse(s.expiresAt) < this.now().getTime()) throw new RuleError('signed_out', 'Please sign in.', 401);
     const a = await this.deps.control.getAdmin(s.adminId);
     if (!a) throw new RuleError('signed_out', 'Please sign in.', 401);
+    // Admins stay signed in while they use the admin at least once every 30 days.
+    if (this.now().getTime() - Date.parse(s.lastUsedAt ?? '1970-01-01') > SESSION_TOUCH_MS) {
+      await this.deps.control.saveAdminSession({ ...s, lastUsedAt: this.iso(), expiresAt: new Date(this.now().getTime() + ADMIN_SESSION_IDLE_MS).toISOString() }).catch(() => {});
+    }
     return a;
+  }
+
+  async adminSignOut(token: string | null | undefined, everywhere = false) {
+    if (!token) return { ok: true };
+    const key = await this.adminSessionKey(token);
+    const s = await this.deps.control.getAdminSession(key);
+    if (s && everywhere) await this.deps.control.deleteAdminSessionsOf(s.adminId);
+    else await this.deps.control.deleteAdminSession(key);
+    this.changed();
+    return { ok: true };
   }
 
   async adminSites(admin: AdminUser) {
@@ -1658,10 +2010,10 @@ export class Platform {
     }
   }
 
-  async adminModeration(admin: AdminUser, siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all'): Promise<ModerationView[]> {
+  async adminModeration(admin: AdminUser, siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts: { kind?: string; confidence?: string } = {}): Promise<ModerationView[]> {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
-    const items = await repo.listModeration(status);
+    const items = await repo.listModeration(status, { kind: opts.kind || undefined, confidence: opts.confidence || undefined });
     const members = new Map((await repo.getMembers(items.map((i) => i.memberId))).map((m) => [m.id, m]));
     const out: ModerationView[] = [];
     for (const i of items) {
@@ -1682,7 +2034,16 @@ export class Platform {
         v.profileText = about;
         v.contactMatches = findContactInfo(about);
       }
-      if (i.kind === 'risk') { const m = members.get(i.memberId); v.flags = m ? riskFlags(m) : []; }
+      if (i.kind === 'risk') {
+        const m = members.get(i.memberId);
+        v.flags = m ? riskFlags(m) : [];
+        v.confidence ??= riskConfidence(v.flags) ?? 'low';
+      }
+      if (i.kind === 'takedown' && i.takedown) {
+        v.memberName = i.takedown.name || 'someone using the public form';
+        v.takedownContact = await this.crypto(site).decrypt(i.takedown.contactEnc).catch(() => i.takedown!.contactMasked);
+        v.takedown = { ...i.takedown, contactEnc: '' }; // ciphertext stays on the server
+      }
       out.push(v);
     }
     return out;
@@ -1743,6 +2104,44 @@ export class Platform {
     await this.audit(admin, `moderation.${decision}`, site.id, item.memberId, item.kind);
     this.changed();
     return this.adminModeration(admin, siteId, 'pending');
+  }
+
+  /** Waiting possible-scammer items by confidence, for the bucket chips. */
+  async adminRiskBuckets(admin: AdminUser, siteId: string): Promise<Record<RiskConfidence | 'unsorted', number>> {
+    const site = await this.adminSite(admin, siteId);
+    const c = await (await this.repo(site)).countPendingByConfidence('risk');
+    return { high: c.high ?? 0, medium: c.medium ?? 0, low: c.low ?? 0, unsorted: c[''] ?? 0 };
+  }
+
+  /**
+   * One click for a whole confidence bucket of waiting possible-scammer items, after the admin has looked:
+   * approve = "Looks fine" for all of them; reject = suspend all of them. Only ever run by an admin's click.
+   */
+  async adminBulkRisk(admin: AdminUser, siteId: string, confidence: RiskConfidence, decision: 'approve' | 'reject', expected?: number) {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    if (!['high', 'medium', 'low'].includes(confidence)) throw new RuleError('bad_bucket', 'Choose high, medium or low.');
+    if (decision !== 'approve' && decision !== 'reject') throw new RuleError('bad_decision', 'Unknown decision.');
+    // the admin saw a count; refuse if the bucket grew since, so nobody is suspended unseen
+    const before = (await repo.countPendingByConfidence('risk'))[confidence] ?? 0;
+    if (expected === undefined || before > expected) throw new RuleError('bucket_changed', `This group now has ${before} members, not ${expected}. Look again before deciding.`, 409);
+    let done = 0;
+    for (let round = 0; round < 100; round++) {
+      const items = await repo.listModeration('pending', { kind: 'risk', confidence, limit: 500 });
+      if (!items.length) break;
+      for (const item of items) {
+        const m = await repo.getMember(item.memberId);
+        if (m) {
+          const risk = { ...m.risk, openItemId: undefined, ...(decision === 'approve' ? { clearedKey: riskKey(m) } : {}) };
+          await repo.saveMember({ ...m, risk, ...(decision === 'reject' && m.status === 'active' ? { status: 'suspended' as const } : {}) });
+        }
+        await repo.saveModeration({ ...item, status: decision === 'approve' ? 'approved' : 'rejected', decidedAt: this.iso(), decidedBy: `${admin.email} (bulk)` });
+        done++;
+      }
+    }
+    await this.audit(admin, decision === 'approve' ? 'moderation.bulk_fine' : 'moderation.bulk_suspend', site.id, undefined, `${done} possible-scammer items, ${confidence} confidence`);
+    this.changed();
+    return { done, buckets: await this.adminRiskBuckets(admin, siteId) };
   }
 
   /** Keeps the rest of About me: removes only the contact details (redact), or saves the admin's corrected text (edit). */

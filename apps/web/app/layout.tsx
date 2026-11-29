@@ -4,6 +4,7 @@ import { articleCategories, landingStyle } from '@whatbox/core';
 import { appUrl, getPages, getSite } from '../lib/site';
 import { Measure } from './measure';
 import { UpdateBanner } from './UpdateBanner';
+import { AgeGate } from './AgeGate';
 import './globals.css';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -42,10 +43,15 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const topics = articleCategories(pages);
   return (
     <html lang="en">
-      <head>{t.fontsHref ? <link rel="stylesheet" href={t.fontsHref} /> : null}</head>
+      <head>
+        {t.fontsHref ? <link rel="stylesheet" href={t.fontsHref} /> : null}
+        {/* "Restricted to Adults" label: lets parental-control software and filters recognise the site. */}
+        {site.mode === 'adult' ? <meta name="rating" content="RTA-5042-1996-1400-1577-RTA" /> : null}
+      </head>
       <body style={vars} className={`style-${style}`}>
         <a className="skip" href="#main">Skip to main content</a>
         <UpdateBanner />
+        {site.mode === 'adult' ? <AgeGate name={site.name} /> : null}
         <header className="top">
           <div className="wrap">
             <Logo name={site.name} accent={t.accent} second={t.second} />
@@ -68,7 +74,12 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
                 {topics.map((c) => <a key={c.slug} href={`/guides/${c.slug}`}>{c.name}</a>)}
               </nav>
             ) : null}
-            {footer.length ? <nav aria-label="Footer">{footer.map((p) => <a key={p.slug} href={`/${p.slug}`}>{p.title}</a>)}</nav> : null}
+            {footer.length || site.mode === 'adult' ? (
+              <nav aria-label="Footer">
+                {footer.map((p) => <a key={p.slug} href={`/${p.slug}`}>{p.title}</a>)}
+                {site.mode === 'adult' ? <a href="/report-content">Report content</a> : null}
+              </nav>
+            ) : null}
             <small>© {new Date().getFullYear()} WhatBox, LLC</small>
           </div>
         </footer>

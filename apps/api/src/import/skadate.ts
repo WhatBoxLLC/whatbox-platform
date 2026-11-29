@@ -8,7 +8,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { normalizeImage } from '../photos';
 import type { LocalIpIntel } from '../ipintel';
-import { networkFromHistory } from './network';
+import { deriveNetworks, RECENT_YEARS } from './network';
 import { bump, type BundleInfo, type SrcMember, type SrcPhoto, type SrcRelation, photoPath, prepareBundleDir, writeBundle } from './bundle';
 import { countBundle } from './legacy';
 import {
@@ -125,11 +125,15 @@ export async function extractSkadate(url: string, outDir: string, opts: { photos
     if (opts.ipIntel?.ready) {
       let rows: { id: number; joinIp: unknown; joinStamp: number }[] = [];
       try { rows = await q(`SELECT id, joinIp, joinStamp FROM ow_base_user`); } catch { bump(info.skipped, 'sign-in country check (no joinIp column)'); }
+      const d = deriveNetworks(rows.map((r) => ({ key: 'skadate:' + r.id, ip: r.joinIp, at: r.joinStamp ? new Date(r.joinStamp * 1000).toISOString() : null, signup: true })), opts.ipIntel, new Date());
+      bump(info.counts, 'addresses ignored as shared (old servers, proxies)', d.sharedAddresses);
       for (const r of rows) {
         const m = byId.get(Number(r.id));
         if (!m) continue;
-        const n = networkFromHistory([{ ip: r.joinIp, at: r.joinStamp ? new Date(r.joinStamp * 1000).toISOString() : null }], opts.ipIntel);
-        if (n) { m.network = n; bump(info.counts, 'members with sign-in countries'); } else bump(info.counts, 'members with no sign-in IP to check');
+        const n = d.networks.get('skadate:' + r.id);
+        if (n) { m.network = n; bump(info.counts, `members with sign-ins in the last ${RECENT_YEARS} years`); } else bump(info.counts, `members with no sign-in in the last ${RECENT_YEARS} years (not placed)`);
+        const s = d.sharedSignup.get('skadate:' + r.id);
+        if (s) { m.sharedSignup = s; bump(info.counts, 'members who signed up from an address shared with 2+ others that month'); }
       }
     } else bump(info.skipped, 'sign-in country check (IP database not loaded)');
 
@@ -177,7 +181,7 @@ export async function extractSkadate(url: string, outDir: string, opts: { photos
       relations.push({ type: 'message', id: 'skadate-' + r.id, from: key(r.senderId), to: key(r.recipientId), at: isoDate(Number(r.timeStamp))!, body, read: !!r.recipientRead });
     }
 
-    info.counts = countBundle(members, relations);
+    info.counts = { ...info.counts, ...countBundle(members, relations) }; // keeps the sign-in check's counts
     await writeBundle(outDir, info, members, relations);
     return info;
   } finally {

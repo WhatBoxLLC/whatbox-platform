@@ -7,7 +7,7 @@ import sql from 'mssql';
 import { writeFile } from 'node:fs/promises';
 import { normalizeImage } from '../photos';
 import type { LocalIpIntel } from '../ipintel';
-import { networkFromHistory } from './network';
+import { deriveNetworks, type IpEntry, RECENT_YEARS } from './network';
 import { bump, type BundleInfo, type SrcMember, type SrcPhoto, type SrcRelation, photoPath, prepareBundleDir, writeBundle } from './bundle';
 import {
   cleanText, countryCode, isoDate, joinAbout, legacyDrinking, legacyGender, legacyGoal, legacyHeight, legacyKids,
@@ -93,18 +93,19 @@ export async function extractLegacy(site: LegacySite, connectionString: string, 
 
     // Sign-in countries from the old IP log, looked up here; the IPs themselves stay behind.
     if (opts.ipIntel?.ready) {
-      const hist = new Map<string, { ip: unknown; at?: string | null; count?: number }[]>();
+      // every account counts for spotting shared addresses and sign-up farms, imported or not
+      const entries: IpEntry[] = [];
       for (const r of await q(`SELECT u_username, ipl_ip, MAX(ipl_timestamp) at, COUNT(*) n FROM IPLogs GROUP BY u_username, ipl_ip`)) {
-        const k = key(r.u_username);
-        if (byKey.has(k)) (hist.get(k) ?? hist.set(k, []).get(k)!).push({ ip: r.ipl_ip, at: isoDate(r.at), count: r.n });
+        entries.push({ key: key(r.u_username), ip: r.ipl_ip, at: isoDate(r.at), count: r.n });
       }
-      for (const u of users) {
-        const k = key(u.u_username);
-        if (u.u_signup_ip && byKey.has(k)) (hist.get(k) ?? hist.set(k, []).get(k)!).push({ ip: u.u_signup_ip, at: isoDate(u.u_usersince) });
-      }
+      for (const u of users) if (u.u_signup_ip) entries.push({ key: key(u.u_username), ip: u.u_signup_ip, at: isoDate(u.u_usersince), signup: true });
+      const d = deriveNetworks(entries, opts.ipIntel, new Date());
+      bump(info.counts, 'addresses ignored as shared (old servers, proxies)', d.sharedAddresses);
       for (const m of members) {
-        const n = networkFromHistory(hist.get(m.key) ?? [], opts.ipIntel);
-        if (n) { m.network = n; bump(info.counts, 'members with sign-in countries'); } else bump(info.counts, 'members with no sign-in IP to check');
+        const n = d.networks.get(m.key);
+        if (n) { m.network = n; bump(info.counts, `members with sign-ins in the last ${RECENT_YEARS} years`); } else bump(info.counts, `members with no sign-in in the last ${RECENT_YEARS} years (not placed)`);
+        const s = d.sharedSignup.get(m.key);
+        if (s) { m.sharedSignup = s; bump(info.counts, 'members who signed up from an address shared with 2+ others that month'); }
       }
     } else bump(info.skipped, 'sign-in country check (IP database not loaded)');
 
@@ -150,7 +151,7 @@ export async function extractLegacy(site: LegacySite, connectionString: string, 
       relations.push({ type: 'message', id: 'legacy-' + r.m_id, from: key(r.f), to: key(r.t), at: isoDate(r.m_timestamp)!, body, read: !!r.m_is_read });
     }
 
-    info.counts = countBundle(members, relations);
+    info.counts = { ...info.counts, ...countBundle(members, relations) }; // keeps the sign-in check's counts
     await writeBundle(outDir, info, members, relations);
     return info;
   } finally {

@@ -1,7 +1,7 @@
 // Builds a fully seeded, in-memory platform. Used by tests and the browser preview.
 import { DevKeyProvider, SiteCrypto } from './crypto';
 import { MemoryControlRepo, MemorySiteRepo, type ControlSnapshot, type SiteSnapshot } from './memory-repo';
-import type { Clock, IdTokenVerifier, Notifier, PaymentGateway } from './repo';
+import type { Clock, IdTokenVerifier, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, SecurityChange } from './repo';
 import type { IpIntel } from './network-risk';
 import { DEMO_MEMBER_EMAIL, seedAdmins, seedSite, seedSites } from './seed';
 import { Platform } from './services';
@@ -17,6 +17,7 @@ export interface MemoryPlatform {
   snapshot(): MemoryPlatformSnapshot;
   sentCodes: { site: string; channel: string; target: string; code: string }[];
   sentNotices: { site: string; email: string; displayName: string }[];
+  sentSecurity: { site: string; email: string; change: SecurityChange }[];
 }
 
 export async function createMemoryPlatform(opts: {
@@ -31,11 +32,14 @@ export async function createMemoryPlatform(opts: {
   idTokens?: IdTokenVerifier;
   demoAnalytics?: boolean; // placeholder dashboard history (the preview turns it on)
   ipIntel?: IpIntel; // tests only: stands in for the API's local IP database
+  passkeys?: PasskeyVerifier; // tests only: the preview has no passkeys
+  passwords?: PasswordHasher;
 } = {}): Promise<MemoryPlatform> {
   const keys = new DevKeyProvider(opts.masterKey ?? 'preview-master-key');
   const now = opts.clock?.now() ?? new Date();
   const sentCodes: MemoryPlatform['sentCodes'] = [];
   const sentNotices: MemoryPlatform['sentNotices'] = [];
+  const sentSecurity: MemoryPlatform['sentSecurity'] = [];
   let control: MemoryControlRepo;
   const sites = new Map<string, MemorySiteRepo>();
 
@@ -61,6 +65,7 @@ export async function createMemoryPlatform(opts: {
   const notifier: Notifier = {
     async sendCode({ site, channel, target, code }) { sentCodes.push({ site: site.slug, channel, target, code }); },
     async sendSafetyNotice({ site, email, displayName }) { sentNotices.push({ site: site.slug, email, displayName }); },
+    async sendSecurityNotice({ site, email, change }) { sentSecurity.push({ site: site.slug, email, change }); },
   };
 
   const platform = new Platform({
@@ -72,10 +77,11 @@ export async function createMemoryPlatform(opts: {
     },
     keys, notifier, clock: opts.clock, exposeDevCodes: opts.exposeDevCodes ?? true, onChange: opts.onChange, rateLimitScale: opts.rateLimitScale, idTokens: opts.idTokens, events: new LocalEventHub(),
     allowSelfServeTier: opts.allowSelfServeTier ?? true, payments: opts.payments, ipIntel: opts.ipIntel,
+    passkeys: opts.passkeys, passwords: opts.passwords,
   });
 
   return {
-    platform, control, sites, sentCodes, sentNotices,
+    platform, control, sites, sentCodes, sentNotices, sentSecurity,
     snapshot: () => ({
       v: 1, control: control.snapshot(),
       sites: Object.fromEntries([...sites.entries()].map(([k, v]) => [k, v.snapshot()])),

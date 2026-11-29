@@ -2,7 +2,7 @@
 // snapshotted to localStorage. Each site gets its own MemorySiteRepo instance, mirroring
 // the one-database-per-site layout of production.
 import { pruneNetwork } from './network-risk';
-import type { AdminChallenge, AdminSession, ControlRepo, MailKind, MailLogEntry, MemberQuery, MemberSession, SiteRepo } from './repo';
+import type { AdminChallenge, AdminSession, ControlRepo, MailKind, MailLogEntry, MemberCredential, MemberQuery, MemberSession, SiteRepo } from './repo';
 import type { Campaign, MailSend, MailSendStatus, MemberStatus, UsageKind, AuditEntry, EventRsvp, SiteEvent,
   AdminUser, Block, Favorite, Pass, ContactOptIn, ContentPage, Like, Member, Message, ModerationItem, Photo,
   PrivateAccess, SiteKpiRaw, TrafficDay, TrafficHit, KpiDetailRaw, KpiMetric, PushToken, Report, Subscription, ReviewStatus, Site, VerificationChallenge, View,
@@ -44,7 +44,8 @@ export class MemoryControlRepo implements ControlRepo {
   async getAdminByEmail(email: string) {
     return clone(this.admins.find((a) => a.email.toLowerCase() === email.toLowerCase()) ?? null);
   }
-  async saveAdminSession(s: AdminSession) { this.sessions.push(clone(s)); }
+  async saveAdminSession(s: AdminSession) { this.sessions = this.sessions.filter((x) => x.token !== s.token).concat(clone(s)); }
+  async deleteAdminSessionsOf(adminId: string) { this.sessions = this.sessions.filter((x) => x.adminId !== adminId); }
   async getAdminSession(token: string) { return clone(this.sessions.find((s) => s.token === token) ?? null); }
   async deleteAdminSession(token: string) { this.sessions = this.sessions.filter((s) => s.token !== token); }
   private challenges = new Map<string, AdminChallenge>();
@@ -99,7 +100,7 @@ export interface SiteSnapshot {
   members: Member[]; photos: Photo[]; access: PrivateAccess[]; likes: Like[]; views: View[];
   blocks: Block[]; passes: Pass[]; favorites: Favorite[]; messages: Message[]; optins: ContactOptIn[]; reports: Report[];
   moderation: ModerationItem[]; pages: ContentPage[]; challenges: VerificationChallenge[];
-  sessions: MemberSession[]; push?: PushToken[]; subscriptions?: Subscription[];
+  sessions: MemberSession[]; credentials?: MemberCredential[]; push?: PushToken[]; subscriptions?: Subscription[];
   events?: SiteEvent[]; rsvps?: EventRsvp[];
   analytics?: MemoryAnalytics;
   campaigns?: Campaign[]; mailSends?: MailSend[];
@@ -169,6 +170,7 @@ export class MemorySiteRepo implements SiteRepo {
     d.reports = d.reports.filter((x) => !pair(x.reporterId, x.targetId));
     d.moderation = d.moderation.filter((x) => x.memberId !== id);
     d.sessions = d.sessions.filter((x) => x.memberId !== id);
+    d.credentials = (d.credentials ?? []).filter((x) => x.memberId !== id);
     d.subscriptions = (d.subscriptions ?? []).filter((x) => x.memberId !== id);
     d.push = (d.push ?? []).filter((x) => x.memberId !== id);
     d.mailSends = (d.mailSends ?? []).filter((x) => x.memberId !== id);
@@ -312,12 +314,18 @@ export class MemorySiteRepo implements SiteRepo {
   async countReports(t: string) { return this.d.reports.filter((r) => r.targetId === t).length; }
   async saveModeration(i: ModerationItem) { this.upsert(this.d.moderation, i, (x) => x.id === i.id); }
   async getModeration(id: string) { return clone(this.d.moderation.find((m) => m.id === id) ?? null); }
-  async listModeration(status: ReviewStatus | 'all') {
+  async listModeration(status: ReviewStatus | 'all', opts: { kind?: string; confidence?: string; limit?: number } = {}) {
     return clone(
       this.d.moderation
-        .filter((m) => status === 'all' || m.status === status)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        .filter((m) => (status === 'all' || m.status === status) && (!opts.kind || m.kind === opts.kind) && (opts.confidence === undefined || (m.confidence ?? '') === opts.confidence))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, opts.limit ?? 200),
     );
+  }
+  async countPendingByConfidence(kind: string) {
+    const out: Record<string, number> = {};
+    for (const m of this.d.moderation) if (m.status === 'pending' && m.kind === kind) out[m.confidence ?? ''] = (out[m.confidence ?? ''] ?? 0) + 1;
+    return out;
   }
 
   async listEvents() { return clone(this.d.events!); }
@@ -338,7 +346,12 @@ export class MemorySiteRepo implements SiteRepo {
 
   async saveChallenge(c: VerificationChallenge) { this.upsert(this.d.challenges, c, (x) => x.id === c.id); }
   async getChallenge(id: string) { return clone(this.d.challenges.find((c) => c.id === id) ?? null); }
-  async saveSession(s: MemberSession) { this.d.sessions.push(clone(s)); }
+  async saveSession(s: MemberSession) { this.upsert(this.d.sessions, s, (x) => x.token === s.token); }
+  async listSessionsOf(memberId: string) { return clone(this.d.sessions.filter((s) => s.memberId === memberId)); }
+  async listCredentials(memberId: string) { return clone((this.d.credentials ?? []).filter((c) => c.memberId === memberId)); }
+  async getCredential(id: string) { return clone((this.d.credentials ?? []).find((c) => c.id === id) ?? null); }
+  async saveCredential(c: MemberCredential) { this.upsert((this.d.credentials ??= []), c, (x) => x.id === c.id); }
+  async deleteCredential(id: string) { this.d.credentials = (this.d.credentials ?? []).filter((c) => c.id !== id); }
   async getSession(t: string) { return clone(this.d.sessions.find((s) => s.token === t) ?? null); }
   async deleteSession(t: string) { this.d.sessions = this.d.sessions.filter((s) => s.token !== t); }
 

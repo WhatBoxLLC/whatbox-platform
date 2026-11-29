@@ -2,7 +2,7 @@
 import { addDays, utcDay } from './analytics';
 import type { SiteRepo } from './repo';
 import type { Site } from './types';
-import { riskFlags, riskReasons } from './network-risk';
+import { riskConfidence, riskFlags, riskReasons } from './network-risk';
 
 function rng(seed: number) {
   let x = seed || 1;
@@ -55,5 +55,5 @@ export async function seedDemoRisk(repo: SiteRepo, now: Date, memberId: string |
   const id = 'mod_demo_risk';
   m.risk = { openItemId: id };
   await repo.saveMember(m);
-  await repo.saveModeration({ id, kind: 'risk', refId: m.id, memberId: m.id, summary: flags.map((f) => f.text).join(' '), reasons: riskReasons(all), status: 'pending', createdAt: at });
+  await repo.saveModeration({ id, kind: 'risk', refId: m.id, memberId: m.id, summary: flags.map((f) => f.text).join(' '), reasons: riskReasons(all), confidence: riskConfidence(all) ?? 'low', status: 'pending', createdAt: at });
 }

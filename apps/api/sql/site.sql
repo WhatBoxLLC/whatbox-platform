@@ -261,6 +261,19 @@ CREATE TABLE IF NOT EXISTS mail_sends (
 CREATE INDEX IF NOT EXISTS mail_sends_due_idx ON mail_sends (campaign_id, next_at) WHERE status IN ('waiting', 'retry');
 CREATE INDEX IF NOT EXISTS mail_sends_msg_idx ON mail_sends (message_id) WHERE message_id IS NOT NULL;
 
+-- Stay signed in: device name, how they signed in, last use (sliding 90-day expiry). Older rows have no doc.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS doc jsonb;
+CREATE INDEX IF NOT EXISTS sessions_member_idx ON sessions (member_id);
+
+-- Optional passwords (argon2id hashes) and passkeys (public keys only). Never part of the member record.
+CREATE TABLE IF NOT EXISTS credentials (
+  id          text PRIMARY KEY,           -- pw_<member id> or pk_<credential id>
+  member_id   text NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  kind        text NOT NULL,              -- password | passkey
+  doc         jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS credentials_member_idx ON credentials (member_id);
+
 -- Who signed in on which day (for the dashboard's sign-ins drill-down). Admin only.
 CREATE TABLE IF NOT EXISTS member_sign_ins (
   day        date NOT NULL,

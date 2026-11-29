@@ -5,6 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from '../lib/session';
 import { PrototypeBar } from '../ui/PrototypeBar';
 import { UpdateBanner } from '../ui/UpdateBanner';
+import { AgeGate } from '../ui/AgeGate';
 
 function WebHead() {
   const { site } = useSession();
@@ -36,6 +37,7 @@ function Shell() {
       <PrototypeBar />
       <UpdateBanner />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: site.theme.ground } }} />
+      <AgeGate />
     </View>
   );
 }

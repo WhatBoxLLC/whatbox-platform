@@ -26,8 +26,8 @@ export interface SiteTheme {
 }
 
 /** Public site layouts: discreet (sensitive sites), accessible (larger text, strong focus, plain shapes), warm (rounded, playful),
- * evening (adult sites: a dark night-out hero, no people pictured). */
-export type SiteLandingStyle = 'discreet' | 'accessible' | 'warm' | 'evening';
+ * evening (adult sites: a dark night-out hero, no people pictured), arcade (Player2Dating: a game-night living room, original art only). */
+export type SiteLandingStyle = 'discreet' | 'accessible' | 'warm' | 'evening' | 'arcade';
 
 // Membership tiers. Each site owner edits what each tier can do. Pricing is by tier, never by gender.
 export type Tier = 'free' | 'paid' | 'vip';

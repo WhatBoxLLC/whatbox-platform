@@ -7,8 +7,8 @@ const HAIR = { dark: '#2A1C17', brown: '#5A3825', auburn: '#8C3B1F', blond: '#C9
 const INK = '#2A2730';
 
 type Hair = 'short' | 'long' | 'bun' | 'curly' | 'bald' | 'bob';
-type Arm = 'down' | 'wave' | 'cup' | 'glass' | 'sign' | 'hold' | 'cane' | 'reach';
-type Pose = 'stand' | 'chair' | 'wheelchair';
+type Arm = 'down' | 'wave' | 'cup' | 'glass' | 'sign' | 'hold' | 'cane' | 'reach' | 'pad';
+type Pose = 'stand' | 'chair' | 'wheelchair' | 'couch'; // couch: seated, the scene draws the seat
 
 interface PersonProps {
   x: number; ground: number; dir?: 1 | -1; pose?: Pose;
@@ -123,6 +123,8 @@ function Person(p: PersonProps) {
       case 'glass': { const ex = sx + side * 4; const ey = sy + A * 0.55; hand = [cx + side * 2 + dir * 14, sy + A * 0.2]; d = `M${sx} ${sy}L${ex} ${ey}L${hand[0]} ${hand[1]}`; extra = <g><path d={`M${hand[0] - 8} ${hand[1] - 18}h16l-8 9z`} fill={p.glassFill ?? '#F2C14E'} stroke="#F6E9F0" strokeWidth={1.6} strokeLinejoin="round" /><path d={`M${hand[0]} ${hand[1] - 9}v9`} stroke="#F6E9F0" strokeWidth={1.6} /></g>; break; }
       case 'sign': { const ex = sx + side * 13; const ey = sy + A * 0.5; hand = [cx + side * 9 + dir * 8, sy - (side > 0 ? 6 : -4)]; d = `M${sx} ${sy}L${ex} ${ey}L${hand[0]} ${hand[1]}`; extra = <path d={`M${hand[0]} ${hand[1]}l${side * 2} -7M${hand[0]} ${hand[1]}l${side * 6} -5`} stroke={p.skin} strokeWidth={3} strokeLinecap="round" />; break; }
       case 'cane': { hand = [sx + side * 14, sy + A * 0.9]; d = `M${sx} ${sy}L${hand[0]} ${hand[1]}`; extra = <path d={`M${hand[0]} ${hand[1]}L${hand[0] + side * 6} ${p.ground}M${hand[0] - side * 6} ${hand[1] - 1}h${side * 8}`} stroke="#7B5A3C" strokeWidth={4} strokeLinecap="round" />; break; }
+      // Both hands meet in front of the lap on a game controller (drawn once, on the right hand).
+      case 'pad': { const ex = sx + side * 6; const ey = sy + A * 0.6; hand = [cx + dir * 14 + side * 7, sy + A * 0.55]; d = `M${sx} ${sy}L${ex} ${ey}L${hand[0]} ${hand[1]}`; if (side === 1) extra = <g><rect x={cx + dir * 14 - 13} y={hand[1] - 6} width={26} height={12} rx={6} fill="#2A2740" /><circle cx={cx + dir * 14 - 6} cy={hand[1]} r={2} fill="#12A99B" /><circle cx={cx + dir * 14 + 6} cy={hand[1]} r={2} fill="#F2C14E" /></g>; break; }
       case 'hold': case 'reach': { hand = p.handTo ?? [sx + side * 20, sy + A * 0.7]; const ex = (sx + hand[0]) / 2 + side * 2; const ey = Math.max(sy, hand[1]) + 6; d = `M${sx} ${sy}Q${ex} ${ey} ${hand[0]} ${hand[1]}`; break; }
     }
     return <g key={key}><path d={d} stroke={p.top} strokeWidth={10} {...limb} strokeLinejoin="round" /><circle cx={hand[0]} cy={hand[1]} r={5} fill={p.skin} />{extra}</g>;
@@ -253,6 +255,59 @@ export function EveningScene() {
         {/* A third couple, arriving. */}
         <Person x={410} ground={g} dir={-1} skin={SKIN.b} hair="short" hairColor={HAIR.dark} top="#8E5BB5" pants="#22202B" left="glass" right="hold" handTo={[434, 250]} />
         <Person x={458} ground={g} dir={-1} skin={SKIN.f} hair="long" hairColor={HAIR.brown} top="#D9566E" pants="#2B2233" skirt left="hold" right="down" handTo={[434, 250]} />
+      </g>
+    </svg>
+  );
+}
+
+/** Player2Dating: two people on a couch on game night, playing a co-op game together. The game on the TV is original
+ * pixel art (two hearts and a "Player 2 joined" banner), never a real game, character or logo. */
+export function ArcadeScene() {
+  const g = 304;
+  const px = (x: number, y: number, rows: string[], fill: string, size = 5) => rows.flatMap((row, r) => [...row].map((c, i) => c === '#' ? <rect key={`${x}-${y}-${r}-${i}`} x={x + i * size} y={y + r * size} width={size} height={size} fill={fill} /> : null));
+  const heart = ['.##.##.', '#######', '#######', '.#####.', '..###..', '...#...'];
+  return (
+    <svg className="scene" viewBox="0 0 520 340" role="img" aria-label="Illustration: two people on a couch on game night, controllers in hand, laughing as a co-op game on the TV shows two pixel hearts and the words Player 2 joined.">
+      <defs>
+        <linearGradient id="room" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#221C4A" /><stop offset="1" stopColor="color-mix(in srgb, var(--accent) 55%, #221C4A)" /></linearGradient>
+        <radialGradient id="glow" cx="0.75" cy="0.35" r="0.55"><stop offset="0" stopColor="#5EE6D6" stopOpacity=".35" /><stop offset="1" stopColor="#5EE6D6" stopOpacity="0" /></radialGradient>
+        <clipPath id="room-clip"><rect x="0" y="0" width="520" height="340" rx="28" /></clipPath>
+      </defs>
+      <g clipPath="url(#room-clip)">
+        <rect x="0" y="0" width="520" height="340" fill="url(#room)" />
+        <rect x="0" y="0" width="520" height="340" fill="url(#glow)" />
+        {/* Window with stars and a moon. */}
+        <rect x="34" y="34" width="118" height="92" rx="10" fill="#151033" stroke="#3A3170" strokeWidth="6" />
+        <path d="M93 34v92M34 80h118" stroke="#3A3170" strokeWidth="4" />
+        {[[52, 52], [120, 60], [70, 104], [134, 108], [108, 46]].map(([x, y]) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.8" fill="#EDEBFF" opacity=".8" />)}
+        <circle cx="62" cy="64" r="9" fill="#F2C14E" opacity=".9" />
+        {/* Shelf with board game boxes and a plant. */}
+        <rect x="186" y="96" width="96" height="6" rx="3" fill="#3A3170" />
+        <rect x="192" y="74" width="22" height="22" rx="3" fill="#E8668B" /><rect x="216" y="66" width="18" height="30" rx="3" fill="#F2C14E" /><rect x="236" y="80" width="26" height="16" rx="3" fill="#12A99B" />
+        <path d="M270 96c-6-14 2-22 6-24M270 96c4-12 12-16 16-14" stroke="#4FBF7A" strokeWidth="4" fill="none" strokeLinecap="round" />
+        {/* TV on a low stand, showing original pixel art. */}
+        <rect x="318" y="58" width="176" height="116" rx="12" fill="#0E0B22" stroke="#3A3170" strokeWidth="5" />
+        <rect x="328" y="68" width="156" height="96" rx="6" fill="#18123D" />
+        {px(344, 92, heart, '#E8668B')}
+        {px(432, 92, heart, '#5EE6D6')}
+        <text x="406" y="150" textAnchor="middle" fill="#F2C14E" fontFamily="ui-monospace, Menlo, monospace" fontSize="13" fontWeight="700" letterSpacing="1">PLAYER 2 JOINED</text>
+        <rect x="380" y="78" width="52" height="6" rx="3" fill="#5EE6D6" opacity=".5" />
+        <rect x="346" y="174" width="120" height="10" rx="4" fill="#3A3170" />
+        <rect x="330" y="184" width="152" height="40" rx="8" fill="#2C2560" />
+        <circle cx="356" cy="204" r="5" fill="#12A99B" /><rect x="372" y="198" width="40" height="12" rx="3" fill="#3A3170" />
+        <rect x="0" y={g} width="520" height="40" fill="#120E2A" opacity=".75" />
+        {/* Couch back and seat, behind the people. */}
+        <rect x="26" y="196" width="250" height="80" rx="22" fill="#4A3B9E" />
+        <rect x="14" y="240" width="40" height="64" rx="16" fill="#5A4AB5" />
+        <rect x="250" y="240" width="40" height="64" rx="16" fill="#5A4AB5" />
+        <rect x="40" y="262" width="222" height="34" rx="12" fill="#5A4AB5" />
+        <Person x={98} ground={g} dir={1} pose="couch" skin={SKIN.c} hair="long" hairColor={HAIR.dark} top="#E8668B" pants="#2F2A55" left="pad" right="pad" glasses="clear" />
+        <Person x={186} ground={g} dir={1} pose="couch" skin={SKIN.e} hair="short" hairColor={HAIR.brown} top="#12A99B" pants="#2A2740" left="pad" right="pad" beard />
+        {/* A cat who is not impressed. */}
+        <ellipse cx="300" cy={g - 10} rx="20" ry="10" fill="#2A2740" />
+        <circle cx="318" cy={g - 22} r="9" fill="#2A2740" />
+        <path d={`M312 ${g - 29}l2 -8 4 6M320 ${g - 30}l4 -7 2 8`} fill="#2A2740" stroke="#2A2740" strokeWidth="2" strokeLinejoin="round" />
+        <path d={`M280 ${g - 8}q-14 -2 -12 -16`} stroke="#2A2740" strokeWidth="5" fill="none" strokeLinecap="round" />
       </g>
     </svg>
   );

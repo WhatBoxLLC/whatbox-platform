@@ -2,7 +2,9 @@
 // so the rules a member hits are the same everywhere.
 import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
-import { builtinGeo, unitsForCountry } from './geo';
+import { builtinGeo, countryName, unitsForCountry } from './geo';
+import { type IpIntel, noteSignIn, riskFlags, riskKey, riskReasons } from './network-risk';
+import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import {
   buildSiteDashboard, cleanHitPath, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, utcDay, addDays, validateGoogleTags,
 } from './analytics';
@@ -37,6 +39,7 @@ export interface PlatformDeps {
   exposeDevCodes?: boolean; // return codes to the client (dev and preview only)
   rateLimitScale?: number; // multiplies every rate limit; >1 only for local dev and test runs
   geo?: GeoProvider; // worldwide places; the preview uses a small built-in list
+  ipIntel?: IpIntel; // local IP-to-country database for sign-in risk hints; absent in the preview
   onChange?: () => void; // preview persistence hook
   mailer?: MailSender; // announcement email; absent in the preview and where email isn't set up
   publicApiUrl?: string; // for one-click unsubscribe links in announcement emails
@@ -78,6 +81,8 @@ export interface ProfilePatch {
   notify?: Partial<NotifyPrefs>;
   hiddenPrefs?: HiddenPrefs;
   showEvents?: boolean;
+  /** Niche sites: Browse and Discover include members outside the niche too. */
+  showEveryone?: boolean;
   about?: string;
   fields?: Member['fields'];
   hideExplicit?: boolean;
@@ -147,6 +152,7 @@ export class Platform {
       explicitPhotosAllowed: site.settings.explicitPhotosAllowed,
       publicTeasers: site.settings.mode !== 'sensitive' && site.settings.publicTeasers,
       units: site.settings.units,
+      nicheIncludeLabel: site.settings.niche?.includeLabel,
       googleTags: publicGoogleTags(site),
     };
   }
@@ -210,7 +216,7 @@ export class Platform {
     return { challengeId: id, sentTo: maskTarget(channel, target), devCode: this.deps.exposeDevCodes ? code : undefined };
   }
 
-  async verifyCode(site: Site, challengeId: string, code: string) {
+  async verifyCode(site: Site, challengeId: string, code: string, meta: { ip?: string } = {}) {
     const repo = await this.repo(site);
     const c = await this.consumeChallenge(site, challengeId, code);
     let member = await repo.findMemberByHash(c.channel, c.targetHash);
@@ -224,6 +230,7 @@ export class Platform {
       member = { ...member, emailBouncedAt: undefined }; // the code arrived, so the address works again
       await repo.saveMember(member);
     }
+    if (member.status !== 'suspended') await this.noteNetwork(site, repo, member, meta.ip);
     return this.startSession(site, member, isNew);
   }
 
@@ -244,6 +251,36 @@ export class Platform {
     c.consumed = true;
     await repo.saveChallenge(c);
     return c;
+  }
+
+  /** Looks the sign-in IP up in the local database and keeps only the country and network type.
+   *  Never throws: a missing or broken database must not stop anyone signing in. */
+  private async noteNetwork(site: Site, repo: SiteRepo, member: Member, ip?: string) {
+    if (!ip || !this.deps.ipIntel) return;
+    try {
+      const info = await this.deps.ipIntel.lookup(ip);
+      if (!info || (!info.country && !info.hosting && !info.tor)) return;
+      member.network = noteSignIn(member.network, info, this.now());
+      await this.checkRisk(site, repo, member);
+      await repo.saveMember(member);
+    } catch (e) { console.error('[network]', site.id, (e as Error).message); }
+  }
+
+  /** Puts a member in the moderation queue when their review flags are new. Saves the item, not the member. */
+  private async checkRisk(site: Site, repo: SiteRepo, member: Member) {
+    const key = riskKey(member);
+    if (!key || key === member.risk?.clearedKey) return;
+    const all = riskFlags(member), flags = all.filter((f) => f.review);
+    const open = member.risk?.openItemId ? await repo.getModeration(member.risk.openItemId) : null;
+    const reasons = riskReasons(all);
+    const summary = flags.map((f) => f.text).join(' ');
+    if (open && open.status === 'pending') {
+      if (open.summary !== summary) await repo.saveModeration({ ...open, summary, reasons });
+      return;
+    }
+    const id = randomId('mod_');
+    await repo.saveModeration({ id, kind: 'risk', refId: member.id, memberId: member.id, summary, reasons, status: 'pending', createdAt: this.iso() });
+    member.risk = { ...member.risk, openItemId: id };
   }
 
   private newMember(): Member {
@@ -305,6 +342,7 @@ export class Platform {
     if (!member) { member = this.newMember(); isNew = true; } // Apple "hide my email" without a relay address
     member.identityHashes = [...new Set([...(member.identityHashes ?? []), idHash])];
     await repo.saveMember(member);
+    if (member.status !== 'suspended') await this.noteNetwork(site, repo, member, meta.ip);
     return this.startSession(site, member, isNew);
   }
 
@@ -416,6 +454,7 @@ export class Platform {
         headline: this.headline(ctx.site, m),
         likedByMe: liked.has(m.id),
         isNew: now.getTime() - Date.parse(m.createdAt) < ctx.site.settings.discover.newMemberDays * 86_400_000,
+        vip: this.tierOf(m) === 'vip',
       };
     });
   }
@@ -438,7 +477,8 @@ export class Platform {
   // ---------------- My profile and photos ----------------
 
   async myProfile(ctx: MemberCtx): Promise<MyProfile> {
-    const { emailHash, emailEnc, phoneHash, phoneEnc, ...rest } = ctx.me;
+    // network and risk are for admins only; showing them would tell a scammer what gave them away
+    const { emailHash, emailEnc, phoneHash, phoneEnc, network, risk, ...rest } = ctx.me;
     const crypto = this.crypto(ctx.site);
     const contactRaw = emailEnc ? await crypto.decrypt(emailEnc) : phoneEnc ? await crypto.decrypt(phoneEnc) : '';
     const photos = await ctx.repo.listPhotos(ctx.me.id);
@@ -492,6 +532,7 @@ export class Platform {
       m.strict = cur;
     }
     if (typeof patch.showEvents === 'boolean') m.showEvents = patch.showEvents;
+    if (typeof patch.showEveryone === 'boolean') m.showEveryone = patch.showEveryone;
     if (patch.hiddenPrefs) {
       const cur = { ...m.hiddenPrefs };
       for (const k of ['seeking', 'ages'] as const) if (typeof patch.hiddenPrefs[k] === 'boolean') cur[k] = patch.hiddenPrefs[k];
@@ -508,6 +549,7 @@ export class Platform {
       m.about = patch.about.trim();
       if (m.profileComplete && m.about) await this.flagProfileText(ctx, m.about);
     }
+    const nicheCheck = patch.about !== undefined || patch.fields !== undefined || patch.gender !== undefined;
     if (patch.fields) {
       for (const [key, value] of Object.entries(patch.fields)) {
         const def = ctx.site.fields.find((f) => f.key === key);
@@ -524,7 +566,12 @@ export class Platform {
       const missing = ctx.site.fields.filter((f) => f.required && (m.fields[f.key] === undefined || m.fields[f.key] === ''));
       if (m.displayName && m.city && !missing.length) m.profileComplete = true;
     }
+    // Sign-up sets the country after the first sign-in, so compare again whenever it or the profile text changes.
+    if (patch.location || patch.postal !== undefined || patch.about !== undefined) await this.checkRisk(ctx.site, ctx.repo, m);
     await ctx.repo.saveMember(m);
+    if (nicheCheck && m.profileComplete) {
+      for (const f of memberFlags(ctx.site, m)) await flagMember(ctx.repo, m.id, f, this.iso());
+    }
     this.changed();
     return this.myProfile(ctx);
   }
@@ -704,6 +751,7 @@ export class Platform {
       onlyComplete: true,
     });
     if (within && bbox) rows = rows.filter((m) => milesBetween(ctx.me, m) <= within);
+    if (!(f.everyone ?? ctx.me.showEveryone)) rows = rows.filter((m) => !outsideNiche(ctx.site, m));
     if (f.fields) {
       for (const [key, wanted] of Object.entries(f.fields)) {
         if (!wanted?.length) continue;
@@ -720,7 +768,8 @@ export class Platform {
     if (f.withPhoto) cards = cards.filter((c) => c.mainPhoto);
     const byId = new Map(rows.map((m) => [m.id, m]));
 
-    const sort = f.sort ?? 'best';
+    const sort = f.sort ?? 'recent';
+    if (sort !== 'recent' && !this.perms(ctx).sortBrowse) throw this.upgradeError(ctx, (p) => p.sortBrowse !== false, 'sort by distance or new members');
     const vipFrom = new Set((await ctx.repo.listLikesTo(ctx.me.id)).filter((l) => l.vip).map((l) => l.fromId));
     const score = new Map(cards.map((c) => [c.id, this.score(ctx, byId.get(c.id)!, !!c.mainPhoto, vipFrom.has(c.id))]));
     cards.sort((a, b) => {
@@ -776,7 +825,7 @@ export class Platform {
     this.changed();
     return {
       ...card,
-      about: m.about, gender: m.gender, lastActiveAt: m.lastActiveAt,
+      about: m.about, gender: m.gender,
       ...(m.hiddenPrefs?.seeking ? {} : { seeking: m.seeking }),
       ...(m.hiddenPrefs?.ages ? {} : { ageMin: m.ageMin, ageMax: m.ageMax }),
       ...(preview ? { preview: true } : {}),
@@ -977,6 +1026,7 @@ export class Platform {
       const dLat = within / 69, dLng = within / (69 * Math.max(0.2, Math.cos((ctx.me.lat * Math.PI) / 180)));
       return { minLat: ctx.me.lat - dLat, maxLat: ctx.me.lat + dLat, minLng: ctx.me.lng - dLng, maxLng: ctx.me.lng + dLng };
     };
+    const inNiche = (m: Member) => !!ctx.me.showEveryone || !outsideNiche(ctx.site, m);
     const inPrefs = (m: Member) => {
       const age = year - m.birthYear;
       return ctx.me.seeking.includes(m.gender) && age >= ctx.me.ageMin && age <= ctx.me.ageMax && (!miles || !hasLoc || milesBetween(ctx.me, m) <= miles);
@@ -984,7 +1034,7 @@ export class Platform {
     let rows = (await ctx.repo.queryMembers({
       excludeIds: [...skip], genders: ctx.me.seeking, birthYearMin: year - ctx.me.ageMax, birthYearMax: year - ctx.me.ageMin,
       bbox: box(miles), onlyComplete: true,
-    })).filter(inPrefs);
+    })).filter(inPrefs).filter(inNiche);
     const stretched = new Map<string, string>();
     if (rows.length < limit && !(strict.seeking && strict.age && strict.distance)) {
       const more = (await ctx.repo.queryMembers({
@@ -992,7 +1042,7 @@ export class Platform {
         genders: strict.seeking ? ctx.me.seeking : undefined,
         birthYearMin: strict.age ? year - ctx.me.ageMax : undefined, birthYearMax: strict.age ? year - ctx.me.ageMin : undefined,
         bbox: strict.distance ? box(miles) : undefined, onlyComplete: true,
-      })).filter((m) => !strict.distance || !miles || !hasLoc || milesBetween(ctx.me, m) <= miles);
+      })).filter((m) => !strict.distance || !miles || !hasLoc || milesBetween(ctx.me, m) <= miles).filter(inNiche);
       for (const m of more) {
         const age = year - m.birthYear;
         const why = !ctx.me.seeking.includes(m.gender) ? 'Outside who you said you want to meet'
@@ -1321,6 +1371,8 @@ export class Platform {
       senderTier: this.tierOf(ctx.me),
     };
     await ctx.repo.saveMessage(msg);
+    // Niche wording (fetish, couples looking for a "third") doesn't hold the message: it puts the sender up for review.
+    for (const f of textFlags(ctx.site, body, `Message to ${other.displayName}`)) await flagMember(ctx.repo, ctx.me.id, f, this.iso());
     if (!screen.hold) this.emit(ctx, other.id, { type: 'message', fromId: ctx.me.id });
     if (screen.hold) {
       await ctx.repo.saveModeration({
@@ -1470,6 +1522,7 @@ export class Platform {
         v.profileText = about;
         v.contactMatches = findContactInfo(about);
       }
+      if (i.kind === 'risk') { const m = members.get(i.memberId); v.flags = m ? riskFlags(m) : []; }
       out.push(v);
     }
     return out;
@@ -1497,12 +1550,23 @@ export class Platform {
       const m = await repo.getMessage(item.refId);
       // approve releases the message to the recipient; reject keeps it held forever
       if (m && decision === 'approve') await repo.saveMessage({ ...m, held: false, at: this.iso() });
+    } else if (item.kind === 'member' && decision === 'reject') {
+      // "Suspend account": the admin's call, never automatic
+      const m = await repo.getMember(item.memberId);
+      if (m) await repo.saveMember({ ...m, status: 'suspended' });
     } else if (item.kind === 'report' && decision === 'approve') {
       const m = await repo.getMember(item.memberId);
       if (m) await repo.saveMember({ ...m, status: 'suspended' });
     } else if (item.kind === 'profile' && decision === 'reject') {
       const m = await repo.getMember(item.memberId);
       if (m) await repo.saveMember({ ...m, about: '' });
+    } else if (item.kind === 'risk') {
+      // approve = looks fine: these flags stay quiet until something new shows up. reject = suspend.
+      const m = await repo.getMember(item.memberId);
+      if (m) {
+        const risk = { ...m.risk, openItemId: undefined, ...(decision === 'approve' ? { clearedKey: riskKey(m) } : {}) };
+        await repo.saveMember({ ...m, risk, ...(decision === 'reject' ? { status: 'suspended' as const } : {}) });
+      }
     }
     await repo.saveModeration({ ...item, status, decidedAt: this.iso(), decidedBy: admin.email });
     await this.audit(admin, `moderation.${decision}`, site.id, item.memberId, item.kind);
@@ -1555,6 +1619,26 @@ export class Platform {
     return { cleared, items: await this.adminModeration(admin, siteId, 'pending') };
   }
 
+  /** Niche sites: runs the profile checks (stature vs. height and gender, disability answers, wording) over every
+   *  member, e.g. after an import. Raises only new concerns; ones marked "Looks fine" stay closed for the same answers. */
+  async adminRunNicheChecks(admin: AdminUser, siteId: string): Promise<{ checked: number; flagged: number; items: ModerationView[] }> {
+    const site = await this.adminSite(admin, siteId);
+    if (!site.settings.niche) throw new RuleError('no_niche', 'This site has no niche checks.');
+    const repo = await this.repo(site);
+    let checked = 0, flagged = 0;
+    for (let offset = 0; ; offset += 200) {
+      const { rows } = await repo.listAllMembers(200, offset);
+      for (const m of rows) {
+        checked++;
+        for (const f of memberFlags(site, m)) if (await flagMember(repo, m.id, f, this.iso())) flagged++;
+      }
+      if (rows.length < 200) break;
+    }
+    await this.audit(admin, 'moderation.niche_checks', site.id, undefined, `${checked} checked, ${flagged} flagged`);
+    this.changed();
+    return { checked, flagged, items: await this.adminModeration(admin, siteId, 'pending') };
+  }
+
   /** The member's profile as other members see it, plus every photo (pending, private, rejected) for the admin.
    *  Nothing is recorded: no profile view, no notification. Contact details stay encrypted and are not included. */
   async adminMemberProfile(admin: AdminUser, siteId: string, memberId: string): Promise<AdminMemberProfile> {
@@ -1565,7 +1649,10 @@ export class Platform {
     const ctx: MemberCtx = { site, repo, me: m, platform: 'web' };
     const profile = await this.buildProfile(ctx, m, true);
     const photos = (await repo.listPhotos(m.id)).map((p) => this.photoView(ctx, p, { owner: true }));
-    return { profile, photos, status: m.status, ...this.deletionInfo(m), profileComplete: m.profileComplete, createdAt: m.createdAt, imported: !!m.imported };
+    const network = m.network ? {
+      countries: m.network.countries.map((c) => ({ ...c, name: countryName(c.code) })), hosting: m.network.hosting, torAt: m.network.torAt,
+    } : undefined;
+    return { profile, photos, status: m.status, ...this.deletionInfo(m), profileComplete: m.profileComplete, createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, imported: !!m.imported, flags: riskFlags(m), network, country: m.country };
   }
 
   private deletionInfo(m: Member) {
@@ -1588,7 +1675,7 @@ export class Platform {
       out.push({
         id: m.id, displayName: m.displayName || '(unfinished signup)', age: ageFromBirthYear(m.birthYear, this.now()),
         city: m.city, status: m.status, ...this.deletionInfo(m), tier: this.tierOf(m), createdAt: m.createdAt, lastActiveAt: m.lastActiveAt,
-        photoCount: photos.filter((p) => p.memberId === m.id).length, reports: await repo.countReports(m.id),
+        photoCount: photos.filter((p) => p.memberId === m.id).length, reports: await repo.countReports(m.id), flags: riskFlags(m),
       });
     }
     return { total, page, rows: out };
@@ -2358,7 +2445,32 @@ function validateField(def: ProfileFieldDef, value: unknown) {
       break;
     case 'number': if (typeof value !== 'number' || !Number.isFinite(value)) bad(); break;
     case 'boolean': if (typeof value !== 'boolean') bad(); break;
-    case 'text': if (typeof value !== 'string' || value.length > 200) bad(); break;
-    case 'height': if (typeof value !== 'number' || value < 90 || value > 250) bad(); break;
+    case 'text': if (typeof value !== 'string' || value.length > (def.maxLength ?? 200)) bad(); break;
+    // DateALittle members can be under 3 feet
+    case 'height': if (typeof value !== 'number' || value < 60 || value > 250) bad(); break;
   }
+}
+
+/**
+ * Puts a member up for review for one niche concern. One item per member and concern: while it's waiting, new
+ * evidence is added to it; once decided, it opens again only if the evidence has changed (so "Looks fine" sticks
+ * for the same answers). Returns true when an item was created or reopened.
+ */
+export async function flagMember(repo: SiteRepo, memberId: string, f: NicheFlag, nowIso: string): Promise<boolean> {
+  const id = `mod_niche_${f.code}_${memberId}`;
+  const key = f.signals.slice().sort().join('|');
+  const cur = await repo.getModeration(id);
+  if (cur?.status === 'pending') {
+    const signals = [...new Set([...(cur.signals ?? []), ...f.signals])].slice(-8);
+    if (signals.length !== (cur.signals ?? []).length) await repo.saveModeration({ ...cur, signals, evidenceKey: key });
+    return false;
+  }
+  if (cur && cur.evidenceKey === key) return false;
+  // a decided profile-answer concern reopens only when the answers changed; wording concerns reopen on new wording
+  if (cur && f.signals.every((x) => cur.signals?.includes(x))) return false;
+  await repo.saveModeration({
+    id, kind: 'member', refId: memberId, memberId, summary: f.reason, reasons: [f.reason], signals: f.signals, evidenceKey: key,
+    status: 'pending', createdAt: nowIso,
+  });
+  return true;
 }

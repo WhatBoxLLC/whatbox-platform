@@ -58,7 +58,7 @@ export class PublicController extends SiteScoped {
     return this.p.signInWithProvider(await this.site(r), b.provider, String(b.idToken ?? ''), { ip: r.ip });
   }
   @Post('auth/verify') async verify(@Req() r: Request, @Body() b: { challengeId: string; code: string }) {
-    return this.p.verifyCode(await this.site(r), String(b.challengeId), String(b.code));
+    return this.p.verifyCode(await this.site(r), String(b.challengeId), String(b.code), { ip: r.ip });
   }
   // Lost access to the old email: the new address is confirmed with a code from auth/start first.
   @Post('auth/email-change') async emailChange(@Req() r: Request, @Body() b: { challengeId?: string; code?: string; oldEmail?: string; details?: string }) {
@@ -252,6 +252,8 @@ export class AdminController {
   }
   @Post('sites/:site/campaigns/:id/pause') async pauseCampaign(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
     return this.p.adminCampaignPause(await this.admin(a), s, id);
+  @Post('sites/:site/niche-checks') async nicheChecks(@Headers('authorization') a: string, @Param('site') s: string) {
+    return this.p.adminRunNicheChecks(await this.admin(a), s);
   }
   @Get('sites/:site/members/:id') async memberProfile(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
     return this.p.adminMemberProfile(await this.admin(a), s, id);

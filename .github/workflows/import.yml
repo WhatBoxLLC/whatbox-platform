@@ -7,6 +7,8 @@ name: Import members
 #   dry-run  restore, extract and check everything; nothing is written to the site
 #   load     the real import (safe to repeat: it updates rather than duplicates)
 #   remove   take every imported member off the site again (demo data and new sign-ups stay)
+#   risk-check  one-time clean-up: put members whose old-site sign-in countries don't fit their
+#            profile country in Moderation ("Sign-in location"). Changes nothing else. Same backups as load.
 #
 # Real member data goes to prod. Use dev for test runs.
 on:
@@ -25,7 +27,7 @@ on:
       mode:
         description: What to do
         type: choice
-        options: [dry-run, load, remove]
+        options: [dry-run, load, remove, risk-check]
         default: dry-run
       legacy_backup:
         description: Old site SQL Server backup in the imports container (blank to skip)
@@ -35,6 +37,11 @@ on:
         description: "AfterH only: current SkaDate .sql dump in the imports container (blank to skip)"
         type: string
         default: ''
+      dead_signups:
+        description: "Members who signed up on the old site but never used it (left within the hour, no messages, unverified...)"
+        type: choice
+        options: [flag, suspend, remove]
+        default: flag
       skadate_photos:
         description: "AfterH only: zip of SkaDate's ow_userfiles folder in the imports container (blank: no photos)"
         type: string
@@ -61,6 +68,7 @@ jobs:
       LEGACY: ${{ inputs.legacy_backup }}
       SKADATE: ${{ inputs.skadate_dump }}
       SKAPHOTOS: ${{ inputs.skadate_photos }}
+      DEAD: ${{ inputs.dead_signups }}
       PREFIX: bundles/${{ inputs.site }}-${{ github.run_id }}
     steps:
       - uses: actions/checkout@v4
@@ -112,7 +120,9 @@ jobs:
 
       - name: Extract the old site
         if: ${{ inputs.mode != 'remove' && inputs.legacy_backup != '' }}
-        run: npm run import -w @whatbox/api -- extract-legacy --site "$SITE" --out "$WORK/bundles/2-legacy" | tee -a "$WORK/extract.txt"
+        run: |
+          photos=(); [ "$MODE" = risk-check ] && photos=(--photos false)
+          npm run import -w @whatbox/api -- extract-legacy --site "$SITE" --out "$WORK/bundles/2-legacy" "${photos[@]}" | tee -a "$WORK/extract.txt"
         env:
           SOURCE_MSSQL: Server=localhost,1433;Database=legacy;User Id=sa;Password=${{ env.SA_PW }};Encrypt=true;TrustServerCertificate=true
 
@@ -133,7 +143,7 @@ jobs:
       - name: Extract SkaDate
         if: ${{ inputs.mode != 'remove' && inputs.skadate_dump != '' }}
         run: |
-          photos=(); [ -d "$WORK/userfiles" ] && photos=(--photos "$WORK/userfiles")
+          photos=(); [ -d "$WORK/userfiles" ] && [ "$MODE" != risk-check ] && photos=(--photos "$WORK/userfiles")
           npm run import -w @whatbox/api -- extract-skadate --out "$WORK/bundles/1-skadate" "${photos[@]}" | tee -a "$WORK/extract.txt"
         env:
           SOURCE_MYSQL: mysql://root:${{ env.MY_PW }}@127.0.0.1:3306/skadate
@@ -150,9 +160,10 @@ jobs:
           job="whatbox-$ENV-import"
           report="reports/$SITE-${{ github.run_id }}.json"
           case "$MODE" in
-            dry-run) args=(load --site "$SITE" --bundle "blob:$PREFIX" --dry-run --report-blob "$report") ;;
-            load)    args=(load --site "$SITE" --bundle "blob:$PREFIX" --report-blob "$report") ;;
+            dry-run) args=(load --site "$SITE" --bundle "blob:$PREFIX" --dead-signups "$DEAD" --dry-run --report-blob "$report") ;;
+            load)    args=(load --site "$SITE" --bundle "blob:$PREFIX" --dead-signups "$DEAD" --report-blob "$report") ;;
             remove)  args=(remove --site "$SITE" --report-blob "$report") ;;
+            risk-check) args=(risk-check --site "$SITE" --bundle "blob:$PREFIX" --report-blob "$report") ;;
           esac
           # The job reads (and deletes) this file, so its own settings and secrets stay untouched.
           printf '%s\n' "${args[@]}" | jq -R . | jq -sc '{args: .}' > "$RUNNER_TEMP/next.json"

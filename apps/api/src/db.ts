@@ -9,6 +9,7 @@ import { consoleMailer, createNotifier } from './notify';
 import { createIdTokenVerifier } from './idp';
 import { createPaymentGateways } from './payments';
 import { PgSiteProvisioner } from './provision';
+import { createIpIntel } from './ipintel';
 
 export { pool, closePools } from './db-pool';
 
@@ -28,7 +29,8 @@ export function keyProvider(): KeyProvider {
 }
 
 
-export function createPlatform() {
+/** ipIntel: download the sign-in IP databases (the API server only; one-off scripts skip it). */
+export function createPlatform(opts: { ipIntel?: boolean } = {}) {
   const control = new PgControlRepo(pool(config.controlDb));
   const siteRepos = new Map<string, PgSiteRepo>();
   const photos = createPhotoStore();
@@ -62,6 +64,7 @@ export function createPlatform() {
     provisioner: new PgSiteProvisioner(),
     allowSelfServeTier: config.allowSelfServeTier && process.env.NODE_ENV !== 'production',
     geo: new WorldGeo(),
+    ipIntel: opts.ipIntel ? createIpIntel() : undefined,
   });
   return { platform, control, photos, events };
 }

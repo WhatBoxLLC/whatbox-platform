@@ -7,10 +7,12 @@ import mysql from 'mysql2/promise';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { normalizeImage } from '../photos';
+import type { LocalIpIntel } from '../ipintel';
+import { networkFromHistory } from './network';
 import { bump, type BundleInfo, type SrcMember, type SrcPhoto, type SrcRelation, photoPath, prepareBundleDir, writeBundle } from './bundle';
 import { countBundle } from './legacy';
 import {
-  cleanText, isoDate, joinAbout, skadateDrinking, skadateGenders, skadateGoal, skadateHeight, skadateInterests,
+  cleanText, isoDate, joinAbout, looksGenerated, skadateDrinking, skadateGenders, skadateGoal, skadateHeight, skadateInterests,
   skadateSmoking, skadateStatus,
 } from './map';
 
@@ -41,13 +43,13 @@ function findFile(idx: Map<string, string>, prefixes: string[]): string | undefi
   return undefined;
 }
 
-export async function extractSkadate(url: string, outDir: string, opts: { photosDir?: string } = {}) {
+export async function extractSkadate(url: string, outDir: string, opts: { photosDir?: string; ipIntel?: LocalIpIntel } = {}) {
   await prepareBundleDir(outDir);
   const db = await mysql.createConnection({ uri: url, dateStrings: false, supportBigNumbers: true, bigNumberStrings: false });
   const q = async <T = any>(text: string) => (await db.query(text))[0] as T[];
   const info: BundleInfo = { source: 'skadate', site: 'afterh', extractedAt: new Date().toISOString(), counts: {}, skipped: {} };
   try {
-    const users = await q(`SELECT id, email, username, joinStamp, activityStamp FROM ow_base_user ORDER BY id`);
+    const users = await q(`SELECT id, email, username, joinStamp, activityStamp, emailVerify FROM ow_base_user ORDER BY id`);
     const data = new Map<number, Map<string, { t: string; i: number; d: Date | null }>>();
     for (const r of await q(`SELECT userId, questionName, textValue, intValue, dateValue FROM ow_base_question_data`)) {
       (data.get(r.userId) ?? data.set(r.userId, new Map()).get(r.userId)!).set(r.questionName, { t: r.textValue ?? '', i: Number(r.intValue ?? 0), d: r.dateValue });
@@ -56,6 +58,8 @@ export async function extractSkadate(url: string, outDir: string, opts: { photos
     for (const r of await q(`SELECT entityId, countryCode, lat, lng, json FROM ow_googlelocation_data WHERE entityType='user'`)) locs.set(r.entityId, r);
     const notApproved = new Set((await q(`SELECT userId FROM ow_base_user_disapprove`)).map((r) => r.userId));
     const suspended = new Set((await q(`SELECT userId FROM ow_base_user_suspend`)).map((r) => r.userId));
+    const hasAvatar = new Set((await q(`SELECT userId FROM ow_base_avatar`)).map((r) => r.userId));
+    const wrote = new Set((await q(`SELECT DISTINCT senderId FROM ow_mailbox_message WHERE isSystem = 0`)).map((r) => r.senderId));
 
     const members: SrcMember[] = [];
     const keep = new Set<number>();
@@ -84,10 +88,22 @@ export async function extractSkadate(url: string, outDir: string, opts: { photos
       const flags: string[] = [];
       if (notApproved.has(u.id)) flags.push('not_approved');
       if (suspended.has(u.id)) flags.push('suspended');
+      // Signups that never really used the site: three or more of these signs.
+      const signs = [
+        !Number(u.emailVerify),
+        Number(u.activityStamp) - Number(u.joinStamp) < 3600,
+        !wrote.has(u.id),
+        !hasAvatar.has(u.id),
+        notApproved.has(u.id),
+        d.size < 10,
+      ].filter(Boolean).length;
+      if (signs >= 3) flags.push('dead_signup');
+      const username = String(u.username ?? '');
       members.push({
         key: 'skadate:' + u.id,
         email,
-        username: String(u.username ?? ''),
+        username,
+        usernameGenerated: looksGenerated(username),
         gender,
         seeking: skadateGenders(d.get(Q.matchSex)?.i),
         birthDate: birth && birth.getUTCFullYear() > 1900 ? isoDate(birth)!.slice(0, 10) : undefined,
@@ -104,6 +120,18 @@ export async function extractSkadate(url: string, outDir: string, opts: { photos
       keep.add(u.id);
     }
     const byId = new Map(members.map((m) => [Number(m.key.slice(8)), m]));
+
+    // Oxwall keeps the IP each member joined from (as a number). Only the derived country goes in the bundle.
+    if (opts.ipIntel?.ready) {
+      let rows: { id: number; joinIp: unknown; joinStamp: number }[] = [];
+      try { rows = await q(`SELECT id, joinIp, joinStamp FROM ow_base_user`); } catch { bump(info.skipped, 'sign-in country check (no joinIp column)'); }
+      for (const r of rows) {
+        const m = byId.get(Number(r.id));
+        if (!m) continue;
+        const n = networkFromHistory([{ ip: r.joinIp, at: r.joinStamp ? new Date(r.joinStamp * 1000).toISOString() : null }], opts.ipIntel);
+        if (n) { m.network = n; bump(info.counts, 'members with sign-in countries'); } else bump(info.counts, 'members with no sign-in IP to check');
+      }
+    } else bump(info.skipped, 'sign-in country check (IP database not loaded)');
 
     // Photos: the avatar becomes the main photo, then album photos in upload order.
     const files = await fileIndex(opts.photosDir);

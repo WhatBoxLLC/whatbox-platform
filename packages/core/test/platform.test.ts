@@ -699,3 +699,48 @@ test('admin can open a member profile with every photo', async () => {
   assert.equal(v.profile.id, me.member.id);
   assert.ok(v.photos.some((p) => p.kind === 'private' && !p.placeholder), 'admin sees private photos unlocked');
 });
+
+test('profiles never send join or last-active dates to members; admins still get them', async () => {
+  const { api, mp } = await signIn();
+  const res = await api.search({ withinMiles: null, pageSize: 48 });
+  const someone = res.people[0];
+  const prof = await api.profile(someone.id);
+  for (const obj of [someone, prof] as unknown as Record<string, unknown>[]) {
+    assert.equal('lastActiveAt' in obj, false);
+    assert.equal('createdAt' in obj, false);
+  }
+  const json = JSON.stringify(res) + JSON.stringify(prof) + JSON.stringify(await api.previewProfile());
+  assert.doesNotMatch(json, /lastActiveAt|createdAt/);
+  const admin = await ownerAdmin(mp);
+  const full = await admin.memberProfile('site_afterh', someone.id);
+  assert.ok(full.lastActiveAt && full.createdAt);
+  assert.equal('lastActiveAt' in full.profile, false);
+});
+
+test('browse sorts by last active by default, with closest and newest options', async () => {
+  const { api, mp } = await signIn();
+  const admin = await ownerAdmin(mp);
+  const when = (id: string) => admin.memberProfile('site_afterh', id);
+  const byDefault = (await api.search({ withinMiles: null, pageSize: 48 })).people;
+  assert.ok(byDefault.length > 3);
+  const active = await Promise.all(byDefault.map(async (p) => (await when(p.id)).lastActiveAt));
+  assert.deepEqual(active, [...active].sort().reverse());
+  const newest = (await api.search({ withinMiles: null, pageSize: 48, sort: 'newest' })).people;
+  const joined = await Promise.all(newest.map(async (p) => (await when(p.id)).createdAt));
+  assert.deepEqual(joined, [...joined].sort().reverse());
+  const closest = (await api.search({ withinMiles: null, pageSize: 48, sort: 'closest' })).people.map((p) => p.miles ?? 1e9);
+  assert.deepEqual(closest, [...closest].sort((a, b) => a - b));
+});
+
+test('paywall on: Free can only sort by last active; Paid can sort by distance and newest', async () => {
+  const { api, mp } = await signIn();
+  const admin = await ownerAdmin(mp);
+  assert.ok((await api.search({ sort: 'closest', withinMiles: null })).people.length, 'everyone can sort while the paywall is off');
+  await admin.updateSite('site_afterh', { settings: { membership: { paywallEnabled: true } } });
+  assert.ok((await api.search({ withinMiles: null })).people.length);
+  await assert.rejects(api.search({ sort: 'closest' }), (e: unknown) => e instanceof ApiError && e.status === 402);
+  await assert.rejects(api.search({ sort: 'newest' }), (e: unknown) => e instanceof ApiError && e.status === 402);
+  assert.equal((await api.me()).perms.sortBrowse, false);
+  await admin.updateSite('site_afterh', { settings: { membership: { tiers: { free: { sortBrowse: true } } } } });
+  assert.ok((await api.search({ sort: 'newest', withinMiles: null })).people.length);
+});

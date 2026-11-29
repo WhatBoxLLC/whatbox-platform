@@ -40,6 +40,11 @@ export const config = {
   mailTickSeconds: Number(process.env.MAIL_TICK_SECONDS ?? 60), // 0 turns announcement sending off on this instance
   // Shared secret in the Event Grid webhook URL that delivers Azure's delivery reports (bounces).
   mailEventsKey: process.env.MAIL_EVENTS_KEY ?? '',
+  // Sign-in risk hints: local IP databases, downloaded by the API itself (see ipintel.ts). on | off
+  geoip: (process.env.GEOIP ?? 'on') as 'on' | 'off',
+  geoipCountryUrl: process.env.GEOIP_COUNTRY_URL ?? '', // default: DB-IP Country Lite for this month
+  geoipAsnUrl: process.env.GEOIP_ASN_URL ?? '', // default: DB-IP ASN Lite for this month
+  geoipTor: process.env.GEOIP_TOR !== 'false', // Tor Project exit list
 };
 
 export function dbUrl(dbName: string) {

@@ -53,15 +53,15 @@ Note that the dev "Load demo data" deploy option wipes all member data on dev, i
 
 | Old site | New platform |
 |---|---|
-| Username | Display name (real names are not carried over) |
+| Username | Display name (real names are not carried over). SkaDate made up names like "h6jm" at signup; those are not shown, and the member picks a name at first sign-in (a name they chose on the older site wins) |
 | Email | Sign-in email (stored only as a keyed hash plus site-key encryption) |
 | Gender / looking for | Gender / looking for. Couples: not supported yet, left behind |
 | Birth date | Birth year (missing or under 18: asked at first sign-in) |
 | Country, state, city, ZIP, coordinates | The town (city-level coordinates only, never an address) |
 | "Tell us about you" + "Who I'd like to meet" (SkaDate: About me + In my own words + About the person I want to meet) | About me (second paragraph "Who I'd like to meet: ...") |
 | AfterH STD type | Status: HSV 1 (oral or genital) → HSV-1, HSV 2 → HSV-2, HPV → HPV; SkaDate also "HSV type unknown" → Herpes (type unsure), "Other STD" → Other |
-| HFriends Type of disability + Type of disorder | About my disability: paraplegic/quadriplegic/spinal/spina bifida → Wheelchair user; mobility/physical/amputee/CP and similar → Uses a mobility aid; hearing → Deaf or hard of hearing; vision → Blind or low vision; learning disabled/Asperger's → Neurodivergent; other conditions → Chronic illness |
-| DateALittle Dwarfism type | Stature: "None" → Average height, any type → Little person |
+| HFriends Type of disability + Type of disorder | About my disability (broad categories, multi): paraplegic/quadriplegic/hemiplegic/spinal/spina bifida → Wheelchair user; mobility/CP/polio/MD → Uses a mobility aid; amputee → Limb difference or amputee; physically impaired/brittle bone → Other physical disability; hearing → Deaf or hard of hearing; vision → Blind or low vision; speech → Speech or communication; learning → Learning or intellectual disability; Asperger's → Neurodivergent; bipolar/depression/schizophrenia → Mental health; "Other" → Other; other conditions → Chronic illness; "No Disability" → No disability ("None" under Type of disorder means no disorder and is ignored). Ticking "No Disability" with other boxes is kept so the review check flags it. |
+| DateALittle Dwarfism type | Stature: "None" → Average height; "Short Stature" → Short stature; any type → Little person. Type of dwarfism: the old type mapped to the new list (rare types → Another type). |
 | Looking for (Something serious / Dates / Sex / Friendship / Chat; SkaDate Here for) | Relationship goal: Long-term / Dating / Friendship (the most committed choice wins) |
 | Have kids + want kids | Kids |
 | Smoking, drinking, height | Smoking, drinking, height (cm) |
@@ -69,6 +69,12 @@ Note that the dev "Load demo data" deploy option wipes all member data on dev, i
 | Primary photo / other photos / private photos | Main / public / private (up to 1 + 6 + 6) |
 | Photos approved on the old site | Approved. Unapproved or explicit ones wait in moderation (explicit ones as private, since explicit photos are off on these sites) |
 | Interests (winks), favourites, blocks, profile views, private photo access, mailbox messages | Likes, favorites, blocks, views, granted private access, messages |
+
+**Dead signups** (SkaDate): accounts with three or more of: email never verified, gone within an hour of
+joining, never sent a message, no photo, not approved, almost no profile answers. The workflow's
+`dead_signups` input decides: `flag` (moderation item, the default), `suspend`, or `remove` (left out,
+and removed if an earlier run brought them in). Someone who used either old AfterH system is never a dead signup.
+AfterH was loaded with `remove` (Jeff, Nov 29).
 
 Every member starts on the Free tier (the paywall is off at launch).
 Imported members with contact details in "About me", or flagged on the old site (spam suspected,
@@ -110,3 +116,8 @@ npm run import -w @whatbox/api -- load --site afterh --bundle /tmp/b --dry-run
 ```
 
 A folder given to `--bundle` can hold several bundles; they load in name order, first one winning.
+
+
+## Niche review flags (DateALittle, HFriends)
+
+The load also runs the niche checks (packages/core/src/niche.ts) and puts accounts whose answers don't add up, or whose About me has fetish or "third" wording, in Owner Admin → Moderation as "Account review". Counts by reason appear under "niche" in the report. Nothing is suspended automatically. Owner Admin → Moderation → "Check all members" runs the same checks on demand.

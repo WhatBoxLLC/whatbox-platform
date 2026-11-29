@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
-  findContactInfo, type Gender, type GeoPlace, type GeoProvider, isGender, type Member, type ModerationItem, type Photo, type PhotoKind,
+  findContactInfo, flagMember, type Gender, memberFlags, type MemberNetwork, type NicheFlag, riskFlags, riskKey, riskReasons, type GeoPlace, type GeoProvider, isGender, type Member, type ModerationItem, type Photo, type PhotoKind,
   type PhotoStore, type ProfileFieldDef, type Site, type SiteCrypto, type SiteRepo, PHOTO_LIMITS, unitsForCountry,
 } from '@whatbox/core';
 import { type Bundle, bump, photoPath, type SrcLocation, type SrcMember, type SrcPhoto } from './bundle';
@@ -53,10 +53,16 @@ export function mergeMembers(bundles: Bundle[]): MergedMember[] {
       if (m.ageMin === undefined) { m.ageMin = src.ageMin; m.ageMax = src.ageMax; }
       if (!m.location.city && !m.location.lat && !m.location.postal) m.location = src.location;
       if (!m.about) m.about = src.about;
-      if (!m.username) m.username = src.username;
+      // A name the member chose on one site beats one the other site made up.
+      if (!m.username || (m.usernameGenerated && src.username && !src.usernameGenerated)) {
+        m.username = src.username; m.usernameGenerated = src.usernameGenerated;
+      }
+      // Someone counts as a dead signup only if they never used ANY of the old sites.
+      const dead = m.flags.includes('dead_signup') && src.flags.includes('dead_signup');
       m.createdAt = minIso(m.createdAt, src.createdAt);
       m.lastActiveAt = maxIso(m.lastActiveAt, src.lastActiveAt);
-      m.flags = [...new Set([...m.flags, ...src.flags])];
+      m.flags = [...new Set([...m.flags, ...src.flags])].filter((f) => f !== 'dead_signup' || dead);
+      m.network = mergeNetworks(m.network, src.network);
       cur.photos.push(...photos);
     }
   }
@@ -110,6 +116,8 @@ export interface LoadDeps {
   photos?: PhotoStore; // without it, photos are counted but not copied
   now: Date;
   dryRun: boolean;
+  /** Signups that never used the old site: flag them for review (default), suspend them, or leave them out. */
+  deadSignups?: 'flag' | 'suspend' | 'remove';
 }
 
 export interface LoadReport {
@@ -120,6 +128,8 @@ export interface LoadReport {
   photos: Record<string, number>;
   relations: Record<string, number>;
   moderation: number;
+  /** Niche review flags by reason (DateALittle, HFriends). */
+  niche: Record<string, number>;
 }
 
 const short = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 24);
@@ -132,10 +142,11 @@ export async function loadBundles(bundles: Bundle[], d: LoadDeps): Promise<LoadR
   const year = d.now.getUTCFullYear();
   const report: LoadReport = {
     site: d.site.slug, dryRun: d.dryRun, bundles: bundles.map((b) => ({ source: b.info.source, members: b.members.length })),
-    members: {}, photos: {}, relations: {}, moderation: 0,
+    members: {}, photos: {}, relations: {}, moderation: 0, niche: {},
   };
   const idByKey = new Map<string, string>();
   const moderation: ModerationItem[] = [];
+  const niche: { memberId: string; f: NicheFlag }[] = [];
   const flagItem = (memberId: string, refId: string, kind: ModerationItem['kind'], summary: string, reason: string, createdAt = at) =>
     moderation.push({ id: 'mod_imp_' + short(`${kind}:${refId}:${reason}`), kind, refId, memberId, summary, reasons: [reason], status: 'pending', createdAt });
 
@@ -155,6 +166,20 @@ export async function loadBundles(bundles: Bundle[], d: LoadDeps): Promise<LoadR
       continue;
     }
     const src = g.m;
+    const dead = src.flags.includes('dead_signup');
+    if (dead) bump(report.members, 'never used the old site (signed up and left)');
+    if (dead && d.deadSignups === 'remove') {
+      for (const k of g.keys) idByKey.delete(k); // their likes and messages go too
+      if (existing && !d.dryRun) {
+        for (const p of await d.repo.listPhotos(existing.id)) if (p.blobKey) await d.photos?.delete(d.site, p.blobKey);
+        await d.repo.deleteMember(existing.id);
+      }
+      bump(report.members, existing ? 'removed (never used the old site)' : 'left out (never used the old site)');
+      continue;
+    }
+    // A made-up name is not shown: the member picks one at first sign-in.
+    const displayName = src.usernameGenerated ? '' : displayNameFrom(src.username);
+    if (!displayName) bump(report.members, 'old site made up their username (picks a name at first sign-in)');
     const gender: Gender = src.gender && isGender(src.gender) ? src.gender : 'woman';
     const place = await resolvePlace(d.geo, src.location);
     if (!place) bump(report.members, 'no usable location (asked on first sign-in)');
@@ -172,12 +197,12 @@ export async function loadBundles(bundles: Bundle[], d: LoadDeps): Promise<LoadR
     const member: Member = {
       ...(existing ?? {}),
       id,
-      displayName: displayNameFrom(src.username),
+      displayName,
       emailHash,
       emailEnc: existing?.emailEnc ?? await d.crypto.encrypt(g.email),
       verifiedAt: src.createdAt,
       // Incomplete profiles go through profile setup when the member first signs in.
-      profileComplete: !!place && ageOk && !missingRequired && src.gender !== null,
+      profileComplete: !!displayName && !!place && ageOk && !missingRequired && src.gender !== null,
       birthYear: ageOk ? birthYear : year - 30,
       gender,
       seeking: seekingFor(gender, src.seeking),
@@ -187,7 +212,7 @@ export async function loadBundles(bundles: Bundle[], d: LoadDeps): Promise<LoadR
       units: existing?.units ?? (place ? unitsForCountry(place.country) : undefined),
       about: src.about,
       fields,
-      status: existing?.status ?? 'active',
+      status: dead && d.deadSignups === 'suspend' ? 'suspended' : existing?.status ?? 'active',
       tier: existing?.tier ?? 'free',
       hideExplicit: existing?.hideExplicit ?? true,
       createdAt: src.createdAt,
@@ -200,8 +225,11 @@ export async function loadBundles(bundles: Bundle[], d: LoadDeps): Promise<LoadR
 
     if (src.flags.includes('not_approved')) flagItem(id, id, 'profile', 'Imported member: was waiting for approval on the old site', 'not approved on the old site');
     if (src.flags.includes('spam_suspected')) flagItem(id, id, 'profile', 'Imported member: flagged as possible spam on the old site', 'spam suspected on the old site');
+    if (dead && d.deadSignups !== 'suspend') flagItem(id, id, 'profile', 'Imported member: signed up on the old site but never used it (possible bot)', 'never used the old site');
     if (src.flags.includes('suspended')) flagItem(id, id, 'profile', 'Imported member: was suspended on the old site', 'suspended on the old site');
     if (member.about && findContactInfo(member.about).length) flagItem(id, id, 'profile', member.about.slice(0, 280), 'contact info in profile');
+    // Niche sites: answers that don't add up (e.g. "no dwarfism" at 3'4"), fetish or "third" wording. Review only.
+    for (const f of memberFlags(d.site, member)) { niche.push({ memberId: id, f }); bump(report.niche, f.reason); }
 
     // Photos
     const withHash: { bundle: Bundle; photo: SrcPhoto; hash: string; data: Buffer }[] = [];
@@ -263,6 +291,75 @@ export async function loadBundles(bundles: Bundle[], d: LoadDeps): Promise<LoadR
   if (!d.dryRun) for (const item of moderation) {
     const prior = await d.repo.getModeration(item.id);
     if (!prior) await d.repo.saveModeration(item); // a moderator's earlier decision stays
+  }
+  if (!d.dryRun) for (const n of niche) await flagMember(d.repo, n.memberId, n.f, at);
+  return report;
+}
+
+/** Adds up sign-in countries from more than one source (AfterH: SkaDate and the older site). */
+export function mergeNetworks(a?: MemberNetwork, b?: MemberNetwork): MemberNetwork | undefined {
+  if (!a || !b) return a ?? b;
+  const by = new Map(a.countries.map((c) => [c.code, { ...c }]));
+  for (const c of b.countries) {
+    const cur = by.get(c.code);
+    if (!cur) by.set(c.code, { ...c });
+    else { cur.count += c.count; if (c.lastAt > cur.lastAt) cur.lastAt = c.lastAt; }
+  }
+  const hosting = [a.hosting, b.hosting].filter((h): h is NonNullable<typeof h> => !!h).sort((x, y) => y.lastAt.localeCompare(x.lastAt))[0];
+  const torAt = [a.torAt, b.torAt].filter(Boolean).sort().pop();
+  return { countries: [...by.values()].sort((x, y) => y.count - x.count), ...(hosting ? { hosting } : {}), ...(torAt ? { torAt } : {}) };
+}
+
+export interface RiskCheckReport {
+  site: string;
+  dryRun: boolean;
+  members: Record<string, number>;
+  /** Flagged members by the country they signed in from (counts only). */
+  flaggedFrom: Record<string, number>;
+}
+
+/**
+ * One-time clean-up: compares where old-site members signed in from with the country on their
+ * profile here, and puts the ones that don't fit in the moderation queue ("Sign-in location").
+ * Changes nothing else: no profile text, no status, nobody suspended. The sign-in countries are
+ * used for the check and not stored on the member. Safe to repeat: an item is raised once per
+ * member, and "Looks fine" or an open item is respected.
+ */
+export async function riskCheckImported(bundles: Bundle[], d: Pick<LoadDeps, 'site' | 'repo' | 'crypto' | 'now' | 'dryRun'>): Promise<RiskCheckReport> {
+  for (const b of bundles) {
+    if (b.info.site !== d.site.slug) throw new Error(`This bundle is for "${b.info.site}", not "${d.site.slug}". Sites never share data.`);
+  }
+  const report: RiskCheckReport = { site: d.site.slug, dryRun: d.dryRun, members: {}, flaggedFrom: {} };
+  for (const g of mergeMembers(bundles)) {
+    const m = await d.repo.findMemberByHash('email', await d.crypto.lookupHash(g.email));
+    if (!m) { bump(report.members, 'not on the site'); continue; }
+    bump(report.members, 'checked');
+    if (!g.m.network?.countries.length) bump(report.members, 'no sign-in IP to check (profile text still checked)');
+    if (!m.country) bump(report.members, 'no country on their profile yet');
+    // new-site sign-ins count too: someone seen at home here is not flagged for old travel
+    const view = { country: m.country, network: mergeNetworks(g.m.network, m.network), about: m.about };
+    const key = riskKey(view);
+    if (!key) {
+      bump(report.members, riskFlags(view).length ? 'fits their profile (VPN or hosting seen, not queued)' : 'fits their profile');
+      continue;
+    }
+    if (key === m.risk?.clearedKey) { bump(report.members, 'already marked fine'); continue; }
+    const open = m.risk?.openItemId ? await d.repo.getModeration(m.risk.openItemId) : null;
+    if (open?.status === 'pending') { bump(report.members, 'already in the queue'); continue; }
+    const id = 'mod_imp_risk_' + short(m.id);
+    const prior = await d.repo.getModeration(id);
+    if (prior) { bump(report.members, prior.status === 'pending' ? 'already in the queue' : 'already decided'); continue; }
+    const all = riskFlags(view), flags = all.filter((f) => f.review);
+    const reasons = [...riskReasons(all), 'old site sign-ins'];
+    bump(report.members, 'flagged for review');
+    for (const f of flags) bump(report.members, `flagged: ${riskReasons([f])[0]}`);
+    for (const c of g.m.network?.countries ?? []) if (c.code !== m.country && flags.some((f) => f.code === 'country_mismatch')) report.flaggedFrom[c.code] = (report.flaggedFrom[c.code] ?? 0) + 1;
+    if (d.dryRun) continue;
+    await d.repo.saveModeration({
+      id, kind: 'risk', refId: m.id, memberId: m.id, status: 'pending', createdAt: d.now.toISOString(), reasons,
+      summary: `On the old site: ${flags.map((f) => f.text).join(' ')}`,
+    });
+    await d.repo.saveMember({ ...m, risk: { ...m.risk, openItemId: id } });
   }
   return report;
 }

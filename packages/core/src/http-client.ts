@@ -156,6 +156,7 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     moderation: (id, status) => req('GET', s(id) + '/moderation?status=' + status),
     decide: (id, item, decision, text) => req('POST', s(id) + '/moderation/' + item, { decision, text }),
     recheckModeration: (id) => req('POST', s(id) + '/moderation-recheck', {}),
+    runNicheChecks: (id) => req('POST', s(id) + '/niche-checks', {}),
     members: (id, o) => req('GET', s(id) + '/members?search=' + encodeURIComponent(o.search ?? '') + '&page=' + (o.page ?? 1) + (o.status ? '&status=' + o.status : '')),
     campaigns: (id) => req('GET', s(id) + '/campaigns'),
     saveCampaign: (id, c) => req('PUT', s(id) + '/campaigns', c),

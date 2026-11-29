@@ -93,6 +93,7 @@ export interface AdminApi {
   decide(siteId: string, itemId: string, decision: ModerationDecision, text?: string): Promise<ModerationView[]>;
   /** Marks waiting "contact info in profile" items fine when today's check no longer finds contact details. */
   recheckModeration(siteId: string): Promise<{ cleared: number; items: ModerationView[] }>;
+  runNicheChecks(siteId: string): Promise<{ checked: number; flagged: number; items: ModerationView[] }>;
   members(siteId: string, opts: { search?: string; page?: number; status?: MemberStatus }): Promise<{ total: number; page: number; rows: AdminMemberRow[] }>;
   // Announcement emails (e.g. the relaunch note)
   campaigns(siteId: string): Promise<CampaignView[]>;
@@ -215,6 +216,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     moderation: (s, st) => wrap(async () => platform.adminModeration(await admin(), s, st)),
     decide: (s, i, d, text) => wrap(async () => platform.adminDecide(await admin(), s, i, d, text)),
     recheckModeration: (s) => wrap(async () => platform.adminRecheckModeration(await admin(), s)),
+    runNicheChecks: (s) => wrap(async () => platform.adminRunNicheChecks(await admin(), s)),
     members: (s, o) => wrap(async () => platform.adminMembers(await admin(), s, o)),
     memberProfile: (s, m) => wrap(async () => platform.adminMemberProfile(await admin(), s, m)),
     campaigns: (s) => wrap(async () => platform.adminCampaigns(await admin(), s)),

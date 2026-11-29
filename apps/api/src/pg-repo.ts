@@ -395,11 +395,16 @@ export class PgSiteRepo implements SiteRepo {
     const r = await this.db.query(`SELECT DISTINCT doc->>'memberId' AS member_id, doc->>'kind' AS kind FROM moderation WHERE status='pending' AND coalesce(doc->>'memberId','') <> ''`);
     return r.rows.map((x: any) => ({ memberId: x.member_id as string, kind: x.kind as string }));
   }
-  async listModeration(status: ReviewStatus | 'all') {
-    const r = status === 'all'
-      ? await this.db.query('SELECT doc FROM moderation ORDER BY created_at DESC LIMIT 200')
-      : await this.db.query('SELECT doc FROM moderation WHERE status=$1 ORDER BY created_at DESC LIMIT 200', [status]);
+  async listModeration(status: ReviewStatus | 'all', opts: { kind?: string; confidence?: string; limit?: number } = {}) {
+    const r = await this.db.query(
+      `SELECT doc FROM moderation WHERE ($1::text = 'all' OR status = $1) AND ($2::text IS NULL OR doc->>'kind' = $2)
+         AND ($3::text IS NULL OR coalesce(doc->>'confidence', '') = $3) ORDER BY created_at DESC LIMIT $4`,
+      [status, opts.kind ?? null, opts.confidence ?? null, Math.min(Math.max(1, opts.limit ?? 200), 1000)]);
     return docs<ModerationItem>(r.rows);
+  }
+  async countPendingByConfidence(kind: string) {
+    const r = await this.db.query(`SELECT coalesce(doc->>'confidence', '') c, count(*)::int n FROM moderation WHERE status='pending' AND doc->>'kind'=$1 GROUP BY 1`, [kind]);
+    return Object.fromEntries(r.rows.map((x: any) => [x.c as string, x.n as number]));
   }
 
   // ---- events

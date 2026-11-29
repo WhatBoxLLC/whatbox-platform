@@ -49,6 +49,8 @@ export interface SrcMember {
   photos: SrcPhoto[];
   /** Countries and VPN/hosting networks the old site logged them signing in from. Derived; never the IPs. */
   network?: MemberNetwork;
+  /** Accounts that signed up from the same address within 30 days (3+ looks like a farm). Count only. */
+  sharedSignup?: number;
 }
 
 export type SrcRelation =

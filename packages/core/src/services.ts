@@ -3,7 +3,7 @@
 import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, unitsForCountry } from './geo';
-import { type IpIntel, noteSignIn, riskFlags, riskKey, riskReasons } from './network-risk';
+import { type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence } from './network-risk';
 import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import {
@@ -282,12 +282,13 @@ export class Platform {
     const open = member.risk?.openItemId ? await repo.getModeration(member.risk.openItemId) : null;
     const reasons = riskReasons(all);
     const summary = flags.map((f) => f.text).join(' ');
+    const confidence = riskConfidence(all) ?? 'low';
     if (open && open.status === 'pending') {
-      if (open.summary !== summary) await repo.saveModeration({ ...open, summary, reasons });
+      if (open.summary !== summary || open.confidence !== confidence) await repo.saveModeration({ ...open, summary, reasons, confidence });
       return;
     }
     const id = randomId('mod_');
-    await repo.saveModeration({ id, kind: 'risk', refId: member.id, memberId: member.id, summary, reasons, status: 'pending', createdAt: this.iso() });
+    await repo.saveModeration({ id, kind: 'risk', refId: member.id, memberId: member.id, summary, reasons, confidence, status: 'pending', createdAt: this.iso() });
     member.risk = { ...member.risk, openItemId: id };
   }
 
@@ -585,7 +586,7 @@ export class Platform {
       if (m.displayName && m.city && !missing.length && !partnerMissing && seeksSomeone && (m.kind !== 'couple' || isCouple(m))) m.profileComplete = true;
     }
     // Sign-up sets the country after the first sign-in, so compare again whenever it or the profile text changes.
-    if (patch.location || patch.postal !== undefined || patch.about !== undefined) await this.checkRisk(ctx.site, ctx.repo, m);
+    if (patch.location || patch.postal !== undefined || patch.about !== undefined || patch.displayName !== undefined) await this.checkRisk(ctx.site, ctx.repo, m);
     await ctx.repo.saveMember(m);
     if (nicheCheck && m.profileComplete) {
       for (const f of memberFlags(ctx.site, m)) await flagMember(ctx.repo, m.id, f, this.iso());
@@ -1596,10 +1597,10 @@ export class Platform {
     }
   }
 
-  async adminModeration(admin: AdminUser, siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all'): Promise<ModerationView[]> {
+  async adminModeration(admin: AdminUser, siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts: { kind?: string; confidence?: string } = {}): Promise<ModerationView[]> {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
-    const items = await repo.listModeration(status);
+    const items = await repo.listModeration(status, { kind: opts.kind || undefined, confidence: opts.confidence || undefined });
     const members = new Map((await repo.getMembers(items.map((i) => i.memberId))).map((m) => [m.id, m]));
     const out: ModerationView[] = [];
     for (const i of items) {
@@ -1620,7 +1621,11 @@ export class Platform {
         v.profileText = about;
         v.contactMatches = findContactInfo(about);
       }
-      if (i.kind === 'risk') { const m = members.get(i.memberId); v.flags = m ? riskFlags(m) : []; }
+      if (i.kind === 'risk') {
+        const m = members.get(i.memberId);
+        v.flags = m ? riskFlags(m) : [];
+        v.confidence ??= riskConfidence(v.flags) ?? 'low';
+      }
       out.push(v);
     }
     return out;
@@ -1681,6 +1686,44 @@ export class Platform {
     await this.audit(admin, `moderation.${decision}`, site.id, item.memberId, item.kind);
     this.changed();
     return this.adminModeration(admin, siteId, 'pending');
+  }
+
+  /** Waiting possible-scammer items by confidence, for the bucket chips. */
+  async adminRiskBuckets(admin: AdminUser, siteId: string): Promise<Record<RiskConfidence | 'unsorted', number>> {
+    const site = await this.adminSite(admin, siteId);
+    const c = await (await this.repo(site)).countPendingByConfidence('risk');
+    return { high: c.high ?? 0, medium: c.medium ?? 0, low: c.low ?? 0, unsorted: c[''] ?? 0 };
+  }
+
+  /**
+   * One click for a whole confidence bucket of waiting possible-scammer items, after the admin has looked:
+   * approve = "Looks fine" for all of them; reject = suspend all of them. Only ever run by an admin's click.
+   */
+  async adminBulkRisk(admin: AdminUser, siteId: string, confidence: RiskConfidence, decision: 'approve' | 'reject', expected?: number) {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    if (!['high', 'medium', 'low'].includes(confidence)) throw new RuleError('bad_bucket', 'Choose high, medium or low.');
+    if (decision !== 'approve' && decision !== 'reject') throw new RuleError('bad_decision', 'Unknown decision.');
+    // the admin saw a count; refuse if the bucket grew since, so nobody is suspended unseen
+    const before = (await repo.countPendingByConfidence('risk'))[confidence] ?? 0;
+    if (expected === undefined || before > expected) throw new RuleError('bucket_changed', `This group now has ${before} members, not ${expected}. Look again before deciding.`, 409);
+    let done = 0;
+    for (let round = 0; round < 100; round++) {
+      const items = await repo.listModeration('pending', { kind: 'risk', confidence, limit: 500 });
+      if (!items.length) break;
+      for (const item of items) {
+        const m = await repo.getMember(item.memberId);
+        if (m) {
+          const risk = { ...m.risk, openItemId: undefined, ...(decision === 'approve' ? { clearedKey: riskKey(m) } : {}) };
+          await repo.saveMember({ ...m, risk, ...(decision === 'reject' && m.status === 'active' ? { status: 'suspended' as const } : {}) });
+        }
+        await repo.saveModeration({ ...item, status: decision === 'approve' ? 'approved' : 'rejected', decidedAt: this.iso(), decidedBy: `${admin.email} (bulk)` });
+        done++;
+      }
+    }
+    await this.audit(admin, decision === 'approve' ? 'moderation.bulk_fine' : 'moderation.bulk_suspend', site.id, undefined, `${done} possible-scammer items, ${confidence} confidence`);
+    this.changed();
+    return { done, buckets: await this.adminRiskBuckets(admin, siteId) };
   }
 
   /** Keeps the rest of About me: removes only the contact details (redact), or saves the admin's corrected text (edit). */

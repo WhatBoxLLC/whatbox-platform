@@ -90,7 +90,11 @@ export interface AdminApi {
   dashboard(siteId: string, days: number): Promise<SiteDashboard>;
   /** The same, added up over every site this admin may see. */
   dashboardAll(days: number): Promise<NetworkDashboard>;
-  moderation(siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all'): Promise<ModerationView[]>;
+  moderation(siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts?: { kind?: string; confidence?: string }): Promise<ModerationView[]>;
+  /** Waiting possible-scammer items by confidence. */
+  riskBuckets(siteId: string): Promise<Record<'high' | 'medium' | 'low' | 'unsorted', number>>;
+  /** Looks fine (approve) or suspend (reject) every waiting possible-scammer item in one bucket. expected = the count the admin saw. */
+  bulkRisk(siteId: string, confidence: 'high' | 'medium' | 'low', decision: 'approve' | 'reject', expected: number): Promise<{ done: number; buckets: Record<'high' | 'medium' | 'low' | 'unsorted', number> }>;
   decide(siteId: string, itemId: string, decision: ModerationDecision, text?: string): Promise<ModerationView[]>;
   /** Marks waiting "contact info in profile" items fine when today's check no longer finds contact details. */
   recheckModeration(siteId: string): Promise<{ cleared: number; items: ModerationView[] }>;
@@ -217,7 +221,9 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     stats: (s) => wrap(async () => platform.adminStats(await admin(), s)),
     dashboard: (s, d) => wrap(async () => platform.adminDashboard(await admin(), s, d)),
     dashboardAll: (d) => wrap(async () => platform.adminDashboardAll(await admin(), d)),
-    moderation: (s, st) => wrap(async () => platform.adminModeration(await admin(), s, st)),
+    moderation: (s, st, o) => wrap(async () => platform.adminModeration(await admin(), s, st, o)),
+    riskBuckets: (s) => wrap(async () => platform.adminRiskBuckets(await admin(), s)),
+    bulkRisk: (s, c, d, n) => wrap(async () => platform.adminBulkRisk(await admin(), s, c, d, n)),
     decide: (s, i, d, text) => wrap(async () => platform.adminDecide(await admin(), s, i, d, text)),
     recheckModeration: (s) => wrap(async () => platform.adminRecheckModeration(await admin(), s)),
     runNicheChecks: (s) => wrap(async () => platform.adminRunNicheChecks(await admin(), s)),

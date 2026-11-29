@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
-  findContactInfo, flagMember, type Gender, memberFlags, type MemberNetwork, type NicheFlag, riskFlags, riskKey, riskReasons, type GeoPlace, type GeoProvider, isGender, type Member, type ModerationItem, type Photo, type PhotoKind,
+  findContactInfo, flagMember, type Gender, memberFlags, type MemberNetwork, type NicheFlag, riskConfidence, riskFlags, riskKey, riskReasons, type GeoPlace, type GeoProvider, isGender, type Member, type ModerationItem, type Photo, type PhotoKind,
   type PhotoStore, type ProfileFieldDef, type Site, type SiteCrypto, type SiteRepo, PHOTO_LIMITS, unitsForCountry,
 } from '@whatbox/core';
 import { type Bundle, bump, photoPath, type SrcLocation, type SrcMember, type SrcPhoto } from './bundle';
@@ -63,6 +63,7 @@ export function mergeMembers(bundles: Bundle[]): MergedMember[] {
       m.lastActiveAt = maxIso(m.lastActiveAt, src.lastActiveAt);
       m.flags = [...new Set([...m.flags, ...src.flags])].filter((f) => f !== 'dead_signup' || dead);
       m.network = mergeNetworks(m.network, src.network);
+      if (src.sharedSignup) m.sharedSignup = Math.max(m.sharedSignup ?? 0, src.sharedSignup);
       cur.photos.push(...photos);
     }
   }
@@ -330,36 +331,46 @@ export async function riskCheckImported(bundles: Bundle[], d: Pick<LoadDeps, 'si
     if (b.info.site !== d.site.slug) throw new Error(`This bundle is for "${b.info.site}", not "${d.site.slug}". Sites never share data.`);
   }
   const report: RiskCheckReport = { site: d.site.slug, dryRun: d.dryRun, members: {}, flaggedFrom: {} };
+  const at = d.now.toISOString();
   for (const g of mergeMembers(bundles)) {
     const m = await d.repo.findMemberByHash('email', await d.crypto.lookupHash(g.email));
     if (!m) { bump(report.members, 'not on the site'); continue; }
     bump(report.members, 'checked');
-    if (!g.m.network?.countries.length) bump(report.members, 'no sign-in IP to check (profile text still checked)');
+    if (!g.m.network?.countries.length) bump(report.members, 'no recent sign-in to place (name and profile text still checked)');
     if (!m.country) bump(report.members, 'no country on their profile yet');
     // new-site sign-ins count too: someone seen at home here is not flagged for old travel
-    const view = { country: m.country, network: mergeNetworks(g.m.network, m.network), about: m.about };
+    const risk = { ...m.risk, sharedSignup: g.m.sharedSignup || undefined };
+    const view = { country: m.country, network: mergeNetworks(g.m.network, m.network), about: m.about, displayName: m.displayName, imported: m.imported, risk };
+    const all = riskFlags(view), flags = all.filter((f) => f.review);
     const key = riskKey(view);
+    const id = 'mod_imp_risk_' + short(m.id);
+    // an item this check (or a sign-in) raised earlier and still waiting: re-score it with today's rules
+    const openId = m.risk?.openItemId ?? id;
+    const open = await d.repo.getModeration(openId);
+    const waiting = open?.kind === 'risk' && open.status === 'pending' ? open : null;
     if (!key) {
-      bump(report.members, riskFlags(view).length ? 'fits their profile (VPN or hosting seen, not queued)' : 'fits their profile');
+      if (waiting) {
+        bump(report.members, 'cleared automatically (only old or proxy addresses behind the flag)');
+        if (!d.dryRun) {
+          await d.repo.saveModeration({ ...waiting, status: 'approved', decidedAt: at, decidedBy: 'automatic re-check' });
+          await d.repo.saveMember({ ...m, risk: { ...risk, openItemId: undefined } });
+        }
+      } else bump(report.members, all.length ? 'fits their profile (minor hints only, not queued)' : 'fits their profile');
       continue;
     }
-    if (key === m.risk?.clearedKey) { bump(report.members, 'already marked fine'); continue; }
-    const open = m.risk?.openItemId ? await d.repo.getModeration(m.risk.openItemId) : null;
-    if (open?.status === 'pending') { bump(report.members, 'already in the queue'); continue; }
-    const id = 'mod_imp_risk_' + short(m.id);
-    const prior = await d.repo.getModeration(id);
-    if (prior) { bump(report.members, prior.status === 'pending' ? 'already in the queue' : 'already decided'); continue; }
-    const all = riskFlags(view), flags = all.filter((f) => f.review);
-    const reasons = [...riskReasons(all), 'old site sign-ins'];
-    bump(report.members, 'flagged for review');
-    for (const f of flags) bump(report.members, `flagged: ${riskReasons([f])[0]}`);
-    for (const c of g.m.network?.countries ?? []) if (c.code !== m.country && flags.some((f) => f.code === 'country_mismatch')) report.flaggedFrom[c.code] = (report.flaggedFrom[c.code] ?? 0) + 1;
+    if (key === m.risk?.clearedKey && !waiting) { bump(report.members, 'already marked fine'); continue; }
+    if (!waiting && open && open.status !== 'pending') { bump(report.members, 'already decided'); continue; }
+    const confidence = riskConfidence(all) ?? 'low';
+    bump(report.members, `queued: ${confidence} confidence`);
+    for (const f of flags) bump(report.members, `flag: ${riskReasons([f])[0]}`);
+    if (flags.some((f) => f.code === 'country_mismatch')) for (const c of g.m.network?.countries ?? []) if (c.code !== m.country) report.flaggedFrom[c.code] = (report.flaggedFrom[c.code] ?? 0) + 1;
     if (d.dryRun) continue;
     await d.repo.saveModeration({
-      id, kind: 'risk', refId: m.id, memberId: m.id, status: 'pending', createdAt: d.now.toISOString(), reasons,
-      summary: `On the old site: ${flags.map((f) => f.text).join(' ')}`,
+      ...(waiting ?? { id, kind: 'risk' as const, refId: m.id, memberId: m.id, status: 'pending' as const, createdAt: at }),
+      reasons: [...riskReasons(all), 'old site'], confidence,
+      summary: `From the old site's records: ${flags.map((f) => f.text).join(' ')}`,
     });
-    await d.repo.saveMember({ ...m, risk: { ...m.risk, openItemId: id } });
+    await d.repo.saveMember({ ...m, risk: { ...risk, openItemId: waiting?.id ?? id } });
   }
   return report;
 }

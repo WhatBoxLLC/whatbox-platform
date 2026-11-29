@@ -16,6 +16,9 @@ export interface NetworkInfo {
   org?: string; // network owner, e.g. "Comcast Cable" or "M247 Europe SRL"
   hosting?: boolean; // a datacenter or VPN provider rather than a home or mobile connection
   tor?: boolean; // a Tor exit node
+  /** A relay that hides where someone really is without being a VPN (BlackBerry's and AOL's old proxies,
+   *  iCloud Private Relay, Cloudflare WARP). Its country says nothing about the member, so it is ignored. */
+  relay?: boolean;
 }
 
 export interface IpIntel {
@@ -32,8 +35,29 @@ export interface MemberNetwork {
   torAt?: string;
 }
 
-export type RiskCode = 'country_mismatch' | 'tor' | 'hosting' | 'dropped_i' | 'spelling' | 'scam_phrases';
+export type RiskCode = 'country_mismatch' | 'scam_hub' | 'tor' | 'hosting' | 'shared_signup' | 'random_name' | 'dropped_i' | 'spelling' | 'scam_phrases';
 export interface RiskFlag { code: RiskCode; text: string; /** true when it goes to the moderation queue */ review: boolean }
+export type RiskConfidence = 'high' | 'medium' | 'low';
+
+/** What the scoring looks at. A Member fits; the import adds what it found in the old site's logs. */
+export type RiskInput = Pick<Member, 'country' | 'network'> & {
+  about?: string;
+  displayName?: string;
+  imported?: { sources: string[] };
+  /** Accounts (including this one) that signed up from the same address within a few weeks: a bot-farm sign. */
+  risk?: { sharedSignup?: number };
+};
+
+/** How much each hint counts. 2 or more goes to the queue; 4+ is high confidence, 3 medium, 2 low. */
+const WEIGHT: Record<RiskCode, number> = {
+  country_mismatch: 2, scam_hub: 1, tor: 2, shared_signup: 3, random_name: 2, hosting: 1, dropped_i: 1, spelling: 1, scam_phrases: 1,
+};
+export const REVIEW_SCORE = 2;
+export function riskScore(flags: RiskFlag[]): number { return flags.reduce((n, f) => n + WEIGHT[f.code], 0); }
+export function riskConfidence(flags: RiskFlag[]): RiskConfidence | null {
+  const n = riskScore(flags);
+  return n >= 4 ? 'high' : n === 3 ? 'medium' : n >= REVIEW_SCORE ? 'low' : null;
+}
 
 const MAX_COUNTRIES = 5;
 /** Sign-in history older than this is dropped, so the record doesn't become a travel log. */
@@ -70,6 +94,10 @@ export function pruneNetwork(n: MemberNetwork | undefined, now: Date): MemberNet
 }
 
 const name = (code: string) => countryName(code);
+/** Puerto Rico, Guam and the other US territories count as the US. */
+const US_TERRITORIES = new Set(['US', 'PR', 'GU', 'VI', 'AS', 'MP', 'UM']);
+/** Countries most romance scams are run from (FBI and FTC reports). Only counted on top of a mismatch. */
+const SCAM_HUBS = new Set(['NG', 'GH', 'TG', 'BJ', 'CI', 'CM', 'SN']);
 const list = (codes: string[]) => codes.length <= 1 ? codes.map(name).join('') : codes.slice(0, -1).map(name).join(', ') + ' and ' + name(codes[codes.length - 1]);
 
 /**
@@ -79,14 +107,45 @@ const list = (codes: string[]) => codes.length <= 1 ? codes.map(name).join('') :
  * - tor: signed in over Tor, which hides where someone is. Goes to review.
  * - hosting: signed in from a datacenter or VPN network. Shown on the member only, since plenty of honest people use a VPN.
  */
-export function riskFlags(m: Pick<Member, 'country' | 'network'> & { about?: string }): RiskFlag[] {
-  const out: RiskFlag[] = [...networkFlags(m), ...writingFlags(m.about ?? '', m.country)];
-  // Scored together: a sign-in mismatch or Tor goes to review on its own; writing hints need a second
-  // hint (another writing hint, or a VPN/hosting network) before they do. A single one stays a note.
-  const strong = out.some((f) => f.code === 'country_mismatch' || f.code === 'tor');
-  const weak = out.filter((f) => TEXT_CODES.has(f.code) || f.code === 'hosting').length;
-  for (const f of out) if (TEXT_CODES.has(f.code)) f.review = strong || weak >= 2;
+export function riskFlags(m: RiskInput): RiskFlag[] {
+  const out: RiskFlag[] = [...networkFlags(m), ...nameFlags(m), ...writingFlags(m.about ?? '', m.country)];
+  // Scored together (WEIGHT): a mismatch, Tor, a random name or a shared sign-up address goes to review on
+  // its own; a VPN or a writing hint needs a second hint before it does. Below that they stay notes.
+  const review = riskScore(out) >= REVIEW_SCORE;
+  for (const f of out) f.review = review;
   return out;
+}
+
+function nameFlags(m: RiskInput): RiskFlag[] {
+  const out: RiskFlag[] = [];
+  const n = m.risk?.sharedSignup ?? 0;
+  if (n >= 3) out.push({ code: 'shared_signup', review: true, text: `Signed up from the same network address as ${n - 1} other accounts within a few weeks, a common sign of a bot or scam farm.` });
+  // SkaDate made up random usernames for real members, so its accounts are skipped
+  if (m.displayName && !m.imported?.sources.includes('skadate')) {
+    const why = randomName(m.displayName);
+    if (why) out.push({ code: 'random_name', review: true, text: `Username "${m.displayName}" looks like ${why}, typical of made-up or bot accounts.` });
+  }
+  return out;
+}
+
+const KEY_ROWS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+const SLANG = new Set(['ssbbw', 'bbw', 'bbbw', 'sbbw', 'mstr', 'nyc', 'ltr', 'fwb']);
+/** "xkqzjwp", "a8f3k2d9", "asdfgh": random letters and numbers rather than a name or a word. Returns why, or null. */
+export function randomName(name: string): string | null {
+  const s = name.replace(/[^A-Za-z0-9]/g, '');
+  const low = s.toLowerCase();
+  if (low.length < 5) return null;
+  const core = low.replace(/\d+$/, '');
+  if ((core.match(/[a-z]\d|\d[a-z]/g) ?? []).length >= 3) return 'random letters and numbers';
+  if (/([a-z])\1{4,}/.test(low)) return 'one key held down';
+  for (const r of KEY_ROWS) for (let i = 0; i + 4 <= r.length; i++) if (low.includes(r.slice(i, i + 4))) return 'keyboard mashing';
+  for (const raw of s.replace(/\d/g, ' ').match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])/g) ?? []) {
+    const t = raw.toLowerCase();
+    if (SLANG.has(t)) continue;
+    if (t.length >= 5 && !/[aeiouy]/.test(t)) return 'random letters';
+    if (/[bcdfghjklmnpqrstvwxz]{6,}/.test(t)) return 'random letters';
+  }
+  return null;
 }
 
 function networkFlags(m: Pick<Member, 'country' | 'network'>): RiskFlag[] {
@@ -95,9 +154,12 @@ function networkFlags(m: Pick<Member, 'country' | 'network'>): RiskFlag[] {
   const out: RiskFlag[] = [];
   const seen = n.countries.map((c) => c.code);
   const stated = (m.country ?? '').toUpperCase();
-  if (stated && seen.length && !seen.includes(stated)) {
+  const home = (c: string) => (US_TERRITORIES.has(c) ? 'US' : c);
+  if (stated && seen.length && !seen.some((c) => home(c) === home(stated))) {
     const via = n.hosting ? ` (through ${n.hosting.org}, so possibly a VPN)` : '';
     out.push({ code: 'country_mismatch', review: true, text: `Signs in from ${list(seen)}${via}, but their profile says ${name(stated)}.` });
+    const hubs = seen.filter((c) => SCAM_HUBS.has(c));
+    if (hubs.length) out.push({ code: 'scam_hub', review: true, text: `${list(hubs)} ${hubs.length > 1 ? 'are' : 'is'} where many romance scams are run from.` });
   }
   if (n.torAt) out.push({ code: 'tor', review: true, text: 'Signed in over Tor, which hides where they really are.' });
   if (n.hosting) out.push({ code: 'hosting', review: false, text: `Signed in from a hosting or VPN network (${n.hosting.org}). Common for bots, but many honest people use a VPN.` });
@@ -107,7 +169,6 @@ function networkFlags(m: Pick<Member, 'country' | 'network'>): RiskFlag[] {
 // ---------------- Writing hints (profile text) ----------------
 // Jeff's experience from running the old sites: scam profiles written outside the country they claim
 // give themselves away in small ways. These are hints for a person to judge, never proof.
-const TEXT_CODES = new Set<RiskCode>(['dropped_i', 'spelling', 'scam_phrases']);
 
 /** "Am a caring man", "am from Texas": the "I" dropped at the start of a sentence. "Am I ..." is a question, not this. */
 const DROPPED_I = /(?:^|[.!?\n]\s*)am\s+(?!i\b)(a|an|the|from|here|looking|single|simple|honest|new|very|so|just|seeking|caring|loving|kind|easy|god|widow|widowed|divorced|currently|working|living|presently|\w+ing)\b/i;
@@ -144,13 +205,13 @@ export function writingFlags(about: string, country?: string): RiskFlag[] {
 }
 
 const REASON: Record<RiskCode, string> = {
-  country_mismatch: 'country mismatch', tor: 'Tor', hosting: 'VPN or hosting', dropped_i: 'dropped "I"', spelling: 'British spelling', scam_phrases: 'scam wording',
+  country_mismatch: 'country mismatch', scam_hub: 'scam-hub country', tor: 'Tor', hosting: 'VPN or hosting', shared_signup: 'shared sign-up address', random_name: 'random username', dropped_i: 'dropped "I"', spelling: 'British spelling', scam_phrases: 'scam wording',
 };
 /** Short labels for the moderation queue's reason chips. */
 export function riskReasons(flags: RiskFlag[]): string[] { return flags.map((f) => REASON[f.code]); }
 
 /** Identifies the set of review flags, so "Looks fine" quiets these and a new kind of flag (or a new country) raises it again. */
-export function riskKey(m: Pick<Member, 'country' | 'network'> & { about?: string }): string {
+export function riskKey(m: RiskInput): string {
   const f = riskFlags(m).filter((x) => x.review);
   if (!f.length) return '';
   const countries = f.some((x) => x.code === 'country_mismatch') ? (m.network?.countries ?? []).map((c) => c.code).sort().join(',') : '';
@@ -203,7 +264,20 @@ export const HOSTING_ASNS = new Set<number>([
   9370, 2519, // Sakura Internet, Arteria (JP hosting)
 ]);
 
-const HOSTING_ORG = /\b(hosting|host|server|servers|datacenter|data ?center|data-center|cloud|colo|colocation|vps|dedicated|vpn|proxy|m247|datacamp|cdn77|digitalocean|linode|vultr|choopa|ovh|hetzner|contabo|leaseweb|amazon|aws|azure|google cloud|oracle cloud|alibaba|tencent cloud|scaleway|packethub|tefincom|mullvad|nordvpn|expressvpn|surfshark|private internet access|ipvanish|hide\.me|windscribe|protonvpn|proton ag)\b/i;
+const HOSTING_ORG = /\b(hosting|host|server|servers|datacenter|data ?center|data-center|cloud|colo|colocation|vps|dedicated|vpn|proxy|m247|datacamp|cdn77|digitalocean|linode|vultr|choopa|ovh|hetzner|contabo|leaseweb|amazon|aws|azure|google cloud|oracle cloud|alibaba|tencent cloud|scaleway|packethub|tefincom|mullvad|nordvpn|expressvpn|surfshark|private internet access|ipvanish|hide\.me|windscribe|protonvpn|proton ag|oxylabs|bright data|luminati|smartproxy|iproyal)\b/i;
+
+// Relays: the address belongs to the relay, not to the member's location.
+export const RELAY_ASNS = new Set<number>([
+  18705, 13340, // BlackBerry (all BlackBerry phone traffic went through its servers in Canada)
+  1668, // AOL (dial-up and AOL browser proxies)
+  13335, // Cloudflare (WARP and iCloud Private Relay)
+  36183, // Akamai (iCloud Private Relay)
+]);
+const RELAY_ORG = /\b(blackberry|research in motion|america online|aol)\b|private relay/i;
+export function isRelayNetwork(asn: number | undefined, org: string | undefined): boolean {
+  if (asn && RELAY_ASNS.has(asn)) return true;
+  return !!org && RELAY_ORG.test(org);
+}
 
 /** True when the network looks like a datacenter, cloud or VPN provider. */
 export function isHostingNetwork(asn: number | undefined, org: string | undefined): boolean {

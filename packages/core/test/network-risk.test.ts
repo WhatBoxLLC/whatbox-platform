@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   createLocalAdminApi, createLocalMemberApi, createMemoryPlatform, DEMO_OWNER_EMAIL, type IpIntel, type NetworkInfo,
-  isHostingNetwork, noteSignIn, pruneNetwork, riskFlags, riskKey,
+  isHostingNetwork, isRelayNetwork, noteSignIn, pruneNetwork, randomName, riskConfidence, riskFlags, riskKey,
 } from '../src/index';
 
 const NETS: Record<string, NetworkInfo> = {
@@ -38,7 +38,7 @@ test('a US profile signing in from Nigeria is flagged for review; the IP is not 
   const items = (await admin.moderation('site_afterh', 'pending')).filter((i) => i.kind === 'risk');
   assert.equal(items.length, 1);
   assert.match(items[0].summary, /Signs in from Nigeria, but their profile says United States/);
-  assert.deepEqual(items[0].reasons, ['country mismatch']);
+  assert.deepEqual(items[0].reasons, ['country mismatch', 'scam-hub country']);
   assert.equal(items[0].flags?.[0].code, 'country_mismatch');
 
   const me = (await api.me()).member as Record<string, unknown>;
@@ -140,4 +140,52 @@ test('writing hints: dropped "I", British spelling only for US profiles, scam wo
   const m = { country: 'US', about: 'Am new here', network: { countries: [{ code: 'NG', count: 3, lastAt: '2026-11-01T00:00:00Z' }] } };
   assert.ok(riskFlags(m).every((f) => f.review));
   assert.notEqual(riskKey(m), '');
+});
+
+test('random usernames are spotted; real names, slang and SkaDate accounts are not', () => {
+  for (const n of ['xkqzjwp', 'a8f3k2d9', 'asdfgh22', 'Hccvvvb', 'mkldnsk']) assert.ok(randomName(n), n);
+  for (const n of ['mike77', 'Johnny_B', 'CuddlySSBBW585', 'kathryn066', 'sydney_b', 'Rosa', 'tcampf']) assert.equal(randomName(n), null, n);
+  const flags = (displayName: string, sources = ['aspnetdating']) => riskFlags({ country: 'US', displayName, imported: { sources } }).map((f) => f.code);
+  assert.deepEqual(flags('xkqzjwp'), ['random_name']);
+  assert.deepEqual(flags('xkqzjwp', ['skadate']), []);
+});
+
+test('confidence: one sign is low, two medium, several high; US territories count as the US', () => {
+  const at = '2026-11-01T00:00:00Z';
+  const ng = { countries: [{ code: 'NG', count: 2, lastAt: at }] };
+  assert.equal(riskConfidence(riskFlags({ country: 'US', network: { countries: [{ code: 'MX', count: 1, lastAt: at }] } })), 'low');
+  assert.equal(riskConfidence(riskFlags({ country: 'US', network: ng })), 'medium'); // mismatch + scam hub
+  assert.equal(riskConfidence(riskFlags({ country: 'US', network: ng, displayName: 'xkqzjwp' })), 'high');
+  assert.equal(riskConfidence(riskFlags({ country: 'US', risk: { sharedSignup: 4 } })), 'medium');
+  assert.equal(riskConfidence(riskFlags({ country: 'US', network: { countries: [{ code: 'PR', count: 1, lastAt: at }] } })), null);
+  assert.equal(riskConfidence(riskFlags({ country: 'US', about: 'Am a nice guy' })), null); // one writing hint stays a note
+  assert.equal(isRelayNetwork(18705, 'BlackBerry Limited'), true);
+  assert.equal(isRelayNetwork(7922, 'Comcast Cable Communications, LLC'), false);
+});
+
+test('bulk decisions act on one confidence bucket only, and refuse if it grew since the admin looked', async () => {
+  const { mp, signIn, admin, repo } = await setup();
+  const mk = async (email: string, ip: string, name: string) => {
+    const { token } = await signIn(email, ip);
+    const api = createLocalMemberApi(mp.platform, 'afterh', 'web');
+    api.setToken(token);
+    await api.updateMe({ displayName: name, birthYear: 1985, gender: 'woman', seeking: ['man'], location: { country: 'US', postal: '80202' }, fields: { hsv_status: ['HSV-1'] } });
+  };
+  await mk('a1@example.com', '41.58.0.1', 'Anna'); // Ghana: mismatch + hub = medium
+  await mk('a2@example.com', '102.89.0.1', 'Bea'); // Nigeria: medium
+  await mk('a3@example.com', '193.32.249.1', 'Cleo'); // NL via VPN: mismatch + VPN = medium
+  await mk('a4@example.com', '102.89.0.1', 'Qzxkvbnm'); // Nigeria + random name = high
+  const b = await admin.riskBuckets('site_afterh');
+  assert.deepEqual([b.high, b.medium, b.low], [1, 3, 0]);
+  const medium = await admin.moderation('site_afterh', 'pending', { kind: 'risk', confidence: 'medium' });
+  assert.equal(medium.length, 3);
+  await assert.rejects(admin.bulkRisk('site_afterh', 'medium', 'approve', 2), /now has 3/);
+  const r = await admin.bulkRisk('site_afterh', 'medium', 'approve', 3);
+  assert.equal(r.done, 3);
+  assert.deepEqual([r.buckets.high, r.buckets.medium], [1, 0]);
+  const s = await admin.bulkRisk('site_afterh', 'high', 'reject', 1);
+  assert.equal(s.done, 1);
+  const all = (await repo.listAllMembers(500, 0)).rows;
+  assert.equal(all.find((m) => m.displayName === 'Qzxkvbnm')!.status, 'suspended');
+  assert.equal(all.find((m) => m.displayName === 'Bea')!.status, 'active');
 });

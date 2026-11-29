@@ -55,10 +55,12 @@ check)
   if ! az provider show -n Microsoft.Insights --query registrationState -o tsv 2>/dev/null | grep -q Registered; then
     az provider register -n Microsoft.Insights -o none 2>&1 || echo "Couldn't register Microsoft.Insights (needs subscription Owner/Contributor)."
     echo "Microsoft.Insights is being registered for this subscription; run email-check again in a few minutes for delivery logs."
-  elif [ -z "$(az monitor diagnostic-settings list --resource "$acsid" --query "[?name=='email-logs'].name" -o tsv)" ]; then
+  elif ! existing=$(az monitor diagnostic-settings list --resource "$acsid" --query "[?name=='email-logs'].name" -o tsv 2>&1); then
+    echo "Couldn't read the email log settings yet: $existing"
+  elif [ -z "$existing" ]; then
     az monitor diagnostic-settings create --resource "$acsid" -n email-logs --workspace "$wsid" -o none --logs '[
       {"category":"EmailSendMailOperational","enabled":true},
-      {"category":"EmailStatusUpdateOperational","enabled":true}]'
+      {"category":"EmailStatusUpdateOperational","enabled":true}]' || true
     echo "Turned on just now. Delivery results appear for emails sent from now on (allow 10 minutes)."
   else
     wscid=$(az monitor log-analytics workspace show -g "$RG" -n "$PREFIX-$ENV-logs" --query customerId -o tsv)

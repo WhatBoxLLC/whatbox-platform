@@ -1644,7 +1644,11 @@ export class Platform {
     const site = await this.adminSite(admin, siteId);
     if (patch.name) site.name = patch.name;
     if (patch.tagline) site.tagline = patch.tagline;
-    if (patch.theme) site.theme = { ...site.theme, ...patch.theme };
+    if (patch.theme) {
+      const img = patch.theme.heroImage;
+      if (img && !/^(https:\/\/|\/(?!\/))\S+$/.test(img)) throw new RuleError('bad_image', 'Use an https:// address for the home page photo.');
+      site.theme = { ...site.theme, ...patch.theme };
+    }
     if (patch.settings) {
       const { membership, mode, ...rest } = patch.settings;
       if (mode && mode !== site.settings.mode && admin.role !== 'platform') {

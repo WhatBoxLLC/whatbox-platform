@@ -1,9 +1,13 @@
 // Creates the control database and one database per site, then applies the schemas.
 // Safe to re-run. Covers the seed sites plus any site a platform admin has added.
-import { seedSites, upgradeSiteFields, type Site } from '@whatbox/core';
+// Also brings each site's public look up to date and adds starter public pages (landing copy, footer
+// pages, guides) that a site doesn't have yet. It never touches members, and never overwrites a page an
+// admin edited or brings back one an admin deleted.
+import { addStarterPages, seedSites, upgradeSiteFields, upgradeSiteTheme, type Site } from '@whatbox/core';
 import { Client } from 'pg';
 import { config, dbUrl } from '../src/config';
-import { siteDbName } from '../src/pg-repo';
+import { closePools, pool } from '../src/db-pool';
+import { PgSiteRepo, siteDbName } from '../src/pg-repo';
 import { applySql, ensureDb } from '../src/provision';
 
 (async () => {
@@ -11,19 +15,22 @@ import { applySql, ensureDb } from '../src/provision';
   await applySql(config.controlDb, 'control.sql');
   const c = new Client({ connectionString: dbUrl(config.controlDb), ssl: config.pgSsl ? { rejectUnauthorized: true } : undefined });
   await c.connect();
-  const added = (await c.query('SELECT slug FROM sites')).rows.map((r) => r.slug as string);
-  // Bring older field definitions up to date (e.g. AfterH status became multi-select).
-  for (const { doc } of (await c.query('SELECT doc FROM sites')).rows as { doc: Site }[]) {
-    if (upgradeSiteFields(doc)) {
-      await c.query('UPDATE sites SET doc=$2, updated_at=now() WHERE id=$1', [doc.id, doc]);
-      console.log(`upgraded fields for ${doc.slug}`);
-    }
-  }
-  await c.end();
-  const slugs = [...new Set([...seedSites(new Date()).map((s) => s.slug), ...added])];
+  const sites = ((await c.query('SELECT doc FROM sites')).rows as { doc: Site }[]).map((r) => r.doc);
+  const slugs = [...new Set([...seedSites(new Date()).map((s) => s.slug), ...sites.map((s) => s.slug)])];
   for (const slug of slugs) {
     const db = siteDbName(slug);
     await ensureDb(db);
     await applySql(db, 'site.sql');
   }
+  for (const doc of sites) {
+    const before = JSON.stringify(doc);
+    // Bring older field definitions and looks up to date (e.g. AfterH status became multi-select).
+    if (upgradeSiteFields(doc)) console.log(`upgraded fields for ${doc.slug}`);
+    if (upgradeSiteTheme(doc)) console.log(`updated look for ${doc.slug}`);
+    const wrote = await addStarterPages(doc, new PgSiteRepo(pool(siteDbName(doc.slug))), new Date());
+    if (wrote.length) console.log(`${doc.slug}: added pages ${wrote.join(', ')}`);
+    if (JSON.stringify(doc) !== before) await c.query('UPDATE sites SET doc=$2, updated_at=now() WHERE id=$1', [doc.id, doc]);
+  }
+  await c.end();
+  await closePools();
 })().catch((e) => { console.error(e); process.exit(1); });

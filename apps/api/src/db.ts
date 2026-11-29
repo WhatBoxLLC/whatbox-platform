@@ -12,6 +12,7 @@ import { PgSiteProvisioner } from './provision';
 import { createIpIntel } from './ipintel';
 import { createPasskeys } from './passkeys';
 import { Argon2Hasher } from './passwords';
+import { createAiClients } from './ai-client';
 
 export { pool, closePools } from './db-pool';
 
@@ -58,6 +59,7 @@ export function createPlatform(opts: { ipIntel?: boolean } = {}) {
     publicApiUrl: config.publicApiUrl,
     mailLimits: { hourly: config.mailHourlyLimit, reserve: config.mailCodeReserve, perMinute: config.mailPerMinute },
     photos,
+    ...createAiClients(),
     idTokens: createIdTokenVerifier(),
     passwords: new Argon2Hasher(),
     passkeys: createPasskeys(),

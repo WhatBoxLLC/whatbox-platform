@@ -2,7 +2,7 @@
 // WhatBox's own Azure account. Nothing here is tied to a subscription, so it moves unchanged.
 //
 // Deploy in two passes (the GitHub workflow does this):
-//   1. deployApps=false  -> registry, Key Vault, Postgres, Storage, Communication Services
+//   1. deployApps=false  -> registry, Key Vault, Postgres, Storage, Communication Services, Azure AI accounts
 //   2. build images into the registry, then deployApps=true -> Container Apps and jobs
 // Between the passes the workflow creates any missing per-site encryption keys directly in Key Vault
 // (infra/scripts/bootstrap-secrets.sh). They are never passed through this template.
@@ -55,6 +55,9 @@ param sharedEnvironmentId string = ''
 
 @description('Email of the person to add as Platform Admin: by the demo seed job (dev) or the bootstrap job (prod).')
 param seedAdminEmail string = ''
+
+@description('Region for the WhatBox AI photo check accounts (Content Safety, Vision).')
+param aiLocation string = 'eastus'
 
 var prod = env == 'prod'
 var suffix = uniqueString(resourceGroup().id)
@@ -289,6 +292,28 @@ var caeId = useSharedEnv ? sharedEnvironmentId : caeOwn.id
 var caeDomain = useSharedEnv ? caeShared!.properties.defaultDomain : caeOwn!.properties.defaultDomain
 var caeIp = useSharedEnv ? caeShared!.properties.staticIp : caeOwn!.properties.staticIp
 
+// ---------- WhatBox AI: shared photo checks for every site and app (infra/modules/ai.bicep) ----------
+
+module whatboxAi 'modules/ai.bicep' = {
+  name: 'whatbox-ai'
+  params: {
+    name: name
+    location: location
+    aiLocation: aiLocation
+    tags: tags
+    prod: prod
+    deployApps: deployApps
+    imageTag: imageTag
+    suffix: suffix
+    caeId: caeId
+    caeDomain: caeDomain
+    identityId: identity.id
+    acrServer: acr.properties.loginServer
+    kvName: kv.name
+  }
+  dependsOn: [acrPull, kvRead]
+}
+
 var registries = [ { server: acr.properties.loginServer, identity: identity.id } ]
 var kvUri = kv.properties.vaultUri
 var apiSecrets = [
@@ -300,6 +325,8 @@ var apiSecrets = [
   { name: 'oauth-clients-json', keyVaultUrl: '${kvUri}secrets/oauth-clients-json', identity: identity.id }
   { name: 'expo-access-token', keyVaultUrl: '${kvUri}secrets/expo-access-token', identity: identity.id }
   { name: 'mail-events-key', keyVaultUrl: '${kvUri}secrets/mail-events-key', identity: identity.id }
+  { name: 'ai-platform-key', keyVaultUrl: '${kvUri}secrets/ai-platform-key', identity: identity.id }
+  { name: 'ai-admin-key', keyVaultUrl: '${kvUri}secrets/ai-admin-key', identity: identity.id }
 ]
 var apiHost = '${name}-api.${caeDomain}'
 var memberHost = '${name}-app.${caeDomain}'
@@ -333,6 +360,9 @@ var apiEnv = [
   { name: 'MAIL_CODE_RESERVE', value: '30' }
   { name: 'MAIL_PER_MINUTE', value: '20' }
   { name: 'MAIL_EVENTS_KEY', secretRef: 'mail-events-key' }
+  { name: 'AI_URL', value: whatboxAi.outputs.url }
+  { name: 'AI_API_KEY', secretRef: 'ai-platform-key' }
+  { name: 'AI_ADMIN_KEY', secretRef: 'ai-admin-key' }
 ]
 
 resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {
@@ -569,4 +599,5 @@ output apiUrl string = 'https://${apiHost}'
 output webUrl string = 'https://${name}-web.${caeDomain}'
 output memberAppUrl string = 'https://${memberHost}'
 output migrateJobName string = '${name}-migrate'
+output aiUrl string = whatboxAi.outputs.url
 output emailSender string = 'DoNotReply@${emailDomain.properties.mailFromSenderDomain}'

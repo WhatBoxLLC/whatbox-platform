@@ -49,6 +49,10 @@ export const config = {
   geoipCountryUrl: process.env.GEOIP_COUNTRY_URL ?? '', // default: DB-IP Country Lite for this month
   geoipAsnUrl: process.env.GEOIP_ASN_URL ?? '', // default: DB-IP ASN Lite for this month
   geoipTor: process.env.GEOIP_TOR !== 'false', // Tor Project exit list
+  // WhatBox AI photo checks (apps/ai). Unset means photos are reviewed by people only.
+  aiUrl: (process.env.AI_URL ?? '').replace(/\/$/, ''),
+  aiApiKey: process.env.AI_API_KEY ?? '', // this platform's caller key (wbai_...)
+  aiAdminKey: process.env.AI_ADMIN_KEY ?? '', // lets Platform Admin list and add callers
 };
 
 export function dbUrl(dbName: string) {

@@ -538,7 +538,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose }: { api: AdminApi;
                       {p.tier !== 'free' ? <Badge label={p.tier === 'vip' ? 'VIP' : 'Paid'} /> : null}
                     </View>
                     <Txt sub size={14}>{p.gender}{p.seeking ? ` · looking for ${p.seeking.join(', ')}` : ''}{p.ageMin ? ` · ages ${p.ageMin} to ${p.ageMax}` : ''}</Txt>
-                    <Txt sub size={14}>Joined {relTime(data.createdAt)} · active {relTime(p.lastActiveAt)}</Txt>
+                    <Txt sub size={14}>Joined {relTime(data.createdAt)} · active {relTime(data.lastActiveAt)}</Txt>
                   </View>
                 </View>
                 {p.cautions.length ? p.cautions.map((c) => <Notice key={c} tone="warn">{c}</Notice>) : null}

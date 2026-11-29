@@ -411,7 +411,7 @@ export interface MemberProfile extends MemberCard {
   preview?: boolean;
   /** Events they're going to or went to. Only when they chose to show them. */
   events?: ProfileEvent[];
-  lastActiveAt: string;
+  // No join date or last-active date here: members never see them. Admins get them on AdminMemberProfile.
   details: { key: string; label: string; value: string }[];
   /** Red notices for viewers, e.g. a member who marked "Other" as their status. */
   cautions: string[];
@@ -540,6 +540,7 @@ export interface SearchFilters {
   withPhoto?: boolean;
   onlineNow?: boolean;
   fields?: Record<string, string[]>; // field key -> any of these values
+  /** Default 'recent' (last active first). Ordering only: no timestamps are sent to members. */
   sort?: 'best' | 'recent' | 'newest' | 'closest';
   page?: number;
   pageSize?: number;
@@ -644,6 +645,7 @@ export interface AdminMemberProfile {
   status: MemberStatus;
   profileComplete: boolean;
   createdAt: string;
+  lastActiveAt: string;
   imported: boolean;
 }
 

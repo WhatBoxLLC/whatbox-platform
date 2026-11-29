@@ -673,7 +673,7 @@ export class Platform {
     if (f.withPhoto) cards = cards.filter((c) => c.mainPhoto);
     const byId = new Map(rows.map((m) => [m.id, m]));
 
-    const sort = f.sort ?? 'best';
+    const sort = f.sort ?? 'recent';
     const vipFrom = new Set((await ctx.repo.listLikesTo(ctx.me.id)).filter((l) => l.vip).map((l) => l.fromId));
     const score = new Map(cards.map((c) => [c.id, this.score(ctx, byId.get(c.id)!, !!c.mainPhoto, vipFrom.has(c.id))]));
     cards.sort((a, b) => {
@@ -729,7 +729,7 @@ export class Platform {
     this.changed();
     return {
       ...card,
-      about: m.about, gender: m.gender, lastActiveAt: m.lastActiveAt,
+      about: m.about, gender: m.gender,
       ...(m.hiddenPrefs?.seeking ? {} : { seeking: m.seeking }),
       ...(m.hiddenPrefs?.ages ? {} : { ageMin: m.ageMin, ageMax: m.ageMax }),
       ...(preview ? { preview: true } : {}),
@@ -1514,7 +1514,7 @@ export class Platform {
     const ctx: MemberCtx = { site, repo, me: m, platform: 'web' };
     const profile = await this.buildProfile(ctx, m, true);
     const photos = (await repo.listPhotos(m.id)).map((p) => this.photoView(ctx, p, { owner: true }));
-    return { profile, photos, status: m.status, profileComplete: m.profileComplete, createdAt: m.createdAt, imported: !!m.imported };
+    return { profile, photos, status: m.status, profileComplete: m.profileComplete, createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, imported: !!m.imported };
   }
 
   async adminMembers(admin: AdminUser, siteId: string, opts: { search?: string; page?: number }) {

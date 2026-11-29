@@ -9,7 +9,7 @@ import {
 } from '../../ui/kit';
 
 const SORTS: { label: string; value: NonNullable<SearchFilters['sort']> }[] = [
-  { label: 'Best match', value: 'best' }, { label: 'Recently active', value: 'recent' }, { label: 'Newest', value: 'newest' }, { label: 'Closest', value: 'closest' },
+  { label: 'Recently active', value: 'recent' }, { label: 'Closest', value: 'closest' }, { label: 'New members', value: 'newest' },
 ];
 
 export default function Browse() {
@@ -19,7 +19,7 @@ export default function Browse() {
   const { height } = useWindowDimensions();
   const units = me!.member.unitsResolved;
   const defaults = useCallback((): SearchFilters => ({
-    seeking: me!.member.seeking, ageMin: me!.member.ageMin, ageMax: me!.member.ageMax, withinMiles: me!.member.maxMiles === undefined ? 50 : me!.member.maxMiles, withPhoto: true, onlineNow: false, sort: 'best', page: 1, pageSize: 12, fields: {},
+    seeking: me!.member.seeking, ageMin: me!.member.ageMin, ageMax: me!.member.ageMax, withinMiles: me!.member.maxMiles === undefined ? 50 : me!.member.maxMiles, withPhoto: true, onlineNow: false, sort: 'recent', page: 1, pageSize: 12, fields: {},
   }), [me]);
   const [filters, setFilters] = useState<SearchFilters>(defaults);
   const [draft, setDraft] = useState(filters);

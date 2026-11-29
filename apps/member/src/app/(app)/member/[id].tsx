@@ -1,4 +1,4 @@
-import { ApiError, GENDERS, type MemberProfile, type PhotoView } from '@whatbox/core';
+import { agesLabel, ApiError, COUPLE_MIXES, coupleLabel, GENDERS, type MemberProfile, type PhotoView } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
@@ -39,7 +39,8 @@ export default function ProfileScreen() {
   }[p.privateAccess];
   const preview = !!p.preview;
   const lookingFor = [
-    p.seeking ? p.seeking.map((s) => GENDERS.find((g) => g.value === s)?.plural ?? s).join(', ') : '',
+    ...(p.seekingCouples ?? []).map((c) => COUPLE_MIXES.find((x) => x.value === c)?.short.replace('couple', 'couples') ?? c),
+    p.seeking ? p.seeking.map((s) => (p.seekingCouples ? 'single ' : '') + (GENDERS.find((g) => g.value === s)?.plural ?? s).replace(/^(Women|Men)$/, (x) => (p.seekingCouples ? x.toLowerCase() : x))).join(', ') : '',
     p.ageMin !== undefined ? `${p.ageMin} to ${p.ageMax}` : '',
   ].filter(Boolean).join(', ');
   const all = [p.mainPhoto, ...p.publicPhotos].filter(Boolean) as PhotoView[];
@@ -109,7 +110,7 @@ export default function ProfileScreen() {
           <View style={{ flex: 1, width: '100%', gap: 18 }}>
             <View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <H size={40}>{p.displayName}, {p.age}</H>
+                <H size={40}>{p.displayName}, {agesLabel(p)}</H>
                 {p.tier === 'vip' ? <Badge label="★ VIP" tone="alert" /> : null}
                 {p.verified ? (
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: t.accentSoft, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}>
@@ -118,6 +119,7 @@ export default function ProfileScreen() {
                   </View>
                 ) : null}
               </View>
+              {p.couple ? <Txt bold style={{ marginTop: 6 }}>{coupleLabel(p)}</Txt> : null}
               <Txt sub style={{ marginTop: 6 }}>{[p.city, p.region].filter(Boolean).join(', ')}{p.miles !== null ? ` · ${awayLabel(p.miles, me!.member.unitsResolved, true)}` : ''}{p.online ? ' · Online now' : ''}</Txt>
             </View>
 
@@ -177,6 +179,17 @@ export default function ProfileScreen() {
                 </View>
               </Card>
             ) : null}
+
+            {p.people?.map((who, i) => (
+              <Card key={i}>
+                <H size={18} level={2} style={{ marginBottom: 14 }}>{who.name || (i === 0 ? 'Partner one' : 'Partner two')}</H>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 14 }}>
+                  <Detail label="Age" value={String(who.age)} />
+                  <Detail label="Gender" value={GENDERS.find((g) => g.value === who.gender)?.label ?? who.gender} />
+                  {who.details.map((d) => <Detail key={d.key} label={d.label} value={d.value} />)}
+                </View>
+              </Card>
+            ))}
 
             {p.events?.length ? (
               <Card>

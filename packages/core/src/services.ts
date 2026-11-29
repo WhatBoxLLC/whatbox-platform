@@ -5,12 +5,13 @@ import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCr
 import { builtinGeo, countryName, unitsForCountry } from './geo';
 import { type IpIntel, noteSignIn, riskFlags, riskKey, riskReasons } from './network-risk';
 import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
+import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import {
   buildSiteDashboard, cleanHitPath, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, utcDay, addDays, validateGoogleTags,
 } from './analytics';
 import type { ControlRepo, Clock, EventSink, IdTokenVerifier, Notifier, PaymentGateway, PhotoStore, SiteProvisioner, SiteRepo } from './repo';
 import { systemClock } from './repo';
-import { DEFAULT_LICENSING, DEFAULT_NOTIFY, DEFAULT_STRICT, isGender, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
+import { DEFAULT_LICENSING, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage,
@@ -72,6 +73,12 @@ export interface ProfilePatch {
   fields?: Member['fields'];
   hideExplicit?: boolean;
   units?: Units;
+  /** Couple sites: single or couple. */
+  kind?: ProfileKind;
+  /** Couple sites: the second person. fields holds their answers to per-person fields. */
+  partner?: Partial<Partner>;
+  /** Couple sites: which couples they want to meet. */
+  seekingCouples?: CoupleMix[];
 }
 
 export interface AccessRow { member: MemberCard; status: AccessStatus; updatedAt: string }
@@ -136,6 +143,7 @@ export class Platform {
       publicTeasers: site.settings.mode !== 'sensitive' && site.settings.publicTeasers,
       units: site.settings.units,
       nicheIncludeLabel: site.settings.niche?.includeLabel,
+      couples: couplesOn(site),
       googleTags: publicGoogleTags(site),
     };
   }
@@ -335,6 +343,8 @@ export class Platform {
   }
 
   async memberCtx(site: Site, token: string | null | undefined, platform: ClientPlatform): Promise<MemberCtx> {
+    // Adult sites are web only: the iOS and Android apps never open them, whatever a build is pointed at.
+    if (site.settings.mode === 'adult' && platform !== 'web') throw new RuleError('web_only', `${site.name} is only available on the web.`, 403);
     if (!token || !token.startsWith(site.slug + '.')) throw new RuleError('signed_out', 'Please sign in.', 401);
     const repo = await this.repo(site);
     const s = await repo.getSession(await this.sessionKey(site, token));
@@ -409,6 +419,10 @@ export class Platform {
         likedByMe: liked.has(m.id),
         isNew: now.getTime() - Date.parse(m.createdAt) < ctx.site.settings.discover.newMemberDays * 86_400_000,
         vip: this.tierOf(m) === 'vip',
+        ...(isCouple(m) ? { couple: {
+          mix: coupleMix(m.gender, m.partner!.gender), genders: [m.gender, m.partner!.gender] as [Gender, Gender],
+          ages: [ageFromBirthYear(m.birthYear, now), ageFromBirthYear(m.partner!.birthYear, now)] as [number, number],
+        } } : {}),
       };
     });
   }
@@ -467,10 +481,11 @@ export class Platform {
       m.gender = patch.gender;
     }
     if (patch.seeking) {
-      if (!patch.seeking.length) throw new RuleError('bad_seeking', 'Choose who you want to meet.');
+      if (!patch.seeking.length && !couplesOn(ctx.site)) throw new RuleError('bad_seeking', 'Choose who you want to meet.');
       if (!patch.seeking.every(isGender)) throw new RuleError('bad_seeking', 'Choose from the listed options.');
       m.seeking = [...new Set(patch.seeking)];
     }
+    if (patch.kind !== undefined || patch.partner !== undefined || patch.seekingCouples !== undefined) this.applyCouple(ctx, m, patch, year);
     if (patch.ageMin !== undefined) m.ageMin = Math.max(18, patch.ageMin);
     if (patch.ageMax !== undefined) m.ageMax = Math.min(99, patch.ageMax);
     if (m.ageMin > m.ageMax) [m.ageMin, m.ageMax] = [m.ageMax, m.ageMin];
@@ -508,6 +523,7 @@ export class Platform {
       for (const [key, value] of Object.entries(patch.fields)) {
         const def = ctx.site.fields.find((f) => f.key === key);
         if (!def) throw new RuleError('bad_field', `Unknown field ${key}.`);
+        if (value === undefined || value === null) { delete m.fields[key]; continue; } // a cleared answer
         validateField(def, value);
         m.fields[key] = value;
       }
@@ -517,7 +533,9 @@ export class Platform {
 
     if (!m.profileComplete) {
       const missing = ctx.site.fields.filter((f) => f.required && (m.fields[f.key] === undefined || m.fields[f.key] === ''));
-      if (m.displayName && m.city && !missing.length) m.profileComplete = true;
+      const partnerMissing = isCouple(m) && ctx.site.fields.some((f) => f.required && f.perPerson && (m.partner!.fields[f.key] === undefined || m.partner!.fields[f.key] === ''));
+      const seeksSomeone = m.seeking.length > 0 || (couplesOn(ctx.site) && !!m.seekingCouples?.length);
+      if (m.displayName && m.city && !missing.length && !partnerMissing && seeksSomeone && (m.kind !== 'couple' || isCouple(m))) m.profileComplete = true;
     }
     // Sign-up sets the country after the first sign-in, so compare again whenever it or the profile text changes.
     if (patch.location || patch.postal !== undefined || patch.about !== undefined) await this.checkRisk(ctx.site, ctx.repo, m);
@@ -527,6 +545,52 @@ export class Platform {
     }
     this.changed();
     return this.myProfile(ctx);
+  }
+
+  /** Single or couple, the second person's details, and which couples they want to meet. Couple sites only. */
+  private applyCouple(ctx: MemberCtx, m: Member, patch: ProfilePatch, year: number) {
+    if (!couplesOn(ctx.site)) throw new RuleError('no_couples', 'This site has no couple profiles.');
+    if (patch.kind !== undefined) {
+      if (patch.kind !== 'single' && patch.kind !== 'couple') throw new RuleError('bad_kind', 'Choose single or couple.');
+      m.kind = patch.kind;
+      if (patch.kind === 'single') delete m.partner;
+    }
+    if (patch.partner !== undefined) {
+      if (m.kind !== 'couple') throw new RuleError('bad_kind', 'Only couples have a partner on their profile.');
+      const cur: Partial<Partner> = { fields: {}, ...m.partner };
+      const p = patch.partner;
+      if (p.name !== undefined) {
+        const n = String(p.name).trim();
+        if (n.length > NAME_MAX) throw new RuleError('bad_name', `Keep names under ${NAME_MAX} characters.`);
+        if (/\d{3,}|@|https?:/i.test(n)) throw new RuleError('bad_name', 'Names cannot contain contact details.');
+        cur.name = n || undefined;
+      }
+      if (p.gender !== undefined) {
+        if (!isGender(p.gender)) throw new RuleError('bad_gender', 'Choose one of the listed options.');
+        cur.gender = p.gender;
+      }
+      if (p.birthYear !== undefined) {
+        // Both people on a couple account must be adults.
+        if (year - p.birthYear < 18) throw new RuleError('too_young', 'Both partners must be 18 or older.');
+        if (year - p.birthYear > 100) throw new RuleError('bad_age', "Check your partner's birth year.");
+        cur.birthYear = p.birthYear;
+      }
+      for (const [key, value] of Object.entries(p.fields ?? {})) {
+        const def = ctx.site.fields.find((f) => f.key === key && f.perPerson);
+        if (!def) throw new RuleError('bad_field', `Unknown field ${key}.`);
+        if (value === undefined || value === null) { delete cur.fields![key]; continue; } // a cleared answer
+        validateField(def, value);
+        cur.fields![key] = value;
+      }
+      if (!cur.gender || !cur.birthYear) throw new RuleError('bad_partner', "Add your partner's gender and birth year.");
+      m.partner = cur as Partner;
+    }
+    if (patch.seekingCouples !== undefined) {
+      if (!Array.isArray(patch.seekingCouples) || !patch.seekingCouples.every(isCoupleMix)) throw new RuleError('bad_seeking', 'Choose from the listed options.');
+      m.seekingCouples = [...new Set(patch.seekingCouples)];
+    }
+    if (m.kind === 'couple' && !m.partner) throw new RuleError('bad_partner', "Add your partner's gender and birth year.");
+    if (!m.seeking.length && !m.seekingCouples?.length) throw new RuleError('bad_seeking', 'Choose who you want to meet.');
   }
 
   private async flagProfileText(ctx: MemberCtx, text: string) {
@@ -694,15 +758,19 @@ export class Platform {
       const dLng = within / (69 * Math.max(0.2, Math.cos((ctx.me.lat * Math.PI) / 180)));
       bbox = { minLat: ctx.me.lat - dLat, maxLat: ctx.me.lat + dLat, minLng: ctx.me.lng - dLng, maxLng: ctx.me.lng + dLng };
     }
+    // Couple sites filter gender and age here instead: a couple matches on either partner.
+    const couples = couplesOn(ctx.site);
+    const want = { seeking: f.seeking ?? ctx.me.seeking, seekingCouples: f.seekingCouples ?? ctx.me.seekingCouples };
     let rows = await ctx.repo.queryMembers({
       excludeIds: [ctx.me.id, ...blocked],
-      genders: f.seeking ?? ctx.me.seeking,
-      birthYearMin: year - ageMax,
-      birthYearMax: year - ageMin,
+      genders: couples ? undefined : want.seeking,
+      birthYearMin: couples ? undefined : year - ageMax,
+      birthYearMax: couples ? undefined : year - ageMin,
       activeSince: f.onlineNow ? new Date(now.getTime() - ONLINE_WINDOW_MS).toISOString() : undefined,
       bbox,
       onlyComplete: true,
     });
+    if (couples) rows = rows.filter((m) => seeks(want, m) && fitsAges(m, year, ageMin, ageMax));
     if (within && bbox) rows = rows.filter((m) => milesBetween(ctx.me, m) <= within);
     if (!(f.everyone ?? ctx.me.showEveryone)) rows = rows.filter((m) => !outsideNiche(ctx.site, m));
     if (f.fields) {
@@ -710,11 +778,7 @@ export class Platform {
         if (!wanted?.length) continue;
         const def = ctx.site.fields.find((d) => d.key === key && d.filterable);
         if (!def) continue;
-        rows = rows.filter((m) => {
-          const v = m.fields[key];
-          if (Array.isArray(v)) return v.some((x) => wanted.includes(x));
-          return v !== undefined && wanted.includes(String(v));
-        });
+        rows = rows.filter((m) => fieldValues(def, m).some((v) => (Array.isArray(v) ? v.some((x) => wanted.includes(x)) : wanted.includes(String(v)))));
       }
     }
     let cards = await this.cards(ctx, rows);
@@ -760,7 +824,23 @@ export class Platform {
     const details: MemberProfile['details'] = [];
     const cautions: string[] = [];
     let interests: string[] = [];
+    const couple = isCouple(m);
+    const people: PersonView[] = [];
+    if (couple) {
+      const now = this.now();
+      for (const [i, who] of [{ name: undefined as string | undefined, gender: m.gender, birthYear: m.birthYear, fields: m.fields }, m.partner!].entries()) {
+        const pd: PersonView['details'] = [];
+        for (const def of [...ctx.site.fields].sort((a, b) => a.order - b.order)) {
+          if (!def.perPerson || def.showOnProfile === false) continue;
+          const v = who.fields[def.key];
+          if (v === undefined || v === '') continue;
+          pd.push({ key: def.key, label: def.label, value: this.fieldText(ctx, def, v) });
+        }
+        people.push({ ...(i === 1 && who.name ? { name: who.name } : {}), gender: who.gender, age: ageFromBirthYear(who.birthYear, now), details: pd });
+      }
+    }
     for (const def of [...ctx.site.fields].sort((a, b) => a.order - b.order)) {
+      if (couple && def.perPerson) continue;
       const v = m.fields[def.key];
       if (v === undefined || v === '') continue;
       if (def.caution && (Array.isArray(v) ? v.includes(def.caution.option) : v === def.caution.option)) cautions.push(def.caution.message);
@@ -779,7 +859,8 @@ export class Platform {
     return {
       ...card,
       about: m.about, gender: m.gender,
-      ...(m.hiddenPrefs?.seeking ? {} : { seeking: m.seeking }),
+      ...(m.hiddenPrefs?.seeking ? {} : { seeking: m.seeking, ...(couplesOn(ctx.site) ? { seekingCouples: m.seekingCouples ?? [] } : {}) }),
+      ...(couple ? { people } : {}),
       ...(m.hiddenPrefs?.ages ? {} : { ageMin: m.ageMin, ageMax: m.ageMax }),
       ...(preview ? { preview: true } : {}),
       ...(m.showEvents ? { events: await this.profileEvents(ctx, m.id) } : {}),
@@ -980,26 +1061,25 @@ export class Platform {
       return { minLat: ctx.me.lat - dLat, maxLat: ctx.me.lat + dLat, minLng: ctx.me.lng - dLng, maxLng: ctx.me.lng + dLng };
     };
     const inNiche = (m: Member) => !!ctx.me.showEveryone || !outsideNiche(ctx.site, m);
-    const inPrefs = (m: Member) => {
-      const age = year - m.birthYear;
-      return ctx.me.seeking.includes(m.gender) && age >= ctx.me.ageMin && age <= ctx.me.ageMax && (!miles || !hasLoc || milesBetween(ctx.me, m) <= miles);
-    };
+    const couples = couplesOn(ctx.site);
+    const inPrefs = (m: Member) => seeks(ctx.me, m) && fitsAges(m, year, ctx.me.ageMin, ctx.me.ageMax) && (!miles || !hasLoc || milesBetween(ctx.me, m) <= miles);
     let rows = (await ctx.repo.queryMembers({
-      excludeIds: [...skip], genders: ctx.me.seeking, birthYearMin: year - ctx.me.ageMax, birthYearMax: year - ctx.me.ageMin,
+      excludeIds: [...skip], genders: couples ? undefined : ctx.me.seeking,
+      birthYearMin: couples ? undefined : year - ctx.me.ageMax, birthYearMax: couples ? undefined : year - ctx.me.ageMin,
       bbox: box(miles), onlyComplete: true,
     })).filter(inPrefs).filter(inNiche);
     const stretched = new Map<string, string>();
     if (rows.length < limit && !(strict.seeking && strict.age && strict.distance)) {
       const more = (await ctx.repo.queryMembers({
         excludeIds: [...skip, ...rows.map((r) => r.id)],
-        genders: strict.seeking ? ctx.me.seeking : undefined,
-        birthYearMin: strict.age ? year - ctx.me.ageMax : undefined, birthYearMax: strict.age ? year - ctx.me.ageMin : undefined,
+        genders: strict.seeking && !couples ? ctx.me.seeking : undefined,
+        birthYearMin: strict.age && !couples ? year - ctx.me.ageMax : undefined, birthYearMax: strict.age && !couples ? year - ctx.me.ageMin : undefined,
         bbox: strict.distance ? box(miles) : undefined, onlyComplete: true,
-      })).filter((m) => !strict.distance || !miles || !hasLoc || milesBetween(ctx.me, m) <= miles).filter(inNiche);
+      })).filter((m) => !strict.distance || !miles || !hasLoc || milesBetween(ctx.me, m) <= miles).filter(inNiche)
+        .filter((m) => (!strict.seeking || seeks(ctx.me, m)) && (!strict.age || fitsAges(m, year, ctx.me.ageMin, ctx.me.ageMax)));
       for (const m of more) {
-        const age = year - m.birthYear;
-        const why = !ctx.me.seeking.includes(m.gender) ? 'Outside who you said you want to meet'
-          : age < ctx.me.ageMin || age > ctx.me.ageMax ? 'Outside your age range'
+        const why = !seeks(ctx.me, m) ? 'Outside who you said you want to meet'
+          : !fitsAges(m, year, ctx.me.ageMin, ctx.me.ageMax) ? 'Outside your age range'
           : 'Farther than your distance';
         stretched.set(m.id, why);
       }
@@ -1089,10 +1169,9 @@ export class Platform {
     const people: ActivityPerson[] = visible.map((e) => {
       const m = byId.get(e.id)!;
       const c = cards.get(e.id)!;
-      const age = year - m.birthYear;
       return {
         ...c, at: e.at, vip: e.vip,
-        fitsMe: ctx.me.seeking.includes(m.gender) && age >= ctx.me.ageMin && age <= ctx.me.ageMax && (c.miles === null || c.miles <= 100),
+        fitsMe: seeks(ctx.me, m) && fitsAges(m, year, ctx.me.ageMin, ctx.me.ageMax) && (c.miles === null || c.miles <= 100),
         serious: !!m.verifiedAt && !!c.mainPhoto && m.about.length >= 60,
         likedBack: myLikes.has(e.id),
       };

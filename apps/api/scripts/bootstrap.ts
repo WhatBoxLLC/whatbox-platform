@@ -1,12 +1,13 @@
 // First-time setup for a real (prod) environment. Safe to re-run and never deletes anything:
 // - adds BOOTSTRAP_ADMIN_EMAIL as a Platform Admin (owner of the WhatBox sites) if not there yet
-// - creates AfterH, HFriends and DateALittle with their default settings, real domains only and
-//   no members, unless a site with that id already exists (an existing site is left untouched)
+// - creates AfterH, HFriends, DateALittle and SwingAndScore with their default settings, real domains only,
+//   no members and their starter pages, unless a site with that id already exists (an existing site is left untouched)
+// The site's database already exists: the migrate job runs first and creates one for every built-in site.
 // Runs as the `bootstrap` job, started by the deploy workflow when an admin email is given.
-import { seedSites, type Site } from '@whatbox/core';
+import { addStarterPages, seedSites, type Site } from '@whatbox/core';
 import { closePools, pool } from '../src/db';
 import { config } from '../src/config';
-import { PgControlRepo } from '../src/pg-repo';
+import { PgControlRepo, PgSiteRepo, siteDbName } from '../src/pg-repo';
 
 (async () => {
   const email = (process.env.BOOTSTRAP_ADMIN_EMAIL ?? '').trim().toLowerCase();
@@ -33,7 +34,9 @@ import { PgControlRepo } from '../src/pg-repo';
       createdAt: now.toISOString(),
     };
     await control.saveSite(site);
-    console.log(`${site.slug}: created (${site.domains.join(', ')})`);
+    const pages = await addStarterPages(site, new PgSiteRepo(pool(siteDbName(site.slug))), now);
+    await control.saveSite(site); // remembers which starter pages were added
+    console.log(`${site.slug}: created (${site.domains.join(', ')}), ${pages.length} pages`);
   }
   await closePools();
 })().catch((e) => { console.error(e); process.exit(1); });

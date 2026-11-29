@@ -9,6 +9,7 @@ const SITES = [
   { key: 'afterh', label: 'AfterH' },
   { key: 'hfriends', label: 'HFriends' },
   { key: 'datealittle', label: 'DateALittle' },
+  { key: 'swingandscore', label: 'SwingAndScore' },
 ];
 
 export function PrototypeBar() {

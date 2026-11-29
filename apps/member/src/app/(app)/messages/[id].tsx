@@ -1,4 +1,4 @@
-import { ApiError, type ConversationView } from '@whatbox/core';
+import { agesLabel, ApiError, type ConversationView } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
@@ -45,7 +45,7 @@ export default function Conversation() {
           <Pressable onPress={() => router.push(`/member/${other.id}`)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
             <Avatar photo={other.mainPhoto} size={42} />
             <View>
-              <Txt bold size={17}>{other.displayName}, {other.age}</Txt>
+              <Txt bold size={17}>{other.displayName}, {agesLabel(other)}</Txt>
               <Txt size={13} color={other.online ? '#2F7A52' : t.sub}>{other.online ? 'Online now' : other.city}</Txt>
             </View>
           </Pressable>

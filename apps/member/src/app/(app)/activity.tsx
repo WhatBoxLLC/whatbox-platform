@@ -1,6 +1,6 @@
 // Activity: "Liked you" is built for busy inboxes. Priority likes come first, then people who fit
 // what you asked for, then serious profiles. Quick filters and one-tap like back or pass.
-import type { ActivityList, ActivityPerson, Tier } from '@whatbox/core';
+import { agesLabel, type ActivityList, type ActivityPerson, type Tier } from '@whatbox/core';
 import { TONES } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -114,7 +114,7 @@ export default function Activity() {
               <Grid min={190} gap={14}>
                 {shown.map((p) => (
                   <View key={p.id} style={{ backgroundColor: t.surface, borderWidth: p.vip ? 2 : 1, borderColor: p.vip ? '#D9A43A' : t.line, borderRadius: 16, overflow: 'hidden', opacity: done[p.id] === 'passed' ? 0.45 : 1 }}>
-                    <Pressable onPress={() => router.push(`/member/${p.id}`)} accessibilityLabel={`${p.displayName}, ${p.age}. Open profile`}>
+                    <Pressable onPress={() => router.push(`/member/${p.id}`)} accessibilityLabel={`${p.displayName}, ${agesLabel(p)}. Open profile`}>
                       <PhotoTile photo={p.mainPhoto} radius={0} style={{ height: 180 }}>
                         <View style={{ position: 'absolute', top: 8, left: 8, gap: 4, alignItems: 'flex-start' }}>
                           {p.vip ? <Badge label="★ VIP" tone="alert" /> : null}
@@ -124,7 +124,7 @@ export default function Activity() {
                       </PhotoTile>
                     </Pressable>
                     <View style={{ padding: 10, gap: 2 }}>
-                      <Txt bold>{p.displayName}, {p.age}</Txt>
+                      <Txt bold>{p.displayName}, {agesLabel(p)}</Txt>
                       <Txt sub size={13}>{p.city} · {relTime(p.at)}</Txt>
                       <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
                         {p.fitsMe ? <Txt size={12} color={t.accent} bold>Fits you</Txt> : null}

@@ -10,6 +10,7 @@ import { LocationPicker, type PickedLocation } from '../../ui/LocationPicker';
 import { DISTANCE_STEPS, distanceLabel } from '../../lib/distance';
 import { TIERS, type Tier, type TierPerms, type Units } from '@whatbox/core';
 import { PhotoManager } from '../../ui/PhotoManager';
+import { SecurityCard } from '../../ui/SecurityCard';
 
 type Tab = 'profile' | 'photos' | 'access' | 'settings';
 const NOTIFY_ROWS: [keyof NotifyPrefs, string][] = [
@@ -275,6 +276,7 @@ function SettingsTab() {
         <Txt sub>Signed in with {m.contact || 'a verified contact'}. This is encrypted and never shown to other members.</Txt>
         <Btn size="sm" kind="secondary" icon="logout" label="Sign out" style={{ alignSelf: 'flex-start' }} onPress={async () => { await signOut(); router.replace('/'); }} />
       </Card>
+      <SecurityCard />
       <DeleteAccount />
     </View>
   );

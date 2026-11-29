@@ -586,6 +586,8 @@ export interface PublicSite {
   nicheIncludeLabel?: string;
   /** Present only when the owner turned Google tags on. restricted: sensitive site, no ad personalization or Google signals. */
   googleTags?: { ga4Id?: string; adsId?: string; adsJoinLabel?: string; restricted: boolean };
+  /** Sign-in options besides the emailed code. Passkeys need server support (not in the preview). */
+  signIn?: { password: boolean; passkeys: boolean };
 }
 
 export interface SearchFilters {

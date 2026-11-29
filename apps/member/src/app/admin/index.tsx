@@ -64,7 +64,7 @@ function Admin() {
 
   if (!checked || !api) return <Loading />;
   if (!me) return <AdminLogin api={api} onIn={async (token) => { api.setToken(token); await storage.set(TOKEN_KEY, token); setMe(await api.me()); }} />;
-  return <Dashboard api={api} me={me} reload={async () => setMe(await api.me())} onOut={async () => { await storage.set(TOKEN_KEY, null); setMe(null); }} />;
+  return <Dashboard api={api} me={me} reload={async () => setMe(await api.me())} onOut={async (everywhere) => { await api.signOut(everywhere); await storage.set(TOKEN_KEY, null); setMe(null); }} />;
 }
 
 function AdminLogin({ api, onIn }: { api: AdminApi; onIn: (token: string) => Promise<void> }) {
@@ -116,7 +116,7 @@ function WhatBoxMark() {
   );
 }
 
-function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<ReturnType<AdminApi['me']>>; reload: () => void; onOut: () => void }) {
+function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<ReturnType<AdminApi['me']>>; reload: () => void; onOut: (everywhere?: boolean) => void }) {
   const t = useTheme();
   const wide = useWide(980);
   const [siteId, setSiteId] = useState(me.sites[0]?.id);
@@ -164,7 +164,11 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
       <View style={{ gap: 4, borderTopWidth: 1, borderColor: t.line, paddingTop: 14 }}>
         <Txt bold size={14}>{me.admin.name}</Txt>
         <Txt sub size={13}>{me.admin.email} · {me.admin.role === 'platform' ? 'Platform admin' : 'Owner'}</Txt>
-        <Btn label="Sign out" kind="ghost" size="sm" style={{ alignSelf: 'flex-start', paddingHorizontal: 0 }} onPress={onOut} />
+        <Txt sub size={12}>Stays signed in for 30 days after you last use the admin.</Txt>
+        <View style={{ flexDirection: 'row', gap: 14, flexWrap: 'wrap' }}>
+          <Btn label="Sign out" kind="ghost" size="sm" style={{ paddingHorizontal: 0 }} onPress={() => onOut()} />
+          <Btn label="Sign out everywhere" kind="ghost" size="sm" style={{ paddingHorizontal: 0 }} onPress={() => onOut(true)} />
+        </View>
       </View>
     </View>
   );

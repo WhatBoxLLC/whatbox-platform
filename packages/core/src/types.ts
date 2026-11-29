@@ -73,6 +73,18 @@ export interface SiteSettings {
   };
   /** Optional Google Analytics / Google Ads tags. Off unless the owner turns them on. */
   googleTags?: GoogleTags;
+  /** Niche sites (DateALittle, HFriends): who Browse shows by default, and which review checks run. */
+  niche?: NicheSettings;
+}
+
+export interface NicheSettings {
+  kind: 'dwarfism' | 'disability';
+  /** The profile field that says whether a member is part of the niche. */
+  field: string;
+  /** Answers that mean "not part of the niche". No answer and "Prefer not to say" still count as inside. */
+  outside: string[];
+  /** Browse checkbox that includes everyone else. */
+  includeLabel: string;
 }
 
 /**
@@ -119,6 +131,9 @@ export interface ProfileFieldDef {
   exclusive?: string[];
   /** When a member picks this option, everyone viewing their profile sees this message in red. */
   caution?: { option: string; message: string };
+  /** text only: longest answer (default 200), and whether it gets a multi-line box. */
+  maxLength?: number;
+  multiline?: boolean;
 }
 
 export interface Site {
@@ -213,6 +228,8 @@ export interface Member {
   hiddenPrefs?: HiddenPrefs;
   /** Opt in to list the site events they're going to (or went to) on their profile. Off by default. */
   showEvents?: boolean;
+  /** Niche sites: Browse and Discover also show members outside the niche (e.g. average height). Off by default. */
+  showEveryone?: boolean;
   about: string;
   fields: Record<string, string | string[] | number | boolean>;
   status: MemberStatus;
@@ -285,8 +302,9 @@ export interface Report {
   at: string;
 }
 
-/** risk: where they sign in from doesn't fit their profile (see network-risk.ts). */
-export type ModerationKind = 'photo' | 'message' | 'report' | 'profile' | 'risk';
+/** risk: where they sign in from doesn't fit their profile (see network-risk.ts).
+ *  member: the account as a whole needs a look (answers that don't add up, fetish or "third" wording). refId is the member id. */
+export type ModerationKind = 'photo' | 'message' | 'report' | 'profile' | 'risk' | 'member';
 export interface ModerationItem {
   id: string;
   kind: ModerationKind;
@@ -298,6 +316,10 @@ export interface ModerationItem {
   createdAt: string;
   decidedAt?: string;
   decidedBy?: string;
+  /** member items: the evidence, one line each (e.g. "Stature: Average height", "Height: 3′ 4″ (102 cm)"). */
+  signals?: string[];
+  /** member items: a key of the evidence, so a concern marked "Looks fine" isn't raised again for the same answers. */
+  evidenceKey?: string;
 }
 
 // ---------------- Events ----------------
@@ -538,6 +560,8 @@ export interface PublicSite {
   explicitPhotosAllowed: boolean;
   publicTeasers: boolean;
   units: Units;
+  /** Niche sites: Browse shows this checkbox to include members outside the niche. */
+  nicheIncludeLabel?: string;
   /** Present only when the owner turned Google tags on. restricted: sensitive site, no ad personalization or Google signals. */
   googleTags?: { ga4Id?: string; adsId?: string; adsJoinLabel?: string; restricted: boolean };
 }
@@ -549,6 +573,8 @@ export interface SearchFilters {
   withinMiles?: number | null;
   withPhoto?: boolean;
   onlineNow?: boolean;
+  /** Niche sites: also show members outside the niche. Defaults to the member's showEveryone choice. */
+  everyone?: boolean;
   fields?: Record<string, string[]>; // field key -> any of these values
   /** Default 'recent' (last active first). Ordering only: no timestamps are sent to members. */
   sort?: 'best' | 'recent' | 'newest' | 'closest';

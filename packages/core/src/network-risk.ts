@@ -80,7 +80,7 @@ const list = (codes: string[]) => codes.length <= 1 ? codes.map(name).join('') :
  * - hosting: signed in from a datacenter or VPN network. Shown on the member only, since plenty of honest people use a VPN.
  */
 export function riskFlags(m: Pick<Member, 'country' | 'network'> & { about?: string }): RiskFlag[] {
-  const out: RiskFlag[] = [...networkFlags(m), ...textFlags(m.about ?? '', m.country)];
+  const out: RiskFlag[] = [...networkFlags(m), ...writingFlags(m.about ?? '', m.country)];
   // Scored together: a sign-in mismatch or Tor goes to review on its own; writing hints need a second
   // hint (another writing hint, or a VPN/hosting network) before they do. A single one stays a note.
   const strong = out.some((f) => f.code === 'country_mismatch' || f.code === 'tor');
@@ -128,7 +128,7 @@ const SCAM_PHRASES: [RegExp, string][] = [
   [/\b(age|distance|colou?r|race) (is|does) not (a )?matter\b|\bage is just a number\b/i, '"age doesn\'t matter"'],
 ];
 
-export function textFlags(about: string, country?: string): RiskFlag[] {
+export function writingFlags(about: string, country?: string): RiskFlag[] {
   const text = about.trim();
   if (!text) return [];
   const out: RiskFlag[] = [];

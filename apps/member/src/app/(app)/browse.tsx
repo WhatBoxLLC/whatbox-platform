@@ -13,13 +13,13 @@ const SORTS: { label: string; value: NonNullable<SearchFilters['sort']> }[] = [
 ];
 
 export default function Browse() {
-  const { api, me, site } = useSession();
+  const { api, me, site, refreshMe } = useSession();
   const t = useTheme();
   const wide = useWide(980);
   const { height } = useWindowDimensions();
   const units = me!.member.unitsResolved;
   const defaults = useCallback((): SearchFilters => ({
-    seeking: me!.member.seeking, ageMin: me!.member.ageMin, ageMax: me!.member.ageMax, withinMiles: me!.member.maxMiles === undefined ? 50 : me!.member.maxMiles, withPhoto: true, onlineNow: false, sort: 'recent', page: 1, pageSize: 12, fields: {},
+    seeking: me!.member.seeking, ageMin: me!.member.ageMin, ageMax: me!.member.ageMax, withinMiles: me!.member.maxMiles === undefined ? 50 : me!.member.maxMiles, withPhoto: true, onlineNow: false, everyone: !!me!.member.showEveryone, sort: 'recent', page: 1, pageSize: 12, fields: {},
   }), [me]);
   const [filters, setFilters] = useState<SearchFilters>(defaults);
   const [draft, setDraft] = useState(filters);
@@ -42,6 +42,8 @@ export default function Browse() {
   useEffect(() => { load(filters); }, [filters, load]);
 
   const apply = () => {
+    // Remember "include everyone" so Discover and the next visit follow it too.
+    if (site.nicheIncludeLabel && !!draft.everyone !== !!me!.member.showEveryone) api.updateMe({ showEveryone: !!draft.everyone }).then(() => refreshMe()).catch(() => {});
     const clamp = (v: string, fallback: number) => Math.min(99, Math.max(18, Number(v) || fallback));
     let lo = clamp(ageFrom, 18), hi = clamp(ageTo, 99);
     if (lo > hi) [lo, hi] = [hi, lo];
@@ -84,6 +86,12 @@ export default function Browse() {
           <Check label="With a photo" value={!!draft.withPhoto} onChange={(v) => setDraft({ ...draft, withPhoto: v })} />
           <Check label="Online now" value={!!draft.onlineNow} onChange={(v) => setDraft({ ...draft, onlineNow: v })} />
         </View>
+        {site.nicheIncludeLabel ? (
+          <View style={{ gap: 4 }}>
+            <Check label={site.nicheIncludeLabel} value={!!draft.everyone} onChange={(v) => setDraft({ ...draft, everyone: v })} />
+            <Txt sub size={12}>By default, {site.name} shows members who share the site's focus. Tick this to see everyone.</Txt>
+          </View>
+        ) : null}
         {filterable.length ? (
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: showMore }} onPress={() => setShowMore(!showMore)}
             style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 6, borderTopWidth: 1, borderColor: t.line, paddingTop: 14 }}>

@@ -58,7 +58,7 @@ export async function extractLegacy(site: LegacySite, connectionString: string, 
       const set = (k: string, v: string | string[] | number | undefined) => { if (v !== undefined) fields[k] = v; };
       if (site === 'afterh') set('hsv_status', legacyStatus(a.get(Q.q20)));
       if (site === 'hfriends') set('accessibility', legacyAccessibility(a.get(Q.q20), a.get(Q.q21)));
-      if (site === 'datealittle') set('stature', legacyStature(a.get(Q.q20)));
+      if (site === 'datealittle') { const st = legacyStature(a.get(Q.q20)); set('stature', st.stature); set('dwarfism_type', st.type); }
       set('relationship_goal', legacyGoal(a.get(Q.lookingFor)));
       set('height', legacyHeight(a.get(Q.height)));
       set('kids', legacyKids(a.get(Q.haveKids), a.get(Q.wantKids)));

@@ -25,7 +25,10 @@
 # which site a domain belongs to.
 set -euo pipefail
 STEP="${1:?step: records, add, bind or remove}"; RG="${2:?resource group}"; ENV="${3:?env}"
-DOMAIN="${4:?domain}"; DOMAIN="${DOMAIN,,}"; DOMAIN="${DOMAIN#www.}"
+DOMAIN="${4:?domain}"; DOMAIN="${DOMAIN,,}"
+# "web:<domain>" puts only the public site names on (no app.<domain>), e.g. a domain that just redirects.
+web_only=false; [[ "$DOMAIN" == web:* ]] && { web_only=true; DOMAIN="${DOMAIN#web:}"; }
+DOMAIN="${DOMAIN#www.}"
 PREFIX="${PREFIX:-whatbox}"
 WEB="$PREFIX-$ENV-web"; APP="$PREFIX-$ENV-app"
 # The apps' Container Apps environment: its own, or another one given by resource id in CAE_ID
@@ -37,7 +40,7 @@ sub=false; [ "$(tr -cd . <<<"$DOMAIN" | wc -c)" -ge 2 ] && sub=true
 # name|container app|validation
 hosts=()
 if $sub; then hosts+=("$DOMAIN|$WEB|CNAME"); else hosts+=("$DOMAIN|$WEB|HTTP" "www.$DOMAIN|$WEB|CNAME"); fi
-hosts+=("app.$DOMAIN|$APP|CNAME")
+$web_only || hosts+=("app.$DOMAIN|$APP|CNAME")
 
 fqdn() { az containerapp show -g "$RG" -n "$1" --query properties.configuration.ingress.fqdn -o tsv; }
 bound() { az containerapp hostname list -g "$RG" -n "$2" --query "[?name=='$1'].bindingType | [0]" -o tsv 2>/dev/null || true; }

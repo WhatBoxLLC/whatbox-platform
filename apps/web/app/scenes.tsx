@@ -216,3 +216,37 @@ export function MeetupScene() {
     </svg>
   );
 }
+
+/** Adult sites (SwingAndScore): a night out, with no people at all. A skyline, a moon, and two glasses meeting in a toast. */
+export function EveningScene() {
+  const towers = [[0, 210, 46], [50, 180, 38], [92, 228, 30], [126, 160, 44], [174, 200, 34], [212, 140, 40], [256, 190, 28], [288, 170, 46], [338, 214, 32], [374, 150, 42], [420, 196, 36], [460, 172, 60]];
+  const glass = (x: number, tilt: number, fill: string) => (
+    <g transform={`translate(${x} 150) rotate(${tilt})`}>
+      <path d="M-34 0 H34 L4 46 V104 H-4 V46 Z" fill="rgba(255,255,255,.08)" stroke="#F6E9F0" strokeWidth="3" strokeLinejoin="round" />
+      <path d="M-25 13 H25 L4 41 H-4 Z" fill={fill} />
+      <path d="M-24 104 H24" stroke="#F6E9F0" strokeWidth="4" strokeLinecap="round" />
+    </g>
+  );
+  return (
+    <svg className="scene" viewBox="0 0 520 340" role="img" aria-label="Illustration: two cocktail glasses meeting in a toast in front of a city skyline at night.">
+      <defs>
+        <linearGradient id="night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#1B1020" /><stop offset="1" stopColor="color-mix(in srgb, var(--accent) 45%, #1B1020)" /></linearGradient>
+      </defs>
+      <rect x="0" y="0" width="520" height="340" rx="28" fill="url(#night)" />
+      {[[40, 40], [120, 70], [190, 30], [300, 56], [350, 24], [470, 110], [250, 90], [80, 110]].map(([x, y]) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.8" fill="#F6E9F0" opacity=".7" />)}
+      <circle cx="430" cy="64" r="30" fill="var(--second)" />
+      <circle cx="444" cy="54" r="27" fill="#1B1020" />
+      <g fill="#2B1830">
+        {towers.map(([x, top, w]) => <rect key={x} x={x} y={top} width={w} height={340 - top} />)}
+      </g>
+      <g fill="var(--second)" opacity=".55">
+        {towers.flatMap(([x, top, w]) => [0, 1, 2].map((r) => <rect key={`${x}-${r}`} x={x + 8 + (r % 2) * (w - 24)} y={top + 16 + r * 26} width="6" height="8" />))}
+      </g>
+      {glass(222, -12, 'var(--accent)')}
+      {glass(298, 12, 'var(--second)')}
+      <g stroke="#F6E9F0" strokeWidth="3" strokeLinecap="round">
+        <path d="M260 120 v-16" /><path d="M246 126 l-10 -10" /><path d="M274 126 l10 -10" />
+      </g>
+    </svg>
+  );
+}

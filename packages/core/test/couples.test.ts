@@ -74,3 +74,13 @@ test('couple profiles stay off on other sites, and adult sites refuse the apps',
   const app = await join(mp, 'swingandscore', 'phone@example.com', 'ios');
   await assert.rejects(app.me(), (e: ApiError) => e.code === 'web_only');
 });
+
+test('SwingAndScore uses the evening look, and sites saved with the first look move to it', async () => {
+  const { seedSites, upgradeSiteTheme, landingStyle } = await import('../src/index');
+  const s = seedSites(new Date()).find((x) => x.slug === 'swingandscore')!;
+  assert.equal(landingStyle(s), 'evening');
+  s.theme.style = 'warm';
+  assert.equal(upgradeSiteTheme(s), true);
+  assert.equal(s.theme.style, 'evening');
+  assert.equal(upgradeSiteTheme(s), false);
+});

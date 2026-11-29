@@ -45,6 +45,8 @@ export function upgradeSiteTheme(site: Site): boolean {
   let changed = false;
   const tpl = seedSites(new Date()).find((t) => t.slug === site.slug);
   if (!site.theme.style) { site.theme.style = tpl?.theme.style ?? (site.settings.mode === 'sensitive' ? 'discreet' : 'warm'); changed = true; }
+  // SwingAndScore first shipped with DateALittle's warm layout (and its meetup illustration of little people).
+  if (site.slug === 'swingandscore' && site.theme.style === 'warm') { site.theme.style = 'evening'; changed = true; }
   if (site.slug === 'hfriends' && site.theme.headingFont === 'Libre Franklin' && site.theme.bodyFont === 'Figtree') { Object.assign(site.theme, HFRIENDS_TYPE); changed = true; }
   return changed;
 }
@@ -147,7 +149,7 @@ export function seedSites(now: Date): Site[] {
       audience: 'For couples and singles in the swinger lifestyle. Adults 18+ only.',
       theme: {
         ground: '#F7F2F4', surface: '#FFFFFF', ink: '#221722', sub: '#5A4858', line: '#E7DAE2', accent: '#8E2459',
-        accentSoft: '#F5E3EC', second: '#C8952E', alert: '#9A2E3A', headingFont: 'Fraunces', bodyFont: 'Figtree', radius: 999, style: 'warm',
+        accentSoft: '#F5E3EC', second: '#C8952E', alert: '#9A2E3A', headingFont: 'Fraunces', bodyFont: 'Figtree', radius: 999, style: 'evening',
         fontsHref: 'https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Figtree:wght@400;500;600;700&display=swap',
       },
       settings: settings({ mode: 'adult', publicTeasers: false, couples: true, photoModeration: 'pre', paymentProvider: 'none' }),

@@ -163,26 +163,62 @@ export const isoDate = (d: Date | string | number | null | undefined): string | 
 
 // ---------- Site-specific question 20 (and 21) on the old sites ----------
 
-/** HFriends "Type of Disability" (q20) and "Type of Disorder" (q21) to "About my disability". */
+/** HFriends "Type of Disability" (q20) and "Type of Disorder" (q21) to the broad "About my disability" categories.
+ *  "No Disability" (q20) becomes "No disability"; picking it with other disabilities is kept as-is
+ *  so the review check can flag it (the old form let people tick every box). */
 export function legacyAccessibility(disability: string | undefined, disorder: string | undefined): string[] | undefined {
   const out: string[] = [];
-  for (const raw of [...(disability ?? '').split(':'), ...(disorder ?? '').split(':')]) {
+  let none = false;
+  const parts = [...(disability ?? '').split(':').map((x) => ['q20', x] as const), ...(disorder ?? '').split(':').map((x) => ['q21', x] as const)];
+  for (const [q, raw] of parts) {
     const s = raw.trim().toLowerCase();
-    if (!s || s === 'none' || s === 'no disability') continue;
-    if (/paraplegic|quadriplegic|spinal|spina bifida/.test(s)) out.push('Wheelchair user');
-    else if (/mobility|physically|amputee|hemiplegic|polio|muscular dystrophy|arthrogryposis|brittle bone|osteogenesis|cerebral palsy|charcot/.test(s)) out.push('Uses a mobility aid');
+    if (!s) continue;
+    // "None" under Type of Disorder only means no disorder; "No Disability" is the real "none"
+    if (s === 'none' || s === 'no disability') { if (q === 'q20') none = true; continue; }
+    if (/paraplegic|quadriplegic|hemiplegic|spinal|spina bifida/.test(s)) out.push('Wheelchair user');
+    else if (/mobility|polio|muscular dystrophy|arthrogryposis|charcot|cerebral palsy/.test(s)) out.push('Uses a mobility aid');
+    else if (/amputee/.test(s)) out.push('Limb difference or amputee');
+    else if (/physically|brittle bone|osteogenesis/.test(s)) out.push('Other physical disability');
     else if (/hearing/.test(s)) out.push('Deaf or hard of hearing');
     else if (/vision/.test(s)) out.push('Blind or low vision');
-    else if (/learning|asperger/.test(s)) out.push('Neurodivergent');
-    else if (/speech|other/.test(s)) continue; // no matching option; the member can add it after signing in
+    else if (/speech/.test(s)) out.push('Speech or communication');
+    else if (/learning/.test(s)) out.push('Learning or intellectual disability');
+    else if (/asperger/.test(s)) out.push('Neurodivergent');
+    else if (/bi ?polar|depression|anxiety|schizophrenia|personality/.test(s)) out.push('Mental health');
+    else if (/^other$/.test(s)) out.push('Other');
     else out.push('Chronic illness');
   }
+  if (none) out.push('No disability');
   return out.length ? uniq(out) : undefined;
 }
 
-/** DateALittle "Dwarfism Type" (q20) to "Stature". The exact type isn't carried over (no matching field yet). */
-export function legacyStature(answer: string | undefined): string | undefined {
+/** DateALittle "Dwarfism Type" (q20, one answer) to "Stature" and "Type of dwarfism". */
+export function legacyStature(answer: string | undefined): { stature?: string; type?: string } {
   const s = (answer ?? '').trim();
-  if (!s) return undefined;
-  return /^none$/i.test(s) ? 'Average height' : 'Little person';
+  if (!s) return {};
+  if (/^none$/i.test(s)) return { stature: 'Average height' };
+  if (/^short stature$/i.test(s)) return { stature: 'Short stature', type: 'Not sure / no diagnosis' };
+  return { stature: 'Little person', type: legacyDwarfismType(s) };
+}
+
+/** Old DateALittle type names to the new list (rare or lethal types become "Another type"). */
+export function legacyDwarfismType(s: string): string {
+  const t = s.toLowerCase();
+  const rules: [RegExp, string][] = [
+    [/^hypochondroplasia/, 'Hypochondroplasia'], [/^pseudoachondroplasia/, 'Pseudoachondroplasia'],
+    [/^achondroplasia|saddan/, 'Achondroplasia'], [/diastrophic/, 'Diastrophic dysplasia'],
+    [/corner fracture|\(smd|kozlowski/, 'Spondylometaphyseal dysplasia (SMD)'],
+    [/strudwick|spondyloepimetaphyseal dysplasias$/, 'Spondyloepimetaphyseal dysplasia (SEMD)'],
+    [/\(sed|sedc|sedt|spondyloepimetaphyseal/, 'Spondyloepiphyseal dysplasia (SED)'],
+    [/multiple epiphyseal/, 'Multiple epiphyseal dysplasia (MED)'], [/^metaphyseal/, 'Metaphyseal chondrodysplasia'],
+    [/acromesomelic/, 'Acromesomelic dysplasia'], [/^mesomelic/, 'Mesomelic dysplasia'], [/campomelic/, 'Campomelic dysplasia'],
+    [/chondrodysplasia punctata|conradi/, 'Chondrodysplasia punctata'], [/cleidocranial/, 'Cleidocranial dysplasia'],
+    [/ellis van creveld/, 'Ellis-van Creveld syndrome'], [/kniest/, 'Kniest dysplasia'], [/larsen/, 'Larsen syndrome'],
+    [/weill/, 'Leri-Weill dyschondrosteosis'], [/metatropic/, 'Metatropic dysplasia'], [/osteogenesis imperfecta/, 'Osteogenesis imperfecta (OI)'],
+    [/morquio/, 'Morquio syndrome (MPS IV)'], [/mps|mucopolysacchar|hurler|hunter/, 'Other mucopolysaccharidosis (MPS)'],
+    [/primordial|seckel/, 'Primordial dwarfism (MOPD, Seckel)'], [/russell-silver/, 'Russell-Silver syndrome'], [/turner/, 'Turner syndrome'],
+    [/growth hormone/, 'Growth hormone deficiency'], [/laron/, 'Laron syndrome'],
+    [/pituitary|hypopituitary|hypothyroid|precocious/, 'Pituitary or hormonal'], [/hypophosphat|rickets/, 'Hypophosphatemia or rickets'],
+  ];
+  return rules.find(([re]) => re.test(t))?.[1] ?? 'Another type';
 }

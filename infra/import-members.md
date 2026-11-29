@@ -60,8 +60,8 @@ Note that the dev "Load demo data" deploy option wipes all member data on dev, i
 | Country, state, city, ZIP, coordinates | The town (city-level coordinates only, never an address) |
 | "Tell us about you" + "Who I'd like to meet" (SkaDate: About me + In my own words + About the person I want to meet) | About me (second paragraph "Who I'd like to meet: ...") |
 | AfterH STD type | Status: HSV 1 (oral or genital) → HSV-1, HSV 2 → HSV-2, HPV → HPV; SkaDate also "HSV type unknown" → Herpes (type unsure), "Other STD" → Other |
-| HFriends Type of disability + Type of disorder | About my disability: paraplegic/quadriplegic/spinal/spina bifida → Wheelchair user; mobility/physical/amputee/CP and similar → Uses a mobility aid; hearing → Deaf or hard of hearing; vision → Blind or low vision; learning disabled/Asperger's → Neurodivergent; other conditions → Chronic illness |
-| DateALittle Dwarfism type | Stature: "None" → Average height, any type → Little person |
+| HFriends Type of disability + Type of disorder | About my disability (broad categories, multi): paraplegic/quadriplegic/hemiplegic/spinal/spina bifida → Wheelchair user; mobility/CP/polio/MD → Uses a mobility aid; amputee → Limb difference or amputee; physically impaired/brittle bone → Other physical disability; hearing → Deaf or hard of hearing; vision → Blind or low vision; speech → Speech or communication; learning → Learning or intellectual disability; Asperger's → Neurodivergent; bipolar/depression/schizophrenia → Mental health; "Other" → Other; other conditions → Chronic illness; "No Disability" → No disability ("None" under Type of disorder means no disorder and is ignored). Ticking "No Disability" with other boxes is kept so the review check flags it. |
+| DateALittle Dwarfism type | Stature: "None" → Average height; "Short Stature" → Short stature; any type → Little person. Type of dwarfism: the old type mapped to the new list (rare types → Another type). |
 | Looking for (Something serious / Dates / Sex / Friendship / Chat; SkaDate Here for) | Relationship goal: Long-term / Dating / Friendship (the most committed choice wins) |
 | Have kids + want kids | Kids |
 | Smoking, drinking, height | Smoking, drinking, height (cm) |
@@ -116,3 +116,8 @@ npm run import -w @whatbox/api -- load --site afterh --bundle /tmp/b --dry-run
 ```
 
 A folder given to `--bundle` can hold several bundles; they load in name order, first one winning.
+
+
+## Niche review flags (DateALittle, HFriends)
+
+The load also runs the niche checks (packages/core/src/niche.ts) and puts accounts whose answers don't add up, or whose About me has fetish or "third" wording, in Owner Admin → Moderation as "Account review". Counts by reason appear under "niche" in the report. Nothing is suspended automatically. Owner Admin → Moderation → "Check all members" runs the same checks on demand.

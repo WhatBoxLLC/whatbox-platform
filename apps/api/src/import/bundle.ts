@@ -10,6 +10,7 @@
 // Keep it only in the private "imports" storage container or a temporary folder, never in git.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { MemberNetwork } from '@whatbox/core';
 import type { Gender, PhotoKind } from '@whatbox/core';
 
 export type SourceKind = 'aspnetdating' | 'skadate';
@@ -46,6 +47,8 @@ export interface SrcMember {
    *  "dead_signup": never really used the old site (left within the hour, no messages, unverified...). */
   flags: string[];
   photos: SrcPhoto[];
+  /** Countries and VPN/hosting networks the old site logged them signing in from. Derived; never the IPs. */
+  network?: MemberNetwork;
 }
 
 export type SrcRelation =

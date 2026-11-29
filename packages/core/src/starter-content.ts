@@ -24,6 +24,19 @@ const page = (d: Draft, at: string): ContentPage => ({ published: true, ...d, up
 
 // ---------- Shared pieces ----------
 
+const guidelines = (n: string, intro: string, rules: string[]): Draft => ({
+  slug: 'community-guidelines', kind: 'page', title: 'Community guidelines', placement: 'footer',
+  summary: `What ${n} is for, and what gets an account removed.`,
+  seoTitle: `Community guidelines | ${n}`,
+  seoDescription: `How ${n} stays a respectful community: who it is for, honest profiles, one person per profile, and what gets an account removed.`,
+  body: [
+    intro,
+    ...rules,
+    'How we enforce this\nOur team reviews profiles and messages that are reported or flagged. Nothing is removed automatically: a person looks first. We may ask you to change your profile, limit your account, or remove it.',
+    'See something that does not belong? Report the member from their profile. Reports are private.',
+  ].join('\n\n'),
+});
+
 const scamGuide = (n: string): Draft => ({
   slug: 'spotting-romance-scams', kind: 'article', category: 'Safety', title: 'Spotting romance scams', placement: 'guides',
   summary: 'Gift cards, overseas emergencies and "let\'s move to WhatsApp": the patterns to watch for.',
@@ -228,11 +241,18 @@ function hfriends(site: Site): Draft[] {
         `Is ${n} free?\nYes. Joining, browsing and messaging are free.`,
         'Do I have to say what my disability is?\nNo. You can share it, keep it general, or choose "Prefer not to say". You can change it any time.',
         'Can people who are not disabled join?\nYes. Partners, friends and people who want to date someone disabled are welcome, as long as they are respectful. Fetish accounts are removed.',
+        'Who will I see when I browse?\nMembers who share a disability, by default. Tick "Include members without a disability" in the filters to see everyone.',
         'Can anyone see my profile without an account?\nOnly if you turn on a public teaser in your settings. It is off by default.',
         'Does the site work with my screen reader?\nIt should. If anything does not, please tell us so we can fix it.',
       ].join('\n\n'),
     },
     safetyTips(n, ['Choose a first-date place you know is accessible for you, or call ahead to check. It is fine to suggest the venue yourself.']),
+    guidelines(n, `${n} is for disabled people and the people who want to date them or be their friends. These guidelines keep it that way.`, [
+      'Be here for the person\nPartners, friends and people who want to date someone disabled are welcome when they are respectful. Treating disability as a fetish ("devotees"), or pretending to be disabled, gets an account removed.',
+      'Be honest about yourself\nPick the categories that fit you, or "No disability" if none do. You never have to name a diagnosis. Our team takes a second look at profiles whose answers do not add up.',
+      'One person per profile\nProfiles are for individuals who want to date or make friends. Couples looking for a "third", and profiles shared by a couple, are not allowed.',
+      'Keep it respectful\nNo slurs, and no pushing for photos of someone\'s disability. Medical questions wait until they invite them.',
+    ]),
     privacy(n, site.settings.billingDescriptor, 'Disability and health information. Anything you share about your disability or health is treated as sensitive. It is only shown to signed-in members, only if you choose to show it, and it is never used for advertising.'),
     terms(n),
     {
@@ -323,12 +343,19 @@ function datealittle(site: Site): Draft[] {
       body: [
         `Is ${n} free?\nYes. Joining, browsing and messaging are free.`,
         'Can average-height people join?\nYes, if they are here to meet someone, not to gawk. Fetish and novelty accounts are removed.',
-        'Do I have to share my stature?\nYou choose: little person, average height, or "Prefer not to say".',
+        'Do I have to share my stature?\nYou choose: little person, short stature, average height, or "Prefer not to say". Naming your type of dwarfism is optional.',
+        'Who will I see when I browse?\nLittle people and people with short stature, by default. Tick "Include average-height members" in the filters to see everyone.',
         'Can anyone see my profile without an account?\nOnly if you turn on a public teaser in your settings. It is off by default.',
         'How do events work?\nMembers can see upcoming meetups and say they are going. Exact addresses are only shared with people who RSVP.',
       ].join('\n\n'),
     },
     safetyTips(n, ['If you are meeting someone you only know online, a group meetup or a convention social is a great low-pressure first step.']),
+    guidelines(n, `${n} is for little people, people with short stature, and the people who want to date them. These guidelines keep it that way.`, [
+      'Be here for the person\nAverage-height members are welcome when they come to meet someone, not to gawk. Treating stature as a novelty, a fetish or a bucket-list item gets an account removed.',
+      'Be honest about yourself\nAnswer stature and height truthfully. Our team takes a second look at profiles whose answers do not add up.',
+      'One person per profile\nProfiles are for individuals who want to date or make friends. Couples looking for a "third", and profiles shared by a couple, are not allowed. What adults do in their own lives is their business, but recruiting for it here is not.',
+      'Keep it respectful\nNo slurs, including the "m-word". Questions about someone\'s condition, height or medical history wait until they invite them.',
+    ]),
     privacy(n, site.settings.billingDescriptor, 'Personal details. Anything you share about your stature or health is only shown to signed-in members, only if you choose to show it, and it is never used for advertising.'),
     terms(n),
     {

@@ -30,9 +30,15 @@ test('profile answers', () => {
   assert.equal(legacyKids('Yes - but not at home', 'Yes'), 'Have kids, want more');
   assert.deepEqual(skadateInterests(1 | 2048 | 1048576), ['Reading', 'Travel']);
   assert.deepEqual(legacyAccessibility('Paraplegic:Hearing Impaired', 'Multiple Sclerosis'), ['Wheelchair user', 'Deaf or hard of hearing', 'Chronic illness']);
-  assert.equal(legacyAccessibility('No Disability', 'None'), undefined);
-  assert.equal(legacyStature('Achondroplasia'), 'Little person');
-  assert.equal(legacyStature('None'), 'Average height');
+  assert.deepEqual(legacyAccessibility('No Disability', 'None'), ['No disability']);
+  assert.deepEqual(legacyAccessibility('Hearing Impaired', 'None'), ['Deaf or hard of hearing']);
+  assert.deepEqual(legacyAccessibility('Amputee:Speech Impaired:No Disability', 'Depression / Anxiety'), ['Limb difference or amputee', 'Speech or communication', 'Mental health', 'No disability']);
+  assert.deepEqual(legacyStature('Achondroplasia'), { stature: 'Little person', type: 'Achondroplasia' });
+  assert.deepEqual(legacyStature('Short Stature'), { stature: 'Short stature', type: 'Not sure / no diagnosis' });
+  assert.deepEqual(legacyStature('None'), { stature: 'Average height' });
+  assert.equal(legacyStature('Spondyloepimetaphyseal Dysplasia Congenita (SEDC)').type, 'Spondyloepiphyseal dysplasia (SED)');
+  assert.equal(legacyStature('Hurler-Scheie Syndrome (MPS I)').type, 'Other mucopolysaccharidosis (MPS)');
+  assert.equal(legacyStature('Thanatophoric Dysplasia').type, 'Another type');
   assert.deepEqual(skadateGenders(1 | 4), ['man', 'couple']);
   assert.deepEqual(seekingFor('man', ['couple']), ['woman']);
   assert.equal(countryCode('United States'), 'US');

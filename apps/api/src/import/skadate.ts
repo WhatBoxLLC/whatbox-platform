@@ -7,6 +7,8 @@ import mysql from 'mysql2/promise';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { normalizeImage } from '../photos';
+import type { LocalIpIntel } from '../ipintel';
+import { networkFromHistory } from './network';
 import { bump, type BundleInfo, type SrcMember, type SrcPhoto, type SrcRelation, photoPath, prepareBundleDir, writeBundle } from './bundle';
 import { countBundle } from './legacy';
 import {
@@ -41,7 +43,7 @@ function findFile(idx: Map<string, string>, prefixes: string[]): string | undefi
   return undefined;
 }
 
-export async function extractSkadate(url: string, outDir: string, opts: { photosDir?: string } = {}) {
+export async function extractSkadate(url: string, outDir: string, opts: { photosDir?: string; ipIntel?: LocalIpIntel } = {}) {
   await prepareBundleDir(outDir);
   const db = await mysql.createConnection({ uri: url, dateStrings: false, supportBigNumbers: true, bigNumberStrings: false });
   const q = async <T = any>(text: string) => (await db.query(text))[0] as T[];
@@ -118,6 +120,18 @@ export async function extractSkadate(url: string, outDir: string, opts: { photos
       keep.add(u.id);
     }
     const byId = new Map(members.map((m) => [Number(m.key.slice(8)), m]));
+
+    // Oxwall keeps the IP each member joined from (as a number). Only the derived country goes in the bundle.
+    if (opts.ipIntel?.ready) {
+      let rows: { id: number; joinIp: unknown; joinStamp: number }[] = [];
+      try { rows = await q(`SELECT id, joinIp, joinStamp FROM ow_base_user`); } catch { bump(info.skipped, 'sign-in country check (no joinIp column)'); }
+      for (const r of rows) {
+        const m = byId.get(Number(r.id));
+        if (!m) continue;
+        const n = networkFromHistory([{ ip: r.joinIp, at: r.joinStamp ? new Date(r.joinStamp * 1000).toISOString() : null }], opts.ipIntel);
+        if (n) { m.network = n; bump(info.counts, 'members with sign-in countries'); } else bump(info.counts, 'members with no sign-in IP to check');
+      }
+    } else bump(info.skipped, 'sign-in country check (IP database not loaded)');
 
     // Photos: the avatar becomes the main photo, then album photos in upload order.
     const files = await fileIndex(opts.photosDir);

@@ -5,6 +5,7 @@ import type {
   Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
 } from '@whatbox/core';
 import type { Pool } from 'pg';
+import { NETWORK_KEEP_DAYS } from '@whatbox/core';
 
 const docs = <T>(rows: { doc: T }[]) => rows.map((r) => r.doc);
 
@@ -240,6 +241,11 @@ export class PgSiteRepo implements SiteRepo {
     await this.db.query('DELETE FROM challenges WHERE expires_at < $1', [now]);
     await this.db.query("DELETE FROM subscriptions WHERE status='pending' AND created_at < $1::timestamptz - interval '2 days'", [now]);
     await this.db.query("DELETE FROM webhook_events WHERE at < $1::timestamptz - interval '90 days'", [now]);
+    // Sign-in countries are only kept while recent (see NETWORK_KEEP_DAYS); members who stopped signing in lose them.
+    await this.db.query(
+      `UPDATE members SET doc = doc - 'network' WHERE doc ? 'network' AND GREATEST(doc#>>'{network,countries,0,lastAt}', doc#>>'{network,hosting,lastAt}', doc#>>'{network,torAt}')::timestamptz < $1::timestamptz - make_interval(days => $2)`,
+      [now, NETWORK_KEEP_DAYS],
+    );
     const r = await this.db.query(
       "UPDATE subscriptions SET status='expired', updated_at=$1 WHERE status='cancelled' AND period_end < $1 RETURNING member_id", [now],
     );

@@ -32,6 +32,11 @@ export const config = {
   paymentsStub: process.env.PAYMENTS_STUB === 'true', // dev only: pretend processor with a /dev/checkout page
   allowSelfServeTier: process.env.ALLOW_SELF_SERVE_TIER === 'true', // dev only: switch tier without paying
   azureStorageJson: process.env.AZURE_STORAGE_JSON ?? '', // optional storage account per site
+  // Sign-in risk hints: local IP databases, downloaded by the API itself (see ipintel.ts). on | off
+  geoip: (process.env.GEOIP ?? 'on') as 'on' | 'off',
+  geoipCountryUrl: process.env.GEOIP_COUNTRY_URL ?? '', // default: DB-IP Country Lite for this month
+  geoipAsnUrl: process.env.GEOIP_ASN_URL ?? '', // default: DB-IP ASN Lite for this month
+  geoipTor: process.env.GEOIP_TOR !== 'false', // Tor Project exit list
 };
 
 export function dbUrl(dbName: string) {

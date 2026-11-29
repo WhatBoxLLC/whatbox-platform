@@ -42,7 +42,13 @@ export function FieldsEditor({ fields, value, onChange, onlyRequired }: {
           case 'number':
             return <Field key={f.key} label={label} keyboardType="number-pad" value={value[f.key] === undefined ? '' : String(value[f.key])} onChangeText={(v) => set(f.key, v === '' ? undefined : Number(v))} />;
           default:
-            return <Field key={f.key} label={label} value={(value[f.key] as string) ?? ''} onChangeText={(v) => set(f.key, v)} />;
+            return (
+              <View key={f.key} style={{ gap: 4 }}>
+                <Field label={label} value={(value[f.key] as string) ?? ''} onChangeText={(v) => set(f.key, v)} maxLength={f.maxLength ?? 200}
+                  multiline={f.multiline} style={f.multiline ? { minHeight: 96, textAlignVertical: 'top' } : undefined} />
+                {f.sensitive ? <Txt sub size={12}>Encrypted and only shown to signed-in members.</Txt> : null}
+              </View>
+            );
         }
       })}
     </View>
@@ -61,14 +67,14 @@ function HeightInput({ label, cm, onChange }: { label: string; cm?: number; onCh
     if (units === 'metric') return;
     const f = Number(ft), i = Number(inch || 0);
     if (ft === '') onChange(undefined);
-    else if (f >= 3 && f <= 8 && i >= 0 && i < 12) onChange(feetInchesToCm(f, i));
+    else if (f >= 2 && f <= 8 && i >= 0 && i < 12) onChange(feetInchesToCm(f, i));
   }, [ft, inch]); // eslint-disable-line react-hooks/exhaustive-deps
   const other = cm ? (units === 'metric' ? `${fi!.ft}′ ${fi!.inch}″` : `${cm} cm`) : '';
   return (
     <View style={{ gap: 4 }}>
       {units === 'metric' ? (
         <Field label={`${label}, cm`} keyboardType="number-pad" value={metric} placeholder="170"
-          onChangeText={(v) => { setMetric(v); const n = Number(v); onChange(v === '' ? undefined : n >= 90 && n <= 250 ? n : cm); }} />
+          onChangeText={(v) => { setMetric(v); const n = Number(v); onChange(v === '' ? undefined : n >= 60 && n <= 250 ? n : cm); }} />
       ) : (
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <View style={{ flex: 1 }}><Field label={`${label}, feet`} keyboardType="number-pad" value={ft} placeholder="5" onChangeText={setFt} /></View>

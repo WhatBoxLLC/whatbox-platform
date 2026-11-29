@@ -18,3 +18,4 @@ export * from './analytics';
 export * from './demo-analytics';
 export * from './update-check';
 export * from './network-risk';
+export * from './content';

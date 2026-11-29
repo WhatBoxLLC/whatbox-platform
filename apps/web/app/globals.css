@@ -51,6 +51,24 @@ main:focus{outline:none}
 .article{max-width:760px;margin:0 auto;padding:48px max(5vw,16px);display:grid;gap:16px}
 .article h1{font-size:clamp(32px,5vw,44px)}
 .article-cta{margin:16px 0 0;font-weight:700}
+.prose{display:grid;gap:14px}
+.prose p,.prose ul{margin:0}
+.prose h2{font-size:26px;margin-top:14px}
+.prose h3{margin:0 0 4px}
+.prose ul{padding-left:1.3em;display:grid;gap:6px}
+.qa p{margin:0}
+.crumbs{font-size:15px;display:flex;gap:8px;flex-wrap:wrap}
+.meta{margin:0;font-size:15px}
+.notice{background:var(--accentSoft);border-radius:12px;padding:14px 16px;font-size:16px}
+.sources,.related{display:grid;gap:12px;margin-top:20px;border-top:1px solid var(--line);padding-top:20px}
+.sources h2,.related h2{font-size:22px}
+.sources ul{margin:0;padding-left:1.2em;font-size:15px;display:grid;gap:4px}
+.related .cols{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.topics{display:flex;flex-wrap:wrap;gap:8px}
+.topics a{background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:6px 14px;text-decoration:none;color:var(--ink);font-weight:600;font-size:15px}
+.topic{display:grid;gap:16px;margin-top:12px}
+.topic .section-title a{color:inherit;text-decoration:none}
+.footer-topics{border-bottom:1px solid rgba(255,255,255,.15);padding-bottom:12px}
 details{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
 summary{font-weight:700;cursor:pointer}
 .scene{display:block;width:100%;height:auto;margin-bottom:18px;border-radius:28px;overflow:hidden}

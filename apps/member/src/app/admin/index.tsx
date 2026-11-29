@@ -807,6 +807,13 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
   );
 }
 
+/** A text box whose typed text stays as typed, while the parsed value goes to onChange. */
+function TextAsList({ label, initial, onChange, hint, multiline }: { label: string; initial: string; onChange: (v: string) => void; hint?: string; multiline?: boolean }) {
+  const [text, setText] = useState(initial);
+  return <Field label={label} value={text} hint={hint} multiline={multiline} style={multiline ? { minHeight: 90, textAlignVertical: 'top' } : undefined}
+    onChangeText={(v) => { setText(v); onChange(v); }} />;
+}
+
 function Pages({ api, site }: { api: AdminApi; site: Site }) {
   const t = useTheme();
   const [pages, setPages] = useState<ContentPage[] | null>(null);
@@ -846,9 +853,21 @@ function Pages({ api, site }: { api: AdminApi; site: Site }) {
           <Field label="Summary" value={edit.summary} onChangeText={(v) => setEdit({ ...edit, summary: v })} hint="Shown on cards and used as the search-result description if you leave the SEO description empty." />
           <Field label="Body" value={edit.body} onChangeText={(v) => setEdit({ ...edit, body: v })} multiline style={{ minHeight: 220, textAlignVertical: 'top' }} hint={edit.slug === 'home'
             ? 'Your home page. Title is the headline, Summary the intro. In the body: lines starting with "- " are the checklist, a line starting with "## " starts a section, and each card is a title line with its text on the next line. Leave a blank line between blocks.'
-            : 'Separate paragraphs with a blank line.'} />
-          <Field label="SEO title (optional)" value={edit.seoTitle ?? ''} onChangeText={(v) => setEdit({ ...edit, seoTitle: v })} />
-          <Field label="SEO description (optional)" value={edit.seoDescription ?? ''} onChangeText={(v) => setEdit({ ...edit, seoDescription: v })} />
+            : 'Separate paragraphs with a blank line. "## " starts a heading, lines starting with "- " make a list, a short title line with text under it makes a question and answer, and [link text](https://…) or [link text](/other-page) makes a link.'} />
+          <Field label="SEO title (optional)" value={edit.seoTitle ?? ''} onChangeText={(v) => setEdit({ ...edit, seoTitle: v })} hint="What search results show. Aim for under 60 characters." />
+          <Field label="SEO description (optional)" value={edit.seoDescription ?? ''} onChangeText={(v) => setEdit({ ...edit, seoDescription: v })} hint="Aim for 120 to 160 characters." />
+          {edit.placement === 'guides' ? (
+            <>
+              <ChipPicker label="Notice above the article" options={['none', 'medical', 'products']} value={edit.notice ?? 'none'} onChange={(v: any) => setEdit({ ...edit, notice: v === 'none' ? undefined : v })} />
+              <Field label="Last reviewed (YYYY-MM-DD, optional)" value={edit.reviewedAt ?? ''} onChangeText={(v) => setEdit({ ...edit, reviewedAt: v.trim() || undefined })} hint="The date you last checked the facts. Shown on the article. Update it when you re-check medical or research news." />
+              <TextAsList key={'src-' + edit.slug} label="Sources (one per line: Title | https://…)" multiline
+                initial={(edit.sources ?? []).map((x) => `${x.title} | ${x.url}`).join('\n')}
+                onChange={(v) => setEdit((e) => e && ({ ...e, sources: v.split('\n').map((l) => l.split('|')).filter((x) => x.length >= 2 && x[0].trim()).map(([t, ...u]) => ({ title: t.trim(), url: u.join('|').trim() })) }))} />
+              <TextAsList key={'rel-' + edit.slug} label="Related articles (web addresses, comma separated, optional)" initial={(edit.related ?? []).join(', ')}
+                hint="Shown under Keep reading. Articles in the same category fill any gaps."
+                onChange={(v) => setEdit((e) => e && ({ ...e, related: v.split(',').map((x) => x.trim()).filter(Boolean) }))} />
+            </>
+          ) : null}
           <Toggle label="Published" value={edit.published} onChange={(v) => setEdit({ ...edit, published: v })} />
           <ErrorText error={error} />
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>

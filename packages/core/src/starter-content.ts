@@ -3,6 +3,10 @@
 // Site admins edit or delete any of them in Owner Admin; addStarterPages never overwrites an edited page
 // and never brings back a page an admin deleted.
 import type { ContentPage, Site, SiteLandingStyle } from './types';
+import type { PageDraft } from './content';
+import { afterhArticles } from './articles/afterh';
+import { hfriendsArticles } from './articles/hfriends';
+import { datealittleArticles } from './articles/datealittle';
 
 /** The landing page's editable copy lives in a page with this slug (placement "none", not listed anywhere). */
 export const HOME_SLUG = 'home';
@@ -18,7 +22,7 @@ export function landingStyle(site: { mode?: string; settings?: { mode: string };
   return site.theme.style ?? 'warm';
 }
 
-type Draft = Omit<ContentPage, 'updatedAt' | 'published'> & { published?: boolean };
+type Draft = PageDraft;
 
 const page = (d: Draft, at: string): ContentPage => ({ published: true, ...d, updatedAt: at });
 
@@ -180,6 +184,7 @@ function afterh(site: Site): Draft[] {
       ].join('\n\n'),
     },
     scamGuide(n),
+    ...afterhArticles(site),
   ];
 }
 
@@ -296,6 +301,7 @@ function hfriends(site: Site): Draft[] {
       ].join('\n\n'),
     },
     scamGuide(n),
+    ...hfriendsArticles(site),
   ];
 }
 
@@ -399,6 +405,7 @@ function datealittle(site: Site): Draft[] {
       ].join('\n\n'),
     },
     scamGuide(n),
+    ...datealittleArticles(site),
   ];
 }
 

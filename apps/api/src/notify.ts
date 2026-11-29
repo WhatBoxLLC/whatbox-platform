@@ -3,7 +3,7 @@
 // arriving on a shared phone or inbox gives nothing away (sensitive sites especially).
 import { EmailClient } from '@azure/communication-email';
 import { SmsClient } from '@azure/communication-sms';
-import { type MailSender, type Notifier, safetyNoticeContent, type Site } from '@whatbox/core';
+import { type MailSender, type Notifier, safetyNoticeContent, type SecurityChange, securityNoticeContent, type Site } from '@whatbox/core';
 import { config } from './config';
 
 export function codeText(site: Site, code: string) {
@@ -17,6 +17,9 @@ export const consoleNotifier: Notifier = {
   },
   async sendSafetyNotice({ site, email, displayName }) {
     console.log(`[notify] ${site.slug} safety notice to ${email.replace(/^(.).*@/, '$1•••@')} about "${displayName}"`);
+  },
+  async sendSecurityNotice({ site, email, change }) {
+    console.log(`[notify] ${site.slug} security notice to ${email.replace(/^(.).*@/, '$1•••@')}: ${change}`);
   },
   async sendAdminCode({ email, code }) {
     console.log(`[notify] admin ${email.replace(/^(.).*@/, '$1•••@')} code=${config.exposeDevCodes ? code : '(hidden)'}`);
@@ -98,6 +101,17 @@ export class AcsNotifier implements Notifier, MailSender {
     if (!from) throw new Error(`No email sender configured for ${site.id}`);
     const c = safetyNoticeContent(site, displayName);
     await this.sendEmail(`${site.slug} safety notice ${mask(email)}`, from, {
+      senderAddress: from,
+      recipients: { to: [{ address: email }] },
+      content: { subject: c.subject, plainText: c.text, html: c.html },
+    });
+  }
+
+  async sendSecurityNotice({ site, email, change }: { site: Site; email: string; change: SecurityChange }) {
+    const from = this.siteSender(site);
+    if (!from) throw new Error(`No email sender configured for ${site.id}`);
+    const c = securityNoticeContent(site, change);
+    await this.sendEmail(`${site.slug} security notice ${mask(email)}`, from, {
       senderAddress: from,
       recipients: { to: [{ address: email }] },
       content: { subject: c.subject, plainText: c.text, html: c.html },

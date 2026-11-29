@@ -78,3 +78,8 @@ CREATE TABLE IF NOT EXISTS mail_log (
 );
 CREATE INDEX IF NOT EXISTS mail_log_at_idx ON mail_log (at);
 CREATE INDEX IF NOT EXISTS mail_log_msg_idx ON mail_log (message_id) WHERE message_id IS NOT NULL;
+
+-- Admins stay signed in while they use the admin at least once every 30 days.
+ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS created_at timestamptz;
+ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS last_used_at timestamptz;
+CREATE INDEX IF NOT EXISTS admin_sessions_admin_idx ON admin_sessions (admin_id);

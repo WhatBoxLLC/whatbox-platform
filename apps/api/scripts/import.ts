@@ -144,6 +144,8 @@ async function argsFromBlob(): Promise<string[]> {
   };
   try {
     if (cmd === 'load' || cmd === 'risk-check') {
+      const deadSignups = (one(a, 'dead-signups', false) || 'flag') as 'flag' | 'suspend' | 'remove';
+      if (!['flag', 'suspend', 'remove'].includes(deadSignups)) throw new Error('--dead-signups must be flag, suspend or remove');
       const given: string[] = [];
       for (const b of a.bundle ?? []) {
         if (!b.startsWith('blob:')) { given.push(b); continue; }
@@ -156,7 +158,7 @@ async function argsFromBlob(): Promise<string[]> {
       for (const d of dirs) bundles.push(await readBundle(d));
       const crypto = new SiteCrypto(keyProvider(), site.id);
       if (cmd === 'risk-check') await output(await riskCheckImported(bundles, { site, repo, crypto, now: new Date(), dryRun }));
-      else await output(await loadBundles(bundles, { site, repo, crypto, geo: new WorldGeo(), photos, now: new Date(), dryRun }));
+      else await output(await loadBundles(bundles, { site, repo, crypto, geo: new WorldGeo(), photos, now: new Date(), dryRun, deadSignups }));
     } else if (cmd === 'remove') {
       await output(await removeImported(repo, site, photos, dryRun));
     } else {

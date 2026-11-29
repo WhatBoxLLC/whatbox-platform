@@ -522,9 +522,9 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
         <Card pad={0} style={{ overflow: 'hidden' }}>
           {data.rows.map((m, idx) => (
             <View key={m.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderTopWidth: idx ? 1 : 0, borderColor: t.line, flexWrap: 'wrap' }}>
-              <Pressable style={{ flex: 1, minWidth: 180 }} onPress={() => setOpenId(m.id)} accessibilityRole="button" accessibilityLabel={`View ${m.displayName}'s profile`}>
+              <Pressable style={{ flex: 1, minWidth: 180 }} onPress={() => setOpenId(m.id)} accessibilityRole="button" accessibilityLabel={`View ${m.displayName || 'this member'}'s profile`}>
                 <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                  <Txt bold color={t.accent}>{m.displayName}{m.age ? `, ${m.age}` : ''}</Txt>
+                  <Txt bold color={t.accent}>{m.displayName || 'No name yet'}{m.age ? `, ${m.age}` : ''}</Txt>
                   {m.tier !== 'free' ? <Badge label={m.tier === 'vip' ? '★ VIP' : 'Paid'} tone={m.tier === 'vip' ? 'alert' : 'accent'} /> : null}
                   {m.status === 'suspended' ? <Badge label="Suspended" tone="alert" /> : null}
                   {m.reports ? <Badge label={`${m.reports} report${m.reports > 1 ? 's' : ''}`} tone="alert" /> : null}
@@ -573,7 +573,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose }: { api: AdminApi;
       <View style={{ flex: 1, backgroundColor: 'rgba(10,14,13,0.55)', alignItems: 'center', justifyContent: 'center', padding: wide ? 32 : 0 }}>
         <View style={{ backgroundColor: t.surface, borderRadius: wide ? 18 : 0, width: '100%', maxWidth: 820, maxHeight: '100%', flex: wide ? undefined : 1, overflow: 'hidden' }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
-            <H size={20} level={2} style={{ flex: 1 }}>{p ? `${p.displayName}${p.age ? `, ${p.age}` : ''}` : 'Profile'}</H>
+            <H size={20} level={2} style={{ flex: 1 }}>{p ? `${p.displayName || 'No name yet'}${p.age ? `, ${p.age}` : ''}` : 'Profile'}</H>
             <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close profile" style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="x" />
             </Pressable>

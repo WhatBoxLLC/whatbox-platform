@@ -260,3 +260,11 @@ CREATE TABLE IF NOT EXISTS mail_sends (
 );
 CREATE INDEX IF NOT EXISTS mail_sends_due_idx ON mail_sends (campaign_id, next_at) WHERE status IN ('waiting', 'retry');
 CREATE INDEX IF NOT EXISTS mail_sends_msg_idx ON mail_sends (message_id) WHERE message_id IS NOT NULL;
+
+-- Who signed in on which day (for the dashboard's sign-ins drill-down). Admin only.
+CREATE TABLE IF NOT EXISTS member_sign_ins (
+  day        date NOT NULL,
+  member_id  text NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  n          integer NOT NULL DEFAULT 1,
+  PRIMARY KEY (day, member_id)
+);

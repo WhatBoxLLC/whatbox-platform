@@ -2,7 +2,7 @@
 // a control database); the clickable preview implements them in memory.
 import type {
   AdminUser, AuditEntry, Campaign, MailSend, MailSendStatus, MemberStatus, EventRsvp, SiteEvent, Block, Favorite, MemberEvent, Pass, ContactOptIn, ContentPage, Gender, Like, Member, Message, ModerationItem,
-  Photo, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, TrafficHit, UsageKind, VerificationChallenge, View,
+  Photo, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, TrafficHit, KpiDetailRaw, KpiMetric, UsageKind, VerificationChallenge, View,
 } from './types';
 
 export interface AdminSession { token: string; adminId: string; expiresAt: string }
@@ -172,6 +172,9 @@ export interface SiteRepo {
   recordHit(h: TrafficHit): Promise<void>;
   // Raw daily counts from sinceDay on (inclusive); top pages and referrers from topSinceDay on.
   kpis(sinceDay: string, topSinceDay: string, nowIso: string): Promise<SiteKpiRaw>;
+  noteSignIn(memberId: string, day: string): Promise<void>; // per member per day, for the sign-ins drill-down
+  // The rows behind one number, from fromDay to toDay inclusive, at most `limit` of them.
+  kpiDetail(metric: KpiMetric, fromDay: string, toDay: string, limit: number): Promise<KpiDetailRaw>;
 
   // admin stats
   stats(nowIso: string): Promise<{

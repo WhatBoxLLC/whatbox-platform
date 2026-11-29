@@ -153,6 +153,7 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     stats: (id) => req('GET', s(id) + '/stats'),
     dashboard: (id, days) => req('GET', s(id) + '/dashboard?days=' + days),
     dashboardAll: (days) => req('GET', '/v1/admin/dashboard?days=' + days),
+    dashboardDetail: (id, metric, from, to) => req('GET', s(id) + '/dashboard/detail?metric=' + metric + '&from=' + from + (to ? '&to=' + to : '')),
     moderation: (id, status) => req('GET', s(id) + '/moderation?status=' + status),
     decide: (id, item, decision, text) => req('POST', s(id) + '/moderation/' + item, { decision, text }),
     recheckModeration: (id) => req('POST', s(id) + '/moderation-recheck', {}),

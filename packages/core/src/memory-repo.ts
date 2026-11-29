@@ -5,7 +5,7 @@ import { pruneNetwork } from './network-risk';
 import type { AdminChallenge, AdminSession, ControlRepo, MailKind, MailLogEntry, MemberQuery, MemberSession, SiteRepo } from './repo';
 import type { Campaign, MailSend, MailSendStatus, MemberStatus, UsageKind, AuditEntry, EventRsvp, SiteEvent,
   AdminUser, Block, Favorite, Pass, ContactOptIn, ContentPage, Like, Member, Message, ModerationItem, Photo,
-  PrivateAccess, SiteKpiRaw, TrafficDay, TrafficHit, PushToken, Report, Subscription, ReviewStatus, Site, VerificationChallenge, View,
+  PrivateAccess, SiteKpiRaw, TrafficDay, TrafficHit, KpiDetailRaw, KpiMetric, PushToken, Report, Subscription, ReviewStatus, Site, VerificationChallenge, View,
 } from './types';
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
@@ -112,6 +112,7 @@ export interface MemoryAnalytics {
   traffic: TrafficDay[];
   pages: { day: string; path: string; views: number }[];
   refs: { day: string; host: string; views: number }[];
+  signIns?: { day: string; memberId: string; n: number }[];
 }
 const emptyAnalytics = (): MemoryAnalytics => ({ activeDays: [], daily: {}, salts: [], visitors: [], traffic: [], pages: [], refs: [] });
 const dayOf = (iso: string) => iso.slice(0, 10);
@@ -407,6 +408,74 @@ export class MemorySiteRepo implements SiteRepo {
     if (p) p.views++; else a.pages.push({ day: h.day, path: h.path, views: 1 });
     const r = a.refs.find((x) => x.day === h.day && x.host === h.refHost);
     if (r) r.views++; else a.refs.push({ day: h.day, host: h.refHost, views: 1 });
+  }
+  async noteSignIn(memberId: string, day: string) {
+    const list = (this.d.analytics!.signIns ??= []);
+    const hit = list.find((x) => x.day === day && x.memberId === memberId);
+    if (hit) hit.n++; else list.push({ day, memberId, n: 1 });
+  }
+  async kpiDetail(metric: KpiMetric, fromDay: string, toDay: string, limit: number): Promise<KpiDetailRaw> {
+    const d = this.d, a = d.analytics!;
+    const lo = fromDay + 'T00:00:00.000Z', hi = new Date(Date.parse(toDay + 'T00:00:00Z') + 86_400_000).toISOString();
+    const inRange = (iso?: string) => !!iso && iso >= lo && iso < hi;
+    const inDays = (day: string) => day >= fromDay && day <= toDay;
+    const people = (rows: { id: string; day: string; n: number }[]) => {
+      const m = new Map<string, { id: string; at: string; n: number }>();
+      for (const r of rows) {
+        const x = m.get(r.id) ?? { id: r.id, at: r.day, n: 0 };
+        x.n += r.n; if (r.day > x.at) x.at = r.day;
+        m.set(r.id, x);
+      }
+      const all = [...m.values()].map((x) => ({ ...x, at: x.at.length === 10 ? x.at + 'T12:00:00.000Z' : x.at }))
+        .sort((p, q) => q.n - p.n || q.at.localeCompare(p.at));
+      return { total: all.length, people: all.slice(0, limit) };
+    };
+    switch (metric) {
+      case 'signups': {
+        const rows = d.members.filter((m) => !m.imported && inRange(m.createdAt)).sort((p, q) => q.createdAt.localeCompare(p.createdAt));
+        return { total: rows.length, people: rows.slice(0, limit).map((m) => ({ id: m.id, at: m.createdAt, n: 1 })) };
+      }
+      case 'active':
+        return people(a.activeDays.map((k) => ({ day: k.slice(0, 10), id: k.slice(11), n: 1 })).filter((r) => inDays(r.day)));
+      case 'signIns':
+        return people((a.signIns ?? []).filter((r) => inDays(r.day)).map((r) => ({ id: r.memberId, day: r.day, n: r.n })));
+      case 'messages': {
+        const m = new Map<string, NonNullable<KpiDetailRaw['messagePairs']>[number]>();
+        for (const x of d.messages) {
+          if (x.id.startsWith('msg_imp_') || !inRange(x.at)) continue;
+          const k = x.fromId + '>' + x.toId;
+          const r = m.get(k) ?? { fromId: x.fromId, toId: x.toId, n: 0, held: 0, flagged: 0, lastAt: x.at };
+          r.n++; if (x.held) r.held++; if (x.flags.length) r.flagged++; if (x.at > r.lastAt) r.lastAt = x.at;
+          m.set(k, r);
+        }
+        const all = [...m.values()].sort((p, q) => q.n - p.n || q.lastAt.localeCompare(p.lastAt));
+        return { total: all.reduce((t, r) => t + r.n, 0), messagePairs: all.slice(0, limit) };
+      }
+      case 'photos': {
+        const rows = d.photos.filter((p) => !p.id.startsWith('ph_imp_') && inRange(p.createdAt)).sort((p, q) => q.createdAt.localeCompare(p.createdAt));
+        return { total: rows.length, photos: clone(rows.slice(0, limit)) };
+      }
+      case 'moderation': {
+        const rows = d.moderation.filter((i) => !i.id.startsWith('mod_imp_') && inRange(i.createdAt)).sort((p, q) => q.createdAt.localeCompare(p.createdAt));
+        return { total: rows.length, moderation: clone(rows.slice(0, limit)) };
+      }
+      default: {
+        const t = a.traffic.filter((x) => inDays(x.day));
+        const sum = <T,>(rows: T[], key: (r: T) => string, val: (r: T) => number) => {
+          const m = new Map<string, number>();
+          for (const r of rows) m.set(key(r), (m.get(key(r)) ?? 0) + val(r));
+          return [...m.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).slice(0, limit);
+        };
+        const pages = sum(a.pages.filter((p) => inDays(p.day)), (p) => p.path, (p) => p.views).map(([path, views]) => ({ path, views }));
+        return {
+          total: t.reduce((n, x) => n + x.views, 0),
+          traffic: {
+            views: t.reduce((n, x) => n + x.views, 0), visitors: t.reduce((n, x) => n + x.visitors, 0), visits: t.reduce((n, x) => n + x.visits, 0),
+            pages, referrers: sum(a.refs.filter((r) => inDays(r.day)), (r) => r.host, (r) => r.views).map(([host, views]) => ({ host, views })),
+          },
+        };
+      }
+    }
   }
   async kpis(since: string, topSince: string, nowIso: string): Promise<SiteKpiRaw> {
     const d = this.d, a = d.analytics!;

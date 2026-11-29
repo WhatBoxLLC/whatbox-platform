@@ -7,7 +7,7 @@ import { type IpIntel, noteSignIn, riskFlags, riskKey, riskReasons } from './net
 import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import {
-  buildSiteDashboard, cleanHitPath, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, utcDay, addDays, validateGoogleTags,
+  buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, utcDay, addDays, validateGoogleTags,
 } from './analytics';
 import type { ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, Notifier, PaymentGateway, PhotoStore, SiteProvisioner, SiteRepo } from './repo';
 import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
@@ -22,7 +22,7 @@ import type {
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
   ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
   PhotoKind, PhotoRating, PhotoView, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
-  Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, EventView, ProfileEvent, RsvpStatus, SiteEvent,
+  Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, KpiDetail, KpiMetric, EventView, ProfileEvent, RsvpStatus, SiteEvent,
 } from './types';
 
 export interface PlatformDeps {
@@ -320,6 +320,7 @@ export class Platform {
     await repo.saveSession({ token: await this.sessionKey(site, token), memberId: member.id, expiresAt: new Date(this.now().getTime() + SESSION_TTL_MS).toISOString() });
     const day = utcDay(this.now());
     await repo.bumpDaily('sign_ins', day).catch(() => {});
+    await repo.noteSignIn(member.id, day).catch(() => {});
     await repo.markActive(member.id, day).catch(() => {});
     this.changed();
     return { token, isNew: isNew || !member.profileComplete, ...(restored ? { restored: true } : {}) };
@@ -1578,6 +1579,67 @@ export class Platform {
     const mine = admin.role === 'platform' ? all : all.filter((s) => admin.siteIds.includes(s.id));
     const sites = await Promise.all(mine.map((s) => this.siteDashboard(s, n)));
     return combineDashboards(sites, n, utcDay(this.now()));
+  }
+
+  /**
+   * The rows behind a dashboard number, for one day or a range of days on one site. Member lists show
+   * names and main photos like the Members tab; messages show who wrote to whom and how many, never the text
+   * (reading messages stays in the member's audited message review).
+   */
+  async adminKpiDetail(admin: AdminUser, siteId: string, metric: KpiMetric, fromDay: string, toDay?: string): Promise<KpiDetail> {
+    const site = await this.adminSite(admin, siteId);
+    if (!KPI_METRICS.includes(metric)) throw new RuleError('bad_metric', 'Unknown chart.');
+    const day = /^\d{4}-\d{2}-\d{2}$/;
+    const to = toDay ?? fromDay;
+    if (!day.test(fromDay) || !day.test(to) || to < fromDay) throw new RuleError('bad_range', 'Pick a day or a range of days.');
+    if (Date.parse(to) - Date.parse(fromDay) > 120 * 86_400_000) throw new RuleError('bad_range', 'Pick at most 120 days.');
+    const repo = await this.repo(site);
+    const LIMIT = 200;
+    const raw = await repo.kpiDetail(metric, fromDay, to, LIMIT);
+    const out: KpiDetail = { metric, from: fromDay, to, total: raw.total, shown: 0 };
+    const now = this.now();
+    const ids = new Set<string>([
+      ...(raw.people ?? []).map((p) => p.id),
+      ...(raw.messagePairs ?? []).flatMap((p) => [p.fromId, p.toId]),
+      ...(raw.photos ?? []).map((p) => p.memberId),
+      ...(raw.moderation ?? []).map((i) => i.memberId),
+    ]);
+    const members = new Map((await repo.getMembers([...ids])).map((m) => [m.id, m]));
+    const name = (id: string) => members.get(id)?.displayName || 'A former member';
+    const ctxFor = (m: Member): MemberCtx => ({ site, repo, me: m, platform: 'web' });
+    if (raw.people) {
+      const mains = new Map((await repo.listPhotosFor(raw.people.map((p) => p.id))).filter((p) => p.kind === 'main').map((p) => [p.memberId, p]));
+      out.people = raw.people.flatMap((p) => {
+        const m = members.get(p.id);
+        if (!m) return [];
+        const main = mains.get(m.id);
+        return [{
+          id: m.id, displayName: m.displayName || '(no name yet)', age: ageFromBirthYear(m.birthYear, now), city: m.city, status: m.status, tier: m.tier,
+          createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, profileComplete: m.profileComplete, imported: !!m.imported, at: p.at, n: p.n,
+          ...(main ? { photo: this.photoView(ctxFor(m), main, { owner: true }) } : {}),
+        }];
+      });
+      out.shown = out.people.length;
+      if (metric === 'signIns') out.note = 'Sign-ins by member are recorded from this update on; earlier days show the total only.';
+    }
+    if (raw.messagePairs) {
+      out.messages = raw.messagePairs.map((p) => ({ ...p, fromName: name(p.fromId), toName: name(p.toId) }));
+      out.shown = out.messages.reduce((t, r) => t + r.n, 0);
+      out.note = 'Who wrote to whom, not what they wrote. To read a conversation, open the member and use Review messages (it is logged).';
+    }
+    if (raw.photos) {
+      out.photos = raw.photos.flatMap((p) => {
+        const m = members.get(p.memberId);
+        return m ? [{ memberId: m.id, memberName: name(m.id), createdAt: p.createdAt, photo: this.photoView(ctxFor(m), p, { owner: true }) }] : [];
+      });
+      out.shown = out.photos.length;
+    }
+    if (raw.moderation) {
+      out.moderation = raw.moderation.map((i) => ({ id: i.id, kind: i.kind, summary: i.summary, reasons: i.reasons, status: i.status, createdAt: i.createdAt, memberId: i.memberId, memberName: name(i.memberId) }));
+      out.shown = out.moderation.length;
+    }
+    if (raw.traffic) { out.traffic = raw.traffic; out.shown = raw.total; }
+    return out;
   }
 
   private dashboardDays(days?: number) {

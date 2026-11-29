@@ -15,7 +15,10 @@ import { PgControlRepo } from '../src/pg-repo';
   const now = new Date();
 
   const existing = await control.getAdminByEmail(email);
-  const adminId = existing?.id ?? 'adm_platform_1';
+  // The first admin is adm_platform_1. A later email (a second login for the same person, or
+  // another WhatBox admin) gets the next free id, so it never replaces an existing admin.
+  let adminId = existing?.id ?? 'adm_platform_1';
+  for (let n = 2; !existing && (await control.getAdmin(adminId)); n++) adminId = `adm_platform_${n}`;
   if (!existing) {
     await control.saveAdmin({ id: adminId, email, name: 'Platform Admin', role: 'platform', siteIds: [] });
     console.log('platform admin added');

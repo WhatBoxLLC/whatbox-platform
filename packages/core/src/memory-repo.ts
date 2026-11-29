@@ -264,6 +264,7 @@ export class MemorySiteRepo implements SiteRepo {
   }
 
   async saveReport(r: Report) { this.d.reports.push(clone(r)); }
+  async listReportsAbout(t: string) { return clone(this.d.reports.filter((r) => r.targetId === t).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 100)); }
   async countReports(t: string) { return this.d.reports.filter((r) => r.targetId === t).length; }
   async saveModeration(i: ModerationItem) { this.upsert(this.d.moderation, i, (x) => x.id === i.id); }
   async getModeration(id: string) { return clone(this.d.moderation.find((m) => m.id === id) ?? null); }

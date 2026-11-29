@@ -14,6 +14,9 @@ export default function Conversation() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
+  const [reporting, setReporting] = useState<string | null>(null);
+  const [reportReason, setReportReason] = useState('');
+  const [reported, setReported] = useState<Set<string>>(new Set());
   const scroll = useRef<any>(null);
 
   const load = useCallback(async () => {
@@ -73,7 +76,34 @@ export default function Conversation() {
                 <Txt size={15} color={m.fromMe ? '#FFFFFF' : m.sealed ? t.sub : t.ink}>{m.sealed ? '🔒 ' : ''}{m.body}</Txt>
               </View>
               {m.notice ? <Txt size={12} sub style={{ textAlign: m.fromMe ? 'right' : 'left' }}>{m.notice}</Txt> : null}
-              <Txt size={11} sub style={{ textAlign: m.fromMe ? 'right' : 'left' }}>{m.fromMe && m.readAt ? `Read ${clockTime(m.readAt)}` : clockTime(m.at)}</Txt>
+              <View style={{ flexDirection: 'row', gap: 10, alignSelf: m.fromMe ? 'flex-end' : 'flex-start', alignItems: 'center' }}>
+                <Txt size={11} sub>{m.fromMe && m.readAt ? `Read ${clockTime(m.readAt)}` : clockTime(m.at)}</Txt>
+                {!m.fromMe && !m.sealed ? (
+                  reported.has(m.id) ? <Txt size={11} sub>Reported</Txt> : (
+                    <Pressable accessibilityRole="button" accessibilityLabel="Report this message" onPress={() => { setReporting(reporting === m.id ? null : m.id); setReportReason(''); }} hitSlop={8}>
+                      <Txt size={11} sub style={{ textDecorationLine: 'underline' }}>Report</Txt>
+                    </Pressable>
+                  )
+                ) : null}
+              </View>
+              {reporting === m.id ? (
+                <View style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.line, borderRadius: 12, padding: 12, gap: 8 }}>
+                  <Txt bold size={14}>Report this message</Txt>
+                  <Txt sub size={13}>Our safety team will see it with your report. {other.displayName} won't know who reported it.</Txt>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {['Asked for money', 'Pushing to another app', 'Rude or abusive', 'Spam', 'Seems fake'].map((r) => (
+                      <Btn key={r} size="sm" kind={reportReason === r ? 'primary' : 'secondary'} label={r} onPress={() => setReportReason(r)} />
+                    ))}
+                  </View>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <Btn size="sm" kind="danger" label="Send report" disabled={!reportReason} onPress={async () => {
+                      try { await api.report(other.id, reportReason, { messageId: m.id }); setReported(new Set([...reported, m.id])); setReporting(null); }
+                      catch (e) { setError(e instanceof ApiError ? e.message : 'Could not send the report.'); }
+                    }} />
+                    <Btn size="sm" kind="secondary" label="Cancel" onPress={() => setReporting(null)} />
+                  </View>
+                </View>
+              ) : null}
             </View>
           ))}
           {meetingTalk ? (

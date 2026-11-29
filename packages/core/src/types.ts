@@ -132,6 +132,7 @@ export interface Site {
   status?: SiteStatus; // missing means active
   licensing?: SiteLicensing;
   starterPages?: string[]; // starter page slugs already added once (so an admin's deletion sticks)
+  policyNotices?: string[]; // policy paragraphs already added to existing Privacy/Terms pages once (see addPolicyNotices)
 }
 
 export type SiteStatus = 'active' | 'suspended';
@@ -221,6 +222,8 @@ export interface Member {
   imported?: { sources: string[]; at: string };
   createdAt: string;
   lastActiveAt: string;
+  /** When contacts were last sent a safety notice about this member (sent once). */
+  safetyNoticeAt?: string;
 }
 
 export type PhotoKind = 'main' | 'public' | 'private';
@@ -285,6 +288,9 @@ export interface ModerationItem {
   memberId: string; // member the item is about
   summary: string;
   reasons: string[];
+  /** report items: the message or photo the member reported, when they reported one. */
+  messageId?: string;
+  photoId?: string;
   status: ReviewStatus;
   createdAt: string;
   decidedAt?: string;
@@ -645,6 +651,10 @@ export interface AdminMemberProfile {
   profileComplete: boolean;
   createdAt: string;
   imported: boolean;
+  /** Reports other members made about this person, newest first. */
+  reports: { count: number; recent: { reason: string; at: string; reporterName: string; about?: 'message' | 'photo' }[] };
+  /** Set once their contacts were sent a safety notice. */
+  safetyNoticeAt?: string;
 }
 
 export interface ModerationView extends ModerationItem {
@@ -658,7 +668,20 @@ export interface ModerationView extends ModerationItem {
 }
 
 /** approve/reject as before; redact removes only the contact details; edit saves the admin's corrected text. */
-export type ModerationDecision = 'approve' | 'reject' | 'redact' | 'edit';
+export type ModerationDecision = 'approve' | 'reject' | 'redact' | 'edit' | 'remove_photo';
+
+/** Why an admin suspended someone. Scam and safety suggest telling their contacts. */
+export type SuspendReason = 'scam' | 'safety' | 'other';
+
+export interface SuspendResult { ok: boolean; notified: number; noEmail: number }
+
+/** One conversation of a member, for the admin message review (read-only). */
+export interface AdminConversationRow {
+  otherId: string; otherName: string; sent: number; received: number; held: number; flagged: number; lastAt: string;
+}
+export interface AdminMessageRow {
+  id: string; fromId: string; body: string; at: string; flags: MessageFlag[]; held: boolean; readAt?: string;
+}
 
 // ---------- Places (worldwide) ----------
 export interface GeoPlace { id: string; name: string; region: string; country: string; lat: number; lng: number; postal?: string }

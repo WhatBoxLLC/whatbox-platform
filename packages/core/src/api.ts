@@ -4,7 +4,7 @@
 import { RuleError } from './rules';
 import type { AccessRow, Platform, ProfilePatch } from './services';
 import type {
-  ActivityKind, ActivityList, AdminMemberProfile, AdminMemberRow, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
+  ActivityKind, ActivityList, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
   SearchResult, Site, EventView, RsvpStatus, SiteEvent, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard,
 } from './types';
@@ -54,7 +54,8 @@ export interface MemberApi {
   pass(id: string): Promise<{ ok: boolean }>;
   discover(): Promise<DiscoverCard[]>;
   block(id: string, on: boolean): Promise<{ blocked: boolean }>;
-  report(id: string, reason: string): Promise<{ ok: boolean }>;
+  /** Report a member, or one message they sent you, or one of their photos. */
+  report(id: string, reason: string, about?: { messageId?: string; photoId?: string }): Promise<{ ok: boolean }>;
   activity(kind: ActivityKind): Promise<ActivityList>;
   // Live updates while the app is open. Returns an unsubscribe function.
   subscribe(onEvent: (ev: MemberEvent) => void): () => void;
@@ -90,7 +91,10 @@ export interface AdminApi {
   recheckModeration(siteId: string): Promise<{ cleared: number; items: ModerationView[] }>;
   members(siteId: string, opts: { search?: string; page?: number }): Promise<{ total: number; page: number; rows: AdminMemberRow[] }>;
   memberProfile(siteId: string, memberId: string): Promise<AdminMemberProfile>;
-  setMemberStatus(siteId: string, memberId: string, status: MemberStatus): Promise<{ ok: boolean }>;
+  setMemberStatus(siteId: string, memberId: string, status: MemberStatus, opts?: { reason?: SuspendReason; notifyContacts?: boolean }): Promise<SuspendResult>;
+  /** Read-only safety review of a member's messages. Every call is written to the audit log. */
+  memberConversations(siteId: string, memberId: string): Promise<AdminConversationRow[]>;
+  memberConversation(siteId: string, memberId: string, otherId: string): Promise<AdminMessageRow[]>;
   setMemberTier(siteId: string, memberId: string, tier: Tier): Promise<{ ok: boolean }>;
   pages(siteId: string): Promise<ContentPage[]>;
   savePage(siteId: string, page: ContentPage): Promise<ContentPage[]>;
@@ -157,7 +161,7 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     pass: (id) => wrap(async () => platform.pass(await ctx(), id)),
     discover: () => wrap(async () => platform.discover(await ctx())),
     block: (id, on) => wrap(async () => platform.block(await ctx(), id, on)),
-    report: (id, r) => wrap(async () => platform.report(await ctx(), id, r)),
+    report: (id, r, about) => wrap(async () => platform.report(await ctx(), id, r, about)),
     activity: (k) => wrap(async () => platform.activity(await ctx(), k)),
     favorite: (id, on) => wrap(async () => platform.favorite(await ctx(), id, on)),
     subscribe: (onEvent) => {
@@ -203,7 +207,9 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     recheckModeration: (s) => wrap(async () => platform.adminRecheckModeration(await admin(), s)),
     members: (s, o) => wrap(async () => platform.adminMembers(await admin(), s, o)),
     memberProfile: (s, m) => wrap(async () => platform.adminMemberProfile(await admin(), s, m)),
-    setMemberStatus: (s, m, st) => wrap(async () => platform.adminSetMemberStatus(await admin(), s, m, st)),
+    setMemberStatus: (s, m, st, o) => wrap(async () => platform.adminSetMemberStatus(await admin(), s, m, st, o)),
+    memberConversations: (s, m) => wrap(async () => platform.adminMemberConversations(await admin(), s, m)),
+    memberConversation: (s, m, o) => wrap(async () => platform.adminMemberConversation(await admin(), s, m, o)),
     setMemberTier: (s, m, t) => wrap(async () => platform.adminSetMemberTier(await admin(), s, m, t)),
     audit: (siteId) => wrap(async () => platform.adminAudit(await admin(), siteId)),
     platform: (month) => wrap(async () => platform.platformOverview(await admin(), month)),

@@ -15,6 +15,7 @@ export interface MemoryPlatform {
   sites: Map<string, MemorySiteRepo>;
   snapshot(): MemoryPlatformSnapshot;
   sentCodes: { site: string; channel: string; target: string; code: string }[];
+  sentNotices: { site: string; email: string; displayName: string }[];
 }
 
 export async function createMemoryPlatform(opts: {
@@ -32,6 +33,7 @@ export async function createMemoryPlatform(opts: {
   const keys = new DevKeyProvider(opts.masterKey ?? 'preview-master-key');
   const now = opts.clock?.now() ?? new Date();
   const sentCodes: MemoryPlatform['sentCodes'] = [];
+  const sentNotices: MemoryPlatform['sentNotices'] = [];
   let control: MemoryControlRepo;
   const sites = new Map<string, MemorySiteRepo>();
 
@@ -53,6 +55,7 @@ export async function createMemoryPlatform(opts: {
 
   const notifier: Notifier = {
     async sendCode({ site, channel, target, code }) { sentCodes.push({ site: site.slug, channel, target, code }); },
+    async sendSafetyNotice({ site, email, displayName }) { sentNotices.push({ site: site.slug, email, displayName }); },
   };
 
   const platform = new Platform({
@@ -67,7 +70,7 @@ export async function createMemoryPlatform(opts: {
   });
 
   return {
-    platform, control, sites, sentCodes,
+    platform, control, sites, sentCodes, sentNotices,
     snapshot: () => ({
       v: 1, control: control.snapshot(),
       sites: Object.fromEntries([...sites.entries()].map(([k, v]) => [k, v.snapshot()])),

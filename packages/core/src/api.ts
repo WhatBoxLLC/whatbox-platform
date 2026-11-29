@@ -4,8 +4,8 @@
 import { RuleError } from './rules';
 import type { AccessRow, Platform, ProfilePatch } from './services';
 import type {
-  ActivityKind, ActivityList, AdminMemberRow, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
-  MemberStatus, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
+  ActivityKind, ActivityList, AdminMemberProfile, AdminMemberRow, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
+  MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
   SearchResult, Site, EventView, RsvpStatus, SiteEvent, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview,
 } from './types';
 
@@ -81,8 +81,11 @@ export interface AdminApi {
   deleteField(siteId: string, key: string): Promise<Site>;
   stats(siteId: string): Promise<SiteStats>;
   moderation(siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all'): Promise<ModerationView[]>;
-  decide(siteId: string, itemId: string, decision: 'approve' | 'reject'): Promise<ModerationView[]>;
+  decide(siteId: string, itemId: string, decision: ModerationDecision, text?: string): Promise<ModerationView[]>;
+  /** Marks waiting "contact info in profile" items fine when today's check no longer finds contact details. */
+  recheckModeration(siteId: string): Promise<{ cleared: number; items: ModerationView[] }>;
   members(siteId: string, opts: { search?: string; page?: number }): Promise<{ total: number; page: number; rows: AdminMemberRow[] }>;
+  memberProfile(siteId: string, memberId: string): Promise<AdminMemberProfile>;
   setMemberStatus(siteId: string, memberId: string, status: MemberStatus): Promise<{ ok: boolean }>;
   setMemberTier(siteId: string, memberId: string, tier: Tier): Promise<{ ok: boolean }>;
   pages(siteId: string): Promise<ContentPage[]>;
@@ -190,8 +193,10 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     deleteField: (s, k) => wrap(async () => platform.adminDeleteField(await admin(), s, k)),
     stats: (s) => wrap(async () => platform.adminStats(await admin(), s)),
     moderation: (s, st) => wrap(async () => platform.adminModeration(await admin(), s, st)),
-    decide: (s, i, d) => wrap(async () => platform.adminDecide(await admin(), s, i, d)),
+    decide: (s, i, d, text) => wrap(async () => platform.adminDecide(await admin(), s, i, d, text)),
+    recheckModeration: (s) => wrap(async () => platform.adminRecheckModeration(await admin(), s)),
     members: (s, o) => wrap(async () => platform.adminMembers(await admin(), s, o)),
+    memberProfile: (s, m) => wrap(async () => platform.adminMemberProfile(await admin(), s, m)),
     setMemberStatus: (s, m, st) => wrap(async () => platform.adminSetMemberStatus(await admin(), s, m, st)),
     setMemberTier: (s, m, t) => wrap(async () => platform.adminSetMemberTier(await admin(), s, m, t)),
     audit: (siteId) => wrap(async () => platform.adminAudit(await admin(), siteId)),

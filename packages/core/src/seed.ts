@@ -319,6 +319,16 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
     const tess = byName('Tess');
     photos.push({ id: 'ph_seed_pending', memberId: tess.id, kind: 'public', rating: 'safe', status: 'pending', tone: ['#E9DEC5', '#B8A27A'], sort: 9, createdAt: t(12) });
     moderation.push({ id: 'mod_seed_photo', kind: 'photo', refId: 'ph_seed_pending', memberId: tess.id, summary: 'New public photo, marked safe', reasons: ['new upload'], status: 'pending', createdAt: t(12) });
+    // Profile text flagged for contact info: one real (late in a long About me), one the old, looser check got wrong
+    const dana = byName('Dana');
+    dana.about = 'I am a pretty simple person who loves live music, slow Sunday mornings and long walks with my dog. '
+      + 'I try never to miss a concert and I can usually be talked into something fun or a little spontaneous. '
+      + 'Friends say I am a good listener and a terrible cook, and both are true. I am looking for someone kind, curious and honest, '
+      + 'who likes to laugh at themselves. If you want to skip the small talk, text me at 303-555-0144 and say hi.';
+    moderation.push({ id: 'mod_seed_profile', kind: 'profile', refId: dana.id, memberId: dana.id, summary: dana.about.slice(0, 280), reasons: ['contact info in profile'], status: 'pending', createdAt: t(40) });
+    const sam = byName('Sam');
+    sam.about = "A giver at heart. more later\n\nWho I'd like to meet: Tallish, more latter";
+    moderation.push({ id: 'mod_seed_profile_old', kind: 'profile', refId: sam.id, memberId: sam.id, summary: sam.about, reasons: ['contact info in profile'], status: 'pending', createdAt: t(45) });
   }
 
   // Priya is VIP in the demo: with the paywall on, her messages stay readable for free members.

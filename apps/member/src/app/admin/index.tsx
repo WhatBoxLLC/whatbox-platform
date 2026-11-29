@@ -1,12 +1,13 @@
 // Owner Admin: one login, a site switcher, and per-site moderation, members, fields, pages and settings.
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
-  ApiError, type AdminApi, type AdminEventRow, type AdminMemberRow, isoToZoned, zonedToIso, type AdminSiteSummary, type ContentPage, type ModerationView,
+  ApiError, type AdminApi, type AdminEventRow, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
+  type AdminSiteSummary, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView,
   type ProfileFieldDef, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms,
 } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Image, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { adminApi, IS_PREVIEW } from '../../lib/backend';
 import { storage } from '../../lib/storage';
@@ -256,18 +257,32 @@ function Overview({ stats, site, go }: { stats: SiteStats | null; site: Site; go
   );
 }
 
+const CONTACT_FLAG = 'contact info in profile';
+const KIND_LABEL: Record<ContactMatch['kind'], string> = { email: 'email', url: 'link', phone: 'phone number', handle: 'app handle' };
+
 function Moderation({ api, siteId, onChange }: { api: AdminApi; siteId: string; onChange: () => void }) {
   const t = useTheme();
   const [status, setStatus] = useState<'pending' | 'all'>('pending');
   const [items, setItems] = useState<ModerationView[] | null>(null);
+  const [big, setBig] = useState<PhotoView | null>(null);
+  const [recheck, setRecheck] = useState<{ busy: boolean; note?: string }>({ busy: false });
   const load = useCallback(() => { setItems(null); api.moderation(siteId, status).then(setItems); }, [api, siteId, status]);
   useEffect(() => { load(); }, [load]);
-  const decide = async (id: string, d: 'approve' | 'reject') => { await api.decide(siteId, id, d); load(); onChange(); };
+  const decide = async (id: string, d: ModerationDecision, text?: string) => { await api.decide(siteId, id, d, text); load(); onChange(); };
   const labels: Record<ModerationView['kind'], [string, string, string]> = {
     photo: ['Photo', 'Approve', 'Reject photo'],
     message: ['Held message', 'Release to recipient', 'Keep blocked'],
     report: ['Member report', 'Suspend member', 'Dismiss'],
-    profile: ['Profile text', 'Looks fine', 'Clear "About me"'],
+    profile: ['Profile text', 'Looks fine', 'Clear all of "About me"'],
+  };
+  const stale = (items ?? []).filter((i) => i.status === 'pending' && i.kind === 'profile' && i.reasons.length === 1 && i.reasons[0] === CONTACT_FLAG && !i.contactMatches?.length).length;
+  const runRecheck = async () => {
+    setRecheck({ busy: true });
+    try {
+      const r = await api.recheckModeration(siteId);
+      setItems(r.items); onChange();
+      setRecheck({ busy: false, note: r.cleared ? r.cleared === 1 ? '1 item marked fine: the updated check finds no contact info in it.' : `${r.cleared} items marked fine: the updated check finds no contact info in them.` : 'Nothing to clear: every waiting item still has contact info.' });
+    } catch (e) { setRecheck({ busy: false, note: e instanceof ApiError ? e.message : 'Re-check failed.' }); }
   };
   return (
     <View style={{ gap: 14 }}>
@@ -275,9 +290,21 @@ function Moderation({ api, siteId, onChange }: { api: AdminApi; siteId: string; 
         <Chip label="Waiting" selected={status === 'pending'} onPress={() => setStatus('pending')} />
         <Chip label="All" selected={status === 'all'} onPress={() => setStatus('all')} />
       </View>
+      {stale ? (
+        <Notice tone="info" title={stale === 1 ? '1 "contact info" flag no longer holds up' : `${stale}${items && items.length >= 200 ? '+' : ''} "contact info" flags no longer hold up`}>
+          <Txt size={15}>The import used an older, looser check that read phrases like "at heart. more" as an email address. The updated check finds no contact info in these profiles. Re-checking marks only those items fine and changes no profile text.</Txt>
+          <Btn size="sm" label="Re-check and clear them" busy={recheck.busy} style={{ alignSelf: 'flex-start', marginTop: 8 }} onPress={runRecheck} />
+        </Notice>
+      ) : null}
+      {recheck.note ? <Notice tone="success" icon="check">{recheck.note}</Notice> : null}
       {!items ? <Loading /> : items.length === 0 ? <Notice tone="success" icon="check">Nothing waiting. New uploads, held messages and reports land here.</Notice> : items.map((i) => (
         <Card key={i.id} style={{ flexDirection: 'row', gap: 16, flexWrap: 'wrap' }}>
-          {i.photo ? <PhotoTile photo={i.photo} style={{ width: 110, height: 110 }} /> : (
+          {i.photo ? (
+            <Pressable onPress={() => setBig(i.photo!)} accessibilityRole="button" accessibilityLabel="View photo larger">
+              <PhotoTile photo={i.photo} style={{ width: 110, height: 110 }} />
+              <Txt sub size={12} center>Click to enlarge</Txt>
+            </Pressable>
+          ) : (
             <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: i.kind === 'message' ? '#FFF4E5' : t.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name={i.kind === 'message' ? 'chat' : i.kind === 'report' ? 'flag' : 'user'} color={i.kind === 'message' ? '#8A5A12' : t.accent} />
             </View>
@@ -289,20 +316,147 @@ function Moderation({ api, siteId, onChange }: { api: AdminApi; siteId: string; 
               {i.status !== 'pending' ? <Badge label={i.status} tone="dark" /> : null}
             </View>
             {i.messageBody ? <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Txt size={15}>"{i.messageBody}"</Txt></View> : null}
-            <Txt size={15}>{i.summary}</Txt>
-            <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
-              {i.reasons.map((r) => <Badge key={r} label={r} tone={/money|gift|crypto|scam|transfer|payment/.test(r) ? 'alert' : 'accent'} />)}
-            </View>
-            {i.status === 'pending' ? (
-              <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
-                <Btn size="sm" label={labels[i.kind][1]} kind={i.kind === 'report' ? 'danger' : 'primary'} onPress={() => decide(i.id, 'approve')} />
-                <Btn size="sm" label={labels[i.kind][2]} kind="secondary" onPress={() => decide(i.id, 'reject')} />
-              </View>
-            ) : <Txt sub size={13}>Decided by {i.decidedBy} {i.decidedAt ? relTime(i.decidedAt) : ''}</Txt>}
+            {i.kind === 'profile' && i.profileText !== undefined
+              ? <ProfileTextReview item={i} onDecide={(d, text) => decide(i.id, d, text)} rejectLabel={labels.profile[2]} approveLabel={labels.profile[1]} />
+              : (
+                <>
+                  <Txt size={15}>{i.summary}</Txt>
+                  <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                    {i.reasons.map((r) => <Badge key={r} label={r} tone={/money|gift|crypto|scam|transfer|payment/.test(r) ? 'alert' : 'accent'} />)}
+                  </View>
+                  {i.status === 'pending' ? (
+                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+                      <Btn size="sm" label={labels[i.kind][1]} kind={i.kind === 'report' ? 'danger' : 'primary'} onPress={() => decide(i.id, 'approve')} />
+                      <Btn size="sm" label={labels[i.kind][2]} kind="secondary" onPress={() => decide(i.id, 'reject')} />
+                    </View>
+                  ) : null}
+                </>
+              )}
+            {i.status !== 'pending' ? <Txt sub size={13}>Decided by {i.decidedBy} {i.decidedAt ? relTime(i.decidedAt) : ''}</Txt> : null}
           </View>
         </Card>
       ))}
+      <PhotoLightbox photo={big} onClose={() => setBig(null)} />
     </View>
+  );
+}
+
+/** Splits text into plain and flagged runs so the flagged parts can be highlighted. */
+function contactRuns(text: string, matches: ContactMatch[]) {
+  const runs: { text: string; kind?: ContactMatch['kind'] }[] = [];
+  let pos = 0;
+  for (const m of matches) {
+    if (m.start > pos) runs.push({ text: text.slice(pos, m.start) });
+    runs.push({ text: text.slice(m.start, m.end), kind: m.kind });
+    pos = m.end;
+  }
+  if (pos < text.length) runs.push({ text: text.slice(pos) });
+  return runs;
+}
+
+function Highlighted({ text, matches }: { text: string; matches: ContactMatch[] }) {
+  return (
+    <Txt size={15}>
+      {contactRuns(text, matches).map((r, idx) => r.kind
+        ? <Text key={idx} style={{ backgroundColor: '#FFE08A', color: '#3D2E00', fontWeight: '700', borderRadius: 3 }} accessibilityLabel={`Flagged ${KIND_LABEL[r.kind]}: ${r.text}`}>{r.text}</Text>
+        : <Text key={idx}>{r.text}</Text>)}
+    </Txt>
+  );
+}
+
+const COLLAPSE_AT = 600;
+
+function ProfileTextReview({ item, onDecide, approveLabel, rejectLabel }: {
+  item: ModerationView; onDecide: (d: ModerationDecision, text?: string) => Promise<void>; approveLabel: string; rejectLabel: string;
+}) {
+  const t = useTheme();
+  const text = item.profileText ?? '';
+  const matches = item.contactMatches ?? [];
+  const [open, setOpen] = useState(text.length <= COLLAPSE_AT);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pending = item.status === 'pending';
+  const contactFlag = item.reasons.includes(CONTACT_FLAG);
+  const run = async (d: ModerationDecision, body?: string) => {
+    setBusy(true); setError(null);
+    try { await onDecide(d, body); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); setBusy(false); }
+  };
+  // Collapsed: the opening, then a short window around each later flagged part, so nothing flagged is ever hidden.
+  const excerpt = () => {
+    const spanning = matches.find((m) => m.start < 280 && m.end > 280);
+    const headEnd = spanning ? spanning.end : 280;
+    const parts: ReactNode[] = [<Highlighted key="head" text={text.slice(0, headEnd).trimEnd() + '…'} matches={matches.filter((m) => m.end <= headEnd)} />];
+    matches.filter((m) => m.start >= headEnd).forEach((m, idx) => {
+      const from = Math.max(headEnd, m.start - 80);
+      const to = Math.min(text.length, m.end + 80);
+      parts.push(
+        <View key={idx} style={{ borderLeftWidth: 3, borderColor: '#E2B93B', paddingLeft: 10 }}>
+          <Txt sub size={13}>Later in the text</Txt>
+          <Highlighted text={'…' + text.slice(from, to) + (to < text.length ? '…' : '')} matches={[{ ...m, start: m.start - from + 1, end: m.end - from + 1 }]} />
+        </View>,
+      );
+    });
+    return parts;
+  };
+  if (draft !== null) {
+    const live = findContactInfo(draft);
+    return (
+      <View style={{ gap: 8 }}>
+        <Field label={'Edit "About me"'} value={draft} onChangeText={setDraft} multiline style={{ minHeight: 200, textAlignVertical: 'top' }}
+          hint={live.length ? `Still found: ${live.map((m) => KIND_LABEL[m.kind]).join(', ')}.` : 'No contact info found in this version.'} />
+        {live.length ? <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Highlighted text={draft} matches={live} /></View> : null}
+        <ErrorText error={error} />
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          <Btn size="sm" label="Save text and mark fine" busy={busy} onPress={() => run('edit', draft)} />
+          <Btn size="sm" kind="secondary" label="Cancel" onPress={() => { setDraft(null); setError(null); }} />
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View style={{ gap: 8 }}>
+      <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12, gap: 8 }}>
+        {text ? (open ? <Highlighted text={text} matches={matches} /> : excerpt()) : <Txt sub size={15}>"About me" is empty now.</Txt>}
+        {text.length > COLLAPSE_AT ? (
+          <Pressable onPress={() => setOpen(!open)} accessibilityRole="button">
+            <Txt bold size={14} color={t.accent}>{open ? 'Show less' : `Show full text (${text.length.toLocaleString()} characters)`}</Txt>
+          </Pressable>
+        ) : null}
+      </View>
+      <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+        {item.reasons.map((r) => <Badge key={r} label={r} tone={/money|gift|crypto|scam|transfer|payment/.test(r) ? 'alert' : 'accent'} />)}
+      </View>
+      {matches.length ? (
+        <Txt size={14}>Found {matches.map((m) => `${KIND_LABEL[m.kind]} "${text.slice(m.start, m.end)}"`).join(', ')}. Highlighted above.</Txt>
+      ) : contactFlag ? (
+        <Txt sub size={14}>The updated check finds no contact info in this text. It was flagged by the older, looser check, so "{approveLabel}" is likely right.</Txt>
+      ) : null}
+      <ErrorText error={error} />
+      {pending ? (
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+          <Btn size="sm" label={approveLabel} busy={busy} onPress={() => run('approve')} />
+          {matches.length ? <Btn size="sm" kind="secondary" label="Remove only the contact info" onPress={() => run('redact')} /> : null}
+          <Btn size="sm" kind="secondary" label="Edit text" onPress={() => { setDraft(text); setError(null); }} />
+          <Btn size="sm" kind="ghost" label={rejectLabel} onPress={() => run('reject')} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function PhotoLightbox({ photo, onClose }: { photo: PhotoView | null; onClose: () => void }) {
+  return (
+    <Modal visible={!!photo} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable onPress={onClose} accessibilityLabel="Close photo" style={{ flex: 1, backgroundColor: 'rgba(10,14,13,0.88)', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+        {photo?.url
+          ? <Image source={{ uri: photo.url }} resizeMode="contain" style={{ width: '100%', height: '100%', maxWidth: 1100 }} accessibilityIgnoresInvertColors />
+          : photo ? <PhotoTile photo={photo} style={{ width: 320, height: 320 }} /> : null}
+        <View style={{ position: 'absolute', top: 18, right: 18, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="x" color="#1C2321" />
+        </View>
+      </Pressable>
+    </Modal>
   );
 }
 
@@ -311,6 +465,7 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [data, setData] = useState<{ total: number; rows: AdminMemberRow[] } | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
   const load = useCallback(() => api.members(siteId, { search, page }).then(setData), [api, siteId, search, page]);
   useEffect(() => { load(); }, [load]);
   return (
@@ -320,15 +475,15 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
         <Card pad={0} style={{ overflow: 'hidden' }}>
           {data.rows.map((m, idx) => (
             <View key={m.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderTopWidth: idx ? 1 : 0, borderColor: t.line, flexWrap: 'wrap' }}>
-              <View style={{ flex: 1, minWidth: 180 }}>
+              <Pressable style={{ flex: 1, minWidth: 180 }} onPress={() => setOpenId(m.id)} accessibilityRole="button" accessibilityLabel={`View ${m.displayName}'s profile`}>
                 <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                  <Txt bold>{m.displayName}{m.age ? `, ${m.age}` : ''}</Txt>
+                  <Txt bold color={t.accent}>{m.displayName}{m.age ? `, ${m.age}` : ''}</Txt>
                   {m.tier !== 'free' ? <Badge label={m.tier === 'vip' ? '★ VIP' : 'Paid'} tone={m.tier === 'vip' ? 'alert' : 'accent'} /> : null}
                   {m.status === 'suspended' ? <Badge label="Suspended" tone="alert" /> : null}
                   {m.reports ? <Badge label={`${m.reports} report${m.reports > 1 ? 's' : ''}`} tone="alert" /> : null}
                 </View>
                 <Txt sub size={13}>{m.city || 'No city yet'} · {m.photoCount} photos · joined {relTime(m.createdAt)} · active {relTime(m.lastActiveAt)}</Txt>
-              </View>
+              </Pressable>
               <Segmented<Tier> value={m.tier} onChange={async (tier) => { await api.setMemberTier(siteId, m.id, tier); load(); }}
                 options={TIERS.map((x) => ({ value: x, label: x === 'free' ? 'Free' : x === 'paid' ? 'Paid' : 'VIP' }))} />
               <Btn size="sm" kind={m.status === 'active' ? 'danger' : 'secondary'} label={m.status === 'active' ? 'Suspend' : 'Reinstate'}
@@ -344,8 +499,92 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
           <Btn size="sm" kind="secondary" label="Next" disabled={page * 25 >= data.total} onPress={() => setPage(page + 1)} />
         </View>
       ) : null}
-      <Txt sub size={13}>Contact details are encrypted with this site's own key and are not shown here.</Txt>
+      <Txt sub size={13}>Contact details are encrypted with this site's own key and are not shown here. Click a name to see the full profile.</Txt>
+      <MemberProfilePanel api={api} siteId={siteId} memberId={openId} onClose={() => setOpenId(null)} />
     </View>
+  );
+}
+
+/** The member's profile as other members see it, plus every photo with its review status. Viewing records nothing. */
+function MemberProfilePanel({ api, siteId, memberId, onClose }: { api: AdminApi; siteId: string; memberId: string | null; onClose: () => void }) {
+  const t = useTheme();
+  const wide = useWide();
+  const [data, setData] = useState<AdminMemberProfile | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [big, setBig] = useState<PhotoView | null>(null);
+  useEffect(() => {
+    setData(null); setError(null);
+    if (!memberId) return;
+    api.memberProfile(siteId, memberId).then(setData, (e) => setError(e instanceof ApiError ? e.message : 'Could not load the profile.'));
+  }, [api, siteId, memberId]);
+  const p = data?.profile;
+  const photoStatus = (ph: PhotoView) => `${ph.kind}${ph.rating === 'explicit' ? ' · explicit' : ''}${ph.status !== 'approved' ? ` · ${ph.status}` : ''}`;
+  return (
+    <Modal visible={!!memberId} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={{ flex: 1, backgroundColor: 'rgba(10,14,13,0.55)', alignItems: 'center', justifyContent: 'center', padding: wide ? 32 : 0 }}>
+        <View style={{ backgroundColor: t.surface, borderRadius: wide ? 18 : 0, width: '100%', maxWidth: 820, maxHeight: '100%', flex: wide ? undefined : 1, overflow: 'hidden' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
+            <H size={20} level={2} style={{ flex: 1 }}>{p ? `${p.displayName}${p.age ? `, ${p.age}` : ''}` : 'Profile'}</H>
+            <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close profile" style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="x" />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 20, gap: 16 }}>
+            {error ? <Notice tone="error">{error}</Notice> : !data || !p ? <Loading /> : (
+              <>
+                <View style={{ flexDirection: 'row', gap: 16, flexWrap: 'wrap' }}>
+                  <Pressable onPress={() => p.mainPhoto && setBig(p.mainPhoto)} accessibilityRole="button" accessibilityLabel="View main photo larger">
+                    <PhotoTile photo={p.mainPhoto} style={{ width: 180, height: 180 }} />
+                  </Pressable>
+                  <View style={{ flex: 1, minWidth: 220, gap: 6 }}>
+                    <Txt sub size={15}>{[p.city, p.region].filter(Boolean).join(', ') || 'No location yet'}</Txt>
+                    <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                      {data.status === 'suspended' ? <Badge label="Suspended" tone="alert" /> : null}
+                      {!data.profileComplete ? <Badge label="Profile not finished" tone="dark" /> : null}
+                      {p.verified ? <Badge label="Verified" /> : null}
+                      {data.imported ? <Badge label="Imported from the old site" tone="dark" /> : null}
+                      {p.tier !== 'free' ? <Badge label={p.tier === 'vip' ? 'VIP' : 'Paid'} /> : null}
+                    </View>
+                    <Txt sub size={14}>{p.gender}{p.seeking ? ` · looking for ${p.seeking.join(', ')}` : ''}{p.ageMin ? ` · ages ${p.ageMin} to ${p.ageMax}` : ''}</Txt>
+                    <Txt sub size={14}>Joined {relTime(data.createdAt)} · active {relTime(p.lastActiveAt)}</Txt>
+                  </View>
+                </View>
+                {p.cautions.length ? p.cautions.map((c) => <Notice key={c} tone="warn">{c}</Notice>) : null}
+                <View style={{ gap: 6 }}>
+                  <Txt bold>About me</Txt>
+                  {p.about ? <Highlighted text={p.about} matches={findContactInfo(p.about)} /> : <Txt sub size={15}>Empty.</Txt>}
+                </View>
+                {p.details.length ? (
+                  <View style={{ gap: 4 }}>
+                    <Txt bold>Details</Txt>
+                    {p.details.map((d) => <Txt key={d.key} size={15}><Text style={{ color: t.sub }}>{d.label}: </Text>{d.value}</Txt>)}
+                  </View>
+                ) : null}
+                {p.interests.length ? (
+                  <View style={{ gap: 6 }}>
+                    <Txt bold>Interests</Txt>
+                    <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>{p.interests.map((x) => <Badge key={x} label={x} />)}</View>
+                  </View>
+                ) : null}
+                <View style={{ gap: 8 }}>
+                  <Txt bold>All photos ({data.photos.length})</Txt>
+                  <Txt sub size={13}>Includes private, pending and rejected photos, which members don't see. Click one to enlarge.</Txt>
+                  <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
+                    {data.photos.map((ph) => (
+                      <Pressable key={ph.id} onPress={() => setBig(ph)} accessibilityRole="button" accessibilityLabel={`View ${photoStatus(ph)} photo larger`} style={{ gap: 4 }}>
+                        <PhotoTile photo={ph} style={{ width: 120, height: 120 }} />
+                        <Txt sub size={12}>{photoStatus(ph)}</Txt>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              </>
+            )}
+          </ScrollView>
+        </View>
+      </View>
+      <PhotoLightbox photo={big} onClose={() => setBig(null)} />
+    </Modal>
   );
 }
 

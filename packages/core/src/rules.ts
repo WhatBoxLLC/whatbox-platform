@@ -307,15 +307,15 @@ export const DEFAULT_MEMBERSHIP: MembershipSettings = {
   tiers: {
     free: {
       label: 'Free', priceLabel: '', seePublicPhotos: false, requestPrivatePhotos: false,
-      seeLikesFrom: ['vip'], seeWhoViewed: false, startConversations: false, readMessagesFrom: ['vip'], priorityLikes: false,
+      seeLikesFrom: ['vip'], seeWhoViewed: false, startConversations: false, readMessagesFrom: ['vip'], priorityLikes: false, sortBrowse: false,
     },
     paid: {
       label: 'Member', priceLabel: '$14.99/mo', seePublicPhotos: true, requestPrivatePhotos: true,
-      seeLikesFrom: ['free', 'paid', 'vip'], seeWhoViewed: true, startConversations: true, readMessagesFrom: ['free', 'paid', 'vip'], priorityLikes: false,
+      seeLikesFrom: ['free', 'paid', 'vip'], seeWhoViewed: true, startConversations: true, readMessagesFrom: ['free', 'paid', 'vip'], priorityLikes: false, sortBrowse: true,
     },
     vip: {
       label: 'VIP', priceLabel: '$29.99/mo', seePublicPhotos: true, requestPrivatePhotos: true,
-      seeLikesFrom: ['free', 'paid', 'vip'], seeWhoViewed: true, startConversations: true, readMessagesFrom: ['free', 'paid', 'vip'], priorityLikes: true,
+      seeLikesFrom: ['free', 'paid', 'vip'], seeWhoViewed: true, startConversations: true, readMessagesFrom: ['free', 'paid', 'vip'], priorityLikes: true, sortBrowse: true,
     },
   },
 };
@@ -323,12 +323,17 @@ export const DEFAULT_MEMBERSHIP: MembershipSettings = {
 // What a member can do right now. With the paywall off everyone gets full access,
 // but priority likes still only come from members who are actually on a priority tier.
 export function effectivePerms(ms: MembershipSettings, tier: Tier): TierPerms {
-  const own = ms.tiers[tier];
+  const own = { ...ms.tiers[tier], sortBrowse: canSortBrowse(ms, tier) };
   if (ms.paywallEnabled) return own;
   return {
-    ...own, seePublicPhotos: true, requestPrivatePhotos: true, seeLikesFrom: ['free', 'paid', 'vip'], seeWhoViewed: true,
+    ...own, sortBrowse: true, seePublicPhotos: true, requestPrivatePhotos: true, seeLikesFrom: ['free', 'paid', 'vip'], seeWhoViewed: true,
     startConversations: true, readMessagesFrom: ['free', 'paid', 'vip'],
   };
+}
+
+/** Whether a tier may sort Browse by distance or newest, as the owner set it (paywall aside). */
+export function canSortBrowse(ms: MembershipSettings, tier: Tier): boolean {
+  return ms.tiers[tier].sortBrowse ?? tier !== 'free';
 }
 
 // Cheapest tier that unlocks a permission, for upgrade prompts.

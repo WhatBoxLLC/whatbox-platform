@@ -41,6 +41,9 @@ export interface TierPerms {
   startConversations: boolean;
   readMessagesFrom: Tier[]; // a message from a sender outside this list stays sealed until upgrade
   priorityLikes: boolean; // likes go to the top of the recipient's list
+  /** Browse sorting beyond Recently active (Closest, New members). Unset on sites saved before this
+   *  existed: Free off, Paid and VIP on. Everyone has it while the paywall is off. */
+  sortBrowse?: boolean;
 }
 
 export interface MembershipSettings {
@@ -381,6 +384,7 @@ export interface MemberCard {
   headline: string;
   likedByMe: boolean;
   isNew: boolean; // joined recently
+  vip: boolean; // on the VIP tier: marked so they stand out in Browse
 }
 
 export interface StrictPrefs { seeking: boolean; age: boolean; distance: boolean }

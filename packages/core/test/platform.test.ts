@@ -726,3 +726,16 @@ test('browse sorts by last active by default, with closest and newest options', 
   const closest = (await api.search({ withinMiles: null, pageSize: 48, sort: 'closest' })).people.map((p) => p.miles ?? 1e9);
   assert.deepEqual(closest, [...closest].sort((a, b) => a - b));
 });
+
+test('paywall on: Free can only sort by last active; Paid can sort by distance and newest', async () => {
+  const { api, mp } = await signIn();
+  const admin = await ownerAdmin(mp);
+  assert.ok((await api.search({ sort: 'closest', withinMiles: null })).people.length, 'everyone can sort while the paywall is off');
+  await admin.updateSite('site_afterh', { settings: { membership: { paywallEnabled: true } } });
+  assert.ok((await api.search({ withinMiles: null })).people.length);
+  await assert.rejects(api.search({ sort: 'closest' }), (e: unknown) => e instanceof ApiError && e.status === 402);
+  await assert.rejects(api.search({ sort: 'newest' }), (e: unknown) => e instanceof ApiError && e.status === 402);
+  assert.equal((await api.me()).perms.sortBrowse, false);
+  await admin.updateSite('site_afterh', { settings: { membership: { tiers: { free: { sortBrowse: true } } } } });
+  assert.ok((await api.search({ sort: 'newest', withinMiles: null })).people.length);
+});

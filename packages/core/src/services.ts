@@ -370,6 +370,7 @@ export class Platform {
         headline: this.headline(ctx.site, m),
         likedByMe: liked.has(m.id),
         isNew: now.getTime() - Date.parse(m.createdAt) < ctx.site.settings.discover.newMemberDays * 86_400_000,
+        vip: this.tierOf(m) === 'vip',
       };
     });
   }
@@ -674,6 +675,7 @@ export class Platform {
     const byId = new Map(rows.map((m) => [m.id, m]));
 
     const sort = f.sort ?? 'recent';
+    if (sort !== 'recent' && !this.perms(ctx).sortBrowse) throw this.upgradeError(ctx, (p) => p.sortBrowse !== false, 'sort by distance or new members');
     const vipFrom = new Set((await ctx.repo.listLikesTo(ctx.me.id)).filter((l) => l.vip).map((l) => l.fromId));
     const score = new Map(cards.map((c) => [c.id, this.score(ctx, byId.get(c.id)!, !!c.mainPhoto, vipFrom.has(c.id))]));
     cards.sort((a, b) => {

@@ -487,7 +487,7 @@ function swingandscore(site: Site): Draft[] {
         'When you add a photo marked explicit, you confirm that everyone in it is an adult and agreed to it. We keep a record of that confirmation.',
         'Explicit photos can only be private photos. They are reviewed by our team before anyone sees them, and only members you approve can view them.',
         'Never post a photo of anyone who did not agree to it, a photo taken without someone knowing, or a photo that is not yours.',
-        'Is a photo of you here without your consent? Use the report link on the photo, or contact us through the help link. You do not need an account. We remove reported photos while we look into them.',
+        'Is a photo of you here without your consent, or does a photo show someone under 18? Use our [report form](/report-content). You do not need an account. We remove reported photos while we look into them.',
       ].join('\n\n'),
     },
     safetyTips(n, [

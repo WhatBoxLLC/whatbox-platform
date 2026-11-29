@@ -50,6 +50,10 @@ export class PublicController extends SiteScoped {
   @Get('site/pages/:slug') async page(@Req() r: Request, @Param('slug') slug: string) {
     return (await this.p.publicPage(await this.site(r), slug)) ?? null;
   }
+  // Public "Report content" form: anyone can ask for content to be removed.
+  @Post('site/takedown') async takedown(@Req() r: Request, @Body() b: any) {
+    return this.p.submitTakedown(await this.site(r), { name: b?.name, contact: b?.contact, where: b?.where, details: b?.details, aboutMe: b?.aboutMe === true }, { ip: r.ip });
+  }
   @Post('auth/start') async start(@Req() r: Request, @Body() b: { channel: 'email' | 'phone'; target: string }) {
     return this.p.startVerification(await this.site(r), b.channel, String(b.target ?? ''), { ip: r.ip });
   }
@@ -109,18 +113,18 @@ export class MeController extends SiteScoped {
   @Patch() async update(@Req() r: Request, @Body() b: any) { return this.p.updateProfile(await this.ctx(r), b); }
   @Post('photos') async addPhoto(@Req() r: Request, @Body() b: any) {
     // JSON route: placeholder tones (tests) or data URIs when PHOTO_STORE=inline. Real files use /photos/upload.
-    return this.p.addPhoto(await this.ctx(r), { kind: b.kind, rating: b.rating, url: b.url, tone: b.tone });
+    return this.p.addPhoto(await this.ctx(r), { kind: b.kind, rating: b.rating, url: b.url, tone: b.tone, consent: b.consent === true });
   }
   @Post('photos/upload')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
-  async uploadPhoto(@Req() r: Request, @UploadedFile() file: { buffer: Buffer } | undefined, @Body() b: { kind?: string; rating?: string }) {
+  async uploadPhoto(@Req() r: Request, @UploadedFile() file: { buffer: Buffer } | undefined, @Body() b: { kind?: string; rating?: string; consent?: string }) {
     const ctx = await this.ctx(r);
     if (!file?.buffer?.length) throw new RuleError('no_file', 'Choose a photo to upload.');
     const img = await normalizeImage(file.buffer);
-    return this.p.addPhoto(ctx, { kind: b.kind as PhotoKind, rating: b.rating as PhotoRating, file: img });
+    return this.p.addPhoto(ctx, { kind: b.kind as PhotoKind, rating: b.rating as PhotoRating, file: img, consent: b.consent === 'true' });
   }
   @Patch('photos/:id') async updPhoto(@Req() r: Request, @Param('id') id: string, @Body() b: any) {
-    return this.p.updatePhoto(await this.ctx(r), id, { kind: b.kind, rating: b.rating });
+    return this.p.updatePhoto(await this.ctx(r), id, { kind: b.kind, rating: b.rating, consent: b.consent === true });
   }
   @Delete('photos/:id') async delPhoto(@Req() r: Request, @Param('id') id: string) { return this.p.deletePhoto(await this.ctx(r), id); }
   @Post('push') async push(@Req() r: Request, @Body() b: { token?: string; platform?: string }) {

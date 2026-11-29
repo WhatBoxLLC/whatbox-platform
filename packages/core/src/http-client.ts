@@ -95,6 +95,7 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
       const fd = new FormData();
       fd.append('kind', input.kind);
       if (input.rating) fd.append('rating', input.rating);
+      if (input.consent) fd.append('consent', 'true');
       if (typeof document !== 'undefined') fd.append('file', await (await fetch(input.url)).blob(), 'photo');
       else fd.append('file', { uri: input.url, name: 'photo.jpg', type: 'image/jpeg' } as unknown as Blob);
       return req('POST', '/v1/me/photos/upload', fd);

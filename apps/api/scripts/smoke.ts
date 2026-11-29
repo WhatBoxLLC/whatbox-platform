@@ -16,6 +16,20 @@ const base = process.env.API_URL ?? 'http://localhost:4000';
   const me = await api.me();
   assert.equal(me.member.displayName, 'Alex');
 
+  // Faster sign-in: an optional password (argon2id), the device list, signing other devices out
+  await api.setPassword('smoke test kettle song');
+  const pwApi = createHttpMemberApi(base, 'afterh', 'ios');
+  await assert.rejects(pwApi.signInWithPassword(DEMO_MEMBER_EMAIL, 'not the password at all'), /don't match/);
+  pwApi.setToken((await pwApi.signInWithPassword(DEMO_MEMBER_EMAIL, 'smoke test kettle song')).token);
+  let sec = await api.security();
+  assert.ok(sec.hasPassword && sec.devices.some((d) => d.device === 'iPhone or iPad app' && d.method === 'password'));
+  sec = await api.signOutOthers();
+  assert.ok(sec.devices.every((d) => d.current));
+  await assert.rejects(pwApi.me(), /sign in/i);
+  assert.equal((await api.removePassword()).hasPassword, false);
+  assert.equal(site.signIn?.passkeys, true);
+  assert.ok((await api.passkeyOptions()).ticket);
+
   const res = await api.search({ withinMiles: 50, pageSize: 48 });
   assert.ok(res.total > 5);
   const rosa = res.people.find((p) => p.displayName === 'Rosa')!;

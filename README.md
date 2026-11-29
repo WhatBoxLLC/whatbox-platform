@@ -31,6 +31,24 @@ Demo sign-ins: member `alex@example.com`; owner `owner@whatbox.test`; WhatBox pl
 `npm run build:preview` builds the clickable preview, which runs the same core code in the browser
 with no server.
 
+## Signing in
+
+Members sign in with a 6-digit code by email or text, which always works. On top of that:
+
+- **Stay signed in.** A member's own device stays signed in for 90 days after it was last used (the
+  apps always; the web unless they untick "Keep me signed in", which ends it after 12 hours or when the
+  tab closes). Admins: 30 days after last use. Settings lists each device, with "sign out" per device,
+  "sign out all other devices" and "sign out everywhere".
+- **Optional password**, hashed with argon2id. 5 wrong tries lock it for 15 minutes (doubling each
+  round, at most a day); an emailed code still works and clears the lock.
+- **Passkeys** (Face ID, fingerprint, Windows Hello) on the web, verified with `@simplewebauthn/server`.
+  A site's passkeys belong to its own domain (afterh.com) and work on app.afterh.com. Local dev: set
+  `PASSKEY_RP_ID=localhost`. `PASSKEYS=off` hides them. The iPhone and Android apps don't offer them yet:
+  that needs the Apple Team ID and Android signing key published on each domain.
+- Adding a password or passkey needs a sign-in or confirmation in the last 30 minutes. Every change
+  emails the member a security notice. Passwords and passkeys live in their own `credentials` table,
+  never in the member record.
+
 ## Tests
 
 ```

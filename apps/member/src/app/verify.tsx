@@ -2,12 +2,14 @@ import { ApiError } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
+import { afterCodeSignIn } from '../lib/after-sign-in';
 import { useSession } from '../lib/session';
 import { AuthFrame } from '../ui/AuthFrame';
 import { Btn, ErrorText, Eyebrow, fonts, H, Notice, Txt, useTheme } from '../ui/kit';
 
 export default function Verify() {
-  const params = useLocalSearchParams<{ challengeId: string; sentTo: string; channel: string; devCode?: string }>();
+  const params = useLocalSearchParams<{ challengeId: string; sentTo: string; channel: string; devCode?: string; remember?: string }>();
+  const remember = params.remember !== '0';
   const { api, signIn } = useSession();
   const t = useTheme();
   const [code, setCode] = useState('');
@@ -27,9 +29,9 @@ export default function Verify() {
     if (value.length !== 6) { setError('Enter all 6 digits.'); return; }
     setBusy(true); setError(null);
     try {
-      const r = await api.verify(challenge!, value);
-      const me = await signIn(r.token);
-      router.replace(me?.member.profileComplete ? '/discover' : '/onboarding');
+      const r = await api.verify(challenge!, value, { remember });
+      const me = await signIn(r.token, remember);
+      await afterCodeSignIn(api, me);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Something went wrong.');
       setCode('');

@@ -17,6 +17,13 @@ function bearer(auth?: string) {
 function clientPlatform(v?: string): ClientPlatform {
   return v === 'ios' || v === 'android' ? v : 'web';
 }
+/** Where a sign-in comes from, for the device list and "stay signed in". */
+function signInMeta(r: Request, b?: { remember?: unknown }) {
+  return {
+    ip: r.ip, userAgent: String(r.headers['user-agent'] ?? '').slice(0, 300),
+    platform: clientPlatform(r.headers['x-client-platform'] as string), remember: b?.remember !== false,
+  };
+}
 
 @Catch()
 export class ErrorFilter implements ExceptionFilter {
@@ -59,10 +66,22 @@ export class PublicController extends SiteScoped {
   }
   @Post('auth/provider') async provider(@Req() r: Request, @Body() b: { provider: string; idToken: string }) {
     if (b.provider !== 'apple' && b.provider !== 'google') throw new RuleError('bad_provider', 'Unknown sign-in option.');
-    return this.p.signInWithProvider(await this.site(r), b.provider, String(b.idToken ?? ''), { ip: r.ip });
+    return this.p.signInWithProvider(await this.site(r), b.provider, String(b.idToken ?? ''), signInMeta(r));
   }
-  @Post('auth/verify') async verify(@Req() r: Request, @Body() b: { challengeId: string; code: string }) {
-    return this.p.verifyCode(await this.site(r), String(b.challengeId), String(b.code), { ip: r.ip });
+  @Post('auth/verify') async verify(@Req() r: Request, @Body() b: { challengeId: string; code: string; remember?: boolean }) {
+    return this.p.verifyCode(await this.site(r), String(b.challengeId), String(b.code), signInMeta(r, b));
+  }
+  @Post('auth/password') async password(@Req() r: Request, @Body() b: { email?: string; password?: string; remember?: boolean }) {
+    return this.p.signInWithPassword(await this.site(r), String(b.email ?? ''), String(b.password ?? '').slice(0, 200), signInMeta(r, b));
+  }
+  @Post('auth/passkey/options') async passkeyOptions(@Req() r: Request) {
+    return this.p.passkeySignInStart(await this.site(r), { ip: r.ip });
+  }
+  @Post('auth/passkey') async passkey(@Req() r: Request, @Body() b: { ticket?: string; response?: unknown; remember?: boolean }) {
+    return this.p.signInWithPasskey(await this.site(r), String(b.ticket ?? ''), b.response, signInMeta(r, b));
+  }
+  @Post('auth/sign-out-everywhere') async signOutEverywhere(@Req() r: Request) {
+    return this.p.signOutEverywhere(await this.ctx(r));
   }
   // Lost access to the old email: the new address is confirmed with a code from auth/start first.
   @Post('auth/email-change') async emailChange(@Req() r: Request, @Body() b: { challengeId?: string; code?: string; oldEmail?: string; details?: string }) {
@@ -108,6 +127,31 @@ export class GeoController extends SiteScoped {
 @Controller('v1/me')
 export class MeController extends SiteScoped {
   constructor(@Inject(PLATFORM) p: Platform) { super(p); }
+  // Settings > Sign-in and security
+  @Get('security') async security(@Req() r: Request) { return this.p.security(await this.ctx(r), bearer(r.headers.authorization)!); }
+  @Post('security/confirm/start') async confirmStart(@Req() r: Request) { return this.p.reauthStart(await this.ctx(r), { ip: r.ip }); }
+  @Post('security/confirm') async confirm(@Req() r: Request, @Body() b: { challengeId?: string; code?: string; password?: string }) {
+    return this.p.reauth(await this.ctx(r), bearer(r.headers.authorization)!, {
+      challengeId: b.challengeId ? String(b.challengeId) : undefined, code: b.code ? String(b.code) : undefined, password: b.password ? String(b.password).slice(0, 200) : undefined,
+    }, { ip: r.ip });
+  }
+  @Put('security/password') async setPassword(@Req() r: Request, @Body() b: { password?: string }) {
+    return this.p.setPassword(await this.ctx(r), bearer(r.headers.authorization)!, String(b.password ?? ''));
+  }
+  @Delete('security/password') async removePassword(@Req() r: Request) { return this.p.removePassword(await this.ctx(r), bearer(r.headers.authorization)!); }
+  @Post('security/passkeys/options') async passkeyRegOptions(@Req() r: Request) { return this.p.passkeyRegisterStart(await this.ctx(r), bearer(r.headers.authorization)!); }
+  @Post('security/passkeys') async addPasskey(@Req() r: Request, @Body() b: { ticket?: string; response?: unknown; name?: string }) {
+    return this.p.passkeyRegisterFinish(await this.ctx(r), bearer(r.headers.authorization)!, String(b.ticket ?? ''), b.response, b.name ? String(b.name) : undefined);
+  }
+  @Delete('security/passkeys/:id') async removePasskey(@Req() r: Request, @Param('id') id: string) {
+    return this.p.removePasskey(await this.ctx(r), bearer(r.headers.authorization)!, id);
+  }
+  @Delete('security/devices/:id') async signOutDevice(@Req() r: Request, @Param('id') id: string) {
+    return this.p.signOutDevice(await this.ctx(r), bearer(r.headers.authorization)!, id);
+  }
+  @Post('security/devices/sign-out-others') async signOutOthers(@Req() r: Request) {
+    return this.p.signOutOthers(await this.ctx(r), bearer(r.headers.authorization)!);
+  }
   @Get() async me(@Req() r: Request) { return this.p.myProfile(await this.ctx(r)); }
   @Get('preview') async preview(@Req() r: Request) { return this.p.previewProfile(await this.ctx(r)); }
   @Patch() async update(@Req() r: Request, @Body() b: any) { return this.p.updateProfile(await this.ctx(r), b); }
@@ -200,6 +244,7 @@ export class AdminController {
   private admin(auth?: string) { return this.p.adminFromToken(bearer(auth)); }
   @Post('auth/start') start(@Req() r: Request, @Body() b: { email: string }) { return this.p.adminStart(String(b.email ?? ''), { ip: r.ip }); }
   @Post('auth/verify') verify(@Body() b: { challengeId: string; code: string }) { return this.p.adminVerify(String(b.challengeId), String(b.code)); }
+  @Post('auth/sign-out') signOut(@Headers('authorization') a: string, @Body() b: { everywhere?: boolean }) { return this.p.adminSignOut(bearer(a), !!b?.everywhere); }
   @Get('me') async me(@Headers('authorization') a: string) {
     const ad = await this.admin(a);
     return { admin: { id: ad.id, email: ad.email, name: ad.name, role: ad.role }, sites: await this.p.adminSites(ad) };
@@ -229,8 +274,14 @@ export class AdminController {
   }
   // Every site the admin may see (all for WhatBox, their own for an owner).
   @Get('dashboard') async dashboardAll(@Headers('authorization') a: string, @Query('days') d?: string) { return this.p.adminDashboardAll(await this.admin(a), Number(d)); }
-  @Get('sites/:site/moderation') async mod(@Headers('authorization') a: string, @Param('site') s: string, @Query('status') st = 'pending') {
-    return this.p.adminModeration(await this.admin(a), s, st as any);
+  @Get('sites/:site/moderation') async mod(@Headers('authorization') a: string, @Param('site') s: string, @Query('status') st = 'pending', @Query('kind') kind?: string, @Query('confidence') confidence?: string) {
+    return this.p.adminModeration(await this.admin(a), s, st as any, { kind: kind || undefined, confidence: confidence || undefined });
+  }
+  @Get('sites/:site/moderation-risk') async riskBuckets(@Headers('authorization') a: string, @Param('site') s: string) {
+    return this.p.adminRiskBuckets(await this.admin(a), s);
+  }
+  @Post('sites/:site/moderation-risk') async bulkRisk(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: { confidence: 'high' | 'medium' | 'low'; decision: 'approve' | 'reject'; expected?: number }) {
+    return this.p.adminBulkRisk(await this.admin(a), s, b.confidence, b.decision, typeof b.expected === 'number' ? b.expected : undefined);
   }
   @Post('sites/:site/moderation/:id') async decide(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { decision: ModerationDecision; text?: string }) {
     return this.p.adminDecide(await this.admin(a), s, id, b.decision, b.text);

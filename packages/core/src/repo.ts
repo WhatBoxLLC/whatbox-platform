@@ -5,9 +5,36 @@ import type {
   Photo, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, TrafficHit, UsageKind, VerificationChallenge, View,
 } from './types';
 
-export interface AdminSession { token: string; adminId: string; expiresAt: string }
+export interface AdminSession { token: string; adminId: string; expiresAt: string; createdAt?: string; lastUsedAt?: string }
 export interface AdminChallenge { id: string; adminId: string; codeHash: string; expiresAt: string; attempts: number }
-export interface MemberSession { token: string; memberId: string; expiresAt: string }
+export type SignInMethod = 'code' | 'password' | 'passkey' | 'apple' | 'google';
+/** One signed-in device. Only the HMAC of the token is stored (as `token`); `id` is a separate random id
+ *  that is safe to show the member so they can sign that device out. Sessions from before Nov 2026 have
+ *  only token, memberId and expiresAt. */
+export interface MemberSession {
+  token: string; memberId: string; expiresAt: string;
+  id?: string;
+  createdAt?: string;
+  lastUsedAt?: string;
+  method?: SignInMethod;
+  device?: string; // "iPhone app", "Chrome on Windows"
+  remember?: boolean; // false: ends after 12 hours and never extends ("not my device")
+  reauthAt?: string; // when the member last confirmed it's them (code or password) on this device
+}
+/** A password or a passkey. Kept apart from the member record so it can never be sent to a client by accident. */
+export interface MemberCredential {
+  id: string; // pw_<memberId> or pk_<credential id>
+  memberId: string;
+  kind: 'password' | 'passkey';
+  createdAt: string;
+  lastUsedAt?: string;
+  // password
+  hash?: string;
+  fails?: number; // wrong tries in a row
+  lockedUntil?: string;
+  // passkey
+  passkey?: { credentialId: string; publicKey: string; counter: number; transports?: string[]; name: string; backedUp?: boolean };
+}
 
 export interface ControlRepo {
   listSites(): Promise<Site[]>;
@@ -19,9 +46,10 @@ export interface ControlRepo {
   listAdmins(): Promise<AdminUser[]>;
   saveAdmin(a: AdminUser): Promise<void>;
   deleteAdmin(id: string): Promise<void>;
-  saveAdminSession(s: AdminSession): Promise<void>;
+  saveAdminSession(s: AdminSession): Promise<void>; // insert or update (sliding expiry)
   getAdminSession(token: string): Promise<AdminSession | null>;
   deleteAdminSession(token: string): Promise<void>;
+  deleteAdminSessionsOf(adminId: string): Promise<void>;
   saveAdminChallenge(c: AdminChallenge): Promise<void>;
   getAdminChallenge(id: string): Promise<AdminChallenge | null>;
   deleteAdminChallenge(id: string): Promise<void>;
@@ -112,7 +140,10 @@ export interface SiteRepo {
   listReportsAbout(targetId: string): Promise<Report[]>;
   saveModeration(item: ModerationItem): Promise<void>;
   getModeration(id: string): Promise<ModerationItem | null>;
-  listModeration(status: ReviewStatus | 'all'): Promise<ModerationItem[]>;
+  /** Newest first, at most 200 (or limit). kind/confidence narrow it to one kind of item or one confidence bucket. */
+  listModeration(status: ReviewStatus | 'all', opts?: { kind?: string; confidence?: string; limit?: number }): Promise<ModerationItem[]>;
+  /** Waiting items of one kind, counted by confidence ('' for none). */
+  countPendingByConfidence(kind: string): Promise<Record<string, number>>;
   // Members with something waiting in the moderation queue (all of them, not just the first page), by kind.
   pendingModerationMembers(): Promise<{ memberId: string; kind: string }[]>;
 
@@ -144,9 +175,15 @@ export interface SiteRepo {
   // auth
   saveChallenge(c: VerificationChallenge): Promise<void>;
   getChallenge(id: string): Promise<VerificationChallenge | null>;
-  saveSession(s: MemberSession): Promise<void>;
+  saveSession(s: MemberSession): Promise<void>; // insert or update (sliding expiry)
   getSession(token: string): Promise<MemberSession | null>;
   deleteSession(token: string): Promise<void>;
+  listSessionsOf(memberId: string): Promise<MemberSession[]>;
+  // passwords and passkeys
+  listCredentials(memberId: string): Promise<MemberCredential[]>;
+  getCredential(id: string): Promise<MemberCredential | null>;
+  saveCredential(c: MemberCredential): Promise<void>;
+  deleteCredential(id: string): Promise<void>;
 
   // billing
   saveSubscription(s: Subscription): Promise<void>;
@@ -183,6 +220,8 @@ export interface Notifier {
   // Sends a verification code. Dev/preview implementations just record it.
   sendCode(args: { site: Site; channel: 'email' | 'phone'; target: string; code: string }): Promise<void>;
   sendAdminCode?(args: { email: string; code: string }): Promise<void>;
+  /** "A password was added to your account": sent whenever sign-in options change. */
+  sendSecurityNotice?(args: { site: Site; email: string; change: SecurityChange }): Promise<void>;
   /** Tells a member that someone they messaged was removed for breaking the safety guidelines. Sent regardless of email preferences. */
   sendSafetyNotice?(args: { site: Site; email: string; displayName: string }): Promise<void>;
 }
@@ -217,6 +256,23 @@ export interface WebhookUpdate { providerRef: string; status: SubscriptionStatus
 // Fans events out to open app sessions (and, in the API, to push notifications).
 export interface EventSink {
   emit(site: Site, memberId: string, event: MemberEvent): void;
+}
+
+export type SecurityChange = 'password_set' | 'password_changed' | 'password_removed' | 'passkey_added' | 'passkey_removed';
+
+/** Slow, salted password hashing. The API uses argon2id; the preview and tests use PBKDF2 from WebCrypto. */
+export interface PasswordHasher {
+  hash(password: string): Promise<string>;
+  verify(stored: string, password: string): Promise<boolean>;
+}
+
+/** WebAuthn (passkeys: Face ID, fingerprint, Windows Hello, a phone or a security key). The API implements
+ *  it with @simplewebauthn/server; it is absent in the preview, which then hides passkeys. */
+export interface PasskeyVerifier {
+  registrationOptions(site: Site, a: { userId: string; userName: string; exclude: { id: string; transports?: string[] }[] }): Promise<{ options: unknown; challenge: string }>;
+  verifyRegistration(site: Site, response: unknown, challenge: string): Promise<{ credentialId: string; publicKey: string; counter: number; transports?: string[]; backedUp?: boolean }>;
+  authenticationOptions(site: Site): Promise<{ options: unknown; challenge: string }>;
+  verifyAuthentication(site: Site, response: unknown, challenge: string, cred: { credentialId: string; publicKey: string; counter: number; transports?: string[] }): Promise<{ newCounter: number }>;
 }
 
 export interface Clock { now(): Date }

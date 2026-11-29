@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { registerForPush } from './push';
 import { Platform } from 'react-native';
 import { DEFAULT_SITE, IS_PREVIEW, memberApi } from './backend';
-import { storage } from './storage';
+import { storage, tabStorage } from './storage';
 
 interface SessionState {
   api: MemberApi;
@@ -12,8 +12,9 @@ interface SessionState {
   me: MyProfile | null;
   ready: boolean;
   signedIn: boolean;
-  signIn(token: string): Promise<MyProfile | null>;
-  signOut(): Promise<void>;
+  /** remember false: web only, the token lives in this tab until it closes. */
+  signIn(token: string, remember?: boolean): Promise<MyProfile | null>;
+  signOut(opts?: { everywhere?: boolean }): Promise<void>;
   refreshMe(): Promise<MyProfile | null>;
   setMe(me: MyProfile): void;
   switchSite(key: string): Promise<void>;
@@ -63,11 +64,11 @@ export function SessionProvider({ children, fallback }: { children: ReactNode; f
     try {
       const a = await memberApi(key);
       const s = await a.site();
-      const token = await storage.get(tokenKey(key));
+      const token = (await storage.get(tokenKey(key))) ?? tabStorage.get(tokenKey(key));
       a.setToken(token);
       let profile: MyProfile | null = null;
       if (token) {
-        try { profile = await a.me(); } catch { a.setToken(null); await storage.set(tokenKey(key), null); }
+        try { profile = await a.me(); } catch { a.setToken(null); await storage.set(tokenKey(key), null); tabStorage.set(tokenKey(key), null); }
       }
       setApi(a); setSite(s); setMe(profile); setSignedIn(!!profile); setSiteKey(key);
       if (profile?.member.profileComplete) a.unreadCount().then(setUnread).catch(() => {});
@@ -87,16 +88,18 @@ export function SessionProvider({ children, fallback }: { children: ReactNode; f
     if (!api || !site || !siteKey) return null;
     return {
       api, site, siteKey, me, ready: true, signedIn, unread,
-      async signIn(token) {
+      async signIn(token, remember = true) {
         api.setToken(token);
-        await storage.set(tokenKey(siteKey), token);
+        await storage.set(tokenKey(siteKey), remember ? token : null);
+        tabStorage.set(tokenKey(siteKey), remember ? null : token);
         const p = await api.me();
         setMe(p); setSignedIn(true);
         return p;
       },
-      async signOut() {
-        try { await api.signOut(); } catch {}
+      async signOut(opts) {
+        try { await (opts?.everywhere ? api.signOutEverywhere() : api.signOut()); } catch {}
         await storage.set(tokenKey(siteKey), null);
+        tabStorage.set(tokenKey(siteKey), null);
         setMe(null); setSignedIn(false); setUnread(0);
       },
       async refreshMe() {

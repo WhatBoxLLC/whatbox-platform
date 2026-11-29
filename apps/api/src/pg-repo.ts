@@ -2,13 +2,14 @@
 // PgControlRepo talks to the shared control database; each PgSiteRepo talks to one site's own database.
 import type {
   Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus,
-  AdminChallenge, AdminSession, AdminUser, Block, EventRsvp, SiteEvent, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
+  AdminChallenge, AdminSession, AdminUser, Block, MemberCredential, EventRsvp, SiteEvent, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
   Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
 } from '@whatbox/core';
 import type { Pool } from 'pg';
 import { NETWORK_KEEP_DAYS } from '@whatbox/core';
 
 const docs = <T>(rows: { doc: T }[]) => rows.map((r) => r.doc);
+const sessionRow = (r: any): MemberSession => ({ ...(r.doc ?? {}), token: r.token, memberId: r.member_id, expiresAt: new Date(r.expires_at).toISOString() });
 
 export class PgControlRepo implements ControlRepo {
   constructor(private db: Pool) {}
@@ -36,13 +37,21 @@ export class PgControlRepo implements ControlRepo {
     return (await this.db.query('SELECT doc FROM admins WHERE lower(email)=lower($1)', [email])).rows[0]?.doc ?? null;
   }
   async saveAdminSession(s: AdminSession) {
-    await this.db.query('INSERT INTO admin_sessions (token, admin_id, expires_at) VALUES ($1,$2,$3)', [s.token, s.adminId, s.expiresAt]);
+    await this.db.query(
+      `INSERT INTO admin_sessions (token, admin_id, expires_at, created_at, last_used_at) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (token) DO UPDATE SET expires_at=$3, last_used_at=$5`,
+      [s.token, s.adminId, s.expiresAt, s.createdAt ?? null, s.lastUsedAt ?? null],
+    );
   }
-  async getAdminSession(token: string) {
-    const r = (await this.db.query('SELECT token, admin_id, expires_at FROM admin_sessions WHERE token=$1', [token])).rows[0];
-    return r ? { token: r.token, adminId: r.admin_id, expiresAt: new Date(r.expires_at).toISOString() } : null;
+  async getAdminSession(token: string): Promise<AdminSession | null> {
+    const r = (await this.db.query('SELECT token, admin_id, expires_at, created_at, last_used_at FROM admin_sessions WHERE token=$1', [token])).rows[0];
+    return r ? {
+      token: r.token, adminId: r.admin_id, expiresAt: new Date(r.expires_at).toISOString(),
+      createdAt: r.created_at ? new Date(r.created_at).toISOString() : undefined, lastUsedAt: r.last_used_at ? new Date(r.last_used_at).toISOString() : undefined,
+    } : null;
   }
   async deleteAdminSession(token: string) { await this.db.query('DELETE FROM admin_sessions WHERE token=$1', [token]); }
+  async deleteAdminSessionsOf(adminId: string) { await this.db.query('DELETE FROM admin_sessions WHERE admin_id=$1', [adminId]); }
   async saveAdminChallenge(c: AdminChallenge) {
     await this.db.query(
       `INSERT INTO admin_challenges (id, admin_id, code_hash, expires_at, attempts) VALUES ($1,$2,$3,$4,$5)
@@ -395,11 +404,16 @@ export class PgSiteRepo implements SiteRepo {
     const r = await this.db.query(`SELECT DISTINCT doc->>'memberId' AS member_id, doc->>'kind' AS kind FROM moderation WHERE status='pending' AND coalesce(doc->>'memberId','') <> ''`);
     return r.rows.map((x: any) => ({ memberId: x.member_id as string, kind: x.kind as string }));
   }
-  async listModeration(status: ReviewStatus | 'all') {
-    const r = status === 'all'
-      ? await this.db.query('SELECT doc FROM moderation ORDER BY created_at DESC LIMIT 200')
-      : await this.db.query('SELECT doc FROM moderation WHERE status=$1 ORDER BY created_at DESC LIMIT 200', [status]);
+  async listModeration(status: ReviewStatus | 'all', opts: { kind?: string; confidence?: string; limit?: number } = {}) {
+    const r = await this.db.query(
+      `SELECT doc FROM moderation WHERE ($1::text = 'all' OR status = $1) AND ($2::text IS NULL OR doc->>'kind' = $2)
+         AND ($3::text IS NULL OR coalesce(doc->>'confidence', '') = $3) ORDER BY created_at DESC LIMIT $4`,
+      [status, opts.kind ?? null, opts.confidence ?? null, Math.min(Math.max(1, opts.limit ?? 200), 1000)]);
     return docs<ModerationItem>(r.rows);
+  }
+  async countPendingByConfidence(kind: string) {
+    const r = await this.db.query(`SELECT coalesce(doc->>'confidence', '') c, count(*)::int n FROM moderation WHERE status='pending' AND doc->>'kind'=$1 GROUP BY 1`, [kind]);
+    return Object.fromEntries(r.rows.map((x: any) => [x.c as string, x.n as number]));
   }
 
   // ---- events
@@ -436,11 +450,25 @@ export class PgSiteRepo implements SiteRepo {
   }
   async getChallenge(id: string) { return (await this.db.query('SELECT doc FROM challenges WHERE id=$1', [id])).rows[0]?.doc ?? null; }
   async saveSession(s: MemberSession) {
-    await this.db.query('INSERT INTO sessions VALUES ($1,$2,$3)', [s.token, s.memberId, s.expiresAt]);
+    const { token, memberId, expiresAt, ...doc } = s;
+    await this.db.query(
+      'INSERT INTO sessions (token, member_id, expires_at, doc) VALUES ($1,$2,$3,$4) ON CONFLICT (token) DO UPDATE SET expires_at=$3, doc=$4',
+      [token, memberId, expiresAt, doc],
+    );
   }
+  async listSessionsOf(memberId: string): Promise<MemberSession[]> {
+    const rows = (await this.db.query('SELECT * FROM sessions WHERE member_id=$1', [memberId])).rows;
+    return rows.map(sessionRow);
+  }
+  async listCredentials(memberId: string) { return docs<MemberCredential>((await this.db.query('SELECT doc FROM credentials WHERE member_id=$1', [memberId])).rows); }
+  async getCredential(id: string) { return (await this.db.query('SELECT doc FROM credentials WHERE id=$1', [id])).rows[0]?.doc ?? null; }
+  async saveCredential(c: MemberCredential) {
+    await this.db.query('INSERT INTO credentials (id, member_id, kind, doc) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO UPDATE SET doc=$4', [c.id, c.memberId, c.kind, c]);
+  }
+  async deleteCredential(id: string) { await this.db.query('DELETE FROM credentials WHERE id=$1', [id]); }
   async getSession(t: string) {
     const r = (await this.db.query('SELECT * FROM sessions WHERE token=$1', [t])).rows[0];
-    return r ? { token: r.token, memberId: r.member_id, expiresAt: iso(r.expires_at) } : null;
+    return r ? sessionRow(r) : null;
   }
   async deleteSession(t: string) { await this.db.query('DELETE FROM sessions WHERE token=$1', [t]); }
 

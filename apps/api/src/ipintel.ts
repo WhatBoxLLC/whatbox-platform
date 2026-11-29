@@ -9,7 +9,7 @@
 import { gunzipSync } from 'node:zlib';
 import { isIP } from 'node:net';
 import { Reader, type AsnResponse, type CountryResponse } from 'mmdb-lib';
-import { isHostingNetwork, type IpIntel, type NetworkInfo } from '@whatbox/core';
+import { isHostingNetwork, isRelayNetwork, type IpIntel, type NetworkInfo } from '@whatbox/core';
 import { config } from './config';
 
 type CountryRec = CountryResponse;
@@ -93,9 +93,11 @@ export class LocalIpIntel implements IpIntel {
       if (a?.autonomous_system_number) {
         out.asn = a.autonomous_system_number;
         out.org = a.autonomous_system_organization?.slice(0, 80);
-        out.hosting = isHostingNetwork(out.asn, out.org);
+        if (isRelayNetwork(out.asn, out.org)) out.relay = true;
+        else out.hosting = isHostingNetwork(out.asn, out.org);
       }
     } catch { /* ignore */ }
+    if (out.relay) delete out.country; // the relay's location, not the member's
     if (this.tor.has(ip)) out.tor = true;
     return out.country || out.asn || out.tor ? out : null;
   }

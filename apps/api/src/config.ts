@@ -20,6 +20,10 @@ export const config = {
   acsSmsFromJson: process.env.ACS_SMS_FROM_JSON ?? '', // {"*":"+18005550100"}
   push: process.env.PUSH ?? 'none', // none | expo
   expoAccessToken: process.env.EXPO_ACCESS_TOKEN === 'none' ? '' : process.env.EXPO_ACCESS_TOKEN ?? '',
+  // Passkeys (Face ID / fingerprint sign-in on the web). on | off. Each site's passkeys belong to its own domain.
+  passkeys: process.env.PASSKEYS !== 'off',
+  passkeyRpId: process.env.PASSKEY_RP_ID ?? '', // dev only: e.g. localhost
+  passkeyOrigins: (process.env.PASSKEY_ORIGINS ?? (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:8081,http://localhost:19006')).split(',').filter(Boolean),
   oauthClientsJson: process.env.OAUTH_CLIENTS_JSON ?? '', // per-site Apple / Google client IDs
   // Photos: local (dev disk), azure (Blob, container per site) or inline (prototype data URIs only)
   photoStore: (process.env.PHOTO_STORE ?? 'local') as 'local' | 'azure' | 'inline',

@@ -1,7 +1,7 @@
 // Storage interfaces. The API implements these on PostgreSQL (one database per site plus
 // a control database); the clickable preview implements them in memory.
 import type {
-  AdminUser, AuditEntry, EventRsvp, SiteEvent, Block, Favorite, MemberEvent, Pass, ContactOptIn, ContentPage, Gender, Like, Member, Message, ModerationItem,
+  AdminUser, AuditEntry, Campaign, MailSend, MailSendStatus, MemberStatus, EventRsvp, SiteEvent, Block, Favorite, MemberEvent, Pass, ContactOptIn, ContentPage, Gender, Like, Member, Message, ModerationItem,
   Photo, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, TrafficHit, UsageKind, VerificationChallenge, View,
 } from './types';
 
@@ -34,7 +34,14 @@ export interface ControlRepo {
   // Deletes expired admin sessions and codes, and old rate-limit windows.
   cleanup(nowIso: string): Promise<void>;
   usageSummary(sinceIso: string, untilIso?: string): Promise<{ siteId: string; kind: UsageKind; qty: number }[]>;
+  // Every email sent through the shared Azure email service (codes and announcements), so announcements
+  // stay under its hourly limit and leave room for sign-in codes. No addresses: site, kind and Azure's id only.
+  logMail(e: MailLogEntry): Promise<void>;
+  countMailSince(sinceIso: string): Promise<number>;
+  findMailMessage(messageId: string): Promise<{ siteId: string; kind: MailKind } | null>;
 }
+export type MailKind = 'code' | 'admin_code' | 'campaign' | 'notice';
+export interface MailLogEntry { siteId: string; kind: MailKind; at: string; messageId?: string }
 // Creates a new site's own database and schema. The preview's in-memory store needs nothing.
 export interface SiteProvisioner { provision(site: Site): Promise<void> }
 
@@ -57,7 +64,9 @@ export interface SiteRepo {
   deleteMember(id: string): Promise<void>; // the member and everything that references them
   saveMember(m: Member): Promise<void>;
   queryMembers(q: MemberQuery): Promise<Member[]>;
-  listAllMembers(limit: number, offset: number, search?: string): Promise<{ total: number; rows: Member[] }>;
+  listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus): Promise<{ total: number; rows: Member[] }>;
+  listDeletedBefore(beforeIso: string): Promise<string[]>; // ids of deleted accounts due to be erased
+  deleteSessionsOf(memberId: string): Promise<void>;
 
   // photos
   listPhotos(memberId: string): Promise<Photo[]>;
@@ -104,6 +113,18 @@ export interface SiteRepo {
   saveModeration(item: ModerationItem): Promise<void>;
   getModeration(id: string): Promise<ModerationItem | null>;
   listModeration(status: ReviewStatus | 'all'): Promise<ModerationItem[]>;
+  // Members with something waiting in the moderation queue (all of them, not just the first page), by kind.
+  pendingModerationMembers(): Promise<{ memberId: string; kind: string }[]>;
+
+  // announcement emails
+  saveCampaign(c: Campaign): Promise<void>;
+  getCampaign(id: string): Promise<Campaign | null>;
+  listCampaigns(): Promise<Campaign[]>;
+  addMailSends(rows: MailSend[]): Promise<number>; // skips members already queued for that campaign
+  dueMailSends(campaignId: string, nowIso: string, limit: number): Promise<MailSend[]>;
+  saveMailSend(row: MailSend): Promise<void>;
+  findMailSend(messageId: string): Promise<MailSend | null>;
+  mailCounts(campaignId: string): Promise<Partial<Record<MailSendStatus, number>>>;
 
   // site events
   listEvents(): Promise<SiteEvent[]>;
@@ -164,6 +185,11 @@ export interface Notifier {
   sendAdminCode?(args: { email: string; code: string }): Promise<void>;
   /** Tells a member that someone they messaged was removed for breaking the safety guidelines. Sent regardless of email preferences. */
   sendSafetyNotice?(args: { site: Site; email: string; displayName: string }): Promise<void>;
+}
+
+// Announcement email through the site's own sender. Returns Azure's message id for the delivery report.
+export interface MailSender {
+  send(args: { site: Site; to: string; subject: string; html: string; text: string; headers?: Record<string, string> }): Promise<{ messageId: string }>;
 }
 
 // Photo files. Each site has its own container, so a key from one site can never be read on another.

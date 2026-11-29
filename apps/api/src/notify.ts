@@ -3,7 +3,7 @@
 // arriving on a shared phone or inbox gives nothing away (sensitive sites especially).
 import { EmailClient } from '@azure/communication-email';
 import { SmsClient } from '@azure/communication-sms';
-import { type Notifier, safetyNoticeContent, type Site } from '@whatbox/core';
+import { type MailSender, type Notifier, safetyNoticeContent, type Site } from '@whatbox/core';
 import { config } from './config';
 
 export function codeText(site: Site, code: string) {
@@ -23,7 +23,16 @@ export const consoleNotifier: Notifier = {
   },
 };
 
-export class AcsNotifier implements Notifier {
+// Dev: announcement emails are logged (address masked), never sent.
+export const consoleMailer: MailSender = {
+  async send({ site, to, subject }) {
+    const id = 'dev_' + Math.random().toString(36).slice(2);
+    console.log(`[mail] ${site.slug} ${mask(to)} "${subject}" id=${id}`);
+    return { messageId: id };
+  },
+};
+
+export class AcsNotifier implements Notifier, MailSender {
   private email: EmailClient;
   private sms: SmsClient;
   constructor(
@@ -60,6 +69,20 @@ export class AcsNotifier implements Notifier {
     if (!res.successful) throw new Error(`SMS send failed: ${res.httpStatusCode} ${res.errorMessage ?? ''}`);
   }
 
+  // Announcement email from the site's own sender, with one-click unsubscribe headers.
+  async send({ site, to, subject, html, text, headers }: Parameters<MailSender['send']>[0]) {
+    const from = this.siteSender(site);
+    if (!from) throw new Error(`No email sender configured for ${site.id}`);
+    const id = await this.sendEmail(`${site.slug} announcement ${mask(to)}`, from, {
+      senderAddress: from,
+      recipients: { to: [{ address: to }] },
+      content: { subject, html, plainText: text },
+      headers,
+      disableUserEngagementTracking: true, // no open or click tracking
+    });
+    return { messageId: id };
+  }
+
   async sendAdminCode({ email, code }: { email: string; code: string }) {
     const from = this.emailFrom['admin'] ?? this.emailFrom['*'];
     if (!from) throw new Error('No admin email sender configured');
@@ -92,12 +115,14 @@ export class AcsNotifier implements Notifier {
 
   // Waits only for Azure to accept the message (delivery is asynchronous) and logs the outcome
   // with the address masked, so a missing code can be traced in the API log.
-  private async sendEmail(label: string, from: string, message: Parameters<EmailClient['beginSend']>[0]) {
+  private async sendEmail(label: string, from: string, message: Parameters<EmailClient['beginSend']>[0]): Promise<string> {
     try {
       const poller = await this.email.beginSend(message);
       await poller.poll();
       const st = poller.getOperationState() as { status?: string; result?: { id?: string; status?: string } };
       console.log(`[notify] ${label} from ${from.replace(/^.*@/, '@')} accepted id=${st.result?.id ?? '?'} status=${st.result?.status ?? st.status ?? '?'}`);
+      // The operation id is the messageId in Azure's delivery report.
+      return st.result?.id ?? (poller as unknown as { getOperationId?: () => string }).getOperationId?.() ?? '';
     } catch (e) {
       const err = e as { statusCode?: number; code?: string; message?: string };
       console.error(`[notify] ${label} from ${from.replace(/^.*@/, '@')} FAILED ${err.statusCode ?? ''} ${err.code ?? ''} ${err.message ?? e}`);
@@ -114,12 +139,27 @@ function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
 
-export function createNotifier(): Notifier {
+export function createNotifier(): Notifier & Partial<MailSender> {
   if (config.notifier === 'acs') {
     if (!config.acsConnectionString) throw new Error('NOTIFIER=acs needs ACS_CONNECTION_STRING.');
     return new AcsNotifier(config.acsConnectionString, parse(config.acsEmailFromJson), parse(config.acsSmsFromJson));
   }
   return consoleNotifier;
+}
+
+/** Azure Event Grid's delivery report for one email, in the shape the platform takes. */
+export function parseDeliveryEvents(body: unknown): { validationCode?: string; reports: { messageId: string; status: string; detail?: string }[] } {
+  const list = Array.isArray(body) ? body : [body];
+  const reports: { messageId: string; status: string; detail?: string }[] = [];
+  let validationCode: string | undefined;
+  for (const e of list as { eventType?: string; type?: string; data?: any }[]) {
+    const type = e?.eventType ?? e?.type;
+    if (type === 'Microsoft.EventGrid.SubscriptionValidationEvent' && typeof e.data?.validationCode === 'string') validationCode = e.data.validationCode;
+    if (type === 'Microsoft.Communication.EmailDeliveryReportReceived' && typeof e.data?.messageId === 'string' && typeof e.data?.status === 'string') {
+      reports.push({ messageId: e.data.messageId, status: e.data.status, detail: e.data.deliveryStatusDetails?.statusMessage });
+    }
+  }
+  return { validationCode, reports };
 }
 
 function parse(json: string): Record<string, string> {

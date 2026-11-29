@@ -278,23 +278,28 @@ test('code sends are rate limited per address; admin codes are single-use and at
   await assert.rejects(admin.verify(st2.challengeId, st2.devCode!));
 });
 
-test('favorites are private bookmarks; delete account removes everything', async () => {
+test('favorites are private bookmarks; delete account hides the member and keeps them for 6 months', async () => {
   const { api, mp } = await signIn();
   const rosa = (await api.search({ pageSize: 48 })).people.find((p) => p.displayName === 'Rosa')!;
   await api.favorite(rosa.id, true);
   assert.equal((await api.profile(rosa.id)).favoritedByMe, true);
   assert.deepEqual((await api.activity('favorites')).people.map((p) => p.id), [rosa.id]);
   await assert.rejects(api.deleteAccount('nope'), /DELETE/);
-  await api.deleteAccount('DELETE');
+  const r = await api.deleteAccount('DELETE');
+  assert.ok(r.purgeAt);
   await assert.rejects(api.me());
-  // nothing about Alex is left in the site's data
+  // kept, but marked deleted
   const repo = await (mp.platform as any).deps.siteRepo('site_afterh');
-  assert.equal((await repo.listMessagesInvolving('m_afterh_demo')).length, 0);
-  assert.equal(await repo.getMember('m_afterh_demo'), null);
-  // and signing in with the same email starts a brand new account
+  const kept = await repo.getMember('m_afterh_demo');
+  assert.equal(kept.status, 'deleted');
+  assert.equal(kept.deletedReason, 'member');
+  // signing in again within the 6 months brings the account back
   const again = createLocalMemberApi(mp.platform, 'afterh', 'web');
   const st = await again.startVerification('email', DEMO_MEMBER_EMAIL);
-  assert.equal((await again.verify(st.challengeId, st.devCode!)).isNew, true);
+  const v = await again.verify(st.challengeId, st.devCode!);
+  assert.equal(v.isNew, false);
+  assert.equal((v as any).restored, true);
+  assert.equal((await repo.getMember('m_afterh_demo')).status, 'active');
 });
 
 test('Apple and Google sign-in link by verified email and stay per site', async () => {

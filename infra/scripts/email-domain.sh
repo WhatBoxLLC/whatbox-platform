@@ -17,8 +17,12 @@
 #       Once a domain is verified: adds DoNotReply, links it to Communication Services, and points
 #       the API at it, so that site's codes come from it. Domains not yet verified are skipped.
 #       The deploy workflow reads the links and senders back, so a redeploy keeps them.
+#   infra/scripts/email-domain.sh events  <resource-group> <env>
+#       Sends Azure's delivery report for every email to the API (Event Grid), so hard bounces mark the
+#       member's address bad and announcements skip it. Run once per environment, after a deploy that
+#       includes the bounce handling. Safe to re-run.
 set -euo pipefail
-STEP="${1:?step: check, records, verify or link}"; RG="${2:?resource group}"; ENV="${3:?env}"; shift 3
+STEP="${1:?step: check, records, verify, link or events}"; RG="${2:?resource group}"; ENV="${3:?env}"; shift 3
 PREFIX="${PREFIX:-whatbox}"
 SVC="$PREFIX-$ENV-email"; API="$PREFIX-$ENV-api"
 ACS=$(az communication list -g "$RG" --query "[0].name" -o tsv)
@@ -140,6 +144,28 @@ link)
   az communication update -n "$ACS" -g "$RG" --linked-domains $ids -o none
   az containerapp update -n "$API" -g "$RG" --set-env-vars "ACS_EMAIL_FROM_JSON=$from" -o none
   echo "API senders: $from"
+  ;;
+events)
+  if ! az provider show -n Microsoft.EventGrid --query registrationState -o tsv 2>/dev/null | grep -q Registered; then
+    az provider register -n Microsoft.EventGrid --wait -o none
+  fi
+  acs_id=$(az communication show -n "$ACS" -g "$RG" --query id -o tsv)
+  fqdn=$(az containerapp show -n "$API" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv)
+  kv=$(az keyvault list -g "$RG" --query "[0].name" -o tsv)
+  key=$(az keyvault secret show --vault-name "$kv" -n mail-events-key --query value -o tsv)
+  [ -n "$key" ] || { echo "No mail-events-key in $kv yet: deploy this environment first."; exit 1; }
+  # The API answers Event Grid's validation handshake only once it runs a build with bounce handling.
+  code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "https://$fqdn/v1/hooks/email-events?key=$key" -H 'Content-Type: application/json' -d '[]')
+  [ "$code" = 200 ] || { echo "The API at $fqdn doesn't take delivery reports yet (HTTP $code). Deploy the latest main first."; exit 1; }
+  topic="$PREFIX-$ENV-acs-events"
+  az eventgrid system-topic show -n "$topic" -g "$RG" -o none 2>/dev/null || \
+    az eventgrid system-topic create -n "$topic" -g "$RG" --location global --topic-type Microsoft.Communication.CommunicationServices --source "$acs_id" -o none
+  az eventgrid system-topic event-subscription delete -n email-delivery --system-topic-name "$topic" -g "$RG" --yes -o none 2>/dev/null || true
+  az eventgrid system-topic event-subscription create -n email-delivery --system-topic-name "$topic" -g "$RG" \
+    --endpoint "https://$fqdn/v1/hooks/email-events?key=$key" --endpoint-type webhook \
+    --included-event-types Microsoft.Communication.EmailDeliveryReportReceived \
+    --max-delivery-attempts 30 --event-ttl 1440 -o none
+  echo "Delivery reports from $ACS now go to https://$fqdn/v1/hooks/email-events (key hidden)."
   ;;
 *) echo "unknown step: $STEP"; exit 2 ;;
 esac

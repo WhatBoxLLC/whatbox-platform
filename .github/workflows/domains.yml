@@ -11,6 +11,7 @@ name: Custom domains
 #   email-records: create mail.<domain> sending domains and print their DNS records
 #   email-verify:  after the records are in DNS, have Azure check them
 #   email-link:    switch each verified site's codes to DoNotReply@mail.<domain>
+#   email-events:  send Azure's delivery reports (bounces) to the API; once per environment
 on:
   workflow_dispatch:
     inputs:
@@ -22,7 +23,7 @@ on:
       step:
         description: Step
         type: choice
-        options: [records, add, bind, status, remove, email-check, email-records, email-verify, email-link]
+        options: [records, add, bind, status, remove, email-check, email-records, email-verify, email-link, email-events]
         default: records
       domains:
         description: Domains, space-separated

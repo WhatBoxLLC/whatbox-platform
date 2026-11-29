@@ -222,13 +222,13 @@ function DeleteAccount() {
   return (
     <Card style={{ gap: 10 }}>
       <H size={18} level={2}>Delete account</H>
-      <Txt sub size={14}>{`Permanently removes your profile, photos, likes and messages from ${site.name}. This can't be undone.`}</Txt>
+      <Txt sub size={14}>{`Your profile disappears from ${site.name} right away: nobody can see it, message you or find you, and we stop all emails except sign-in codes you ask for. We keep the account for 6 months in case you change your mind (just sign in again to bring it back), then erase it with your photos and messages for good.`}</Txt>
       {!open ? <Btn size="sm" kind="danger" label="Delete my account" style={{ alignSelf: 'flex-start' }} onPress={() => setOpen(true)} /> : (
         <View style={{ gap: 8 }}>
           <Field label="Type DELETE to confirm" value={confirm} onChangeText={setConfirm} autoCapitalize="characters" />
           <ErrorText error={error} />
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            <Btn size="sm" kind="danger" label="Delete forever" disabled={confirm.trim().toUpperCase() !== 'DELETE'} onPress={async () => {
+            <Btn size="sm" kind="danger" label="Delete my account" disabled={confirm.trim().toUpperCase() !== 'DELETE'} onPress={async () => {
               setError(null);
               try { await api.deleteAccount(confirm); await signOut().catch(() => {}); router.replace('/'); }
               catch (e) { setError(e instanceof ApiError ? e.message : 'Could not delete. Try again.'); }
@@ -263,6 +263,11 @@ function SettingsTab() {
         {NOTIFY_ROWS.map(([k, label]) => (
           <Toggle key={k} label={label} value={{ ...DEFAULT_NOTIFY, ...m.notify }[k]} onChange={async (v) => setMe(await api.updateMe({ notify: { [k]: v } }))} />
         ))}
+      </Card>
+      <Card style={{ gap: 8 }}>
+        <H size={18} level={2}>Email</H>
+        <Toggle label={`News and announcements from ${site.name}`} hint="A few emails a year about new features and events. Sign-in codes always arrive when you ask for one."
+          value={!m.marketingOptOutAt} onChange={async (v) => setMe(await api.updateMe({ emailNews: v }))} />
       </Card>
       <MembershipCard />
       <Card style={{ gap: 10 }}>

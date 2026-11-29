@@ -5,7 +5,9 @@ import { buildModule, ErrorFilter } from './app';
 import { config } from './config';
 import { createPlatform } from './db';
 import { LocalPhotoStore } from './photos';
-import { startCleanup } from './cleanup';
+import { startCleanup, startMailer } from './cleanup';
+import { parseDeliveryEvents } from './notify';
+import { timingSafeEqual } from 'node:crypto';
 
 async function main() {
   const { platform, photos, events, control } = createPlatform({ ipIntel: true });
@@ -75,6 +77,30 @@ async function main() {
       await platform.recordPageView(site, { path: b.p, referrer: b.r, ip: req.ip, userAgent: req.headers['user-agent'] });
     } catch { /* counting must never break a page */ }
   });
+  // Azure Event Grid: delivery reports for every email (bounces). The URL carries a shared key.
+  http.post('/v1/hooks/email-events', json({ limit: '1mb', type: () => true }), async (req, res) => {
+    const key = String(req.query.key ?? '');
+    const want = config.mailEventsKey;
+    if (!want || key.length !== want.length || !timingSafeEqual(Buffer.from(key), Buffer.from(want))) { res.status(404).end(); return; }
+    const { validationCode, reports } = parseDeliveryEvents(req.body);
+    if (validationCode) { res.json({ validationResponse: validationCode }); return; }
+    try {
+      for (const r of reports) await platform.handleMailDelivery(r);
+      res.status(200).json({ ok: true });
+    } catch (e) {
+      console.error('[mail] delivery report failed', (e as Error).message);
+      res.status(500).end(); // Event Grid retries
+    }
+  });
+  // One-click unsubscribe (RFC 8058) from the inbox's own button: POST, no sign-in, no body needed.
+  // A plain GET (a link scanner or a click) only goes to the confirmation page, which asks first.
+  http.post('/v1/unsubscribe/:site', async (req, res) => {
+    try {
+      const site = await platform.resolveSite(req.params.site, { allowSuspended: true });
+      await platform.unsubscribe(site, String(req.query.m ?? ''), String(req.query.t ?? ''));
+      res.status(200).json({ ok: true });
+    } catch { res.status(400).json({ ok: false }); }
+  });
   // Live events (server-sent events). Clients connect with their normal session header.
   http.get('/v1/events', async (req, res) => {
     let site, ctx;
@@ -126,6 +152,7 @@ body:JSON.stringify({ref:${js(q.ref)},sub:${js(q.sub)},status:'active',periodEnd
     });
   }
   if (config.cleanupMinutes > 0) startCleanup(platform, config.cleanupMinutes);
+  if (config.mailTickSeconds > 0) startMailer(platform, config.mailTickSeconds);
   await app.listen(config.port);
   console.log(`WhatBox API listening on :${config.port}`);
 }

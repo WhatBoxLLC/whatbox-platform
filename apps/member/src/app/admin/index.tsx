@@ -1,7 +1,7 @@
 // Owner Admin: one login, a site switcher, and per-site moderation, members, fields, pages and settings.
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
-  ApiError, type AdminApi, type AdminEventRow, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
+  ApiError, type AdminApi, type CampaignView, type MemberStatus, type AdminEventRow, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView,
   type AdminConversationRow, type AdminMessageRow, type SuspendReason,
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
@@ -25,11 +25,12 @@ const ADMIN_THEME: SiteTheme = {
   accentSoft: '#E3ECEA', second: '#D98A5F', alert: '#9A4A2E', headingFont: 'Bricolage Grotesque', bodyFont: 'Figtree', radius: 10,
 };
 const TOKEN_KEY = 'whatbox.admin.token';
-type Tab = 'overview' | 'moderation' | 'members' | 'fields' | 'events' | 'pages' | 'settings';
+type Tab = 'overview' | 'moderation' | 'members' | 'email' | 'fields' | 'events' | 'pages' | 'settings';
 const TABS: { key: Tab; label: string; icon: IconName }[] = [
   { key: 'overview', label: 'Dashboard', icon: 'grid' },
   { key: 'moderation', label: 'Moderation', icon: 'shield' },
   { key: 'members', label: 'Members', icon: 'users' },
+  { key: 'email', label: 'Email members', icon: 'send' },
   { key: 'fields', label: 'Profile fields', icon: 'sliders' },
   { key: 'events', label: 'Events', icon: 'calendar' },
   { key: 'pages', label: 'Public pages', icon: 'file' },
@@ -200,6 +201,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
               {tab === 'overview' ? <><SiteDashboardView api={api} siteId={siteId} onModeration={() => setTab('moderation')} /><Overview stats={stats} site={site} go={setTab} /><AuditList api={api} siteId={siteId} refreshKey={site} /></> : null}
               {tab === 'moderation' ? <Moderation api={api} siteId={siteId} niche={!!site.settings.niche} onChange={reloadStats} /> : null}
               {tab === 'members' ? <Members api={api} siteId={siteId} /> : null}
+              {tab === 'email' ? <EmailMembers api={api} site={site} go={setTab} /> : null}
               {tab === 'fields' ? <Fields api={api} site={site} onSite={setSite} /> : null}
               {tab === 'events' ? <Events api={api} site={site} /> : null}
               {tab === 'pages' ? <Pages api={api} site={site} /> : null}
@@ -272,6 +274,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
     profile: ['Profile text', 'Looks fine', 'Clear all of "About me"'],
     risk: ['Possible scammer', 'Looks fine', 'Suspend member'],
     member: ['Account review', 'Looks fine', 'Suspend account'],
+    email: ['Lost access to email', 'Move account to the new email', 'Decline'],
   };
   const runNiche = async () => {
     setNicheRun({ busy: true });
@@ -319,13 +322,13 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
             </Pressable>
           ) : (
             <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: i.kind === 'message' ? '#FFF4E5' : t.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name={i.kind === 'message' ? 'chat' : i.kind === 'report' || i.kind === 'member' ? 'flag' : i.kind === 'risk' ? 'globe' : 'user'} color={i.kind === 'message' ? '#8A5A12' : t.accent} />
+              <Icon name={i.kind === 'message' ? 'chat' : i.kind === 'report' || i.kind === 'member' ? 'flag' : i.kind === 'risk' ? 'globe' : i.kind === 'email' ? 'send' : 'user'} color={i.kind === 'message' ? '#8A5A12' : t.accent} />
             </View>
           )}
           <View style={{ flex: 1, minWidth: 240, gap: 6 }}>
             <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <Txt bold>{labels[i.kind][0]}</Txt>
-              <Txt sub size={14}>{i.kind === 'report' || i.kind === 'member' ? 'about' : 'from'} {i.memberName} · {relTime(i.createdAt)}</Txt>
+              <Txt sub size={14}>{i.kind === 'report' || i.kind === 'member' ? 'about' : i.kind === 'email' ? 'for' : 'from'} {i.memberName} · {relTime(i.createdAt)}</Txt>
               {i.status !== 'pending' ? <Badge label={i.status} tone="dark" /> : null}
             </View>
             {i.messageBody ? <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Txt size={15}>"{i.messageBody}"</Txt></View> : null}
@@ -521,11 +524,17 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
   const [data, setData] = useState<{ total: number; rows: AdminMemberRow[] } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [suspendFirst, setSuspendFirst] = useState(false);
-  const load = useCallback(() => api.members(siteId, { search, page }).then(setData), [api, siteId, search, page]);
+  const [status, setStatus] = useState<MemberStatus | undefined>(undefined);
+  const load = useCallback(() => api.members(siteId, { search, page, status }).then(setData), [api, siteId, search, page, status]);
   useEffect(() => { load(); }, [load]);
+  const filters: [MemberStatus | undefined, string][] = [[undefined, 'All'], ['active', 'Active'], ['suspended', 'Suspended'], ['deleted', 'Deleted']];
   return (
     <View style={{ gap: 14 }}>
       <Field label="Search by name or city" value={search} onChangeText={(v) => { setSearch(v); setPage(1); }} />
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        {filters.map(([k, label]) => <Chip key={label} label={label} selected={status === k} onPress={() => { setStatus(k); setPage(1); }} />)}
+      </View>
+      {status === 'deleted' ? <Txt sub size={13}>Deleted accounts are hidden from every member and never emailed. They are erased for good 6 months after deletion. A member who signs in again before then gets their account back.</Txt> : null}
       {!data ? <Loading /> : (
         <Card pad={0} style={{ overflow: 'hidden' }}>
           {data.rows.map((m, idx) => (
@@ -535,15 +544,18 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
                   <Txt bold color={t.accent}>{m.displayName || 'No name yet'}{m.age ? `, ${m.age}` : ''}</Txt>
                   {m.tier !== 'free' ? <Badge label={m.tier === 'vip' ? '★ VIP' : 'Paid'} tone={m.tier === 'vip' ? 'alert' : 'accent'} /> : null}
                   {m.status === 'suspended' ? <Badge label="Suspended" tone="alert" /> : null}
+                  {m.status === 'deleted' ? <Badge label={m.deletedReason === 'bounced' ? 'Removed: email bounced' : m.deletedReason === 'admin' ? 'Deleted by admin' : 'Deleted by member'} tone="dark" /> : null}
+                  {m.emailBounced && m.status !== 'deleted' ? <Badge label="Email bounced" tone="alert" /> : null}
+                  {m.optedOut ? <Badge label="No emails" tone="dark" /> : null}
                   {m.reports ? <Badge label={`${m.reports} report${m.reports > 1 ? 's' : ''}`} tone="alert" /> : null}
                   {m.flags.map((f) => <Badge key={f.code} label={RISK_BADGE[f.code]} tone={f.review ? 'alert' : 'dark'} />)}
                 </View>
-                <Txt sub size={13}>{m.city || 'No city yet'} · {m.photoCount} photos · joined {relTime(m.createdAt)} · active {relTime(m.lastActiveAt)}</Txt>
+                <Txt sub size={13}>{m.city || 'No city yet'} · {m.photoCount} photos · joined {relTime(m.createdAt)} · active {relTime(m.lastActiveAt)}{m.purgeAt ? ` · erased for good on ${new Date(m.purgeAt).toLocaleDateString()}` : ''}</Txt>
                 {m.flags[0] ? <Txt size={13} color={t.alert}>{m.flags[0].text}</Txt> : null}
               </Pressable>
               <Segmented<Tier> value={m.tier} onChange={async (tier) => { await api.setMemberTier(siteId, m.id, tier); load(); }}
                 options={TIERS.map((x) => ({ value: x, label: x === 'free' ? 'Free' : x === 'paid' ? 'Paid' : 'VIP' }))} />
-              <Btn size="sm" kind={m.status === 'active' ? 'danger' : 'secondary'} label={m.status === 'active' ? 'Suspend…' : 'Reinstate'}
+              <Btn size="sm" kind={m.status === 'active' ? 'danger' : 'secondary'} label={m.status === 'active' ? 'Suspend…' : m.status === 'deleted' ? 'Restore' : 'Reinstate'}
                 onPress={async () => { if (m.status === 'active') { setSuspendFirst(true); setOpenId(m.id); } else { await api.setMemberStatus(siteId, m.id, 'active'); load(); } }} />
             </View>
           ))}
@@ -606,6 +618,9 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                     <Txt sub size={15}>{[p.city, p.region].filter(Boolean).join(', ') || 'No location yet'}</Txt>
                     <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                       {data.status === 'suspended' ? <Badge label="Suspended" tone="alert" /> : null}
+                      {data.status === 'deleted' ? <Badge label={`Deleted${data.purgeAt ? `, erased ${new Date(data.purgeAt).toLocaleDateString()}` : ''}`} tone="dark" /> : null}
+                      {data.emailBounced ? <Badge label="Email bounced" tone="alert" /> : null}
+                      {data.optedOut ? <Badge label="No emails" tone="dark" /> : null}
                       {!data.profileComplete ? <Badge label="Profile not finished" tone="dark" /> : null}
                       {p.verified ? <Badge label="Verified" /> : null}
                       {data.imported ? <Badge label="Imported from the old site" tone="dark" /> : null}
@@ -789,6 +804,148 @@ function MessageReview({ api, siteId, memberId, name }: { api: AdminApi; siteId:
           {r.held ? <Badge label={`${r.held} held`} tone="dark" /> : null}
         </Pressable>
       ))}
+    </View>
+  );
+}
+
+/**
+ * Announcement emails, e.g. the relaunch note to members of the old site. Nothing is sent until the
+ * admin presses Start and confirms. Sending goes a few at a time, under Azure's hourly limit.
+ */
+function EmailMembers({ api, site, go }: { api: AdminApi; site: Site; go: (t: Tab) => void }) {
+  const t = useTheme();
+  const [list, setList] = useState<CampaignView[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => api.campaigns(site.id).then(setList, (e) => setError(e instanceof ApiError ? e.message : 'Could not load.')), [api, site.id]);
+  useEffect(() => { load(); }, [load]);
+  // While sending, refresh the counts every half minute.
+  useEffect(() => {
+    if (!list?.some((c) => c.status === 'sending')) return;
+    const id = setInterval(load, 30_000);
+    return () => clearInterval(id);
+  }, [list, load]);
+  if (!list) return error ? <Notice tone="error">{error}</Notice> : <Loading />;
+  const current = list[0];
+  return (
+    <View style={{ gap: 16 }}>
+      {!current ? (
+        <Card style={{ gap: 10 }}>
+          <H size={18} level={2}>Invite members back</H>
+          <Txt sub size={15}>{`Start from a ready-made relaunch email for ${site.name}: the site is brand new, free for now, and it's the best time to come back and update a profile. You can change every word before anything is sent.`}</Txt>
+          <Btn label="Start from the relaunch email" style={{ alignSelf: 'flex-start' }} onPress={async () => { await api.saveCampaign(site.id, {}); load(); }} />
+        </Card>
+      ) : <CampaignEditor key={current.id + current.updatedAt} api={api} site={site} c={current} onChange={load} go={go} />}
+      {list.length > 1 ? (
+        <Card style={{ gap: 6 }}>
+          <Txt bold>Earlier emails</Txt>
+          {list.slice(1).map((c) => <Txt key={c.id} sub size={14}>{c.name} · {c.status} · {(c.counts.sent ?? 0) + (c.counts.delivered ?? 0)} sent</Txt>)}
+        </Card>
+      ) : null}
+      <Txt sub size={13} style={{ color: t.sub }}>Who gets it: active members with a working email who haven't unsubscribed. Suspended and deleted accounts, bounced addresses and members waiting in the moderation queue are left out, and are checked again just before each email goes.</Txt>
+    </View>
+  );
+}
+
+const SEND_LABELS: [keyof CampaignView['counts'], string][] = [
+  ['waiting', 'Waiting'], ['sent', 'Sent'], ['delivered', 'Delivered'], ['bounced', 'Bounced'], ['retry', 'Will retry'], ['failed', 'Failed'], ['skipped', 'Skipped'],
+];
+
+function CampaignEditor({ api, site, c, onChange, go }: { api: AdminApi; site: Site; c: CampaignView; onChange: () => void; go: (t: Tab) => void }) {
+  const t = useTheme();
+  const [f, setF] = useState({ subject: c.subject, preheader: c.preheader, heading: c.heading, body: c.body, buttonLabel: c.buttonLabel });
+  const [pv, setPv] = useState<Awaited<ReturnType<AdminApi['campaignPreview']>> | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<{ tone: 'success' | 'error' | 'warn'; text: string } | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const editable = c.status === 'draft' || c.status === 'paused';
+  const dirty = (Object.keys(f) as (keyof typeof f)[]).some((k) => f[k] !== c[k]);
+  const refreshPreview = useCallback(() => api.campaignPreview(site.id, c.id).then(setPv, () => setPv(null)), [api, site.id, c.id]);
+  useEffect(() => { refreshPreview(); }, [refreshPreview]);
+  const run = async (key: string, fn: () => Promise<unknown>, ok?: string) => {
+    setBusy(key); setNote(null);
+    try { await fn(); if (ok) setNote({ tone: 'success', text: ok }); onChange(); }
+    catch (e) { setNote({ tone: 'error', text: e instanceof ApiError ? e.message : 'That did not work.' }); }
+    finally { setBusy(null); }
+  };
+  const n = c.counts;
+  const out = (n.sent ?? 0) + (n.delivered ?? 0) + (n.bounced ?? 0) + (n.failed ?? 0);
+  const left = (n.waiting ?? 0) + (n.retry ?? 0);
+  const perHour = pv?.perHour ?? 70;
+  const hours = (count: number) => { const h = Math.ceil(count / Math.max(1, perHour)); return h <= 1 ? 'about an hour' : h < 48 ? `about ${h} hours` : `about ${Math.round(h / 24)} days`; };
+  const held = pv ? Object.entries(pv.held).filter(([k]) => k !== 'active') : [];
+  return (
+    <View style={{ gap: 16 }}>
+      <Card style={{ gap: 10 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <H size={18} level={2} style={{ flex: 1 }}>{c.name}</H>
+          <Badge label={c.status === 'draft' ? 'Draft, not sent' : c.status === 'sending' ? 'Sending' : c.status === 'paused' ? 'Paused' : 'Finished'} tone={c.status === 'sending' ? 'online' : c.status === 'paused' ? 'alert' : 'accent'} />
+        </View>
+        {c.status !== 'draft' ? (
+          <>
+            <View style={{ flexDirection: 'row', gap: 14, flexWrap: 'wrap' }}>
+              {SEND_LABELS.filter(([k]) => n[k]).map(([k, label]) => <Txt key={k} size={15}><Txt bold size={15}>{n[k]}</Txt> {label.toLowerCase()}</Txt>)}
+            </View>
+            {c.status === 'sending' && left ? <Txt sub size={14}>{`${left} to go, about ${perHour} an hour (Azure's limit, with room kept for sign-in codes). Finishes in ${hours(left)}.`}</Txt> : null}
+            {c.pausedReason ? <Notice tone="warn">{c.pausedReason}</Notice> : null}
+            {out && n.bounced ? <Txt sub size={13}>{`Bounced addresses are marked bad, and those members are removed from Browse unless they used the site in the last 30 days. See them under Members > Deleted.`}</Txt> : null}
+          </>
+        ) : null}
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          {c.status === 'sending' ? <Btn size="sm" kind="secondary" label="Pause sending" busy={busy === 'pause'} onPress={() => run('pause', () => api.pauseCampaign(site.id, c.id))} /> : null}
+          {c.status === 'paused' ? <Btn size="sm" label="Resume sending" busy={busy === 'start'} onPress={() => run('start', () => api.startCampaign(site.id, c.id))} /> : null}
+          {c.status === 'done' ? <Btn size="sm" kind="secondary" label="Write a new email" onPress={() => run('new', () => api.saveCampaign(site.id, {}))} /> : null}
+        </View>
+      </Card>
+
+      {editable ? (
+        <Card style={{ gap: 12 }}>
+          <H size={18} level={2}>Write it</H>
+          {site.settings.mode === 'sensitive' ? <Notice tone="warn" title="Keep it discreet">{`Inboxes and phone lock screens show the subject and preview line to anyone nearby. Keep them neutral: never say what ${site.name} is about.`}</Notice> : null}
+          <Field label="Subject" value={f.subject} onChangeText={(v) => setF({ ...f, subject: v })} />
+          <Field label="Preview line" hint="The grey text after the subject in most inboxes" value={f.preheader} onChangeText={(v) => setF({ ...f, preheader: v })} />
+          <Field label="Heading" value={f.heading} onChangeText={(v) => setF({ ...f, heading: v })} />
+          <Field label="Message" hint="Leave a blank line between paragraphs. {name} becomes the member's display name." value={f.body} onChangeText={(v) => setF({ ...f, body: v })} multiline style={{ minHeight: 220, textAlignVertical: 'top' }} />
+          <Field label="Button" hint="It opens the sign-in page" value={f.buttonLabel} onChangeText={(v) => setF({ ...f, buttonLabel: v })} />
+          <Btn size="sm" label="Save changes" disabled={!dirty} busy={busy === 'save'} style={{ alignSelf: 'flex-start' }} onPress={() => run('save', async () => { await api.saveCampaign(site.id, { id: c.id, ...f }); }, 'Saved.')} />
+        </Card>
+      ) : null}
+
+      <Card style={{ gap: 12 }}>
+        <H size={18} level={2}>Preview</H>
+        {!pv ? <Loading /> : (
+          <>
+            <Txt size={15}><Txt bold size={15}>Subject:</Txt> {pv.mail.subject}</Txt>
+            {Platform.OS === 'web' ? (
+              <View style={{ borderWidth: 1, borderColor: t.line, borderRadius: 10, overflow: 'hidden', height: 560 }}>
+                {/* The email's own HTML, sandboxed: no scripts, links open nothing here. */}
+                <iframe title="Email preview" srcDoc={pv.mail.html} sandbox="" style={{ border: 0, width: '100%', height: '100%' }} />
+              </View>
+            ) : <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Txt size={14}>{pv.mail.text}</Txt></View>}
+            {dirty ? <Txt sub size={13}>Save your changes to see them here.</Txt> : null}
+            {pv.problems.map((p) => <Notice key={p} tone="warn">{p}</Notice>)}
+            {pv.problems.some((p) => /postal address/.test(p)) ? <Btn size="sm" kind="secondary" label="Open Site settings" style={{ alignSelf: 'flex-start' }} onPress={() => go('settings')} /> : null}
+            {c.status === 'draft' ? (
+              <Txt size={15}>{`Would go to ${pv.eligible} members right now`}{held.length ? `, leaving out ${held.map(([k, v]) => `${v} ${k}`).join(', ')}` : ''}. At about {perHour} an hour that takes {hours(pv.eligible)}.</Txt>
+            ) : null}
+          </>
+        )}
+        {note ? <Notice tone={note.tone === 'error' ? 'error' : note.tone} icon={note.tone === 'success' ? 'check' : undefined}>{note.text}</Notice> : null}
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          <Btn size="sm" kind="secondary" label="Send me a test" busy={busy === 'test'} disabled={dirty} onPress={() => run('test', async () => {
+            const r = await api.testCampaign(site.id, c.id); setNote({ tone: 'success', text: `Test sent to ${r.sentTo}. It counts toward the hourly email limit.` });
+          })} />
+          {c.status === 'draft' && pv && !pv.problems.length && !confirm ? <Btn size="sm" label={`Start sending to ${pv.eligible} members`} disabled={dirty || !pv.eligible} onPress={() => setConfirm(true)} /> : null}
+        </View>
+        {confirm && pv ? (
+          <Notice tone="warn" title={`Send to ${pv.eligible} members?`}>
+            <Txt size={15}>Emails start going out within a minute and can't be called back once sent. You can pause at any time.</Txt>
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+              <Btn size="sm" label="Yes, start sending" busy={busy === 'start'} onPress={() => run('start', async () => { await api.startCampaign(site.id, c.id); setConfirm(false); })} />
+              <Btn size="sm" kind="secondary" label="Not yet" onPress={() => setConfirm(false)} />
+            </View>
+          </Notice>
+        ) : null}
+      </Card>
     </View>
   );
 }
@@ -1016,6 +1173,7 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
   const [accent, setAccent] = useState(site.theme.accent);
   const [hero, setHero] = useState({ url: site.theme.heroImage ?? '', alt: site.theme.heroAlt ?? '' });
   const [descriptor, setDescriptor] = useState(site.settings.billingDescriptor);
+  const [address, setAddress] = useState(site.settings.mailingAddress ?? '');
   const [plans, setPlans] = useState({ paid: site.settings.paymentPlans?.paid ?? '', vip: site.settings.paymentPlans?.vip ?? '' });
   const lim = site.settings.messageLimits;
   const [limits, setLimits] = useState({ a: String(lim.newConversationsPerHour), b: String(lim.messagesPerMinute), c: String(lim.duplicateRecipientThreshold) });
@@ -1054,6 +1212,12 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
           </View>
         </>
       ), 'Create one monthly plan per level in your processor account and paste its ID here. Members pay on the processor\'s page; WhatBox never sees card numbers. Merchant credentials are set by WhatBox, not stored here.')}
+      {section('Email', (
+        <>
+          <Field label="Postal address for emails" value={address} onChangeText={setAddress} multiline style={{ minHeight: 80 }} placeholder={'WhatBox LLC\nStreet address or PO box\nCity, State ZIP, Country'} />
+          <Btn label="Save address" size="sm" style={{ alignSelf: 'flex-start' }} onPress={() => save({ settings: { mailingAddress: address.trim() } })} />
+        </>
+      ), 'Printed at the bottom of every announcement email. US law (CAN-SPAM) requires a valid postal address; a PO box or registered mailbox is fine. Sign-in codes don\'t include it.')}
       {section('Units', (
         <Segmented<'imperial' | 'metric'> value={site.settings.units} onChange={(u) => save({ settings: { units: u } })} options={[
           { value: 'imperial', label: 'Feet and inches' }, { value: 'metric', label: 'Centimeters' },

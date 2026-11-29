@@ -73,6 +73,8 @@ export interface SiteSettings {
   };
   /** Optional Google Analytics / Google Ads tags. Off unless the owner turns them on. */
   googleTags?: GoogleTags;
+  /** Postal address printed in every announcement email (the US CAN-SPAM law requires one). */
+  mailingAddress?: string;
   /** Niche sites (DateALittle, HFriends): who Browse shows by default, and which review checks run. */
   niche?: NicheSettings;
 }
@@ -195,7 +197,11 @@ export const GENDERS: { value: Gender; label: string; plural: string }[] = [
   { value: 'trans_ftm', label: 'Trans F2M', plural: 'Trans F2M' },
 ];
 export const isGender = (v: unknown): v is Gender => GENDERS.some((g) => g.value === v);
-export type MemberStatus = 'active' | 'suspended';
+/** deleted: the member deleted their account (or their email hard-bounced). Hidden from everyone at once,
+ *  never emailed, kept for DELETED_RETENTION_DAYS so they can come back, then erased for good. */
+export type MemberStatus = 'active' | 'suspended' | 'deleted';
+export const DELETED_RETENTION_DAYS = 183; // about 6 months
+export type DeletedReason = 'member' | 'bounced' | 'admin';
 
 export interface Member {
   id: string;
@@ -241,6 +247,13 @@ export interface Member {
   identityHashes?: string[]; // HMACs of "apple:<sub>" / "google:<sub>" for social sign-in
   /** Set on members brought over from an old site: which source systems and when. */
   imported?: { sources: string[]; at: string };
+  /** When the account was deleted (status 'deleted') and why. Purged DELETED_RETENTION_DAYS later. */
+  deletedAt?: string;
+  deletedReason?: DeletedReason;
+  /** Email to this address hard-bounced: it never gets mail again until they sign in with a working one. */
+  emailBouncedAt?: string;
+  /** Said no to news and announcement emails (unsubscribe link or settings). Sign-in codes still go out. */
+  marketingOptOutAt?: string;
   /** Countries and network types seen at sign-in, derived from the IP with a local database. The IP is never kept. */
   network?: MemberNetwork;
   /** Risk review state: the open moderation item, and the flags an admin last marked as fine. */
@@ -306,8 +319,9 @@ export interface Report {
 }
 
 /** risk: where they sign in from doesn't fit their profile (see network-risk.ts).
- *  member: the account as a whole needs a look (answers that don't add up, fetish or "third" wording). refId is the member id. */
-export type ModerationKind = 'photo' | 'message' | 'report' | 'profile' | 'risk' | 'member';
+ *  member: the account as a whole needs a look (answers that don't add up, fetish or "third" wording). refId is the member id.
+ *  email: a member who lost their old email asks to move the account to a new one. */
+export type ModerationKind = 'photo' | 'message' | 'report' | 'profile' | 'risk' | 'member' | 'email';
 export interface ModerationItem {
   id: string;
   kind: ModerationKind;
@@ -322,6 +336,8 @@ export interface ModerationItem {
   createdAt: string;
   decidedAt?: string;
   decidedBy?: string;
+  /** kind 'email': a member who lost their old email asks to move their account to a new, verified one. */
+  emailChange?: { newEmailHash: string; newEmailEnc: string; newEmailMasked: string; oldEmailMasked: string; details: string };
   /** member items: the evidence, one line each (e.g. "Stature: Average height", "Height: 3′ 4″ (102 cm)"). */
   signals?: string[];
   /** member items: a key of the evidence, so a concern marked "Looks fine" isn't raised again for the same answers. */
@@ -672,6 +688,11 @@ export interface AdminMemberRow {
   age: number;
   city: string;
   status: MemberStatus;
+  deletedAt?: string;
+  deletedReason?: DeletedReason;
+  purgeAt?: string; // when a deleted account is erased for good
+  emailBounced?: boolean;
+  optedOut?: boolean;
   tier: Tier;
   createdAt: string;
   lastActiveAt: string;
@@ -687,6 +708,11 @@ export interface AdminMemberProfile {
   /** Every photo the member has, with its review status, for the admin. */
   photos: PhotoView[];
   status: MemberStatus;
+  deletedAt?: string;
+  deletedReason?: DeletedReason;
+  purgeAt?: string;
+  emailBounced?: boolean;
+  optedOut?: boolean;
   profileComplete: boolean;
   createdAt: string;
   lastActiveAt: string;
@@ -746,3 +772,35 @@ export interface GeoProvider {
   nearest(lat: number, lng: number): Promise<GeoPlace | null>;
 }
 export interface LocationInput { country: string; postal?: string; placeId?: string; lat?: number; lng?: number }
+
+// ---------- Announcement email (e.g. the relaunch note to members of the old site) ----------
+export type CampaignStatus = 'draft' | 'sending' | 'paused' | 'done';
+export interface Campaign {
+  id: string;
+  name: string; // for admins only
+  subject: string;
+  preheader: string; // the grey preview line next to the subject in most inboxes
+  heading: string;
+  body: string; // plain text; blank lines start new paragraphs; {name} becomes the member's display name
+  buttonLabel: string; // the button signs them in on the site
+  status: CampaignStatus;
+  createdAt: string;
+  updatedAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+  pausedReason?: string;
+  queued?: number; // members it was addressed to when sending started
+}
+/** One member's copy of a campaign. Waiting rows go out a few at a time, within the hourly limit. */
+export type MailSendStatus = 'waiting' | 'sent' | 'delivered' | 'bounced' | 'retry' | 'failed' | 'skipped';
+export interface MailSend {
+  campaignId: string;
+  memberId: string;
+  status: MailSendStatus;
+  attempts: number;
+  nextAt: string; // when a waiting or retry row may go out
+  messageId?: string; // Azure's id, to match the delivery report
+  sentAt?: string;
+  detail?: string; // e.g. why it was skipped or bounced
+}
+export interface CampaignView extends Campaign { counts: Partial<Record<MailSendStatus, number>>; eligibleNow?: number }

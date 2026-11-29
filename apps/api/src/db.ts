@@ -5,7 +5,7 @@ import { WorldGeo } from './geo';
 import { config } from './config';
 import { PgControlRepo, PgSiteRepo, siteDbName } from './pg-repo';
 import { createPhotoStore } from './photos';
-import { createNotifier } from './notify';
+import { consoleMailer, createNotifier } from './notify';
 import { createIdTokenVerifier } from './idp';
 import { createPaymentGateways } from './payments';
 import { PgSiteProvisioner } from './provision';
@@ -44,12 +44,17 @@ export function createPlatform(opts: { ipIntel?: boolean } = {}) {
     }
     return r;
   };
+  const notifier = createNotifier();
+  const mailer = notifier.send ? (notifier as Required<typeof notifier>) : consoleMailer;
   const events = new PgEventBus(siteRepo, config.push === 'expo' ? new ExpoPushSender() : undefined);
   const platform = new Platform({
     control,
     siteRepo,
     keys: keyProvider(),
-    notifier: createNotifier(),
+    notifier,
+    mailer,
+    publicApiUrl: config.publicApiUrl,
+    mailLimits: { hourly: config.mailHourlyLimit, reserve: config.mailCodeReserve, perMinute: config.mailPerMinute },
     photos,
     idTokens: createIdTokenVerifier(),
     events,

@@ -236,6 +236,14 @@ resource acsSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   properties: { value: acs.listKeys().primaryConnectionString }
 }
 
+// Shared secret in the URL Event Grid posts email delivery reports (bounces) to. Derived from the
+// Communication Services key, so it is stable across deploys and not guessable.
+resource mailEventsSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
+  parent: kv
+  name: 'mail-events-key'
+  properties: { value: replace(guid(acs.id, acs.listKeys().primaryKey, 'mail-events'), '-', '') }
+}
+
 resource paypalSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   parent: kv
   name: 'paypal-json'
@@ -291,6 +299,7 @@ var apiSecrets = [
   { name: 'paypal-json', keyVaultUrl: '${kvUri}secrets/paypal-json', identity: identity.id }
   { name: 'oauth-clients-json', keyVaultUrl: '${kvUri}secrets/oauth-clients-json', identity: identity.id }
   { name: 'expo-access-token', keyVaultUrl: '${kvUri}secrets/expo-access-token', identity: identity.id }
+  { name: 'mail-events-key', keyVaultUrl: '${kvUri}secrets/mail-events-key', identity: identity.id }
 ]
 var apiHost = '${name}-api.${caeDomain}'
 var memberHost = '${name}-app.${caeDomain}'
@@ -318,6 +327,12 @@ var apiEnv = [
   { name: 'TRUST_PROXY_HOPS', value: '1' }
   { name: 'EXPOSE_DEV_CODES', value: 'false' }
   { name: 'CLEANUP_MINUTES', value: '10' }
+  // Announcement email stays under Azure's default limit (100 an hour), keeping 30 for sign-in codes.
+  // Raise MAIL_HOURLY_LIMIT after Azure support raises the limit (infra/email-sending-limits.md).
+  { name: 'MAIL_HOURLY_LIMIT', value: '100' }
+  { name: 'MAIL_CODE_RESERVE', value: '30' }
+  { name: 'MAIL_PER_MINUTE', value: '20' }
+  { name: 'MAIL_EVENTS_KEY', secretRef: 'mail-events-key' }
 ]
 
 resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {

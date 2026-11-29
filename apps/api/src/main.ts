@@ -8,7 +8,7 @@ import { LocalPhotoStore } from './photos';
 import { startCleanup } from './cleanup';
 
 async function main() {
-  const { platform, photos, events, control } = createPlatform();
+  const { platform, photos, events, control } = createPlatform({ ipIntel: true });
   const app = await NestFactory.create(buildModule(platform), { bodyParser: false, logger: ['error', 'warn', 'log'] });
   app.use(json({ limit: config.photoStore === 'inline' ? '8mb' : '256kb' }));
   app.useGlobalFilters(new ErrorFilter());

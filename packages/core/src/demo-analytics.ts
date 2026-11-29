@@ -2,6 +2,7 @@
 import { addDays, utcDay } from './analytics';
 import type { SiteRepo } from './repo';
 import type { Site } from './types';
+import { riskFlags, riskReasons } from './network-risk';
 
 function rng(seed: number) {
   let x = seed || 1;
@@ -39,4 +40,18 @@ function refHost(u: string) {
   if (!u) return '';
   const h = new URL(u).hostname.replace(/^www\./, '');
   return h.startsWith('google.') ? 'google' : h === 'bing.com' ? 'bing' : h === 'duckduckgo.com' ? 'duckduckgo' : h;
+}
+
+/** Preview only: one demo member who signs in from abroad, so the "Possible scammer" review can be seen. */
+export async function seedDemoRisk(repo: SiteRepo, now: Date, memberId: string | undefined) {
+  const m = memberId ? await repo.getMember(memberId) : null;
+  if (!m || !m.country) return;
+  const at = new Date(now.getTime() - 2 * 3600e3).toISOString();
+  m.network = { countries: [{ code: m.country === 'NG' ? 'GH' : 'NG', count: 4, lastAt: at }], hosting: { org: 'M247 Europe SRL', lastAt: at } };
+  m.about = `Am a God fearing and honest man, new to this. ${m.about}`.trim();
+  const all = riskFlags(m), flags = all.filter((f) => f.review);
+  const id = 'mod_demo_risk';
+  m.risk = { openItemId: id };
+  await repo.saveMember(m);
+  await repo.saveModeration({ id, kind: 'risk', refId: m.id, memberId: m.id, summary: flags.map((f) => f.text).join(' '), reasons: riskReasons(all), status: 'pending', createdAt: at });
 }

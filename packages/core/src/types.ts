@@ -77,6 +77,8 @@ export interface SiteSettings {
   mailingAddress?: string;
   /** Niche sites (DateALittle, HFriends): who Browse shows by default, and which review checks run. */
   niche?: NicheSettings;
+  /** Couple profiles: one account for two people (SwingAndScore). Off unless set. */
+  couples?: boolean;
 }
 
 export interface NicheSettings {
@@ -136,6 +138,8 @@ export interface ProfileFieldDef {
   /** text only: longest answer (default 200), and whether it gets a multi-line box. */
   maxLength?: number;
   multiline?: boolean;
+  /** Couple sites: each partner answers this one (height, body type...). Others are shared by the couple. */
+  perPerson?: boolean;
 }
 
 export interface Site {
@@ -197,6 +201,27 @@ export const GENDERS: { value: Gender; label: string; plural: string }[] = [
   { value: 'trans_ftm', label: 'Trans F2M', plural: 'Trans F2M' },
 ];
 export const isGender = (v: unknown): v is Gender => GENDERS.some((g) => g.value === v);
+
+/** A profile is one person, or (on couple sites) one account for two people. */
+export type ProfileKind = 'single' | 'couple';
+/** Couples grouped by who's in them, for seeking and Browse. Trans women count as women, trans men as men. */
+export type CoupleMix = 'mf' | 'ff' | 'mm' | 'other';
+export const COUPLE_MIXES: { value: CoupleMix; label: string; short: string }[] = [
+  { value: 'mf', label: 'Couples (man + woman)', short: 'MF couple' },
+  { value: 'ff', label: 'Couples (two women)', short: 'FF couple' },
+  { value: 'mm', label: 'Couples (two men)', short: 'MM couple' },
+  { value: 'other', label: 'Other couples', short: 'Couple' },
+];
+export const isCoupleMix = (v: unknown): v is CoupleMix => COUPLE_MIXES.some((c) => c.value === v);
+/** The second person in a couple. The first person is the member's own gender, birth year and fields. */
+export interface Partner {
+  name?: string; // first name or nickname, optional
+  gender: Gender;
+  birthYear: number;
+  fields: Record<string, string | string[] | number | boolean>; // answers to perPerson fields only
+}
+/** One person in a couple, as other members see them. */
+export interface PersonView { name?: string; gender: Gender; age: number; details: { key: string; label: string; value: string }[] }
 /** deleted: the member deleted their account (or their email hard-bounced). Hidden from everyone at once,
  *  never emailed, kept for DELETED_RETENTION_DAYS so they can come back, then erased for good. */
 export type MemberStatus = 'active' | 'suspended' | 'deleted';
@@ -214,7 +239,14 @@ export interface Member {
   profileComplete: boolean;
   birthYear: number;
   gender: Gender;
+  /** Single people they want to meet, by gender. On couple sites this can be empty if seekingCouples isn't. */
   seeking: Gender[];
+  /** Couple sites: missing means single. */
+  kind?: ProfileKind;
+  /** Couple sites: the second person, when kind is 'couple'. */
+  partner?: Partner;
+  /** Couple sites: which couples they want to meet. */
+  seekingCouples?: CoupleMix[];
   ageMin: number;
   ageMax: number;
   city: string;
@@ -279,7 +311,14 @@ export interface Photo {
   tone?: [string, string]; // seeded placeholder silhouette colors
   sort: number;
   createdAt: string;
+  /** Adult sites: the uploader confirmed everyone shown is 18+ and agreed to the photo being taken and posted here.
+   *  Kept with the photo as a record (who and when; memberId is the uploader). */
+  consent?: { at: string; statement: string };
 }
+
+/** What an uploader confirms for each photo on an adult site. Changing the wording means a new statement. */
+export const PHOTO_CONSENT_STATEMENT =
+  'Everyone in this photo is 18 or older, agreed to the photo being taken, and agreed to it being posted on this site. I have the right to post it.';
 
 export type AccessStatus = 'requested' | 'granted' | 'denied' | 'revoked';
 export interface PrivateAccess {
@@ -321,7 +360,7 @@ export interface Report {
 /** risk: where they sign in from doesn't fit their profile (see network-risk.ts).
  *  member: the account as a whole needs a look (answers that don't add up, fetish or "third" wording). refId is the member id.
  *  email: a member who lost their old email asks to move the account to a new one. */
-export type ModerationKind = 'photo' | 'message' | 'report' | 'profile' | 'risk' | 'member' | 'email';
+export type ModerationKind = 'photo' | 'message' | 'report' | 'profile' | 'risk' | 'member' | 'email' | 'takedown';
 export interface ModerationItem {
   id: string;
   kind: ModerationKind;
@@ -338,6 +377,9 @@ export interface ModerationItem {
   decidedBy?: string;
   /** kind 'email': a member who lost their old email asks to move their account to a new, verified one. */
   emailChange?: { newEmailHash: string; newEmailEnc: string; newEmailMasked: string; oldEmailMasked: string; details: string };
+  /** kind 'takedown': a removal request from the public form (anyone, member or not). memberId is ''.
+   *  The contact address is encrypted with the site's key; admins see it decrypted in the queue. */
+  takedown?: TakedownRequest;
   /** member items: the evidence, one line each (e.g. "Stature: Average height", "Height: 3′ 4″ (102 cm)"). */
   signals?: string[];
   /** member items: a key of the evidence, so a concern marked "Looks fine" isn't raised again for the same answers. */
@@ -396,6 +438,14 @@ export interface ContentPage {
   published: boolean;
   placement: 'footer' | 'guides' | 'none';
   updatedAt: string;
+  /** Date (YYYY-MM-DD) the facts were last checked. Shown as "Last reviewed" on articles. */
+  reviewedAt?: string;
+  /** Box shown above the article: 'medical' = not medical advice, 'products' = we are not paid by these sellers. */
+  notice?: 'medical' | 'products';
+  /** Where the facts come from, listed under the article. */
+  sources?: { title: string; url: string }[];
+  /** Slugs of articles to suggest at the end. Same-category articles fill the rest. */
+  related?: string[];
 }
 
 export interface VerificationChallenge {
@@ -435,6 +485,8 @@ export interface MemberCard {
   likedByMe: boolean;
   isNew: boolean; // joined recently
   vip: boolean; // on the VIP tier: marked so they stand out in Browse
+  /** Set on couples: e.g. { mix: 'mf', ages: [38, 35] }. age is the first person's. */
+  couple?: { mix: CoupleMix; genders: [Gender, Gender]; ages: [number, number] };
 }
 
 export interface StrictPrefs { seeking: boolean; age: boolean; distance: boolean }
@@ -458,6 +510,9 @@ export interface MemberProfile extends MemberCard {
   gender: Gender;
   /** Left out when the member keeps who they're looking for private. */
   seeking?: Gender[];
+  seekingCouples?: CoupleMix[];
+  /** Couples: each partner's own details (height, body type...). Shared details stay in details. */
+  people?: PersonView[];
   /** Left out when the member keeps their age range private. */
   ageMin?: number;
   ageMax?: number;
@@ -584,6 +639,8 @@ export interface PublicSite {
   units: Units;
   /** Niche sites: Browse shows this checkbox to include members outside the niche. */
   nicheIncludeLabel?: string;
+  /** Couple profiles are on: sign-up asks single or couple, Browse can filter couples. */
+  couples: boolean;
   /** Present only when the owner turned Google tags on. restricted: sensitive site, no ad personalization or Google signals. */
   googleTags?: { ga4Id?: string; adsId?: string; adsJoinLabel?: string; restricted: boolean };
   /** Sign-in options besides the emailed code. Passkeys need server support (not in the preview). */
@@ -592,6 +649,8 @@ export interface PublicSite {
 
 export interface SearchFilters {
   seeking?: Gender[];
+  /** Couple sites: couples to include. Defaults to the member's own choice (with seeking). */
+  seekingCouples?: CoupleMix[];
   ageMin?: number;
   ageMax?: number;
   withinMiles?: number | null;
@@ -734,8 +793,14 @@ export interface AdminMemberProfile {
   country?: string;
 }
 
+/** A request to remove content, from the public "Report content" form. */
+export interface TakedownRequest { name: string; contactEnc: string; contactMasked: string; where: string; details: string; aboutMe: boolean }
+export interface TakedownInput { name?: string; contact: string; where?: string; details: string; aboutMe?: boolean }
+
 export interface ModerationView extends ModerationItem {
   memberName: string;
+  /** takedown items: the requester's contact address, decrypted for the admin who will reply. */
+  takedownContact?: string;
   photo?: PhotoView;
   messageBody?: string;
   /** Profile items: the member's whole About me as it is now (the summary is cut at 280 characters). */

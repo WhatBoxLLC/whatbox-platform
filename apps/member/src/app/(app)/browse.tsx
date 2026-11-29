@@ -1,4 +1,4 @@
-import { GENDERS, tierFor, type MemberCard, type SearchFilters, type SearchResult } from '@whatbox/core';
+import { agesLabel, COUPLE_MIXES, coupleLabel, GENDERS, tierFor, type MemberCard, type SearchFilters, type SearchResult } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
@@ -58,7 +58,10 @@ export default function Browse() {
   };
   const filterable = site.fields.filter((f) => f.filterable && (f.type === 'select' || f.type === 'multiselect'));
   const moreCount = filterable.filter((f) => draft.fields?.[f.key]?.length).length;
-  const seekingLabel = (me!.member.seeking ?? []).map((v) => GENDERS.find((g) => g.value === v)?.plural ?? v).join(', ') || 'Everyone';
+  const seekingLabel = [
+    ...(site.couples ? (me!.member.seekingCouples ?? []).map((c) => COUPLE_MIXES.find((x) => x.value === c)?.label ?? c) : []),
+    ...(me!.member.seeking ?? []).map((v) => { const pl = GENDERS.find((g) => g.value === v)?.plural ?? v; return site.couples ? `Single ${pl.replace(/^(Women|Men)$/, (x) => x.toLowerCase())}` : pl; }),
+  ].join(', ') || 'Everyone';
   const digits = (v: string) => v.replace(/\D/g, '').slice(0, 2);
 
   const panel = (
@@ -179,6 +182,7 @@ function PersonCard({ p, width, onLiked }: { p: MemberCard; width: any; onLiked:
             {p.vip ? <Badge label="★ VIP" tone="alert" /> : null}
             {p.online ? <Badge label="Online" tone="online" /> : null}
             {p.isNew ? <Badge label="New" /> : null}
+            {p.couple ? <Badge label={coupleLabel(p)} tone="dark" /> : null}
           </View>
           <View style={{ position: 'absolute', top: 12, right: 12 }}><Badge label={`${p.photoCount} photo${p.photoCount === 1 ? '' : 's'}`} tone="dark" /></View>
         </PhotoTile>
@@ -186,7 +190,7 @@ function PersonCard({ p, width, onLiked }: { p: MemberCard; width: any; onLiked:
       <View style={{ padding: 14, paddingTop: 12, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <Pressable onPress={() => router.push(`/member/${p.id}`)} style={{ flex: 1 }}>
-            <Txt bold size={18}>{p.displayName}, {p.age}</Txt>
+            <Txt bold size={18}>{p.displayName}, {agesLabel(p)}</Txt>
           </Pressable>
           <Pressable
             role="button" accessibilityLabel={p.likedByMe ? `Unlike ${p.displayName}` : `Like ${p.displayName}`}

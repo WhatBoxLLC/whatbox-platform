@@ -51,6 +51,24 @@ main:focus{outline:none}
 .article{max-width:760px;margin:0 auto;padding:48px max(5vw,16px);display:grid;gap:16px}
 .article h1{font-size:clamp(32px,5vw,44px)}
 .article-cta{margin:16px 0 0;font-weight:700}
+.prose{display:grid;gap:14px}
+.prose p,.prose ul{margin:0}
+.prose h2{font-size:26px;margin-top:14px}
+.prose h3{margin:0 0 4px}
+.prose ul{padding-left:1.3em;display:grid;gap:6px}
+.qa p{margin:0}
+.crumbs{font-size:15px;display:flex;gap:8px;flex-wrap:wrap}
+.meta{margin:0;font-size:15px}
+.notice{background:var(--accentSoft);border-radius:12px;padding:14px 16px;font-size:16px}
+.sources,.related{display:grid;gap:12px;margin-top:20px;border-top:1px solid var(--line);padding-top:20px}
+.sources h2,.related h2{font-size:22px}
+.sources ul{margin:0;padding-left:1.2em;font-size:15px;display:grid;gap:4px}
+.related .cols{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.topics{display:flex;flex-wrap:wrap;gap:8px}
+.topics a{background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:6px 14px;text-decoration:none;color:var(--ink);font-weight:600;font-size:15px}
+.topic{display:grid;gap:16px;margin-top:12px}
+.topic .section-title a{color:inherit;text-decoration:none}
+.footer-topics{border-bottom:1px solid rgba(255,255,255,.15);padding-bottom:12px}
 details{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
 summary{font-weight:700;cursor:pointer}
 .scene{display:block;width:100%;height:auto;margin-bottom:18px;border-radius:28px;overflow:hidden}
@@ -115,3 +133,18 @@ summary{font-weight:700;cursor:pointer}
 .update-banner button{min-height:36px;padding:0 14px;border-radius:min(var(--radius),18px);font:700 14px var(--body),system-ui,sans-serif;cursor:pointer}
 .update-reload{background:var(--accent);color:#fff;border:1.5px solid var(--accent)}
 .update-later{background:transparent;color:var(--ink);border:1.5px solid var(--line)}
+/* Adult sites: 18+ notice on the first visit */
+.age-gate{position:fixed;inset:0;z-index:100;background:rgba(20,12,20,.92);backdrop-filter:blur(14px);display:flex;align-items:center;justify-content:center;padding:16px}
+.age-gate-card{background:var(--surface);color:var(--ink);max-width:460px;width:100%;border-radius:20px;padding:28px 24px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.4)}
+.age-gate-card h2{font-family:var(--heading),serif;font-size:30px;margin:6px 0 10px}
+.age-gate-card p{color:var(--sub);line-height:1.55}
+.age-gate-badge{display:inline-block;margin:0;padding:6px 14px;border-radius:999px;background:var(--accent);color:#fff !important;font-weight:800;letter-spacing:.04em}
+.age-gate-actions{display:flex;flex-direction:column;gap:10px;margin-top:20px}
+/* Report content form */
+.form{display:flex;flex-direction:column;gap:16px;max-width:560px;margin:24px 0}
+.form label{display:flex;flex-direction:column;gap:6px;font-weight:600}
+.form label.check{flex-direction:row;align-items:center;gap:10px;font-weight:500}
+.form input:not([type=checkbox]),.form textarea{font:inherit;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink)}
+.form input[type=checkbox]{width:20px;height:20px}
+.form .error{color:#9A2E3A;margin:0}
+.notice{background:var(--accentSoft);border-radius:12px;padding:16px;margin:24px 0}

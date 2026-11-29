@@ -144,7 +144,7 @@ const base = process.env.API_URL ?? 'http://localhost:4000';
   const st = await admin.start(DEMO_OWNER_EMAIL);
   admin.setToken((await admin.verify(st.challengeId, st.devCode!)).token);
   const adm = await admin.me();
-  assert.equal(adm.sites.length, 3);
+  assert.equal(adm.sites.length, 4);
   const queue = await admin.moderation('site_afterh', 'pending');
   assert.ok(queue.some((q) => q.kind === 'message' && q.messageBody?.includes('gift card')));
   const site2 = await admin.updateSite('site_afterh', { settings: { membership: { paywallEnabled: true } } });

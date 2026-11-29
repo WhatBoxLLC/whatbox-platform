@@ -3,6 +3,11 @@
 // Site admins edit or delete any of them in Owner Admin; addStarterPages never overwrites an edited page
 // and never brings back a page an admin deleted.
 import type { ContentPage, Site, SiteLandingStyle } from './types';
+import type { PageDraft } from './content';
+import { afterhArticles } from './articles/afterh';
+import { hfriendsArticles } from './articles/hfriends';
+import { datealittleArticles } from './articles/datealittle';
+import { swingandscoreArticles } from './articles/swingandscore';
 
 /** The landing page's editable copy lives in a page with this slug (placement "none", not listed anywhere). */
 export const HOME_SLUG = 'home';
@@ -18,7 +23,7 @@ export function landingStyle(site: { mode?: string; settings?: { mode: string };
   return site.theme.style ?? 'warm';
 }
 
-type Draft = Omit<ContentPage, 'updatedAt' | 'published'> & { published?: boolean };
+type Draft = PageDraft;
 
 const page = (d: Draft, at: string): ContentPage => ({ published: true, ...d, updatedAt: at });
 
@@ -195,6 +200,7 @@ function afterh(site: Site): Draft[] {
       ].join('\n\n'),
     },
     scamGuide(n),
+    ...afterhArticles(site),
   ];
 }
 
@@ -311,6 +317,7 @@ function hfriends(site: Site): Draft[] {
       ].join('\n\n'),
     },
     scamGuide(n),
+    ...hfriendsArticles(site),
   ];
 }
 
@@ -414,6 +421,107 @@ function datealittle(site: Site): Draft[] {
       ].join('\n\n'),
     },
     scamGuide(n),
+    ...datealittleArticles(site),
+  ];
+}
+
+// ---------- SwingAndScore: adult, for couples and singles in the lifestyle ----------
+// Everything public stays safe for work: frank words, no explicit descriptions, no member photos.
+
+function swingandscore(site: Site): Draft[] {
+  const n = site.name;
+  return [
+    {
+      slug: HOME_SLUG, kind: 'page', title: site.tagline, placement: 'none',
+      summary: 'Meet couples and singles in the swinger lifestyle near you. Verified adults, couple profiles built for two, and private photos you control.',
+      seoTitle: `${n}: Swingers dating for couples and singles`,
+      seoDescription: 'A swingers site for couples and singles: verified adults 18+, real couple profiles for two people, private photos you control. Free to join.',
+      body: [
+        '- Couple profiles built for two: each of you, your own details.',
+        '- Verified adults only. Scammers and fakes are removed.',
+        '- Private photos stay private until you say yes.',
+        '## How it works',
+        'Join as a couple or single\nVerify your email or phone with a quick code. Couples share one account, with details for each of you.',
+        'Say what you are into\nNew and curious or experienced, soft swap or full swap, host or travel. Clear expectations up front save everyone time.',
+        'Meet on your terms\nBrowse couples and singles near you, message the ones who fit, and share private photos only with people you approve.',
+        '## Why members choose it',
+        'Built for couples\nNo more one-person profiles shared by two. Each partner has their own age, height, body type and orientation.',
+        'Consent is the rule\nEveryone in every photo is an adult who agreed to it. No means no, and changing your mind is always fine.',
+        'Discreet by design\nProfiles are never shown to search engines or visitors, and the site name never appears on your statement.',
+        'Real people\nEvery member verifies before they can browse, and our team reviews photos before anyone sees them.',
+      ].join('\n\n'),
+    },
+    {
+      slug: 'about', kind: 'page', title: `About ${n}`, placement: 'footer',
+      summary: `${n} is a community for couples and singles in the swinger lifestyle.`,
+      seoTitle: `About ${n}`, seoDescription: `Why ${n} exists: a respectful, verified place for couples and singles in the lifestyle to meet.`,
+      body: [
+        `${n} is for adults in the swinger lifestyle: couples of every combination, and the single women and men they want to meet.`,
+        'It is built around a few simple ideas. Couples get real couple profiles. Everyone is a verified adult. Photos are reviewed before anyone sees them, and private photos are shared only with members you approve.',
+        `${n} is run by WhatBox, LLC, and is only available on the web, never in an app store. You must be 18 or older to use it.`,
+      ].join('\n\n'),
+    },
+    {
+      slug: 'faq', kind: 'page', title: 'Common questions', placement: 'footer',
+      summary: 'Answers to what people ask most.',
+      seoTitle: `${n} questions: couples, singles, privacy and cost`,
+      seoDescription: `Is ${n} free? How do couple profiles work? Who can see my photos? Answers to the questions people ask most.`,
+      body: [
+        `Is ${n} free?\nYes. Joining, browsing and messaging are free right now.`,
+        'How do couple profiles work?\nOne account holds both of you, in any combination. Each of you adds your own age, gender, height, body type and orientation. You share the About us and what you are into.',
+        'Can singles join?\nYes. Single women and single men are welcome, as long as they are respectful and honest about who they are.',
+        'Who can see our profile?\nOnly verified, signed-in members. Profiles are never shown to visitors or search engines.',
+        'Who can see our private photos?\nOnly members you approve, one by one. You can take access away at any time.',
+        'Can I hide explicit photos?\nYes. Every member can choose not to see photos marked explicit.',
+        `Is there an app?\nNo. ${n} is only on the web, and it works well on your phone's browser.`,
+        `What shows on my bank statement?\nIf you ever upgrade, the charge appears as "${site.settings.billingDescriptor}". The site name never appears.`,
+      ].join('\n\n'),
+    },
+    {
+      slug: 'consent', kind: 'page', title: 'Consent and photos', placement: 'footer',
+      summary: 'The rules for photos, and how to report one that should not be here.',
+      seoTitle: `Consent and photo rules | ${n}`,
+      seoDescription: `How ${n} handles photos: adults only, everyone pictured agreed, reviewed before they show, and fast removal on request.`,
+      body: [
+        `Every photo on ${n} must show only adults, 18 or older, who agreed to the photo being taken and to it being posted here.`,
+        'When you add a photo marked explicit, you confirm that everyone in it is an adult and agreed to it. We keep a record of that confirmation.',
+        'Explicit photos can only be private photos. They are reviewed by our team before anyone sees them, and only members you approve can view them.',
+        'Never post a photo of anyone who did not agree to it, a photo taken without someone knowing, or a photo that is not yours.',
+        'Is a photo of you here without your consent, or does a photo show someone under 18? Use our [report form](/report-content). You do not need an account. We remove reported photos while we look into them.',
+      ].join('\n\n'),
+    },
+    safetyTips(n, [
+      'Agree on your boundaries as a couple before you meet anyone, and agree on a signal to leave.',
+      'Meet for a drink first, with no expectations. Chemistry in person matters more than chat.',
+      'Talk about safer sex and testing before anything happens, not in the moment.',
+    ]),
+    guidelines(n, `${n} is for adults in the swinger lifestyle. These guidelines keep it fun, safe and respectful.`, [
+      'Adults only\nEveryone on the site, and everyone in every photo, must be 18 or older.',
+      'Consent, always\nNo means no, maybe means no, and anyone can change their mind at any time. Pressuring anyone gets an account removed.',
+      'Be honest\nSingle or couple, ages, photos: all must be real and current. A couple profile must be both of you, and both of you must agree to it.',
+      'No paid meetups\nNo escorting, no "generous" arrangements, no asking for or offering money or gifts for a meetup. These accounts are removed.',
+      'Respect boundaries\nRespect what a profile says they are and are not into. A polite "no thanks" is the end of the conversation.',
+      'Photos you have the right to share\nOnly photos of yourself, or of you and a partner who agreed. Explicit photos go in private photos only.',
+    ]),
+    privacy(n, site.settings.billingDescriptor, 'Discretion. Profiles and photos are only shown to signed-in members, never to visitors or search engines. Emails and texts from us never mention the lifestyle.'),
+    {
+      slug: 'terms', kind: 'page', title: 'Terms of service', placement: 'footer',
+      summary: 'The rules for using the site.',
+      seoTitle: `Terms of service | ${n}`,
+      seoDescription: `The rules for using ${n}.`,
+      body: [
+        `By creating an account on ${n} you agree to these terms. ${n} is run by WhatBox, LLC.`,
+        'You must be 18 or older, and old enough to view adult content where you live. On a couple profile, both people must be 18 or older and both must agree to the profile.',
+        'The information in your profile must be true and about you (or both of you).',
+        'Be respectful. No harassment, threats or pressure. No asking members for money. No escorting or paid meetups. No advertising or recruiting for other services.',
+        'Only post photos you have the right to share, of adults who agreed to them. Explicit photos must be marked explicit and kept private.',
+        'We may pause messages for review, remove content, or close accounts that break these rules or put members at risk.',
+        'Joining is free. If you buy an upgrade, it renews until you cancel, and you can cancel any time from your settings.',
+        'The service is provided as is. Please follow our safety tips and use good judgment when meeting anyone.',
+      ].join('\n\n'),
+    },
+    scamGuide(n),
+    ...swingandscoreArticles(site),
   ];
 }
 
@@ -443,7 +551,7 @@ function generic(site: Site): Draft[] {
 /** The starter pages for a site. */
 export function starterPages(site: Site, now: Date): ContentPage[] {
   const at = now.toISOString();
-  const drafts = site.slug === 'afterh' ? afterh(site) : site.slug === 'hfriends' ? hfriends(site) : site.slug === 'datealittle' ? datealittle(site) : generic(site);
+  const drafts = site.slug === 'afterh' ? afterh(site) : site.slug === 'hfriends' ? hfriends(site) : site.slug === 'datealittle' ? datealittle(site) : site.slug === 'swingandscore' ? swingandscore(site) : generic(site);
   return drafts.map((d) => page(d, at));
 }
 

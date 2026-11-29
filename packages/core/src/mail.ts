@@ -10,7 +10,7 @@ export const WHATBOX_MAILING_ADDRESS = 'WhatBox, LLC\n3400 N. Central Expy. 110-
 
 export interface CampaignCopy { subject: string; preheader: string; heading: string; body: string; buttonLabel: string }
 
-const SIGN_IN_NOTE = 'There are no passwords anymore. Enter your email on the sign-in page and we\'ll send you a one-time code.';
+const SIGN_IN_NOTE = 'Sign in with a one-time code sent to your email, and you\'ll stay signed in. You can also set a password or use Face ID or your fingerprint if you prefer.';
 
 /** Starting copy for the relaunch email. Admins edit it before anything is sent. */
 export function relaunchCopy(site: Site): CampaignCopy {

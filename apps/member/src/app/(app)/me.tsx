@@ -1,10 +1,11 @@
-import { ApiError, DEFAULT_NOTIFY, DEFAULT_STRICT, GENDERS, type NotifyPrefs, type AccessRow, type Gender, type Member, type HiddenPrefs, type StrictPrefs } from '@whatbox/core';
+import { agesLabel, ApiError, type CoupleMix, DEFAULT_NOTIFY, DEFAULT_STRICT, GENDERS, type NotifyPrefs, type AccessRow, type Gender, type Member, type HiddenPrefs, type StrictPrefs } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useBilling } from '../../lib/billing';
 import { useSession } from '../../lib/session';
 import { FieldsEditor } from '../../ui/FieldsEditor';
+import { CoupleBasics, CoupleFields, partnerDraft, partnerPatch, SeekingBoth, type PartnerDraft } from '../../ui/CoupleEditor';
 import { Avatar, Badge, Btn, Card, ChipPicker, ErrorText, Field, H, Notice, relTime, Segmented, Toggle, Txt, useTheme } from '../../ui/kit';
 import { LocationPicker, type PickedLocation } from '../../ui/LocationPicker';
 import { DISTANCE_STEPS, distanceLabel } from '../../lib/distance';
@@ -60,18 +61,24 @@ function ProfileTab() {
   const units = m.unitsResolved;
   const plural = (v: Gender) => GENDERS.find((g) => g.value === v)!.plural;
   const [fields, setFields] = useState<Member['fields']>(m.fields);
+  const [kind, setKind] = useState<'single' | 'couple'>(m.kind ?? 'single');
+  const [partner, setPartner] = useState<PartnerDraft>(partnerDraft(m.partner));
+  const [seekingCouples, setSeekingCouples] = useState<CoupleMix[]>(m.seekingCouples ?? []);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   return (
     <Card style={{ gap: 20 }}>
       <Field label="Display name" value={name} onChangeText={setName} maxLength={24} />
-      <Field label="About me" value={about} onChangeText={setAbout} multiline style={{ minHeight: 120, textAlignVertical: 'top' }} hint="Contact details here are flagged for review." />
+      {site.couples ? <CoupleBasics kind={kind} onKind={setKind} partner={partner} onPartner={setPartner} /> : null}
+      <Field label={site.couples && kind === 'couple' ? 'About us' : 'About me'} value={about} onChangeText={setAbout} multiline style={{ minHeight: 120, textAlignVertical: 'top' }} hint="Contact details here are flagged for review." />
       <LocationPicker current={{ city: m.city, region: m.region, country: m.country, postal: m.postal }} onChange={setLoc} />
       <H size={18} level={2}>Who you want to meet</H>
       <Txt sub size={14} style={{ marginTop: -12 }}>Discover and Browse start from these. A hard limit is never crossed. A preferred one widens when you run out of people, and those people are labelled.</Txt>
-      <ChipPicker label="Looking for" multi options={GENDERS.map((g) => g.plural)} value={seeking.map(plural)}
-        onChange={(ls: string[]) => ls.length && setSeeking(ls.map((l) => GENDERS.find((g) => g.plural === l)!.value))} />
+      {site.couples ? <SeekingBoth seeking={seeking} onSeeking={setSeeking} couples={seekingCouples} onCouples={setSeekingCouples} /> : (
+        <ChipPicker label="Looking for" multi options={GENDERS.map((g) => g.plural)} value={seeking.map(plural)}
+          onChange={(ls: string[]) => ls.length && setSeeking(ls.map((l) => GENDERS.find((g) => g.plural === l)!.value))} />
+      )}
       <Toggle label="Hard limit" value={strict.seeking} onChange={(v) => setStrict({ ...strict, seeking: v })} />
       <Toggle label="Keep private" hint="Hide who you're looking for on your profile. It still decides who we suggest." value={!!hidden.seeking} onChange={(v) => setHidden({ ...hidden, seeking: v })} />
       <View style={{ flexDirection: 'row', gap: 12 }}>
@@ -85,14 +92,15 @@ function ProfileTab() {
       <Toggle label="Hard limit" value={strict.distance} onChange={(v) => setStrict({ ...strict, distance: v })} />
       <Toggle label="Show events I'm going to on my profile" hint="Off by default. When on, other members see the site events you're going to or went to, and you're listed on those events." value={showEvents} onChange={setShowEvents} />
       <H size={18} level={2}>About you on {site.name}</H>
-      <FieldsEditor fields={site.fields} value={fields} onChange={setFields} />
+      {site.couples ? <CoupleFields fields={site.fields} value={fields} onChange={setFields} kind={kind} partner={partner} onPartner={setPartner} /> : <FieldsEditor fields={site.fields} value={fields} onChange={setFields} />}
       {msg ? <Notice tone="success" icon="check">{msg}</Notice> : null}
       <ErrorText error={error} />
       <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
       <Btn label="Save changes" busy={busy} onPress={async () => {
         setBusy(true); setError(null); setMsg(null);
         try {
-          setMe(await api.updateMe({ displayName: name, about, ...(loc ? { location: loc.input } : {}), seeking, ageMin: Number(ageMin) || m.ageMin, ageMax: Number(ageMax) || m.ageMax, maxMiles: miles, strict, hiddenPrefs: hidden, showEvents, fields }));
+          setMe(await api.updateMe({ displayName: name, about, ...(loc ? { location: loc.input } : {}), seeking, ageMin: Number(ageMin) || m.ageMin, ageMax: Number(ageMax) || m.ageMax, maxMiles: miles, strict, hiddenPrefs: hidden, showEvents, fields,
+            ...(site.couples ? { kind, seekingCouples, ...(kind === 'couple' ? { partner: partnerPatch(partner) } : {}) } : {}) }));
           setMsg('Saved.');
         } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); } finally { setBusy(false); }
       }} />
@@ -117,7 +125,7 @@ function AccessTab() {
       <Pressable onPress={() => router.push(`/member/${r.member.id}`)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 180 }}>
         <Avatar photo={r.member.mainPhoto} size={48} />
         <View>
-          <Txt bold>{r.member.displayName}, {r.member.age}</Txt>
+          <Txt bold>{r.member.displayName}, {agesLabel(r.member)}</Txt>
           <Txt sub size={13}>{status} · {relTime(r.updatedAt)}</Txt>
         </View>
       </Pressable>

@@ -225,7 +225,7 @@ export function EveningScene() {
   const g = 304;
   const towers = [[0, 150, 46], [50, 120, 38], [92, 168, 30], [126, 104, 44], [174, 140, 34], [212, 92, 40], [256, 130, 28], [288, 112, 46], [338, 154, 32], [374, 98, 42], [420, 136, 36], [460, 116, 60]];
   return (
-    <svg className="scene" viewBox="0 0 520 340" role="img" aria-label="Illustration: three couples meeting for drinks on a night out in the city. A man and woman, two men, and two women chat and raise their glasses.">
+    <svg className="scene" viewBox="0 0 520 340" role="img" aria-label="Illustration: three couples, each a man and a woman, meeting for drinks on a night out in the city. They chat, hold hands and raise their glasses.">
       <defs>
         <linearGradient id="night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#1B1020" /><stop offset="1" stopColor="color-mix(in srgb, var(--accent) 45%, #1B1020)" /></linearGradient>
         <clipPath id="night-clip"><rect x="0" y="0" width="520" height="340" rx="28" /></clipPath>
@@ -244,15 +244,15 @@ export function EveningScene() {
         {/* High table between the first two couples. */}
         <ellipse cx="190" cy="222" rx="30" ry="6" fill="#4A3048" />
         <path d="M190 226V302M176 302h28" stroke="#4A3048" strokeWidth="5" strokeLinecap="round" />
-        {/* A man and a woman, holding hands. */}
+        {/* A couple holding hands. */}
         <Person x={60} ground={g} dir={1} skin={SKIN.e} hair="long" hairColor={HAIR.auburn} top="#C23B7D" pants="#2B2233" skirt left="glass" right="hold" handTo={[84, 250]} glassFill="#E7A0C0" />
         <Person x={108} ground={g} dir={1} skin={SKIN.c} hair="short" hairColor={HAIR.dark} top="#3E5C8A" pants="#22202B" left="hold" right="glass" handTo={[84, 250]} beard />
-        {/* Two men, greeting them. */}
-        <Person x={272} ground={g} dir={-1} skin={SKIN.a} hair="bald" hairColor={HAIR.dark} top="#D89A2B" pants="#22202B" left="glass" right="hold" handTo={[296, 250]} beard />
-        <Person x={320} ground={g} dir={-1} skin={SKIN.d} hair="short" hairColor={HAIR.blond} top="#5E8C7A" pants="#2B2233" glasses="clear" left="hold" right="wave" handTo={[296, 250]} />
-        {/* Two women, arriving. */}
-        <Person x={410} ground={g} dir={-1} skin={SKIN.b} hair="curly" hairColor={HAIR.dark} top="#8E5BB5" pants="#22202B" left="glass" right="hold" handTo={[434, 250]} />
-        <Person x={458} ground={g} dir={-1} skin={SKIN.f} hair="bob" hairColor={HAIR.blond} top="#D9566E" pants="#2B2233" skirt left="hold" right="down" handTo={[434, 250]} />
+        {/* Another couple, greeting them. */}
+        <Person x={272} ground={g} dir={-1} skin={SKIN.d} hair="bob" hairColor={HAIR.blond} top="#D89A2B" pants="#22202B" skirt left="glass" right="hold" handTo={[296, 250]} />
+        <Person x={320} ground={g} dir={-1} skin={SKIN.a} hair="bald" hairColor={HAIR.dark} top="#5E8C7A" pants="#2B2233" glasses="clear" left="hold" right="wave" handTo={[296, 250]} beard />
+        {/* A third couple, arriving. */}
+        <Person x={410} ground={g} dir={-1} skin={SKIN.b} hair="short" hairColor={HAIR.dark} top="#8E5BB5" pants="#22202B" left="glass" right="hold" handTo={[434, 250]} />
+        <Person x={458} ground={g} dir={-1} skin={SKIN.f} hair="long" hairColor={HAIR.brown} top="#D9566E" pants="#2B2233" skirt left="hold" right="down" handTo={[434, 250]} />
       </g>
     </svg>
   );

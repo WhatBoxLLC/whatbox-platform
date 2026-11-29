@@ -3,6 +3,11 @@
 // Site admins edit or delete any of them in Owner Admin; addStarterPages never overwrites an edited page
 // and never brings back a page an admin deleted.
 import type { ContentPage, Site, SiteLandingStyle } from './types';
+import type { PageDraft } from './content';
+import { afterhArticles } from './articles/afterh';
+import { hfriendsArticles } from './articles/hfriends';
+import { datealittleArticles } from './articles/datealittle';
+import { swingandscoreArticles } from './articles/swingandscore';
 
 /** The landing page's editable copy lives in a page with this slug (placement "none", not listed anywhere). */
 export const HOME_SLUG = 'home';
@@ -18,7 +23,7 @@ export function landingStyle(site: { mode?: string; settings?: { mode: string };
   return site.theme.style ?? 'warm';
 }
 
-type Draft = Omit<ContentPage, 'updatedAt' | 'published'> & { published?: boolean };
+type Draft = PageDraft;
 
 const page = (d: Draft, at: string): ContentPage => ({ published: true, ...d, updatedAt: at });
 
@@ -67,6 +72,19 @@ const safetyTips = (n: string, extra: string[] = []): Draft => ({
   ].join('\n\n'),
 });
 
+/** Policy paragraphs added to new and existing Privacy/Terms pages. The key is recorded in site.policyNotices. */
+export const POLICY_NOTICES: { key: string; slug: 'privacy' | 'terms'; marker: string; text: string }[] = [
+  {
+    key: 'message-review-2026-11', slug: 'privacy', marker: 'Safety reviews.',
+    text: 'Safety reviews. To keep members safe, our moderators may read messages, view photos and review accounts when something is reported or looks suspicious, including messages that were not themselves reported. Only staff for this site can do this, and every review is logged.',
+  },
+  {
+    key: 'message-review-2026-11', slug: 'terms', marker: 'Moderators may review',
+    text: 'Moderators may review messages, photos and profiles to keep the community safe, including when an account is reported or looks suspicious. If we remove an account for violating our safety guidelines, we may let members who exchanged messages with it know, by display name, so they can take care.',
+  },
+];
+const notice = (slug: 'privacy' | 'terms') => POLICY_NOTICES.filter((x) => x.slug === slug).map((x) => x.text);
+
 const privacy = (n: string, descriptor: string, extra: string): Draft => ({
   slug: 'privacy', kind: 'page', title: 'Privacy policy', placement: 'footer',
   summary: 'How we handle your information, in plain language.',
@@ -78,6 +96,7 @@ const privacy = (n: string, descriptor: string, extra: string): Draft => ({
     'How we protect it. Each WhatBox site keeps its members in its own database with its own encryption key, so your information is never mixed with another site\'s. Your email address and phone number are encrypted and are never shown to other members.',
     extra,
     'How we use it. To run your account, show your profile to signed-in members, deliver messages, keep the community safe from scams and abuse, and, if you upgrade, process your payment. Payment details go straight to the payment provider. We never see or store your card number.',
+    ...notice('privacy'),
     `What we never do. We do not sell your information. Upgrades appear on your statement as "${descriptor}".`,
     'Your choices. You can edit or hide your profile, remove photos, revoke private photo access, and delete your account at any time from your settings.',
     'Questions. Contact us through the help link in the app.',
@@ -95,6 +114,7 @@ const terms = (n: string): Draft => ({
     'Be respectful. No harassment, hate, threats, or treating anyone as a fetish. No asking members for money. No advertising or recruiting for other services.',
     'Only post photos you have the right to share, of yourself. Private photos are shared only with members you approve.',
     'We may pause messages for review, remove content, or close accounts that break these rules or put members at risk.',
+    ...notice('terms'),
     'Joining is free. If you buy an upgrade, it renews until you cancel, and you can cancel any time from your settings.',
     'The service is provided as is. We work hard to keep scammers out, but please follow our safety tips and use good judgment when meeting anyone.',
   ].join('\n\n'),
@@ -180,6 +200,7 @@ function afterh(site: Site): Draft[] {
       ].join('\n\n'),
     },
     scamGuide(n),
+    ...afterhArticles(site),
   ];
 }
 
@@ -296,6 +317,7 @@ function hfriends(site: Site): Draft[] {
       ].join('\n\n'),
     },
     scamGuide(n),
+    ...hfriendsArticles(site),
   ];
 }
 
@@ -399,6 +421,7 @@ function datealittle(site: Site): Draft[] {
       ].join('\n\n'),
     },
     scamGuide(n),
+    ...datealittleArticles(site),
   ];
 }
 
@@ -497,87 +520,8 @@ function swingandscore(site: Site): Draft[] {
         'The service is provided as is. Please follow our safety tips and use good judgment when meeting anyone.',
       ].join('\n\n'),
     },
-    {
-      slug: 'swinging-for-beginners', kind: 'article', category: 'Getting started', title: 'Swinging for beginners: a guide for curious couples', placement: 'guides',
-      summary: 'Talking about it, setting boundaries, and taking the first small step.',
-      seoTitle: 'Swinging for beginners: how curious couples get started',
-      seoDescription: 'New to the swinger lifestyle? How to talk about it as a couple, set boundaries, and take a low-pressure first step.',
-      body: [
-        'Most couples in the lifestyle started exactly where you are: curious, a little nervous, and not sure how to bring it up.',
-        'Talk first, then talk again. Share what interests you and what does not. Fantasies are a fine starting point, but a real conversation about feelings, jealousy and limits matters more.',
-        'Agree on your boundaries. Many couples start with a simple list: what is fine, what is a maybe, and what is off the table. Write it down, and agree that either of you can change it.',
-        'Start small. A drink with another couple, a social at a lifestyle club, or simply chatting online is a great first step. Nothing has to happen.',
-        'Check in afterwards. Talk about what you enjoyed and what felt uncomfortable. The couples who last in the lifestyle are the ones who keep talking.',
-      ].join('\n\n'),
-    },
-    {
-      slug: 'swinger-etiquette', kind: 'article', category: 'Etiquette', title: 'Swinger etiquette: the unwritten rules', placement: 'guides',
-      summary: 'Consent, honesty and manners that make people want to meet you again.',
-      seoTitle: 'Swinger etiquette: the unwritten rules of the lifestyle',
-      seoDescription: 'The etiquette every swinger should know: consent, honest profiles, first meetings, and how to say no thanks gracefully.',
-      body: [
-        'The lifestyle runs on trust, and good manners are how you earn it.',
-        'Consent is everything. Ask, do not assume. No means no, and anyone can change their mind at any time, including halfway through an evening.',
-        'Be honest in your profile. Current photos, real ages, and a clear picture of what you are into. Surprises are rarely good ones.',
-        'The first meeting is just a drink. No expectations, no pressure. If the chemistry is not there, that is completely normal.',
-        'Say no kindly, and take no gracefully. "Thanks, but we do not feel the spark" is all anyone needs to hear.',
-        'Discretion goes both ways. What you learn about other members stays private, and you can expect the same.',
-      ].join('\n\n'),
-    },
-    {
-      slug: 'soft-swap-vs-full-swap', kind: 'article', category: 'Getting started', title: 'Soft swap vs full swap: what the terms mean', placement: 'guides',
-      summary: 'A plain-language guide to the words you will see on profiles.',
-      seoTitle: 'Soft swap vs full swap and other swinger terms explained',
-      seoDescription: 'What soft swap, full swap, same room and other common swinger terms mean, so you can read profiles and set clear expectations.',
-      body: [
-        'Profiles use a short vocabulary to say what people are into. Knowing it saves a lot of awkward questions.',
-        'Soft swap usually means some play with other people, but stopping short of sex with anyone other than your own partner. Exactly where the line sits varies, so ask.',
-        'Full swap means partners are open to sex with others.',
-        'Same room and separate room describe whether couples stay together or are fine being apart.',
-        'Friends first means people who want to get to know you socially before anything else happens.',
-        'Every couple defines these a little differently. Use the terms to start a conversation, never to skip one.',
-      ].join('\n\n'),
-    },
-    {
-      slug: 'couples-finding-a-third', kind: 'article', category: 'Relationships', title: 'How couples find a third, respectfully', placement: 'guides',
-      summary: 'What singles wish couples knew, and how to be a couple people want to meet.',
-      seoTitle: 'How couples find a third: a respectful guide',
-      seoDescription: 'Looking for a third as a couple? What singles wish couples knew, how to write your profile, and how to make the first meeting comfortable for everyone.',
-      body: [
-        'Many couples want to meet a single woman or man. The ones who succeed treat that person as a person, not an accessory.',
-        'Be honest about what you are looking for, and about any rules you have as a couple, before you meet.',
-        'Make sure both of you are equally interested. Singles can tell when one partner is just going along with it.',
-        'Let the single person set the pace. They are taking the bigger risk, so their comfort comes first.',
-        'Keep your profile current and real, with photos of both of you. Singles pass over couple profiles that show only one partner.',
-      ].join('\n\n'),
-    },
-    {
-      slug: 'lifestyle-clubs-and-parties', kind: 'article', category: 'Events', title: 'Lifestyle clubs and parties: what to expect', placement: 'guides',
-      summary: 'Dress codes, house rules, and why your first visit can be just a drink.',
-      seoTitle: 'Swinger clubs and lifestyle parties: what to expect on your first visit',
-      seoDescription: 'Going to a lifestyle club or party for the first time? Dress codes, house rules, consent, and how to enjoy it with no pressure.',
-      body: [
-        'Lifestyle clubs and house parties are a popular way to meet people in a relaxed, social setting.',
-        'Check the house rules first. Most clubs publish rules on consent, phones and photos, and what happens where. Read them before you go.',
-        'There is no pressure. Plenty of people go just to dance, have a drink and people-watch. That is a perfectly good first visit.',
-        'Respect the "no phones" rule. Discretion is what makes these places work.',
-        'Go with a plan as a couple: your boundaries, a check-in signal, and an agreement to leave together whenever either of you wants.',
-      ].join('\n\n'),
-    },
-    {
-      slug: 'safer-sex-in-the-lifestyle', kind: 'article', category: 'Safety', title: 'Safer sex in the lifestyle', placement: 'guides',
-      summary: 'Testing, protection and how to talk about it without killing the mood.',
-      seoTitle: 'Safer sex for swingers: testing, protection and honest talk',
-      seoDescription: 'How people in the swinger lifestyle handle safer sex: regular testing, protection, and having the conversation before you meet.',
-      body: [
-        'Health is part of the lifestyle conversation, and the best time to have it is before you meet.',
-        'Get tested regularly, and be ready to talk about when you were last tested.',
-        'Agree on protection in advance. Many members say so right on their profile, which makes the conversation easy.',
-        'Respect a no. If someone wants protection or wants to wait, that is the end of the discussion.',
-        'Ask your doctor or a local sexual health clinic for advice that fits you. This guide is general information, not medical advice.',
-      ].join('\n\n'),
-    },
     scamGuide(n),
+    ...swingandscoreArticles(site),
   ];
 }
 
@@ -609,6 +553,32 @@ export function starterPages(site: Site, now: Date): ContentPage[] {
   const at = now.toISOString();
   const drafts = site.slug === 'afterh' ? afterh(site) : site.slug === 'hfriends' ? hfriends(site) : site.slug === 'datealittle' ? datealittle(site) : site.slug === 'swingandscore' ? swingandscore(site) : generic(site);
   return drafts.map((d) => page(d, at));
+}
+
+/**
+ * Adds each policy paragraph once to an existing Privacy/Terms page (e.g. pages created before the paragraph
+ * existed, or edited by an admin). Additive only: it never changes other text, and once a key is recorded in
+ * site.policyNotices it is never added again, so an admin who removes or rewords it keeps their version.
+ */
+export async function addPolicyNotices(
+  site: Site, repo: { listPages(): Promise<ContentPage[]>; savePage(p: ContentPage): Promise<void> }, now: Date,
+): Promise<string[]> {
+  const done = new Set(site.policyNotices ?? []);
+  const pages = new Map((await repo.listPages()).map((p) => [p.slug, p]));
+  const wrote: string[] = [];
+  const keys = new Set(POLICY_NOTICES.map((x) => x.key));
+  for (const key of keys) {
+    if (done.has(key)) continue;
+    for (const n of POLICY_NOTICES.filter((x) => x.key === key)) {
+      const p = pages.get(n.slug);
+      if (!p || p.body.includes(n.marker)) continue;
+      await repo.savePage({ ...p, body: `${p.body.trimEnd()}\n\n${n.text}`, updatedAt: now.toISOString() });
+      wrote.push(n.slug);
+    }
+    done.add(key);
+  }
+  site.policyNotices = [...done].sort();
+  return wrote;
 }
 
 /**

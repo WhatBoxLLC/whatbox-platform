@@ -15,6 +15,7 @@ export default function ProfileScreen() {
   const [error, setError] = useState<string | null>(null);
   const [big, setBig] = useState<PhotoView | undefined>();
   const [safety, setSafety] = useState(false);
+  const [reportPhoto, setReportPhoto] = useState<PhotoView | null>(null);
   const [reason, setReason] = useState('');
   const [note, setNote] = useState<string | null>(null);
 
@@ -63,6 +64,12 @@ export default function ProfileScreen() {
             <PhotoTile photo={big} radius={22} style={{ height: wide ? 520 : 400 }} silhouette="80%">
               {big?.id === p.mainPhoto?.id ? <View style={{ position: 'absolute', left: 16, top: 16 }}><Badge label="Main photo" tone="online" /></View> : null}
             </PhotoTile>
+            {!preview && big && !big.placeholder ? (
+              <Pressable accessibilityRole="button" onPress={() => { setReportPhoto(big); setReason(''); setSafety(true); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-end', minHeight: 36 }}>
+                <Icon name="flag" size={15} color={t.sub} />
+                <Txt sub size={14}>Report this photo</Txt>
+              </Pressable>
+            ) : null}
             {all.length > 1 ? (
               <>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
@@ -137,7 +144,7 @@ export default function ProfileScreen() {
                 style={{ width: 50, height: 50, borderRadius: 25, borderWidth: 1.5, borderColor: p.favoritedByMe ? '#D9A43A' : t.line, backgroundColor: p.favoritedByMe ? '#FFF4DC' : t.surface, alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name="star" size={20} color={p.favoritedByMe ? '#A8740F' : t.sub} />
               </Pressable>
-              <Pressable accessibilityLabel="Block or report" onPress={() => setSafety(!safety)} style={{ width: 50, height: 50, borderRadius: 25, borderWidth: 1.5, borderColor: t.line, backgroundColor: t.surface, alignItems: 'center', justifyContent: 'center' }}>
+              <Pressable accessibilityLabel="Block or report" onPress={() => { setReportPhoto(null); setSafety(!safety); }} style={{ width: 50, height: 50, borderRadius: 25, borderWidth: 1.5, borderColor: t.line, backgroundColor: t.surface, alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name="flag" size={20} color={t.sub} />
               </Pressable>
             </View>
@@ -148,16 +155,22 @@ export default function ProfileScreen() {
 
             {safety ? (
               <Card style={{ gap: 12 }}>
-                <H size={18} level={2}>Safety</H>
-                <Txt sub size={14}>Reports are private. {p.displayName} won't know who reported them.</Txt>
+                <H size={18} level={2}>{reportPhoto ? 'Report this photo' : 'Safety'}</H>
+                {reportPhoto ? (
+                  <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+                    <PhotoTile photo={reportPhoto} style={{ width: 64, height: 64 }} />
+                    <Txt sub size={14} style={{ flex: 1 }}>Our safety team will see this photo with your report. {p.displayName} won't know who reported it.</Txt>
+                  </View>
+                ) : <Txt sub size={14}>Reports are private. {p.displayName} won't know who reported them.</Txt>}
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  {['Asked for money', 'Pushing to another app', 'Fake profile', 'Rude or abusive', 'Underage'].map((r) => (
+                  {(reportPhoto ? ['Not them', 'Stolen or fake photo', 'Explicit', 'Shows someone else', 'Underage'] : ['Asked for money', 'Pushing to another app', 'Fake profile', 'Rude or abusive', 'Underage']).map((r) => (
                     <Chip key={r} label={r} selected={reason === r} onPress={() => setReason(r)} />
                   ))}
                 </View>
                 <Field label="Anything else? (optional)" value={reason} onChangeText={setReason} />
                 <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-                  <Btn label="Send report" kind="danger" size="sm" onPress={() => act(() => api.report(p.id, reason), 'Thanks. The safety team will review this.').then(() => setSafety(false))} />
+                  <Btn label="Send report" kind="danger" size="sm" onPress={() => act(() => api.report(p.id, reason, reportPhoto ? { photoId: reportPhoto.id } : undefined), 'Thanks. The safety team will review this.').then(() => { setSafety(false); setReportPhoto(null); })} />
+                  {reportPhoto ? <Btn label="Cancel" kind="secondary" size="sm" onPress={() => { setSafety(false); setReportPhoto(null); }} /> : null}
                   <Btn label={p.blockedByMe ? 'Unblock' : `Block ${p.displayName}`} kind="secondary" size="sm" onPress={() => act(() => api.block(p.id, !p.blockedByMe), p.blockedByMe ? 'Unblocked.' : `${p.displayName} can no longer see you or message you.`)} />
                 </View>
               </Card>

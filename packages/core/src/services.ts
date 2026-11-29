@@ -9,19 +9,20 @@ import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } 
 import {
   buildSiteDashboard, cleanHitPath, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, utcDay, addDays, validateGoogleTags,
 } from './analytics';
-import type { ControlRepo, Clock, EventSink, IdTokenVerifier, Notifier, PaymentGateway, PhotoStore, SiteProvisioner, SiteRepo } from './repo';
+import type { ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, Notifier, PaymentGateway, PhotoStore, SiteProvisioner, SiteRepo } from './repo';
+import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
 import { systemClock } from './repo';
-import { DEFAULT_LICENSING, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
+import { DEFAULT_LICENSING, DELETED_RETENTION_DAYS, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage,
 } from './rules';
 import type {
-  AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminMemberProfile, AdminMemberRow, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
+  AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
   ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
   PhotoKind, PhotoRating, PhotoView, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
-  SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, EventView, ProfileEvent, RsvpStatus, SiteEvent,
+  Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, EventView, ProfileEvent, RsvpStatus, SiteEvent,
 } from './types';
 
 export interface PlatformDeps {
@@ -41,7 +42,21 @@ export interface PlatformDeps {
   geo?: GeoProvider; // worldwide places; the preview uses a small built-in list
   ipIntel?: IpIntel; // local IP-to-country database for sign-in risk hints; absent in the preview
   onChange?: () => void; // preview persistence hook
+  mailer?: MailSender; // announcement email; absent in the preview and where email isn't set up
+  publicApiUrl?: string; // for one-click unsubscribe links in announcement emails
+  // Azure's email service caps how many emails go out per hour. Announcements use at most
+  // hourly - reserve, so sign-in codes always have room.
+  mailLimits?: Partial<MailLimits>;
 }
+export interface MailLimits { hourly: number; reserve: number; perMinute: number }
+export const DEFAULT_MAIL_LIMITS: MailLimits = { hourly: 100, reserve: 30, perMinute: 20 };
+const MAIL_MAX_ATTEMPTS = 3;
+const BOUNCE_PAUSE_RATE = 0.08; // pause a campaign when more than 8% hard-bounce (Azure may block senders with high bounce rates)
+const BOUNCE_PAUSE_MIN = 40;
+// A hard bounce soft-removes the member unless they've used the site lately (then only their email is marked bad).
+const BOUNCE_KEEP_ACTIVE_DAYS = 30;
+// Waiting moderation items of these kinds keep a member out of announcement emails.
+const MAIL_HOLD_KINDS = new Set(['report', 'message', 'profile', 'risk']);
 
 export interface MemberCtx {
   site: Site;
@@ -79,6 +94,8 @@ export interface ProfilePatch {
   partner?: Partial<Partner>;
   /** Couple sites: which couples they want to meet. */
   seekingCouples?: CoupleMix[];
+  /** News and announcement emails from the site. Sign-in codes go out either way. */
+  emailNews?: boolean;
 }
 
 export interface AccessRow { member: MemberCard; status: AccessStatus; updatedAt: string }
@@ -201,12 +218,31 @@ export class Platform {
       consumed: false,
     });
     await this.deps.notifier.sendCode({ site, channel, target, code });
+    if (channel === 'email') await this.deps.control.logMail({ siteId: site.id, kind: 'code', at: this.iso() }).catch(() => {});
     await this.deps.control.recordUsage(site.id, channel === 'phone' ? 'sms' : 'email', 1, this.iso()).catch(() => {});
     this.changed();
     return { challengeId: id, sentTo: maskTarget(channel, target), devCode: this.deps.exposeDevCodes ? code : undefined };
   }
 
   async verifyCode(site: Site, challengeId: string, code: string, meta: { ip?: string } = {}) {
+    const repo = await this.repo(site);
+    const c = await this.consumeChallenge(site, challengeId, code);
+    let member = await repo.findMemberByHash(c.channel, c.targetHash);
+    const isNew = !member;
+    if (!member) {
+      member = this.newMember();
+      if (c.channel === 'email') { member.emailHash = c.targetHash; member.emailEnc = c.targetEnc; }
+      else { member.phoneHash = c.targetHash; member.phoneEnc = c.targetEnc; }
+      await repo.saveMember(member);
+    } else if (c.channel === 'email' && member.emailBouncedAt) {
+      member = { ...member, emailBouncedAt: undefined }; // the code arrived, so the address works again
+      await repo.saveMember(member);
+    }
+    if (member.status !== 'suspended') await this.noteNetwork(site, repo, member, meta.ip);
+    return this.startSession(site, member, isNew);
+  }
+
+  private async consumeChallenge(site: Site, challengeId: string, code: string) {
     const repo = await this.repo(site);
     const crypto = this.crypto(site);
     const c = await repo.getChallenge(challengeId);
@@ -222,17 +258,7 @@ export class Platform {
     }
     c.consumed = true;
     await repo.saveChallenge(c);
-
-    let member = await repo.findMemberByHash(c.channel, c.targetHash);
-    const isNew = !member;
-    if (!member) {
-      member = this.newMember();
-      if (c.channel === 'email') { member.emailHash = c.targetHash; member.emailEnc = c.targetEnc; }
-      else { member.phoneHash = c.targetHash; member.phoneEnc = c.targetEnc; }
-      await repo.saveMember(member);
-    }
-    if (member.status !== 'suspended') await this.noteNetwork(site, repo, member, meta.ip);
-    return this.startSession(site, member, isNew);
+    return c;
   }
 
   /** Looks the sign-in IP up in the local database and keeps only the country and network type.
@@ -283,13 +309,20 @@ export class Platform {
   private async startSession(site: Site, member: Member, isNew: boolean) {
     if (member.status === 'suspended') throw new RuleError('suspended', 'This account is suspended.', 403);
     const repo = await this.repo(site);
+    // Signing in within the 6 months brings a deleted account back, just as it was.
+    let restored = false;
+    if (member.status === 'deleted') {
+      member = { ...member, status: 'active', deletedAt: undefined, deletedReason: undefined };
+      await repo.saveMember(member);
+      restored = true;
+    }
     const token = site.slug + '.' + randomId();
     await repo.saveSession({ token: await this.sessionKey(site, token), memberId: member.id, expiresAt: new Date(this.now().getTime() + SESSION_TTL_MS).toISOString() });
     const day = utcDay(this.now());
     await repo.bumpDaily('sign_ins', day).catch(() => {});
     await repo.markActive(member.id, day).catch(() => {});
     this.changed();
-    return { token, isNew: isNew || !member.profileComplete };
+    return { token, isNew: isNew || !member.profileComplete, ...(restored ? { restored: true } : {}) };
   }
 
   // Apple or Google. Links to an existing account with the same verified email, otherwise creates one.
@@ -321,17 +354,30 @@ export class Platform {
     return this.startSession(site, member, isNew);
   }
 
-  // Permanent: photos, likes, messages, everything. Other members simply stop seeing this person.
+  // Soft delete: hidden from every member at once and never emailed again. The account is kept for
+  // about 6 months (signing in again brings it back), then cleanup erases it with its photos and messages.
   async deleteAccount(ctx: MemberCtx, confirm: string) {
     if (confirm.trim().toUpperCase() !== 'DELETE') throw new RuleError('confirm', 'Type DELETE to confirm.');
     for (const sub of await ctx.repo.listSubscriptions(ctx.me.id)) {
-      if (sub.status === 'active' || sub.status === 'past_due') await this.deps.payments?.[sub.provider]?.cancel(ctx.site, sub.providerRef).catch(() => {});
+      if (sub.status === 'active' || sub.status === 'past_due') {
+        await this.deps.payments?.[sub.provider]?.cancel(ctx.site, sub.providerRef).catch(() => {});
+        await ctx.repo.saveSubscription({ ...sub, status: 'cancelled', updatedAt: this.iso() });
+      }
     }
-    const photos = await ctx.repo.listPhotos(ctx.me.id);
-    for (const p of photos) if (p.blobKey) await this.deps.photos?.delete(ctx.site, p.blobKey);
-    await ctx.repo.deleteMember(ctx.me.id);
+    const at = this.iso();
+    await ctx.repo.saveMember({ ...ctx.me, status: 'deleted', deletedAt: at, deletedReason: 'member' });
+    await ctx.repo.deleteSessionsOf(ctx.me.id);
     this.changed();
-    return { deleted: true };
+    return { deleted: true, purgeAt: this.purgeAt(at) };
+  }
+
+  private purgeAt(deletedAt: string) {
+    return new Date(Date.parse(deletedAt) + DELETED_RETENTION_DAYS * 86_400_000).toISOString();
+  }
+
+  private async eraseMember(site: Site, repo: SiteRepo, id: string) {
+    for (const p of await repo.listPhotos(id)) if (p.blobKey) await this.deps.photos?.delete(site, p.blobKey).catch(() => {});
+    await repo.deleteMember(id);
   }
 
   async favorite(ctx: MemberCtx, id: string, on: boolean) {
@@ -350,7 +396,7 @@ export class Platform {
     const s = await repo.getSession(await this.sessionKey(site, token));
     if (!s || Date.parse(s.expiresAt) < this.now().getTime()) throw new RuleError('signed_out', 'Please sign in.', 401);
     const me = await repo.getMember(s.memberId);
-    if (!me) throw new RuleError('signed_out', 'Please sign in.', 401);
+    if (!me || me.status === 'deleted') throw new RuleError('signed_out', 'Please sign in.', 401);
     if (me.status === 'suspended') throw new RuleError('suspended', 'This account is suspended.', 403);
     // touch activity at most once a minute, and note each day they use the site
     const today = utcDay(this.now());
@@ -529,6 +575,7 @@ export class Platform {
       }
     }
     if (patch.hideExplicit !== undefined) m.hideExplicit = patch.hideExplicit;
+    if (patch.emailNews !== undefined) m.marketingOptOutAt = patch.emailNews ? undefined : (m.marketingOptOutAt ?? this.iso());
     if (patch.units === 'imperial' || patch.units === 'metric') m.units = patch.units;
 
     if (!m.profileComplete) {
@@ -1127,16 +1174,30 @@ export class Platform {
     return { blocked: on };
   }
 
-  async report(ctx: MemberCtx, id: string, reason: string) {
+  /** Report a member, or one message they sent me, or one of their photos. Lands in the moderation queue. */
+  async report(ctx: MemberCtx, id: string, reason: string, about?: { messageId?: string; photoId?: string }) {
     const target = await ctx.repo.getMember(id);
-    if (!target) throw new RuleError('not_found', 'Member not found.', 404);
-    const r = { id: randomId('rp_'), reporterId: ctx.me.id, targetId: id, reason: reason.slice(0, 500), at: this.iso() };
+    if (!target || target.id === ctx.me.id) throw new RuleError('not_found', 'Member not found.', 404);
+    let what = '';
+    if (about?.messageId) {
+      const msg = await ctx.repo.getMessage(about.messageId);
+      // only the person a message was sent to can report it
+      if (!msg || msg.fromId !== id || msg.toId !== ctx.me.id) throw new RuleError('not_found', 'Message not found.', 404);
+      what = 'reported a message';
+    } else if (about?.photoId) {
+      const ph = await ctx.repo.getPhoto(about.photoId);
+      if (!ph || ph.memberId !== id) throw new RuleError('not_found', 'Photo not found.', 404);
+      what = `reported a ${ph.kind} photo`;
+    }
+    const r = { id: randomId('rp_'), reporterId: ctx.me.id, targetId: id, reason: ((what ? `[${what}] ` : '') + reason.trim()).slice(0, 500), at: this.iso() };
     await ctx.repo.saveReport(r);
     const count = await ctx.repo.countReports(id);
     await ctx.repo.saveModeration({
       id: randomId('mod_'), kind: 'report', refId: r.id, memberId: id,
-      summary: reason.slice(0, 280) || 'No reason given',
-      reasons: [`reported by ${ctx.me.displayName}`, `${count} report${count === 1 ? '' : 's'} total`],
+      summary: reason.trim().slice(0, 280) || 'No reason given',
+      reasons: [`reported by ${ctx.me.displayName}`, ...(what ? [what] : []), `${count} report${count === 1 ? '' : 's'} total`],
+      ...(about?.messageId ? { messageId: about.messageId } : {}),
+      ...(about?.photoId ? { photoId: about.photoId } : {}),
       status: 'pending', createdAt: this.iso(),
     });
     this.changed();
@@ -1439,6 +1500,7 @@ export class Platform {
         expiresAt: new Date(this.now().getTime() + CODE_TTL_MS).toISOString(), attempts: 0,
       });
       await this.deps.notifier.sendAdminCode?.({ email: admin.email, code });
+      await this.deps.control.logMail({ siteId: 'admin', kind: 'admin_code', at: this.iso() }).catch(() => {});
     }
     return { challengeId: id, devCode: this.deps.exposeDevCodes && admin ? code : undefined };
   }
@@ -1547,6 +1609,12 @@ export class Platform {
         if (p) v.photo = { id: p.id, kind: p.kind, rating: p.rating, status: p.status, url: this.fileUrl(site, p), tone: p.tone };
       }
       if (i.kind === 'message') v.messageBody = (await repo.getMessage(i.refId))?.body;
+      if (i.kind === 'email') { delete v.emailChange; if (!i.memberId) v.memberName = 'someone with no matching account'; } // never send the new address' ciphertext
+      if (i.kind === 'report' && i.messageId) v.messageBody = (await repo.getMessage(i.messageId))?.body;
+      if (i.kind === 'report' && i.photoId) {
+        const p = await repo.getPhoto(i.photoId);
+        if (p) v.photo = { id: p.id, kind: p.kind, rating: p.rating, status: p.status, url: this.fileUrl(site, p), tone: p.tone };
+      }
       if (i.kind === 'profile') {
         const about = members.get(i.memberId)?.about ?? '';
         v.profileText = about;
@@ -1564,9 +1632,22 @@ export class Platform {
     const item = await repo.getModeration(itemId);
     if (!item) throw new RuleError('not_found', 'Item not found.', 404);
     if (decision === 'redact' || decision === 'edit') return this.adminFixProfileText(admin, site, repo, item, decision, text);
+    if (decision === 'remove_photo') {
+      const photoId = item.kind === 'photo' ? item.refId : item.photoId;
+      const p = photoId ? await repo.getPhoto(photoId) : null;
+      if (!p) throw new RuleError('not_found', 'Photo not found.', 404);
+      await repo.savePhoto({ ...p, status: 'rejected' });
+      if (p.status !== 'rejected') { try { this.deps.events?.emit(site, p.memberId, { type: 'photo', photoId: p.id, status: 'rejected' }); } catch { /* best effort */ } }
+      await repo.saveModeration({ ...item, status: 'approved', decidedAt: this.iso(), decidedBy: admin.email });
+      await this.audit(admin, 'moderation.remove_photo', site.id, item.memberId, item.kind);
+      this.changed();
+      return this.adminModeration(admin, siteId, 'pending');
+    }
     if (decision !== 'approve' && decision !== 'reject') throw new RuleError('bad_decision', 'Unknown decision.');
     const status = decision === 'approve' ? 'approved' : 'rejected';
-    if (item.kind === 'photo') {
+    if (item.kind === 'email') {
+      if (decision === 'approve') await this.applyEmailChange(site, repo, item);
+    } else if (item.kind === 'photo') {
       const p = await repo.getPhoto(item.refId);
       if (p) {
         await repo.savePhoto({ ...p, status });
@@ -1677,38 +1758,447 @@ export class Platform {
     const ctx: MemberCtx = { site, repo, me: m, platform: 'web' };
     const profile = await this.buildProfile(ctx, m, true);
     const photos = (await repo.listPhotos(m.id)).map((p) => this.photoView(ctx, p, { owner: true }));
+    const reports = await repo.listReportsAbout(m.id);
+    const reporters = new Map((await repo.getMembers([...new Set(reports.map((r) => r.reporterId))])).map((x) => [x.id, x.displayName]));
+    const recent = reports.slice(0, 20).map((r) => {
+      const about = r.reason.startsWith('[reported a message]') ? 'message' as const : r.reason.startsWith('[reported a') ? 'photo' as const : undefined;
+      return { reason: r.reason.replace(/^\[reported an? [^\]]*\]\s*/, '') || 'No reason given', at: r.at, reporterName: reporters.get(r.reporterId) || 'A former member', ...(about ? { about } : {}) };
+    });
     const network = m.network ? {
       countries: m.network.countries.map((c) => ({ ...c, name: countryName(c.code) })), hosting: m.network.hosting, torAt: m.network.torAt,
     } : undefined;
-    return { profile, photos, status: m.status, profileComplete: m.profileComplete, createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, imported: !!m.imported, flags: riskFlags(m), network, country: m.country };
+    return {
+      profile, photos, status: m.status, ...this.deletionInfo(m), profileComplete: m.profileComplete, createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, imported: !!m.imported,
+      flags: riskFlags(m), network, country: m.country,
+      nicheFlags: memberFlags(site, m),
+      answers: [...site.fields].sort((x, y) => x.order - y.order)
+        .filter((def) => m.fields[def.key] !== undefined && m.fields[def.key] !== '')
+        .map((def) => ({ key: def.key, label: def.label, value: this.fieldText(ctx, def, m.fields[def.key]), hidden: def.showOnProfile === false })),
+      reports: { count: await repo.countReports(m.id), recent },
+      ...(m.safetyNoticeAt ? { safetyNoticeAt: m.safetyNoticeAt } : {}),
+    };
   }
 
-  async adminMembers(admin: AdminUser, siteId: string, opts: { search?: string; page?: number }) {
+  /** A member's conversations, for a safety review. Read-only: nothing is marked read. Every look is in the audit log. */
+  async adminMemberConversations(admin: AdminUser, siteId: string, memberId: string): Promise<AdminConversationRow[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const m = await repo.getMember(memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    const msgs = await repo.listMessagesInvolving(m.id);
+    const rows = new Map<string, AdminConversationRow>();
+    for (const x of msgs) {
+      const otherId = x.fromId === m.id ? x.toId : x.fromId;
+      const r = rows.get(otherId) ?? { otherId, otherName: '', sent: 0, received: 0, held: 0, flagged: 0, lastAt: x.at };
+      if (x.fromId === m.id) r.sent++; else r.received++;
+      if (x.held) r.held++;
+      if (x.flags.length) r.flagged++;
+      if (x.at > r.lastAt) r.lastAt = x.at;
+      rows.set(otherId, r);
+    }
+    const names = new Map((await repo.getMembers([...rows.keys()])).map((x) => [x.id, x.displayName]));
+    await this.audit(admin, 'member.messages.list', site.id, m.id, `${rows.size} conversations`);
+    return [...rows.values()].map((r) => ({ ...r, otherName: names.get(r.otherId) || 'A former member' })).sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+  }
+
+  async adminMemberConversation(admin: AdminUser, siteId: string, memberId: string, otherId: string): Promise<AdminMessageRow[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const m = await repo.getMember(memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    const msgs = await repo.listMessagesBetween(m.id, otherId);
+    await this.audit(admin, 'member.messages.view', site.id, m.id, `with ${otherId}, ${msgs.length} messages`);
+    return msgs.map((x) => ({ id: x.id, fromId: x.fromId, body: x.body, at: x.at, flags: x.flags, held: x.held, ...(x.readAt ? { readAt: x.readAt } : {}) }));
+  }
+
+  private deletionInfo(m: Member) {
+    return {
+      ...(m.status === 'deleted' && m.deletedAt ? { deletedAt: m.deletedAt, deletedReason: m.deletedReason, purgeAt: this.purgeAt(m.deletedAt) } : {}),
+      ...(m.emailBouncedAt ? { emailBounced: true } : {}),
+      ...(m.marketingOptOutAt ? { optedOut: true } : {}),
+    };
+  }
+
+  async adminMembers(admin: AdminUser, siteId: string, opts: { search?: string; page?: number; status?: MemberStatus }) {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     const page = Math.max(1, opts.page ?? 1);
-    const { total, rows } = await repo.listAllMembers(25, (page - 1) * 25, opts.search);
+    const status = opts.status && ['active', 'suspended', 'deleted'].includes(opts.status) ? opts.status : undefined;
+    const { total, rows } = await repo.listAllMembers(25, (page - 1) * 25, opts.search, status);
     const photos = await repo.listPhotosFor(rows.map((r) => r.id));
     const out: AdminMemberRow[] = [];
     for (const m of rows) {
       out.push({
         id: m.id, displayName: m.displayName || '(unfinished signup)', age: ageFromBirthYear(m.birthYear, this.now()),
-        city: m.city, status: m.status, tier: this.tierOf(m), createdAt: m.createdAt, lastActiveAt: m.lastActiveAt,
+        city: m.city, status: m.status, ...this.deletionInfo(m), tier: this.tierOf(m), createdAt: m.createdAt, lastActiveAt: m.lastActiveAt,
         photoCount: photos.filter((p) => p.memberId === m.id).length, reports: await repo.countReports(m.id), flags: riskFlags(m),
       });
     }
     return { total, page, rows: out };
   }
 
-  async adminSetMemberStatus(admin: AdminUser, siteId: string, memberId: string, status: MemberStatus) {
+  /**
+   * Suspend or reinstate. When suspending, the admin can send a safety notice to everyone who exchanged
+   * delivered messages with the member. It is sent once per member and names only their display name.
+   */
+  async adminSetMemberStatus(admin: AdminUser, siteId: string, memberId: string, status: MemberStatus, opts: { reason?: SuspendReason; notifyContacts?: boolean } = {}): Promise<SuspendResult> {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     const m = await repo.getMember(memberId);
     if (!m) throw new RuleError('not_found', 'Member not found.', 404);
-    await repo.saveMember({ ...m, status });
-    await this.audit(admin, 'member.status', site.id, memberId, status);
+    let notified = 0;
+    let noEmail = 0;
+    if (status !== 'active' && status !== 'suspended' && status !== 'deleted') throw new RuleError('bad_status', 'Unknown status.');
+    let saved: Member = status === 'deleted'
+      ? { ...m, status, deletedAt: m.deletedAt ?? this.iso(), deletedReason: m.deletedReason ?? 'admin' }
+      : { ...m, status, deletedAt: undefined, deletedReason: undefined };
+    if (status === 'suspended' && opts.notifyContacts && !m.safetyNoticeAt) {
+      const msgs = (await repo.listMessagesInvolving(m.id)).filter((x) => !x.held);
+      const ids = [...new Set(msgs.map((x) => (x.fromId === m.id ? x.toId : x.fromId)))];
+      const crypto = this.crypto(site);
+      for (const c of await repo.getMembers(ids)) {
+        if (c.status !== 'active' || !c.emailEnc || c.emailBouncedAt || !this.deps.notifier.sendSafetyNotice) { noEmail++; continue; }
+        try {
+          await this.deps.notifier.sendSafetyNotice({ site, email: await crypto.decrypt(c.emailEnc), displayName: m.displayName });
+          await this.deps.control.logMail({ siteId: site.id, kind: 'notice', at: this.iso() }).catch(() => {});
+          notified++;
+        } catch (e) { noEmail++; console.error('[safety-notice] send failed', (e as Error).message); }
+      }
+      saved = { ...saved, safetyNoticeAt: this.iso() };
+    }
+    await repo.saveMember(saved);
+    if (status !== 'active') await repo.deleteSessionsOf(m.id);
+    await this.audit(admin, 'member.status', site.id, memberId, [status, opts.reason, opts.notifyContacts ? `notice sent to ${notified}, ${noEmail} without email` : ''].filter(Boolean).join(', '));
+    this.changed();
+    return { ok: true, notified, noEmail };
+  }
+
+  // ---------------- Lost access to the old email ----------------
+  // Sign-in is by emailed code, so someone whose old address is gone asks to move the account to a new
+  // one. They prove they own the new address with a code; an admin compares the details and approves.
+  // The answer never says whether the old address has an account.
+
+  async requestEmailChange(site: Site, input: { challengeId: string; code: string; oldEmail: string; details: string }, meta: { ip?: string } = {}) {
+    if (meta.ip) await this.limit(`email-change-ip:${meta.ip}`, 86_400, 5, 'Too many requests from this network. Try again tomorrow.');
+    const oldEmail = normalizeTarget('email', String(input.oldEmail ?? ''));
+    const details = String(input.details ?? '').trim().slice(0, 600);
+    if (details.length < 10) throw new RuleError('details', 'Tell us a little about your profile so we can find it (name on the profile, city, roughly when you joined).');
+    const c = await this.consumeChallenge(site, input.challengeId, input.code);
+    if (c.channel !== 'email') throw new RuleError('bad_channel', 'Use an email address.');
+    const crypto = this.crypto(site);
+    const repo = await this.repo(site);
+    const newEmail = await crypto.decrypt(c.targetEnc);
+    if (newEmail === oldEmail) throw new RuleError('same_email', 'The new email is the same as the old one. Just sign in with it.');
+    const m = await repo.findMemberByHash('email', await crypto.lookupHash(oldEmail));
+    const usable = m && m.status !== 'suspended' ? m : null;
+    const newMasked = maskTarget('email', newEmail), oldMasked = maskTarget('email', oldEmail);
+    await repo.saveModeration({
+      id: randomId('mod_'), kind: 'email', refId: randomId('ec_'), memberId: usable?.id ?? '',
+      summary: usable
+        ? `Lost access to ${oldMasked} and asks to move this account to ${newMasked} (they confirmed the new address with a code). They wrote: "${details}"`
+        : `Asked to move the account for ${oldMasked} to ${newMasked}, but no active account uses ${oldMasked}. They wrote: "${details}"`,
+      reasons: ['lost access to old email'], status: 'pending', createdAt: this.iso(),
+      emailChange: { newEmailHash: c.targetHash, newEmailEnc: c.targetEnc, newEmailMasked: newMasked, oldEmailMasked: oldMasked, details },
+    });
     this.changed();
     return { ok: true };
+  }
+
+  private async applyEmailChange(site: Site, repo: SiteRepo, item: ModerationItem) {
+    const ec = item.emailChange;
+    const m = item.memberId ? await repo.getMember(item.memberId) : null;
+    if (!ec || !m) throw new RuleError('not_found', 'There is no account to move. Decline this request.', 404);
+    const other = await repo.findMemberByHash('email', ec.newEmailHash);
+    if (other && other.id !== m.id) {
+      // Common case: they gave up and started a new sign-up with the new address. An unfinished or deleted
+      // one is removed so the old profile can take the address; a finished profile needs the member to choose.
+      if (other.profileComplete && other.status === 'active') {
+        throw new RuleError('email_in_use', `${ec.newEmailMasked} already has its own finished profile (${other.displayName || 'unnamed'}). Ask the member which profile to keep and delete the other one first.`, 409);
+      }
+      await this.eraseMember(site, repo, other.id);
+    }
+    const restore = m.status === 'deleted' && m.deletedReason === 'bounced';
+    await repo.saveMember({
+      ...m, emailHash: ec.newEmailHash, emailEnc: ec.newEmailEnc, emailBouncedAt: undefined,
+      ...(restore ? { status: 'active', deletedAt: undefined, deletedReason: undefined } : {}),
+    });
+    await repo.deleteSessionsOf(m.id); // anyone still signed in with the old access is signed out
+    if (this.deps.mailer) {
+      try {
+        const to = await this.crypto(site).decrypt(ec.newEmailEnc);
+        const url = siteAppUrl(site);
+        const r = await this.deps.mailer.send({
+          site, to, subject: `Your ${site.name} account now uses this email`,
+          text: `Your ${site.name} account now signs in with this email address. Go to ${url} and enter it, and we'll send you a one-time code. If you didn't ask for this, reply to this email.`,
+          html: `<p style="font:16px/1.5 sans-serif">Your ${site.name} account now signs in with this email address.</p><p style="font:16px/1.5 sans-serif"><a href="${url}">Sign in</a> with it and we'll send you a one-time code.</p>`,
+        });
+        await this.deps.control.logMail({ siteId: site.id, kind: 'notice', at: this.iso(), messageId: r.messageId }).catch(() => {});
+      } catch (e) { console.error('[email-change] notice failed', (e as Error).message); }
+    }
+  }
+
+  // ---------------- Unsubscribe ----------------
+
+  private async unsubscribeSig(site: Site, memberId: string) {
+    return (await this.crypto(site).lookupHash('unsubscribe:' + memberId)).slice(0, 32);
+  }
+
+  async unsubscribeLinks(site: Site, memberId: string) {
+    const q = `m=${encodeURIComponent(memberId)}&t=${await this.unsubscribeSig(site, memberId)}`;
+    const api = this.deps.publicApiUrl?.replace(/\/$/, '');
+    return {
+      page: `${siteAppUrl(site)}/unsubscribe?${q}`,
+      oneClick: api ? `${api}/v1/unsubscribe/${site.slug}?${q}` : undefined,
+    };
+  }
+
+  /** From the email's link or the inbox's one-click button. Always succeeds for a valid link, even twice. */
+  async unsubscribe(site: Site, memberId: string, sig: string) {
+    if (!memberId || !sig || sig !== (await this.unsubscribeSig(site, memberId))) throw new RuleError('bad_link', 'This unsubscribe link is not valid. Sign in and turn off emails under Settings.', 400);
+    const repo = await this.repo(site);
+    const m = await repo.getMember(memberId);
+    if (m && !m.marketingOptOutAt) { await repo.saveMember({ ...m, marketingOptOutAt: this.iso() }); this.changed(); }
+    return { ok: true, site: site.name };
+  }
+
+  // ---------------- Announcement email ----------------
+
+  private campaignView = async (repo: SiteRepo, c: Campaign): Promise<CampaignView> => ({ ...c, counts: await repo.mailCounts(c.id) });
+
+  async adminCampaigns(admin: AdminUser, siteId: string): Promise<CampaignView[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const out: CampaignView[] = [];
+    for (const c of await repo.listCampaigns()) out.push(await this.campaignView(repo, c));
+    return out;
+  }
+
+  async adminSaveCampaign(admin: AdminUser, siteId: string, input: Partial<Campaign>): Promise<CampaignView> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const now = this.iso();
+    const prev = input.id ? await repo.getCampaign(input.id) : null;
+    if (input.id && !prev) throw new RuleError('not_found', 'Email not found.', 404);
+    if (prev && prev.status === 'sending') throw new RuleError('sending', 'Pause sending before you change the email.', 409);
+    if (prev && prev.status === 'done') throw new RuleError('done', 'This email has already gone out. Start a new one.', 409);
+    const base = prev ?? { id: randomId('cmp_'), name: 'Relaunch: come back and see the new site', ...relaunchCopy(site), status: 'draft' as const, createdAt: now, updatedAt: now };
+    const str = (v: unknown, max: number, fallback: string) => typeof v === 'string' ? v.slice(0, max) : fallback;
+    const c: Campaign = {
+      ...base,
+      name: str(input.name, 120, base.name), subject: str(input.subject, 150, base.subject), preheader: str(input.preheader, 200, base.preheader),
+      heading: str(input.heading, 150, base.heading), body: str(input.body, 5000, base.body), buttonLabel: str(input.buttonLabel, 60, base.buttonLabel),
+      updatedAt: now,
+    };
+    await repo.saveCampaign(c);
+    await this.audit(admin, prev ? 'campaign.save' : 'campaign.create', site.id, c.id, c.name);
+    this.changed();
+    return this.campaignView(repo, c);
+  }
+
+  /** The email as a member would get it, what still blocks sending, and how many members would get it now. */
+  async adminCampaignPreview(admin: AdminUser, siteId: string, id: string): Promise<{ mail: RenderedMail; problems: string[]; eligible: number; held: Record<string, number>; perHour: number }> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const c = await repo.getCampaign(id);
+    if (!c) throw new RuleError('not_found', 'Email not found.', 404);
+    const links = await this.unsubscribeLinks(site, 'preview');
+    const mail = renderCampaign(site, c, { name: 'Alex', signInUrl: siteAppUrl(site), unsubscribeUrl: links.page, oneClickUrl: links.oneClick });
+    const { eligible, held } = await this.mailAudience(repo);
+    const lim = { ...DEFAULT_MAIL_LIMITS, ...this.deps.mailLimits };
+    return { mail, problems: campaignProblems(site, c), eligible: eligible.length, held, perHour: Math.max(0, lim.hourly - lim.reserve) };
+  }
+
+  /** Sends one copy to the admin's own address so they can see it in a real inbox. */
+  async adminCampaignTest(admin: AdminUser, siteId: string, id: string) {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const c = await repo.getCampaign(id);
+    if (!c) throw new RuleError('not_found', 'Email not found.', 404);
+    if (!this.deps.mailer) throw new RuleError('no_mailer', 'Email sending is not set up here.', 400);
+    await this.limit(`campaign-test:${admin.id}`, 3600, 10, 'Ten test emails an hour at most.');
+    const links = await this.unsubscribeLinks(site, 'preview');
+    const mail = renderCampaign(site, c, { name: admin.name.split(' ')[0] || 'there', signInUrl: siteAppUrl(site), unsubscribeUrl: links.page });
+    const r = await this.deps.mailer.send({ site, to: admin.email, subject: '[Test] ' + mail.subject, html: mail.html, text: mail.text });
+    await this.deps.control.logMail({ siteId: site.id, kind: 'notice', at: this.iso(), messageId: r.messageId }).catch(() => {});
+    return { sentTo: maskTarget('email', admin.email) };
+  }
+
+  /** Starts (or resumes) sending. Members are queued once, most recently active first. */
+  async adminCampaignStart(admin: AdminUser, siteId: string, id: string): Promise<CampaignView> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const c = await repo.getCampaign(id);
+    if (!c) throw new RuleError('not_found', 'Email not found.', 404);
+    if (c.status === 'sending' || c.status === 'done') return this.campaignView(repo, c);
+    const problems = campaignProblems(site, c);
+    if (problems.length) throw new RuleError('not_ready', problems.join(' '));
+    if (!this.deps.mailer) throw new RuleError('no_mailer', 'Email sending is not set up here.', 400);
+    const now = this.now();
+    if (c.status === 'draft') {
+      const { eligible } = await this.mailAudience(repo);
+      eligible.sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));
+      // nextAt keeps the order (the queue is read oldest nextAt first), and every row is due now.
+      const rows: MailSend[] = eligible.map((m, i) => ({ campaignId: c.id, memberId: m.id, status: 'waiting', attempts: 0, nextAt: new Date(now.getTime() - eligible.length + i).toISOString() }));
+      c.queued = await repo.addMailSends(rows);
+      c.startedAt = now.toISOString();
+    }
+    c.status = 'sending'; c.pausedReason = undefined; c.updatedAt = now.toISOString();
+    await repo.saveCampaign(c);
+    await this.audit(admin, 'campaign.start', site.id, c.id, `${c.queued ?? 0} members`);
+    this.changed();
+    return this.campaignView(repo, c);
+  }
+
+  async adminCampaignPause(admin: AdminUser, siteId: string, id: string): Promise<CampaignView> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const c = await repo.getCampaign(id);
+    if (!c) throw new RuleError('not_found', 'Email not found.', 404);
+    if (c.status === 'sending') {
+      c.status = 'paused'; c.pausedReason = `Paused by ${admin.email}`; c.updatedAt = this.iso();
+      await repo.saveCampaign(c);
+      await this.audit(admin, 'campaign.pause', site.id, c.id);
+      this.changed();
+    }
+    return this.campaignView(repo, c);
+  }
+
+  /** Who may get an announcement: active, with a working email, not unsubscribed, nothing waiting in moderation. */
+  private async mailAudience(repo: SiteRepo) {
+    const holds = new Set((await repo.pendingModerationMembers()).filter((x) => MAIL_HOLD_KINDS.has(x.kind)).map((x) => x.memberId));
+    const eligible: Member[] = [];
+    const held: Record<string, number> = {};
+    const bump = (k: string) => { held[k] = (held[k] ?? 0) + 1; };
+    for (let off = 0; ; off += 500) {
+      const { rows } = await repo.listAllMembers(500, off, undefined, 'active');
+      for (const m of rows) {
+        const why = this.mailHoldReason(m, holds);
+        if (why) bump(why); else eligible.push(m);
+      }
+      if (rows.length < 500) break;
+    }
+    return { eligible, held };
+  }
+
+  private mailHoldReason(m: Member, holds: Set<string>): string | null {
+    if (m.status !== 'active') return m.status;
+    if (!m.emailEnc) return 'no email';
+    if (m.emailBouncedAt) return 'email bounced';
+    if (m.marketingOptOutAt) return 'unsubscribed';
+    if (holds.has(m.id)) return 'waiting in moderation';
+    return null;
+  }
+
+  /**
+   * Sends the next few announcement emails, within the hourly limit (codes always keep their reserve).
+   * Run about once a minute by one API instance. Safe to run repeatedly.
+   */
+  async mailTick(): Promise<{ sent: number; skipped: number; budget: number }> {
+    const mailer = this.deps.mailer;
+    if (!mailer) return { sent: 0, skipped: 0, budget: 0 };
+    const lim = { ...DEFAULT_MAIL_LIMITS, ...this.deps.mailLimits };
+    const now = this.now();
+    const lastHour = await this.deps.control.countMailSince(new Date(now.getTime() - 3_600_000).toISOString());
+    const lastMinute = await this.deps.control.countMailSince(new Date(now.getTime() - 60_000).toISOString());
+    let budget = Math.min(lim.hourly - lim.reserve - lastHour, lim.perMinute - lastMinute);
+    const start = budget;
+    let sent = 0, skipped = 0;
+    if (budget <= 0) return { sent, skipped, budget: Math.max(0, budget) };
+    const work: { site: Site; repo: SiteRepo; c: Campaign }[] = [];
+    for (const site of await this.deps.control.listSites()) {
+      if (site.status === 'suspended') continue;
+      try {
+        const repo = await this.repo(site);
+        for (const c of await repo.listCampaigns()) if (c.status === 'sending') work.push({ site, repo, c });
+      } catch (e) { console.error('[mail]', site.id, (e as Error).message); }
+    }
+    if (!work.length) return { sent, skipped, budget };
+    const share = Math.max(1, Math.ceil(budget / work.length)); // sites take turns, so one big list doesn't starve the others
+    let throttled = false;
+    for (const { site, repo, c } of work) {
+      if (budget <= 0 || throttled) break;
+      const holds = new Set((await repo.pendingModerationMembers()).filter((x) => MAIL_HOLD_KINDS.has(x.kind)).map((x) => x.memberId));
+      const rows = await repo.dueMailSends(c.id, this.iso(), Math.min(share, budget));
+      const crypto = this.crypto(site);
+      for (const row of rows) {
+        const m = await repo.getMember(row.memberId);
+        const why = m ? this.mailHoldReason(m, holds) : 'account erased';
+        if (why || !m) { await repo.saveMailSend({ ...row, status: 'skipped', detail: why ?? 'account erased' }); skipped++; continue; }
+        try {
+          const links = await this.unsubscribeLinks(site, m.id);
+          const mail = renderCampaign(site, c, { name: m.displayName, signInUrl: siteAppUrl(site), unsubscribeUrl: links.page, oneClickUrl: links.oneClick });
+          const to = await crypto.decrypt(m.emailEnc!);
+          const r = await mailer.send({ site, to, ...mail });
+          await this.deps.control.logMail({ siteId: site.id, kind: 'campaign', at: this.iso(), messageId: r.messageId });
+          await this.deps.control.recordUsage(site.id, 'email', 1, this.iso()).catch(() => {});
+          await repo.saveMailSend({ ...row, status: 'sent', attempts: row.attempts + 1, messageId: r.messageId, sentAt: this.iso(), detail: undefined });
+          sent++; budget--;
+        } catch (e) {
+          const err = e as { statusCode?: number; code?: string; message?: string };
+          if (err.statusCode === 429 || /throttl|too many/i.test(err.message ?? '')) { throttled = true; break; } // Azure says slow down: leave it waiting
+          const attempts = row.attempts + 1;
+          await repo.saveMailSend({ ...row, attempts, status: attempts >= MAIL_MAX_ATTEMPTS ? 'failed' : 'retry', nextAt: new Date(this.now().getTime() + attempts * 3_600_000).toISOString(), detail: String(err.message ?? e).slice(0, 200) });
+        }
+      }
+      await this.settleCampaign(repo, c);
+    }
+    if (sent || skipped) this.changed();
+    return { sent, skipped, budget: start };
+  }
+
+  /** Marks a campaign done when nothing is left, or pauses it when too many addresses bounce. */
+  private async settleCampaign(repo: SiteRepo, c: Campaign) {
+    const n = await repo.mailCounts(c.id);
+    const out = (n.sent ?? 0) + (n.delivered ?? 0) + (n.bounced ?? 0);
+    if (c.status === 'sending' && out >= BOUNCE_PAUSE_MIN && (n.bounced ?? 0) / out > BOUNCE_PAUSE_RATE) {
+      await repo.saveCampaign({ ...c, status: 'paused', updatedAt: this.iso(), pausedReason: `Paused automatically: ${n.bounced} of ${out} emails bounced. Many old addresses no longer work, and a high bounce rate can get the sender blocked. Resume to keep going (bounced addresses are skipped from now on).` });
+      return;
+    }
+    if (c.status === 'sending' && !(n.waiting ?? 0) && !(n.retry ?? 0)) {
+      await repo.saveCampaign({ ...c, status: 'done', finishedAt: this.iso(), updatedAt: this.iso() });
+    }
+  }
+
+  /**
+   * Azure's delivery report for one email (through Event Grid). Hard bounces mark the address bad and
+   * soft-remove members who haven't been around lately; temporary failures are retried a couple of times.
+   */
+  async handleMailDelivery(ev: { messageId: string; status: string; detail?: string }) {
+    if (!ev.messageId) return { handled: false };
+    const rec = await this.deps.control.findMailMessage(ev.messageId);
+    if (!rec || rec.kind !== 'campaign') return { handled: false };
+    const site = await this.deps.control.getSite(rec.siteId);
+    if (!site) return { handled: false };
+    const repo = await this.repo(site);
+    const row = await repo.findMailSend(ev.messageId);
+    if (!row) return { handled: false };
+    const detail = ev.detail?.slice(0, 200);
+    const st = ev.status.toLowerCase();
+    if (st === 'delivered') await repo.saveMailSend({ ...row, status: 'delivered', detail: undefined });
+    else if (st === 'bounced' || st === 'suppressed') {
+      await repo.saveMailSend({ ...row, status: 'bounced', detail: detail ?? ev.status });
+      const m = await repo.getMember(row.memberId);
+      if (m) await this.markEmailBounced(repo, m);
+    } else if (st === 'failed') {
+      const done = row.attempts >= MAIL_MAX_ATTEMPTS;
+      await repo.saveMailSend({ ...row, status: done ? 'failed' : 'retry', nextAt: new Date(this.now().getTime() + row.attempts * 6 * 3_600_000).toISOString(), detail });
+      if (!done) { const c = await repo.getCampaign(row.campaignId); if (c?.status === 'done') await repo.saveCampaign({ ...c, status: 'sending', finishedAt: undefined }); }
+    } else if (st === 'quarantined' || st === 'filteredspam') await repo.saveMailSend({ ...row, status: 'failed', detail: detail ?? ev.status });
+    else return { handled: false }; // e.g. Expanded (a distribution list): nothing to do
+    const c = await repo.getCampaign(row.campaignId);
+    if (c) await this.settleCampaign(repo, c);
+    this.changed();
+    return { handled: true };
+  }
+
+  private async markEmailBounced(repo: SiteRepo, m: Member) {
+    const now = this.now();
+    const recentlyActive = now.getTime() - Date.parse(m.lastActiveAt) < BOUNCE_KEEP_ACTIVE_DAYS * 86_400_000;
+    const remove = m.status === 'active' && !recentlyActive;
+    await repo.saveMember({
+      ...m, emailBouncedAt: m.emailBouncedAt ?? now.toISOString(),
+      ...(remove ? { status: 'deleted', deletedAt: now.toISOString(), deletedReason: 'bounced' } : {}),
+    });
   }
 
   // ---------------- Audit log ----------------
@@ -1731,17 +2221,19 @@ export class Platform {
   async cleanup() {
     const now = this.iso();
     await this.deps.control.cleanup(now);
-    let lapsed = 0;
+    let lapsed = 0, purged = 0;
     for (const site of await this.deps.control.listSites()) {
       try {
         const repo = await this.repo(site);
         const r = await repo.cleanup(now);
         for (const id of r.lapsedMemberIds) await this.recomputeTier(site, repo, id);
         lapsed += r.lapsedMemberIds.length;
+        const cutoff = new Date(this.now().getTime() - DELETED_RETENTION_DAYS * 86_400_000).toISOString();
+        for (const id of await repo.listDeletedBefore(cutoff)) { await this.eraseMember(site, repo, id); purged++; }
       } catch (e) { console.error('[cleanup]', site.id, (e as Error).message); }
     }
-    if (lapsed) this.changed();
-    return { lapsed };
+    if (lapsed || purged) this.changed();
+    return { lapsed, purged };
   }
 
   // ---------------- Platform Admin (WhatBox staff only) ----------------

@@ -32,6 +32,14 @@ export const config = {
   paymentsStub: process.env.PAYMENTS_STUB === 'true', // dev only: pretend processor with a /dev/checkout page
   allowSelfServeTier: process.env.ALLOW_SELF_SERVE_TIER === 'true', // dev only: switch tier without paying
   azureStorageJson: process.env.AZURE_STORAGE_JSON ?? '', // optional storage account per site
+  // Announcement email. Azure's email service allows about 100 emails an hour until a support request
+  // raises it; announcements use at most hourly - reserve, so sign-in codes always get through.
+  mailHourlyLimit: Number(process.env.MAIL_HOURLY_LIMIT ?? 100),
+  mailCodeReserve: Number(process.env.MAIL_CODE_RESERVE ?? 30),
+  mailPerMinute: Number(process.env.MAIL_PER_MINUTE ?? 20),
+  mailTickSeconds: Number(process.env.MAIL_TICK_SECONDS ?? 60), // 0 turns announcement sending off on this instance
+  // Shared secret in the Event Grid webhook URL that delivers Azure's delivery reports (bounces).
+  mailEventsKey: process.env.MAIL_EVENTS_KEY ?? '',
   // Sign-in risk hints: local IP databases, downloaded by the API itself (see ipintel.ts). on | off
   geoip: (process.env.GEOIP ?? 'on') as 'on' | 'off',
   geoipCountryUrl: process.env.GEOIP_COUNTRY_URL ?? '', // default: DB-IP Country Lite for this month

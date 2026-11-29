@@ -3,10 +3,11 @@
 // or by the in-browser Platform (createLocalApis, used for the clickable preview).
 import { RuleError } from './rules';
 import type { AccessRow, Platform, ProfilePatch } from './services';
+import type { RenderedMail } from './mail';
 import type {
-  ActivityKind, ActivityList, AdminMemberProfile, AdminMemberRow, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
+  ActivityKind, ActivityList, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
-  SearchResult, Site, EventView, RsvpStatus, SiteEvent, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard,
+  Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard,
 } from './types';
 
 export class ApiError extends Error {
@@ -24,8 +25,12 @@ export interface MemberApi {
   page(slug: string): Promise<ContentPage | null>;
 
   startVerification(channel: 'email' | 'phone', target: string): Promise<{ challengeId: string; sentTo: string; devCode?: string }>;
-  verify(challengeId: string, code: string): Promise<{ token: string; isNew: boolean }>;
+  verify(challengeId: string, code: string): Promise<{ token: string; isNew: boolean; restored?: boolean }>;
   signOut(): Promise<void>;
+  /** Lost the old email: ask an admin to move the account to a new address (confirmed with a code from startVerification). */
+  requestEmailChange(input: { challengeId: string; code: string; oldEmail: string; details: string }): Promise<{ ok: boolean }>;
+  /** From the link in an announcement email; no sign-in needed. */
+  unsubscribe(memberId: string, sig: string): Promise<{ ok: boolean; site: string }>;
 
   me(): Promise<MyProfile>;
   updateMe(patch: ProfilePatch): Promise<MyProfile>;
@@ -54,13 +59,14 @@ export interface MemberApi {
   pass(id: string): Promise<{ ok: boolean }>;
   discover(): Promise<DiscoverCard[]>;
   block(id: string, on: boolean): Promise<{ blocked: boolean }>;
-  report(id: string, reason: string): Promise<{ ok: boolean }>;
+  /** Report a member, or one message they sent you, or one of their photos. */
+  report(id: string, reason: string, about?: { messageId?: string; photoId?: string }): Promise<{ ok: boolean }>;
   activity(kind: ActivityKind): Promise<ActivityList>;
   // Live updates while the app is open. Returns an unsubscribe function.
   subscribe(onEvent: (ev: MemberEvent) => void): () => void;
   registerPush(token: string, platform: 'ios' | 'android' | 'web'): Promise<{ ok: boolean }>;
   favorite(id: string, on: boolean): Promise<{ favorite: boolean }>;
-  deleteAccount(confirm: string): Promise<{ deleted: boolean }>;
+  deleteAccount(confirm: string): Promise<{ deleted: boolean; purgeAt?: string }>;
   signInWithProvider(provider: 'apple' | 'google', idToken: string): Promise<{ token: string; isNew: boolean }>;
 
   conversations(): Promise<ConversationSummary[]>;
@@ -89,9 +95,19 @@ export interface AdminApi {
   /** Marks waiting "contact info in profile" items fine when today's check no longer finds contact details. */
   recheckModeration(siteId: string): Promise<{ cleared: number; items: ModerationView[] }>;
   runNicheChecks(siteId: string): Promise<{ checked: number; flagged: number; items: ModerationView[] }>;
-  members(siteId: string, opts: { search?: string; page?: number }): Promise<{ total: number; page: number; rows: AdminMemberRow[] }>;
+  members(siteId: string, opts: { search?: string; page?: number; status?: MemberStatus }): Promise<{ total: number; page: number; rows: AdminMemberRow[] }>;
+  // Announcement emails (e.g. the relaunch note)
+  campaigns(siteId: string): Promise<CampaignView[]>;
+  saveCampaign(siteId: string, c: Partial<Campaign>): Promise<CampaignView>;
+  campaignPreview(siteId: string, id: string): Promise<{ mail: RenderedMail; problems: string[]; eligible: number; held: Record<string, number>; perHour: number }>;
+  testCampaign(siteId: string, id: string): Promise<{ sentTo: string }>;
+  startCampaign(siteId: string, id: string): Promise<CampaignView>;
+  pauseCampaign(siteId: string, id: string): Promise<CampaignView>;
   memberProfile(siteId: string, memberId: string): Promise<AdminMemberProfile>;
-  setMemberStatus(siteId: string, memberId: string, status: MemberStatus): Promise<{ ok: boolean }>;
+  setMemberStatus(siteId: string, memberId: string, status: MemberStatus, opts?: { reason?: SuspendReason; notifyContacts?: boolean }): Promise<SuspendResult>;
+  /** Read-only safety review of a member's messages. Every call is written to the audit log. */
+  memberConversations(siteId: string, memberId: string): Promise<AdminConversationRow[]>;
+  memberConversation(siteId: string, memberId: string, otherId: string): Promise<AdminMessageRow[]>;
   setMemberTier(siteId: string, memberId: string, tier: Tier): Promise<{ ok: boolean }>;
   pages(siteId: string): Promise<ContentPage[]>;
   savePage(siteId: string, page: ContentPage): Promise<ContentPage[]>;
@@ -158,7 +174,7 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     pass: (id) => wrap(async () => platform.pass(await ctx(), id)),
     discover: () => wrap(async () => platform.discover(await ctx())),
     block: (id, on) => wrap(async () => platform.block(await ctx(), id, on)),
-    report: (id, r) => wrap(async () => platform.report(await ctx(), id, r)),
+    report: (id, r, about) => wrap(async () => platform.report(await ctx(), id, r, about)),
     activity: (k) => wrap(async () => platform.activity(await ctx(), k)),
     favorite: (id, on) => wrap(async () => platform.favorite(await ctx(), id, on)),
     subscribe: (onEvent) => {
@@ -171,6 +187,8 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
       return () => { closed = true; off?.(); };
     },
     registerPush: (t, p) => wrap(async () => platform.registerPush(await ctx(), t, p)),
+    requestEmailChange: (input) => wrap(async () => platform.requestEmailChange(await site(), input)),
+    unsubscribe: (m, sig) => wrap(async () => platform.unsubscribe(await site(), m, sig)),
     deleteAccount: (c) => wrap(async () => { const r = await platform.deleteAccount(await ctx(), c); token = null; return r; }),
     signInWithProvider: (p, t) => wrap(async () => platform.signInWithProvider(await site(), p, t)),
     conversations: () => wrap(async () => platform.conversations(await ctx())),
@@ -205,7 +223,15 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     runNicheChecks: (s) => wrap(async () => platform.adminRunNicheChecks(await admin(), s)),
     members: (s, o) => wrap(async () => platform.adminMembers(await admin(), s, o)),
     memberProfile: (s, m) => wrap(async () => platform.adminMemberProfile(await admin(), s, m)),
-    setMemberStatus: (s, m, st) => wrap(async () => platform.adminSetMemberStatus(await admin(), s, m, st)),
+    campaigns: (s) => wrap(async () => platform.adminCampaigns(await admin(), s)),
+    saveCampaign: (s, c) => wrap(async () => platform.adminSaveCampaign(await admin(), s, c)),
+    campaignPreview: (s, id) => wrap(async () => platform.adminCampaignPreview(await admin(), s, id)),
+    testCampaign: (s, id) => wrap(async () => platform.adminCampaignTest(await admin(), s, id)),
+    startCampaign: (s, id) => wrap(async () => platform.adminCampaignStart(await admin(), s, id)),
+    pauseCampaign: (s, id) => wrap(async () => platform.adminCampaignPause(await admin(), s, id)),
+    setMemberStatus: (s, m, st, o) => wrap(async () => platform.adminSetMemberStatus(await admin(), s, m, st, o)),
+    memberConversations: (s, m) => wrap(async () => platform.adminMemberConversations(await admin(), s, m)),
+    memberConversation: (s, m, o) => wrap(async () => platform.adminMemberConversation(await admin(), s, m, o)),
     setMemberTier: (s, m, t) => wrap(async () => platform.adminSetMemberTier(await admin(), s, m, t)),
     audit: (siteId) => wrap(async () => platform.adminAudit(await admin(), siteId)),
     platform: (month) => wrap(async () => platform.platformOverview(await admin(), month)),

@@ -1,6 +1,7 @@
 // PostgreSQL implementations of the core repositories.
 // PgControlRepo talks to the shared control database; each PgSiteRepo talks to one site's own database.
 import type {
+  Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus,
   AdminChallenge, AdminSession, AdminUser, Block, EventRsvp, SiteEvent, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
   Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
 } from '@whatbox/core';
@@ -81,9 +82,20 @@ export class PgControlRepo implements ControlRepo {
     await this.db.query('DELETE FROM admin_sessions WHERE expires_at < $1', [now]);
     await this.db.query('DELETE FROM admin_challenges WHERE expires_at < $1', [now]);
     await this.db.query("DELETE FROM rate_limits WHERE at < $1::timestamptz - interval '2 days'", [now]);
+    await this.db.query("DELETE FROM mail_log WHERE at < $1::timestamptz - interval '30 days'", [now]);
   }
   async recordUsage(siteId: string, kind: UsageKind, qty: number, at: string) {
     await this.db.query('INSERT INTO usage_events (site_id, kind, qty, at) VALUES ($1,$2,$3,$4)', [siteId, kind, qty, at]);
+  }
+  async logMail(e: MailLogEntry) {
+    await this.db.query('INSERT INTO mail_log (site_id, kind, message_id, at) VALUES ($1,$2,$3,$4)', [e.siteId, e.kind, e.messageId ?? null, e.at]);
+  }
+  async countMailSince(since: string) {
+    return Number((await this.db.query('SELECT count(*)::int AS n FROM mail_log WHERE at >= $1', [since])).rows[0].n);
+  }
+  async findMailMessage(id: string) {
+    const r = (await this.db.query('SELECT site_id, kind FROM mail_log WHERE message_id=$1 LIMIT 1', [id])).rows[0];
+    return r ? { siteId: r.site_id as string, kind: r.kind as MailKind } : null;
   }
   async usageSummary(since: string, until?: string) {
     const r = await this.db.query(
@@ -155,12 +167,58 @@ export class PgSiteRepo implements SiteRepo {
     const sql = `SELECT doc FROM members WHERE ${where.join(' AND ')} ORDER BY last_active_at DESC LIMIT 2000`;
     return docs<Member>((await this.db.query(sql, args)).rows);
   }
-  async listAllMembers(limit: number, offset: number, search?: string) {
+  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus) {
     const args: unknown[] = [limit, offset];
-    let where = '';
-    if (search) { args.push('%' + search.toLowerCase() + '%'); where = 'WHERE lower(display_name) LIKE $3 OR lower(city) LIKE $3'; }
+    const conds: string[] = [];
+    if (search) { args.push('%' + search.toLowerCase() + '%'); conds.push(`(lower(display_name) LIKE $${args.length} OR lower(city) LIKE $${args.length})`); }
+    if (status) { args.push(status); conds.push(`status = $${args.length}`); }
+    const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
     const rows = (await this.db.query(`SELECT doc, count(*) OVER() AS total FROM members ${where} ORDER BY created_at DESC LIMIT $1 OFFSET $2`, args)).rows;
     return { total: Number(rows[0]?.total ?? 0), rows: rows.map((r) => r.doc as Member) };
+  }
+
+  async listDeletedBefore(before: string) {
+    const r = await this.db.query(`SELECT id FROM members WHERE status='deleted' AND (doc->>'deletedAt') < $1`, [before]);
+    return r.rows.map((x: any) => x.id as string);
+  }
+  async deleteSessionsOf(memberId: string) { await this.db.query('DELETE FROM sessions WHERE member_id=$1', [memberId]); }
+
+  // ---- announcement emails
+  async saveCampaign(c: Campaign) {
+    await this.db.query('INSERT INTO campaigns (id, created_at, doc) VALUES ($1,$2,$3) ON CONFLICT (id) DO UPDATE SET doc=$3', [c.id, c.createdAt, c]);
+  }
+  async getCampaign(id: string) { return (await this.db.query('SELECT doc FROM campaigns WHERE id=$1', [id])).rows[0]?.doc ?? null; }
+  async listCampaigns() { return docs<Campaign>((await this.db.query('SELECT doc FROM campaigns ORDER BY created_at DESC')).rows); }
+  async addMailSends(rows: MailSend[]) {
+    let n = 0;
+    for (let i = 0; i < rows.length; i += 500) {
+      const chunk = rows.slice(i, i + 500);
+      const r = await this.db.query(
+        `INSERT INTO mail_sends (campaign_id, member_id, status, attempts, next_at)
+         SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::int[], $5::timestamptz[]) ON CONFLICT DO NOTHING`,
+        [chunk.map((x) => x.campaignId), chunk.map((x) => x.memberId), chunk.map((x) => x.status), chunk.map((x) => x.attempts), chunk.map((x) => x.nextAt)],
+      );
+      n += r.rowCount ?? 0;
+    }
+    return n;
+  }
+  async dueMailSends(campaignId: string, now: string, limit: number) {
+    const r = await this.db.query(
+      `SELECT * FROM mail_sends WHERE campaign_id=$1 AND status IN ('waiting','retry') AND next_at <= $2 ORDER BY next_at LIMIT $3`, [campaignId, now, limit]);
+    return r.rows.map(sendRow);
+  }
+  async saveMailSend(x: MailSend) {
+    await this.db.query(
+      `UPDATE mail_sends SET status=$3, attempts=$4, next_at=$5, message_id=$6, sent_at=$7, detail=$8 WHERE campaign_id=$1 AND member_id=$2`,
+      [x.campaignId, x.memberId, x.status, x.attempts, x.nextAt, x.messageId ?? null, x.sentAt ?? null, x.detail ?? null]);
+  }
+  async findMailSend(messageId: string) {
+    const r = (await this.db.query('SELECT * FROM mail_sends WHERE message_id=$1 LIMIT 1', [messageId])).rows[0];
+    return r ? sendRow(r) : null;
+  }
+  async mailCounts(campaignId: string) {
+    const r = await this.db.query('SELECT status, count(*)::int AS n FROM mail_sends WHERE campaign_id=$1 GROUP BY status', [campaignId]);
+    return Object.fromEntries(r.rows.map((x: any) => [x.status, x.n])) as Partial<Record<MailSendStatus, number>>;
   }
 
   // ---- photos
@@ -322,6 +380,10 @@ export class PgSiteRepo implements SiteRepo {
   async saveReport(r: Report) {
     await this.db.query('INSERT INTO reports VALUES ($1,$2,$3,$4,$5)', [r.id, r.reporterId, r.targetId, r.reason, r.at]);
   }
+  async listReportsAbout(t: string) {
+    const r = await this.db.query('SELECT id, reporter_id, target_id, reason, at FROM reports WHERE target_id=$1 ORDER BY at DESC LIMIT 100', [t]);
+    return r.rows.map((x: any) => ({ id: x.id, reporterId: x.reporter_id, targetId: x.target_id, reason: x.reason, at: new Date(x.at).toISOString() }));
+  }
   async countReports(t: string) { return Number((await this.db.query('SELECT count(*) FROM reports WHERE target_id=$1', [t])).rows[0].count); }
   async saveModeration(i: ModerationItem) {
     await this.db.query(
@@ -329,6 +391,10 @@ export class PgSiteRepo implements SiteRepo {
       [i.id, i.status, i.createdAt, i]);
   }
   async getModeration(id: string) { return (await this.db.query('SELECT doc FROM moderation WHERE id=$1', [id])).rows[0]?.doc ?? null; }
+  async pendingModerationMembers() {
+    const r = await this.db.query(`SELECT DISTINCT doc->>'memberId' AS member_id, doc->>'kind' AS kind FROM moderation WHERE status='pending' AND coalesce(doc->>'memberId','') <> ''`);
+    return r.rows.map((x: any) => ({ memberId: x.member_id as string, kind: x.kind as string }));
+  }
   async listModeration(status: ReviewStatus | 'all') {
     const r = status === 'all'
       ? await this.db.query('SELECT doc FROM moderation ORDER BY created_at DESC LIMIT 200')
@@ -412,7 +478,7 @@ export class PgSiteRepo implements SiteRepo {
     const NATIVE = "NOT (doc ? 'imported')";
     const SEEN = "(NOT (doc ? 'imported') OR last_active_at > (doc->'imported'->>'at')::timestamptz)";
     const [head] = await q(
-      `SELECT (SELECT count(*) FROM members) AS members,
+      `SELECT (SELECT count(*) FROM members WHERE status <> 'deleted') AS members,
          (SELECT count(*) FROM members WHERE doc ? 'imported') AS imp,
          (SELECT count(*) FROM members WHERE doc ? 'imported' AND last_active_at > (doc->'imported'->>'at')::timestamptz) AS imp_back,
          (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $1::timestamptz - interval '1 day') AS d1,
@@ -447,7 +513,7 @@ export class PgSiteRepo implements SiteRepo {
   async stats(nowIso: string) {
     const r = (await this.db.query(
       `SELECT
-         (SELECT count(*) FROM members) AS members,
+         (SELECT count(*) FROM members WHERE status <> 'deleted') AS members,
          (SELECT count(*) FROM members WHERE last_active_at >= $1::timestamptz - interval '1 day') AS active_today,
          (SELECT count(*) FROM members WHERE created_at >= $1::timestamptz - interval '7 days') AS new_week,
          (SELECT count(*) FROM members WHERE premium) AS paid,
@@ -466,5 +532,12 @@ function subRow(r: any): Subscription {
   return {
     id: r.id, memberId: r.member_id, provider: r.provider, providerRef: r.provider_ref, tier: r.tier, status: r.status,
     currentPeriodEnd: r.period_end ? iso(r.period_end) : undefined, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
+  };
+}
+
+function sendRow(r: any): MailSend {
+  return {
+    campaignId: r.campaign_id, memberId: r.member_id, status: r.status, attempts: r.attempts, nextAt: new Date(r.next_at).toISOString(),
+    messageId: r.message_id ?? undefined, sentAt: r.sent_at ? new Date(r.sent_at).toISOString() : undefined, detail: r.detail ?? undefined,
   };
 }

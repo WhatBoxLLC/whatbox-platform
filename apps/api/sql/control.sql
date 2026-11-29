@@ -65,3 +65,16 @@ CREATE INDEX IF NOT EXISTS audit_site_at_idx ON audit_log (site_id, at DESC);
 CREATE INDEX IF NOT EXISTS audit_at_idx ON audit_log (at DESC);
 
 ALTER TABLE rate_limits ADD COLUMN IF NOT EXISTS at timestamptz NOT NULL DEFAULT now();
+
+-- Every email sent through the shared Azure email service (sign-in codes and announcements), so
+-- announcements stay under Azure's hourly limit and leave room for codes, and Azure's delivery reports
+-- can be matched to a site. No addresses or content. Cleanup keeps 30 days.
+CREATE TABLE IF NOT EXISTS mail_log (
+  id          bigserial PRIMARY KEY,
+  site_id     text NOT NULL,             -- a site id, or 'admin' for admin codes
+  kind        text NOT NULL,             -- code | admin_code | campaign | notice
+  message_id  text,
+  at          timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS mail_log_at_idx ON mail_log (at);
+CREATE INDEX IF NOT EXISTS mail_log_msg_idx ON mail_log (message_id) WHERE message_id IS NOT NULL;

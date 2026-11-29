@@ -1,8 +1,9 @@
 // Owner Admin: one login, a site switcher, and per-site moderation, members, fields, pages and settings.
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
-  ApiError, type AdminApi, type AdminEventRow, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
+  ApiError, type AdminApi, type CampaignView, type MemberStatus, type AdminEventRow, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView,
+  type AdminConversationRow, type AdminMessageRow, type SuspendReason,
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
 } from '@whatbox/core';
 import { router } from 'expo-router';
@@ -24,11 +25,12 @@ const ADMIN_THEME: SiteTheme = {
   accentSoft: '#E3ECEA', second: '#D98A5F', alert: '#9A4A2E', headingFont: 'Bricolage Grotesque', bodyFont: 'Figtree', radius: 10,
 };
 const TOKEN_KEY = 'whatbox.admin.token';
-type Tab = 'overview' | 'moderation' | 'members' | 'fields' | 'events' | 'pages' | 'settings';
+type Tab = 'overview' | 'moderation' | 'members' | 'email' | 'fields' | 'events' | 'pages' | 'settings';
 const TABS: { key: Tab; label: string; icon: IconName }[] = [
   { key: 'overview', label: 'Dashboard', icon: 'grid' },
   { key: 'moderation', label: 'Moderation', icon: 'shield' },
   { key: 'members', label: 'Members', icon: 'users' },
+  { key: 'email', label: 'Email members', icon: 'send' },
   { key: 'fields', label: 'Profile fields', icon: 'sliders' },
   { key: 'events', label: 'Events', icon: 'calendar' },
   { key: 'pages', label: 'Public pages', icon: 'file' },
@@ -199,6 +201,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
               {tab === 'overview' ? <><SiteDashboardView api={api} siteId={siteId} onModeration={() => setTab('moderation')} /><Overview stats={stats} site={site} go={setTab} /><AuditList api={api} siteId={siteId} refreshKey={site} /></> : null}
               {tab === 'moderation' ? <Moderation api={api} siteId={siteId} niche={!!site.settings.niche} onChange={reloadStats} /> : null}
               {tab === 'members' ? <Members api={api} siteId={siteId} /> : null}
+              {tab === 'email' ? <EmailMembers api={api} site={site} go={setTab} /> : null}
               {tab === 'fields' ? <Fields api={api} site={site} onSite={setSite} /> : null}
               {tab === 'events' ? <Events api={api} site={site} /> : null}
               {tab === 'pages' ? <Pages api={api} site={site} /> : null}
@@ -258,6 +261,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
   const [items, setItems] = useState<ModerationView[] | null>(null);
   const [big, setBig] = useState<PhotoView | null>(null);
   const [recheck, setRecheck] = useState<{ busy: boolean; note?: string }>({ busy: false });
+  const [suspendFor, setSuspendFor] = useState<string | null>(null);
   const [nicheRun, setNicheRun] = useState<{ busy: boolean; note?: string }>({ busy: false });
   const [openId, setOpenId] = useState<string | null>(null);
   const load = useCallback(() => { setItems(null); api.moderation(siteId, status).then(setItems); }, [api, siteId, status]);
@@ -270,6 +274,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
     profile: ['Profile text', 'Looks fine', 'Clear all of "About me"'],
     risk: ['Possible scammer', 'Looks fine', 'Suspend member'],
     member: ['Account review', 'Looks fine', 'Suspend account'],
+    email: ['Lost access to email', 'Move account to the new email', 'Decline'],
   };
   const runNiche = async () => {
     setNicheRun({ busy: true });
@@ -317,13 +322,13 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
             </Pressable>
           ) : (
             <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: i.kind === 'message' ? '#FFF4E5' : t.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name={i.kind === 'message' ? 'chat' : i.kind === 'report' || i.kind === 'member' ? 'flag' : i.kind === 'risk' ? 'globe' : 'user'} color={i.kind === 'message' ? '#8A5A12' : t.accent} />
+              <Icon name={i.kind === 'message' ? 'chat' : i.kind === 'report' || i.kind === 'member' ? 'flag' : i.kind === 'risk' ? 'globe' : i.kind === 'email' ? 'send' : 'user'} color={i.kind === 'message' ? '#8A5A12' : t.accent} />
             </View>
           )}
           <View style={{ flex: 1, minWidth: 240, gap: 6 }}>
             <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <Txt bold>{labels[i.kind][0]}</Txt>
-              <Txt sub size={14}>{i.kind === 'report' || i.kind === 'member' ? 'about' : 'from'} {i.memberName} · {relTime(i.createdAt)}</Txt>
+              <Txt sub size={14}>{i.kind === 'report' || i.kind === 'member' ? 'about' : i.kind === 'email' ? 'for' : 'from'} {i.memberName} · {relTime(i.createdAt)}</Txt>
               {i.status !== 'pending' ? <Badge label={i.status} tone="dark" /> : null}
             </View>
             {i.messageBody ? <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Txt size={15}>"{i.messageBody}"</Txt></View> : null}
@@ -354,11 +359,16 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                       {i.signals.map((sig) => <Txt key={sig} size={14}>{sig}</Txt>)}
                     </View>
                   ) : null}
-                  {i.status === 'pending' ? (
+                  {i.status === 'pending' && suspendFor === i.id ? (
+                    <SuspendForm api={api} siteId={siteId} memberId={i.memberId} name={i.memberName} onCancel={() => setSuspendFor(null)}
+                      onDone={async (msg) => { setSuspendFor(null); setRecheck({ busy: false, note: msg }); await decide(i.id, 'approve'); }} />
+                  ) : i.status === 'pending' ? (
                     <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
-                      <Btn size="sm" label={labels[i.kind][1]} kind={i.kind === 'report' ? 'danger' : 'primary'} onPress={() => decide(i.id, 'approve')} />
+                      <Btn size="sm" label={i.kind === 'report' ? 'Suspend member…' : labels[i.kind][1]} kind={i.kind === 'report' ? 'danger' : 'primary'}
+                        onPress={() => (i.kind === 'report' ? setSuspendFor(i.id) : decide(i.id, 'approve'))} />
+                      {i.kind === 'report' && i.photoId ? <Btn size="sm" kind="secondary" label="Remove photo" onPress={() => decide(i.id, 'remove_photo')} /> : null}
                       <Btn size="sm" label={labels[i.kind][2]} kind={i.kind === 'member' ? 'danger' : 'secondary'} onPress={() => decide(i.id, 'reject')} />
-                      {i.kind === 'member' ? <Btn size="sm" label="See profile" kind="secondary" onPress={() => setOpenId(i.memberId)} /> : null}
+                      <Btn size="sm" label="See profile" kind={i.kind === 'member' ? 'secondary' : 'ghost'} onPress={() => setOpenId(i.memberId)} />
                     </View>
                   ) : i.kind === 'member' ? <Btn size="sm" label="See profile" kind="secondary" style={{ alignSelf: 'flex-start' }} onPress={() => setOpenId(i.memberId)} /> : null}
                 </>
@@ -368,7 +378,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
         </Card>
       ))}
       <PhotoLightbox photo={big} onClose={() => setBig(null)} />
-      <MemberProfilePanel api={api} siteId={siteId} memberId={openId} onClose={() => setOpenId(null)} />
+      <MemberProfilePanel api={api} siteId={siteId} memberId={openId} onClose={() => setOpenId(null)} onChanged={load} />
     </View>
   );
 }
@@ -513,30 +523,40 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState<{ total: number; rows: AdminMemberRow[] } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const load = useCallback(() => api.members(siteId, { search, page }).then(setData), [api, siteId, search, page]);
+  const [suspendFirst, setSuspendFirst] = useState(false);
+  const [status, setStatus] = useState<MemberStatus | undefined>(undefined);
+  const load = useCallback(() => api.members(siteId, { search, page, status }).then(setData), [api, siteId, search, page, status]);
   useEffect(() => { load(); }, [load]);
+  const filters: [MemberStatus | undefined, string][] = [[undefined, 'All'], ['active', 'Active'], ['suspended', 'Suspended'], ['deleted', 'Deleted']];
   return (
     <View style={{ gap: 14 }}>
       <Field label="Search by name or city" value={search} onChangeText={(v) => { setSearch(v); setPage(1); }} />
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        {filters.map(([k, label]) => <Chip key={label} label={label} selected={status === k} onPress={() => { setStatus(k); setPage(1); }} />)}
+      </View>
+      {status === 'deleted' ? <Txt sub size={13}>Deleted accounts are hidden from every member and never emailed. They are erased for good 6 months after deletion. A member who signs in again before then gets their account back.</Txt> : null}
       {!data ? <Loading /> : (
         <Card pad={0} style={{ overflow: 'hidden' }}>
           {data.rows.map((m, idx) => (
             <View key={m.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderTopWidth: idx ? 1 : 0, borderColor: t.line, flexWrap: 'wrap' }}>
-              <Pressable style={{ flex: 1, minWidth: 180 }} onPress={() => setOpenId(m.id)} accessibilityRole="button" accessibilityLabel={`View ${m.displayName}'s profile`}>
+              <Pressable style={{ flex: 1, minWidth: 180 }} onPress={() => setOpenId(m.id)} accessibilityRole="button" accessibilityLabel={`View ${m.displayName || 'this member'}'s profile`}>
                 <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-                  <Txt bold color={t.accent}>{m.displayName}{m.age ? `, ${m.age}` : ''}</Txt>
+                  <Txt bold color={t.accent}>{m.displayName || 'No name yet'}{m.age ? `, ${m.age}` : ''}</Txt>
                   {m.tier !== 'free' ? <Badge label={m.tier === 'vip' ? '★ VIP' : 'Paid'} tone={m.tier === 'vip' ? 'alert' : 'accent'} /> : null}
                   {m.status === 'suspended' ? <Badge label="Suspended" tone="alert" /> : null}
+                  {m.status === 'deleted' ? <Badge label={m.deletedReason === 'bounced' ? 'Removed: email bounced' : m.deletedReason === 'admin' ? 'Deleted by admin' : 'Deleted by member'} tone="dark" /> : null}
+                  {m.emailBounced && m.status !== 'deleted' ? <Badge label="Email bounced" tone="alert" /> : null}
+                  {m.optedOut ? <Badge label="No emails" tone="dark" /> : null}
                   {m.reports ? <Badge label={`${m.reports} report${m.reports > 1 ? 's' : ''}`} tone="alert" /> : null}
                   {m.flags.map((f) => <Badge key={f.code} label={RISK_BADGE[f.code]} tone={f.review ? 'alert' : 'dark'} />)}
                 </View>
-                <Txt sub size={13}>{m.city || 'No city yet'} · {m.photoCount} photos · joined {relTime(m.createdAt)} · active {relTime(m.lastActiveAt)}</Txt>
+                <Txt sub size={13}>{m.city || 'No city yet'} · {m.photoCount} photos · joined {relTime(m.createdAt)} · active {relTime(m.lastActiveAt)}{m.purgeAt ? ` · erased for good on ${new Date(m.purgeAt).toLocaleDateString()}` : ''}</Txt>
                 {m.flags[0] ? <Txt size={13} color={t.alert}>{m.flags[0].text}</Txt> : null}
               </Pressable>
               <Segmented<Tier> value={m.tier} onChange={async (tier) => { await api.setMemberTier(siteId, m.id, tier); load(); }}
                 options={TIERS.map((x) => ({ value: x, label: x === 'free' ? 'Free' : x === 'paid' ? 'Paid' : 'VIP' }))} />
-              <Btn size="sm" kind={m.status === 'active' ? 'danger' : 'secondary'} label={m.status === 'active' ? 'Suspend' : 'Reinstate'}
-                onPress={async () => { await api.setMemberStatus(siteId, m.id, m.status === 'active' ? 'suspended' : 'active'); load(); }} />
+              <Btn size="sm" kind={m.status === 'active' ? 'danger' : 'secondary'} label={m.status === 'active' ? 'Suspend…' : m.status === 'deleted' ? 'Restore' : 'Reinstate'}
+                onPress={async () => { if (m.status === 'active') { setSuspendFirst(true); setOpenId(m.id); } else { await api.setMemberStatus(siteId, m.id, 'active'); load(); } }} />
             </View>
           ))}
         </Card>
@@ -549,23 +569,32 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
         </View>
       ) : null}
       <Txt sub size={13}>Contact details are encrypted with this site's own key and are not shown here. Click a name to see the full profile.</Txt>
-      <MemberProfilePanel api={api} siteId={siteId} memberId={openId} onClose={() => setOpenId(null)} />
+      <MemberProfilePanel api={api} siteId={siteId} memberId={openId} startSuspend={suspendFirst} onChanged={load}
+        onClose={() => { setOpenId(null); setSuspendFirst(false); }} />
     </View>
   );
 }
 
 /** The member's profile as other members see it, plus every photo with its review status. Viewing records nothing. */
-function MemberProfilePanel({ api, siteId, memberId, onClose }: { api: AdminApi; siteId: string; memberId: string | null; onClose: () => void }) {
+function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onChanged }: {
+  api: AdminApi; siteId: string; memberId: string | null; onClose: () => void; startSuspend?: boolean; onChanged?: () => void;
+}) {
   const t = useTheme();
   const wide = useWide();
   const [data, setData] = useState<AdminMemberProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [big, setBig] = useState<PhotoView | null>(null);
-  useEffect(() => {
-    setData(null); setError(null);
+  const [suspending, setSuspending] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const [showMessages, setShowMessages] = useState(false);
+  const reload = useCallback(() => {
     if (!memberId) return;
     api.memberProfile(siteId, memberId).then(setData, (e) => setError(e instanceof ApiError ? e.message : 'Could not load the profile.'));
   }, [api, siteId, memberId]);
+  useEffect(() => {
+    setData(null); setError(null); setDone(null); setShowMessages(false); setSuspending(!!startSuspend);
+    reload();
+  }, [reload, startSuspend]);
   const p = data?.profile;
   const photoStatus = (ph: PhotoView) => `${ph.kind}${ph.rating === 'explicit' ? ' · explicit' : ''}${ph.status !== 'approved' ? ` · ${ph.status}` : ''}`;
   return (
@@ -573,7 +602,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose }: { api: AdminApi;
       <View style={{ flex: 1, backgroundColor: 'rgba(10,14,13,0.55)', alignItems: 'center', justifyContent: 'center', padding: wide ? 32 : 0 }}>
         <View style={{ backgroundColor: t.surface, borderRadius: wide ? 18 : 0, width: '100%', maxWidth: 820, maxHeight: '100%', flex: wide ? undefined : 1, overflow: 'hidden' }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderColor: t.line, gap: 10 }}>
-            <H size={20} level={2} style={{ flex: 1 }}>{p ? `${p.displayName}${p.age ? `, ${p.age}` : ''}` : 'Profile'}</H>
+            <H size={20} level={2} style={{ flex: 1 }}>{p ? `${p.displayName || 'No name yet'}${p.age ? `, ${p.age}` : ''}` : 'Profile'}</H>
             <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close profile" style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="x" />
             </Pressable>
@@ -589,6 +618,9 @@ function MemberProfilePanel({ api, siteId, memberId, onClose }: { api: AdminApi;
                     <Txt sub size={15}>{[p.city, p.region].filter(Boolean).join(', ') || 'No location yet'}</Txt>
                     <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                       {data.status === 'suspended' ? <Badge label="Suspended" tone="alert" /> : null}
+                      {data.status === 'deleted' ? <Badge label={`Deleted${data.purgeAt ? `, erased ${new Date(data.purgeAt).toLocaleDateString()}` : ''}`} tone="dark" /> : null}
+                      {data.emailBounced ? <Badge label="Email bounced" tone="alert" /> : null}
+                      {data.optedOut ? <Badge label="No emails" tone="dark" /> : null}
                       {!data.profileComplete ? <Badge label="Profile not finished" tone="dark" /> : null}
                       {p.verified ? <Badge label="Verified" /> : null}
                       {data.imported ? <Badge label="Imported from the old site" tone="dark" /> : null}
@@ -598,8 +630,42 @@ function MemberProfilePanel({ api, siteId, memberId, onClose }: { api: AdminApi;
                     <Txt sub size={14}>Joined {relTime(data.createdAt)} · active {relTime(data.lastActiveAt)}</Txt>
                   </View>
                 </View>
+                {done ? <Notice tone="success" icon="check">{done}</Notice> : null}
+                {suspending ? (
+                  <SuspendForm api={api} siteId={siteId} memberId={data.profile.id} name={p.displayName} alreadyNotified={!!data.safetyNoticeAt}
+                    onCancel={() => setSuspending(false)}
+                    onDone={(msg) => { setSuspending(false); setDone(msg); reload(); onChanged?.(); }} />
+                ) : (
+                  <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                    {data.status === 'active'
+                      ? <Btn size="sm" kind="danger" label="Suspend…" onPress={() => setSuspending(true)} />
+                      : <Btn size="sm" kind="secondary" label="Reinstate" onPress={async () => { await api.setMemberStatus(siteId, data.profile.id, 'active'); setDone(`${p.displayName} is active again.`); reload(); onChanged?.(); }} />}
+                    <Btn size="sm" kind="secondary" icon="chat" label={showMessages ? 'Hide messages' : 'Review messages'} onPress={() => setShowMessages(!showMessages)} />
+                  </View>
+                )}
+                {showMessages ? <MessageReview api={api} siteId={siteId} memberId={data.profile.id} name={p.displayName} /> : null}
+                <View style={{ gap: 6 }}>
+                  <Txt bold>Reports from members ({data.reports.count})</Txt>
+                  {data.reports.count === 0 ? <Txt sub size={14}>Nobody has reported {p.displayName}.</Txt> : data.reports.recent.map((r, idx) => (
+                    <View key={idx} style={{ borderLeftWidth: 3, borderColor: t.alert, paddingLeft: 10 }}>
+                      <Txt size={15}>{r.reason}</Txt>
+                      <Txt sub size={13}>{r.about ? `About a ${r.about} · ` : ''}by {r.reporterName} · {relTime(r.at)}</Txt>
+                    </View>
+                  ))}
+                  {data.safetyNoticeAt ? <Txt sub size={13}>A safety notice went to their contacts {relTime(data.safetyNoticeAt)}.</Txt> : null}
+                </View>
                 {p.cautions.length ? p.cautions.map((c) => <Notice key={c} tone="warn">{c}</Notice>) : null}
                 {data.flags.length ? <RiskNotes flags={data.flags} /> : null}
+                {data.nicheFlags.length ? (
+                  <View style={{ gap: 6 }}>
+                    <Txt bold>Account review flags</Txt>
+                    {data.nicheFlags.map((f) => (
+                      <Notice key={f.code} tone="warn" icon="flag" title={f.reason}>
+                        {f.signals.join(' · ')}
+                      </Notice>
+                    ))}
+                  </View>
+                ) : null}
                 {data.network?.countries.length ? (
                   <Txt sub size={14}>
                     Signs in from: {data.network.countries.map((c) => `${c.name} (${c.count === 1 ? 'once' : `${c.count} times`}, last ${relTime(c.lastAt)})`).join(', ')}
@@ -610,10 +676,12 @@ function MemberProfilePanel({ api, siteId, memberId, onClose }: { api: AdminApi;
                   <Txt bold>About me</Txt>
                   {p.about ? <Highlighted text={p.about} matches={findContactInfo(p.about)} /> : <Txt sub size={15}>Empty.</Txt>}
                 </View>
-                {p.details.length ? (
+                {data.answers.length ? (
                   <View style={{ gap: 4 }}>
-                    <Txt bold>Details</Txt>
-                    {p.details.map((d) => <Txt key={d.key} size={15}><Text style={{ color: t.sub }}>{d.label}: </Text>{d.value}</Txt>)}
+                    <Txt bold>Profile answers</Txt>
+                    {data.answers.map((d) => (
+                      <Txt key={d.key} size={15}><Text style={{ color: t.sub }}>{d.label}: </Text>{d.value}{d.hidden ? <Text style={{ color: t.sub, fontSize: 13 }}>  (not shown on profile)</Text> : null}</Txt>
+                    ))}
                   </View>
                 ) : null}
                 {p.interests.length ? (
@@ -641,6 +709,244 @@ function MemberProfilePanel({ api, siteId, memberId, onClose }: { api: AdminApi;
       </View>
       <PhotoLightbox photo={big} onClose={() => setBig(null)} />
     </Modal>
+  );
+}
+
+const SUSPEND_REASONS: { value: SuspendReason; label: string }[] = [
+  { value: 'scam', label: 'Scam or fraud' },
+  { value: 'safety', label: 'Other safety concern' },
+  { value: 'other', label: 'Other rule' },
+];
+
+/** Suspend with a reason and, optionally, a safety notice to everyone who exchanged messages with the member. */
+function SuspendForm({ api, siteId, memberId, name, alreadyNotified, onDone, onCancel }: {
+  api: AdminApi; siteId: string; memberId: string; name: string; alreadyNotified?: boolean; onDone: (msg: string) => void; onCancel: () => void;
+}) {
+  const t = useTheme();
+  const [reason, setReason] = useState<SuspendReason>('scam');
+  const [notify, setNotify] = useState(!alreadyNotified);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pick = (r: SuspendReason) => { setReason(r); if (!alreadyNotified) setNotify(r === 'scam'); };
+  const go = async () => {
+    setBusy(true); setError(null);
+    try {
+      const r = await api.setMemberStatus(siteId, memberId, 'suspended', { reason, notifyContacts: notify && !alreadyNotified });
+      onDone(notify && !alreadyNotified
+        ? `${name} is suspended. A safety notice went to ${r.notified} member${r.notified === 1 ? '' : 's'} they messaged${r.noEmail ? ` (${r.noEmail} had no email address on file)` : ''}.`
+        : `${name} is suspended.`);
+    } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not suspend.'); setBusy(false); }
+  };
+  return (
+    <View style={{ gap: 10, backgroundColor: t.ground, borderRadius: 12, padding: 14 }}>
+      <Txt bold>Suspend {name}</Txt>
+      <Txt sub size={14}>They can't sign in or be seen while suspended. You can reinstate them later.</Txt>
+      <Segmented<SuspendReason> value={reason} onChange={pick} options={SUSPEND_REASONS} />
+      {alreadyNotified
+        ? <Txt sub size={14}>Their contacts were already sent a safety notice, so it won't be sent again.</Txt>
+        : <Toggle label="Warn the members they messaged" value={notify} onChange={setNotify}
+            hint={`Emails everyone who exchanged messages with ${name}: their display name, that the account was removed for violating our safety guidelines, and safety tips. It doesn't say why. On sensitive sites the subject doesn't name the site.`} />}
+      <ErrorText error={error} />
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        <Btn size="sm" kind="danger" busy={busy} label={notify && !alreadyNotified ? 'Suspend and send notice' : 'Suspend'} onPress={go} />
+        <Btn size="sm" kind="secondary" label="Cancel" onPress={onCancel} />
+      </View>
+    </View>
+  );
+}
+
+/** Read-only view of a member's conversations for a safety review. Opening the list or a conversation is logged. */
+function MessageReview({ api, siteId, memberId, name }: { api: AdminApi; siteId: string; memberId: string; name: string }) {
+  const t = useTheme();
+  const [rows, setRows] = useState<AdminConversationRow[] | null>(null);
+  const [open, setOpen] = useState<AdminConversationRow | null>(null);
+  const [msgs, setMsgs] = useState<AdminMessageRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { api.memberConversations(siteId, memberId).then(setRows, (e) => setError(e instanceof ApiError ? e.message : 'Could not load messages.')); }, [api, siteId, memberId]);
+  useEffect(() => {
+    setMsgs(null);
+    if (open) api.memberConversation(siteId, memberId, open.otherId).then(setMsgs, (e) => setError(e instanceof ApiError ? e.message : 'Could not load the conversation.'));
+  }, [api, siteId, memberId, open]);
+  return (
+    <View style={{ gap: 10, borderWidth: 1, borderColor: t.line, borderRadius: 12, padding: 14 }}>
+      <Txt bold>{open ? `${name} and ${open.otherName}` : `${name}'s messages`}</Txt>
+      <Txt sub size={13}>Read-only, for safety reviews. Nothing is marked as read, and each conversation you open is recorded in the audit log.</Txt>
+      <ErrorText error={error} />
+      {open ? (
+        <>
+          <Pressable onPress={() => setOpen(null)} accessibilityRole="button"><Txt bold size={14} color={t.accent}>← All conversations</Txt></Pressable>
+          {!msgs ? <Loading /> : msgs.map((m) => {
+            const mine = m.fromId === memberId;
+            const contact = findContactInfo(m.body);
+            return (
+              <View key={m.id} style={{ alignSelf: mine ? 'flex-start' : 'flex-end', maxWidth: '85%', gap: 2 }}>
+                <View style={{ backgroundColor: mine ? '#FFF4E5' : t.ground, borderRadius: 12, padding: 10, borderWidth: m.flags.length ? 1.5 : 0, borderColor: t.alert }}>
+                  <Txt sub size={12}>{mine ? name : open.otherName} · {new Date(m.at).toLocaleString()}</Txt>
+                  <Highlighted text={m.body} matches={contact} />
+                </View>
+                {m.held || m.flags.length ? (
+                  <View style={{ flexDirection: 'row', gap: 4, flexWrap: 'wrap', alignSelf: mine ? 'flex-start' : 'flex-end' }}>
+                    {m.held ? <Badge label="held, not delivered" tone="dark" /> : null}
+                    {m.flags.map((f) => <Badge key={f} label={f.replace('_', ' ')} tone="alert" />)}
+                  </View>
+                ) : null}
+              </View>
+            );
+          })}
+        </>
+      ) : !rows ? <Loading /> : rows.length === 0 ? <Txt sub size={14}>No messages.</Txt> : rows.map((r) => (
+        <Pressable key={r.otherId} onPress={() => setOpen(r)} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, borderTopWidth: 1, borderColor: t.line }}>
+          <View style={{ flex: 1 }}>
+            <Txt bold size={15} color={t.accent}>{r.otherName}</Txt>
+            <Txt sub size={13}>{r.sent} sent · {r.received} received · last {relTime(r.lastAt)}</Txt>
+          </View>
+          {r.flagged ? <Badge label={`${r.flagged} flagged`} tone="alert" /> : null}
+          {r.held ? <Badge label={`${r.held} held`} tone="dark" /> : null}
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+/**
+ * Announcement emails, e.g. the relaunch note to members of the old site. Nothing is sent until the
+ * admin presses Start and confirms. Sending goes a few at a time, under Azure's hourly limit.
+ */
+function EmailMembers({ api, site, go }: { api: AdminApi; site: Site; go: (t: Tab) => void }) {
+  const t = useTheme();
+  const [list, setList] = useState<CampaignView[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => api.campaigns(site.id).then(setList, (e) => setError(e instanceof ApiError ? e.message : 'Could not load.')), [api, site.id]);
+  useEffect(() => { load(); }, [load]);
+  // While sending, refresh the counts every half minute.
+  useEffect(() => {
+    if (!list?.some((c) => c.status === 'sending')) return;
+    const id = setInterval(load, 30_000);
+    return () => clearInterval(id);
+  }, [list, load]);
+  if (!list) return error ? <Notice tone="error">{error}</Notice> : <Loading />;
+  const current = list[0];
+  return (
+    <View style={{ gap: 16 }}>
+      {!current ? (
+        <Card style={{ gap: 10 }}>
+          <H size={18} level={2}>Invite members back</H>
+          <Txt sub size={15}>{`Start from a ready-made relaunch email for ${site.name}: the site is brand new, free for now, and it's the best time to come back and update a profile. You can change every word before anything is sent.`}</Txt>
+          <Btn label="Start from the relaunch email" style={{ alignSelf: 'flex-start' }} onPress={async () => { await api.saveCampaign(site.id, {}); load(); }} />
+        </Card>
+      ) : <CampaignEditor key={current.id + current.updatedAt} api={api} site={site} c={current} onChange={load} go={go} />}
+      {list.length > 1 ? (
+        <Card style={{ gap: 6 }}>
+          <Txt bold>Earlier emails</Txt>
+          {list.slice(1).map((c) => <Txt key={c.id} sub size={14}>{c.name} · {c.status} · {(c.counts.sent ?? 0) + (c.counts.delivered ?? 0)} sent</Txt>)}
+        </Card>
+      ) : null}
+      <Txt sub size={13} style={{ color: t.sub }}>Who gets it: active members with a working email who haven't unsubscribed. Suspended and deleted accounts, bounced addresses and members waiting in the moderation queue are left out, and are checked again just before each email goes.</Txt>
+    </View>
+  );
+}
+
+const SEND_LABELS: [keyof CampaignView['counts'], string][] = [
+  ['waiting', 'Waiting'], ['sent', 'Sent'], ['delivered', 'Delivered'], ['bounced', 'Bounced'], ['retry', 'Will retry'], ['failed', 'Failed'], ['skipped', 'Skipped'],
+];
+
+function CampaignEditor({ api, site, c, onChange, go }: { api: AdminApi; site: Site; c: CampaignView; onChange: () => void; go: (t: Tab) => void }) {
+  const t = useTheme();
+  const [f, setF] = useState({ subject: c.subject, preheader: c.preheader, heading: c.heading, body: c.body, buttonLabel: c.buttonLabel });
+  const [pv, setPv] = useState<Awaited<ReturnType<AdminApi['campaignPreview']>> | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<{ tone: 'success' | 'error' | 'warn'; text: string } | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const editable = c.status === 'draft' || c.status === 'paused';
+  const dirty = (Object.keys(f) as (keyof typeof f)[]).some((k) => f[k] !== c[k]);
+  const refreshPreview = useCallback(() => api.campaignPreview(site.id, c.id).then(setPv, () => setPv(null)), [api, site.id, c.id]);
+  useEffect(() => { refreshPreview(); }, [refreshPreview]);
+  const run = async (key: string, fn: () => Promise<unknown>, ok?: string) => {
+    setBusy(key); setNote(null);
+    try { await fn(); if (ok) setNote({ tone: 'success', text: ok }); onChange(); }
+    catch (e) { setNote({ tone: 'error', text: e instanceof ApiError ? e.message : 'That did not work.' }); }
+    finally { setBusy(null); }
+  };
+  const n = c.counts;
+  const out = (n.sent ?? 0) + (n.delivered ?? 0) + (n.bounced ?? 0) + (n.failed ?? 0);
+  const left = (n.waiting ?? 0) + (n.retry ?? 0);
+  const perHour = pv?.perHour ?? 70;
+  const hours = (count: number) => { const h = Math.ceil(count / Math.max(1, perHour)); return h <= 1 ? 'about an hour' : h < 48 ? `about ${h} hours` : `about ${Math.round(h / 24)} days`; };
+  const held = pv ? Object.entries(pv.held).filter(([k]) => k !== 'active') : [];
+  return (
+    <View style={{ gap: 16 }}>
+      <Card style={{ gap: 10 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <H size={18} level={2} style={{ flex: 1 }}>{c.name}</H>
+          <Badge label={c.status === 'draft' ? 'Draft, not sent' : c.status === 'sending' ? 'Sending' : c.status === 'paused' ? 'Paused' : 'Finished'} tone={c.status === 'sending' ? 'online' : c.status === 'paused' ? 'alert' : 'accent'} />
+        </View>
+        {c.status !== 'draft' ? (
+          <>
+            <View style={{ flexDirection: 'row', gap: 14, flexWrap: 'wrap' }}>
+              {SEND_LABELS.filter(([k]) => n[k]).map(([k, label]) => <Txt key={k} size={15}><Txt bold size={15}>{n[k]}</Txt> {label.toLowerCase()}</Txt>)}
+            </View>
+            {c.status === 'sending' && left ? <Txt sub size={14}>{`${left} to go, about ${perHour} an hour (Azure's limit, with room kept for sign-in codes). Finishes in ${hours(left)}.`}</Txt> : null}
+            {c.pausedReason ? <Notice tone="warn">{c.pausedReason}</Notice> : null}
+            {out && n.bounced ? <Txt sub size={13}>{`Bounced addresses are marked bad, and those members are removed from Browse unless they used the site in the last 30 days. See them under Members > Deleted.`}</Txt> : null}
+          </>
+        ) : null}
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          {c.status === 'sending' ? <Btn size="sm" kind="secondary" label="Pause sending" busy={busy === 'pause'} onPress={() => run('pause', () => api.pauseCampaign(site.id, c.id))} /> : null}
+          {c.status === 'paused' ? <Btn size="sm" label="Resume sending" busy={busy === 'start'} onPress={() => run('start', () => api.startCampaign(site.id, c.id))} /> : null}
+          {c.status === 'done' ? <Btn size="sm" kind="secondary" label="Write a new email" onPress={() => run('new', () => api.saveCampaign(site.id, {}))} /> : null}
+        </View>
+      </Card>
+
+      {editable ? (
+        <Card style={{ gap: 12 }}>
+          <H size={18} level={2}>Write it</H>
+          {site.settings.mode === 'sensitive' ? <Notice tone="warn" title="Keep it discreet">{`Inboxes and phone lock screens show the subject and preview line to anyone nearby. Keep them neutral: never say what ${site.name} is about.`}</Notice> : null}
+          <Field label="Subject" value={f.subject} onChangeText={(v) => setF({ ...f, subject: v })} />
+          <Field label="Preview line" hint="The grey text after the subject in most inboxes" value={f.preheader} onChangeText={(v) => setF({ ...f, preheader: v })} />
+          <Field label="Heading" value={f.heading} onChangeText={(v) => setF({ ...f, heading: v })} />
+          <Field label="Message" hint="Leave a blank line between paragraphs. {name} becomes the member's display name." value={f.body} onChangeText={(v) => setF({ ...f, body: v })} multiline style={{ minHeight: 220, textAlignVertical: 'top' }} />
+          <Field label="Button" hint="It opens the sign-in page" value={f.buttonLabel} onChangeText={(v) => setF({ ...f, buttonLabel: v })} />
+          <Btn size="sm" label="Save changes" disabled={!dirty} busy={busy === 'save'} style={{ alignSelf: 'flex-start' }} onPress={() => run('save', async () => { await api.saveCampaign(site.id, { id: c.id, ...f }); }, 'Saved.')} />
+        </Card>
+      ) : null}
+
+      <Card style={{ gap: 12 }}>
+        <H size={18} level={2}>Preview</H>
+        {!pv ? <Loading /> : (
+          <>
+            <Txt size={15}><Txt bold size={15}>Subject:</Txt> {pv.mail.subject}</Txt>
+            {Platform.OS === 'web' ? (
+              <View style={{ borderWidth: 1, borderColor: t.line, borderRadius: 10, overflow: 'hidden', height: 560 }}>
+                {/* The email's own HTML, sandboxed: no scripts, links open nothing here. */}
+                <iframe title="Email preview" srcDoc={pv.mail.html} sandbox="" style={{ border: 0, width: '100%', height: '100%' }} />
+              </View>
+            ) : <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Txt size={14}>{pv.mail.text}</Txt></View>}
+            {dirty ? <Txt sub size={13}>Save your changes to see them here.</Txt> : null}
+            {pv.problems.map((p) => <Notice key={p} tone="warn">{p}</Notice>)}
+            {pv.problems.some((p) => /postal address/.test(p)) ? <Btn size="sm" kind="secondary" label="Open Site settings" style={{ alignSelf: 'flex-start' }} onPress={() => go('settings')} /> : null}
+            {c.status === 'draft' ? (
+              <Txt size={15}>{`Would go to ${pv.eligible} members right now`}{held.length ? `, leaving out ${held.map(([k, v]) => `${v} ${k}`).join(', ')}` : ''}. At about {perHour} an hour that takes {hours(pv.eligible)}.</Txt>
+            ) : null}
+          </>
+        )}
+        {note ? <Notice tone={note.tone === 'error' ? 'error' : note.tone} icon={note.tone === 'success' ? 'check' : undefined}>{note.text}</Notice> : null}
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          <Btn size="sm" kind="secondary" label="Send me a test" busy={busy === 'test'} disabled={dirty} onPress={() => run('test', async () => {
+            const r = await api.testCampaign(site.id, c.id); setNote({ tone: 'success', text: `Test sent to ${r.sentTo}. It counts toward the hourly email limit.` });
+          })} />
+          {c.status === 'draft' && pv && !pv.problems.length && !confirm ? <Btn size="sm" label={`Start sending to ${pv.eligible} members`} disabled={dirty || !pv.eligible} onPress={() => setConfirm(true)} /> : null}
+        </View>
+        {confirm && pv ? (
+          <Notice tone="warn" title={`Send to ${pv.eligible} members?`}>
+            <Txt size={15}>Emails start going out within a minute and can't be called back once sent. You can pause at any time.</Txt>
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+              <Btn size="sm" label="Yes, start sending" busy={busy === 'start'} onPress={() => run('start', async () => { await api.startCampaign(site.id, c.id); setConfirm(false); })} />
+              <Btn size="sm" kind="secondary" label="Not yet" onPress={() => setConfirm(false)} />
+            </View>
+          </Notice>
+        ) : null}
+      </Card>
+    </View>
   );
 }
 
@@ -807,6 +1113,13 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
   );
 }
 
+/** A text box whose typed text stays as typed, while the parsed value goes to onChange. */
+function TextAsList({ label, initial, onChange, hint, multiline }: { label: string; initial: string; onChange: (v: string) => void; hint?: string; multiline?: boolean }) {
+  const [text, setText] = useState(initial);
+  return <Field label={label} value={text} hint={hint} multiline={multiline} style={multiline ? { minHeight: 90, textAlignVertical: 'top' } : undefined}
+    onChangeText={(v) => { setText(v); onChange(v); }} />;
+}
+
 function Pages({ api, site }: { api: AdminApi; site: Site }) {
   const t = useTheme();
   const [pages, setPages] = useState<ContentPage[] | null>(null);
@@ -846,9 +1159,21 @@ function Pages({ api, site }: { api: AdminApi; site: Site }) {
           <Field label="Summary" value={edit.summary} onChangeText={(v) => setEdit({ ...edit, summary: v })} hint="Shown on cards and used as the search-result description if you leave the SEO description empty." />
           <Field label="Body" value={edit.body} onChangeText={(v) => setEdit({ ...edit, body: v })} multiline style={{ minHeight: 220, textAlignVertical: 'top' }} hint={edit.slug === 'home'
             ? 'Your home page. Title is the headline, Summary the intro. In the body: lines starting with "- " are the checklist, a line starting with "## " starts a section, and each card is a title line with its text on the next line. Leave a blank line between blocks.'
-            : 'Separate paragraphs with a blank line.'} />
-          <Field label="SEO title (optional)" value={edit.seoTitle ?? ''} onChangeText={(v) => setEdit({ ...edit, seoTitle: v })} />
-          <Field label="SEO description (optional)" value={edit.seoDescription ?? ''} onChangeText={(v) => setEdit({ ...edit, seoDescription: v })} />
+            : 'Separate paragraphs with a blank line. "## " starts a heading, lines starting with "- " make a list, a short title line with text under it makes a question and answer, and [link text](https://…) or [link text](/other-page) makes a link.'} />
+          <Field label="SEO title (optional)" value={edit.seoTitle ?? ''} onChangeText={(v) => setEdit({ ...edit, seoTitle: v })} hint="What search results show. Aim for under 60 characters." />
+          <Field label="SEO description (optional)" value={edit.seoDescription ?? ''} onChangeText={(v) => setEdit({ ...edit, seoDescription: v })} hint="Aim for 120 to 160 characters." />
+          {edit.placement === 'guides' ? (
+            <>
+              <ChipPicker label="Notice above the article" options={['none', 'medical', 'products']} value={edit.notice ?? 'none'} onChange={(v: any) => setEdit({ ...edit, notice: v === 'none' ? undefined : v })} />
+              <Field label="Last reviewed (YYYY-MM-DD, optional)" value={edit.reviewedAt ?? ''} onChangeText={(v) => setEdit({ ...edit, reviewedAt: v.trim() || undefined })} hint="The date you last checked the facts. Shown on the article. Update it when you re-check medical or research news." />
+              <TextAsList key={'src-' + edit.slug} label="Sources (one per line: Title | https://…)" multiline
+                initial={(edit.sources ?? []).map((x) => `${x.title} | ${x.url}`).join('\n')}
+                onChange={(v) => setEdit((e) => e && ({ ...e, sources: v.split('\n').map((l) => l.split('|')).filter((x) => x.length >= 2 && x[0].trim()).map(([t, ...u]) => ({ title: t.trim(), url: u.join('|').trim() })) }))} />
+              <TextAsList key={'rel-' + edit.slug} label="Related articles (web addresses, comma separated, optional)" initial={(edit.related ?? []).join(', ')}
+                hint="Shown under Keep reading. Articles in the same category fill any gaps."
+                onChange={(v) => setEdit((e) => e && ({ ...e, related: v.split(',').map((x) => x.trim()).filter(Boolean) }))} />
+            </>
+          ) : null}
           <Toggle label="Published" value={edit.published} onChange={(v) => setEdit({ ...edit, published: v })} />
           <ErrorText error={error} />
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
@@ -867,6 +1192,7 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
   const [accent, setAccent] = useState(site.theme.accent);
   const [hero, setHero] = useState({ url: site.theme.heroImage ?? '', alt: site.theme.heroAlt ?? '' });
   const [descriptor, setDescriptor] = useState(site.settings.billingDescriptor);
+  const [address, setAddress] = useState(site.settings.mailingAddress ?? '');
   const [plans, setPlans] = useState({ paid: site.settings.paymentPlans?.paid ?? '', vip: site.settings.paymentPlans?.vip ?? '' });
   const lim = site.settings.messageLimits;
   const [limits, setLimits] = useState({ a: String(lim.newConversationsPerHour), b: String(lim.messagesPerMinute), c: String(lim.duplicateRecipientThreshold) });
@@ -905,6 +1231,12 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
           </View>
         </>
       ), 'Create one monthly plan per level in your processor account and paste its ID here. Members pay on the processor\'s page; WhatBox never sees card numbers. Merchant credentials are set by WhatBox, not stored here.')}
+      {section('Email', (
+        <>
+          <Field label="Postal address for emails" value={address} onChangeText={setAddress} multiline style={{ minHeight: 80 }} placeholder={'WhatBox LLC\nStreet address or PO box\nCity, State ZIP, Country'} />
+          <Btn label="Save address" size="sm" style={{ alignSelf: 'flex-start' }} onPress={() => save({ settings: { mailingAddress: address.trim() } })} />
+        </>
+      ), 'Printed at the bottom of every announcement email. US law (CAN-SPAM) requires a valid postal address; a PO box or registered mailbox is fine. Sign-in codes don\'t include it.')}
       {section('Units', (
         <Segmented<'imperial' | 'metric'> value={site.settings.units} onChange={(u) => save({ settings: { units: u } })} options={[
           { value: 'imperial', label: 'Feet and inches' }, { value: 'metric', label: 'Centimeters' },

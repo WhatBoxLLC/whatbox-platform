@@ -26,7 +26,7 @@ on:
         options: [records, add, bind, status, remove, email-check, email-records, email-verify, email-link, email-events]
         default: records
       domains:
-        description: Domains, space-separated
+        description: "Domains, space-separated (web:<domain> = public site only, no app.<domain>)"
         type: string
         default: afterh.com hfriends.com datealittle.com
 
@@ -77,7 +77,7 @@ jobs:
             done | tee out.txt
           else
             for d in $DOMAINS; do
-              [[ "$d" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "skipping bad domain: $d"; continue; }
+              [[ "$d" =~ ^(web:)?[A-Za-z0-9.-]+$ ]] || { echo "skipping bad domain: $d"; continue; }
               echo "## $d"
               infra/scripts/add-domain.sh "$STEP" "$RG" "$ENV" "$d"
               echo

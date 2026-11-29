@@ -268,7 +268,14 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
   const [suspendFor, setSuspendFor] = useState<string | null>(null);
   const [nicheRun, setNicheRun] = useState<{ busy: boolean; note?: string }>({ busy: false });
   const [openId, setOpenId] = useState<string | null>(null);
-  const load = useCallback(() => { setItems(null); api.moderation(siteId, status).then(setItems); }, [api, siteId, status]);
+  // Possible scammers can run into the hundreds after the old-site check, so they get their own view by confidence
+  const [bucket, setBucket] = useState<'' | Bucket>('');
+  const [buckets, setBuckets] = useState<Record<Bucket | 'unsorted', number> | null>(null);
+  const load = useCallback(() => {
+    setItems(null);
+    api.moderation(siteId, status, bucket ? { kind: 'risk', confidence: bucket } : undefined).then(setItems);
+    api.riskBuckets(siteId).then(setBuckets, () => setBuckets(null));
+  }, [api, siteId, status, bucket]);
   useEffect(() => { load(); }, [load]);
   const decide = async (id: string, d: ModerationDecision, text?: string) => { await api.decide(siteId, id, d, text); load(); onChange(); };
   const labels: Record<ModerationView['kind'], [string, string, string]> = {
@@ -304,6 +311,9 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
         <Chip label="Waiting" selected={status === 'pending'} onPress={() => setStatus('pending')} />
         <Chip label="All" selected={status === 'all'} onPress={() => setStatus('all')} />
       </View>
+      {buckets && (buckets.high + buckets.medium + buckets.low + buckets.unsorted) > 0 ? (
+        <ScamBuckets api={api} siteId={siteId} buckets={buckets} bucket={bucket} setBucket={setBucket} onDone={() => { load(); onChange(); }} />
+      ) : null}
       {stale ? (
         <Notice tone="info" title={stale === 1 ? '1 "contact info" flag no longer holds up' : `${stale}${items && items.length >= 200 ? '+' : ''} "contact info" flags no longer hold up`}>
           <Txt size={15}>The import used an older, looser check that read phrases like "at heart. more" as an email address. The updated check finds no contact info in these profiles. Re-checking marks only those items fine and changes no profile text.</Txt>
@@ -335,6 +345,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
               <Txt bold>{labels[i.kind][0]}</Txt>
               <Txt sub size={14}>{i.kind === 'report' || i.kind === 'member' ? 'about' : i.kind === 'email' ? 'for' : 'from'} {i.memberName} · {relTime(i.createdAt)}</Txt>
               {i.status !== 'pending' ? <Badge label={i.status} tone="dark" /> : null}
+              {i.kind === 'risk' && i.confidence ? <Badge label={`${BUCKET_LABEL[i.confidence]} confidence`} tone={i.confidence === 'high' ? 'alert' : i.confidence === 'medium' ? 'accent' : 'dark'} /> : null}
             </View>
             {i.messageBody ? <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Txt size={15}>"{i.messageBody}"</Txt></View> : null}
             {i.kind === 'profile' && i.profileText !== undefined
@@ -404,8 +415,66 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
   );
 }
 
+type Bucket = 'high' | 'medium' | 'low';
+const BUCKET_LABEL: Record<Bucket, string> = { high: 'High', medium: 'Medium', low: 'Low' };
+const BUCKET_HELP: Record<Bucket, string> = {
+  high: 'Several signs together, e.g. signs in from another country plus a random username or scam wording.',
+  medium: 'Two signs, e.g. another country through a VPN, or a shared sign-up address.',
+  low: 'One sign on its own, e.g. only another country or only a random-looking username. Most likely to be honest members.',
+};
+
+/** Possible scammers grouped by how sure the scoring is, with one-click decisions for a whole group. */
+function ScamBuckets({ api, siteId, buckets, bucket, setBucket, onDone }: {
+  api: AdminApi; siteId: string; buckets: Record<Bucket | 'unsorted', number>; bucket: '' | Bucket; setBucket: (b: '' | Bucket) => void; onDone: () => void;
+}) {
+  const [confirm, setConfirm] = useState<'approve' | 'reject' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
+  useEffect(() => { setConfirm(null); }, [bucket]);
+  const n = bucket ? buckets[bucket] : 0;
+  const run = async (d: 'approve' | 'reject') => {
+    if (!bucket) return;
+    setBusy(true); setNote(null);
+    try {
+      const r = await api.bulkRisk(siteId, bucket, d, n);
+      setNote({ tone: 'success', text: d === 'approve' ? `Marked ${r.done} as fine.` : `Suspended ${r.done} accounts.` });
+      setConfirm(null); onDone();
+    } catch (e) { setNote({ tone: 'error', text: e instanceof ApiError ? e.message : 'That did not work.' }); }
+    setBusy(false);
+  };
+  return (
+    <Card style={{ gap: 10 }}>
+      <Txt bold>Possible scammers: {buckets.high + buckets.medium + buckets.low + buckets.unsorted} waiting</Txt>
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        <Chip label="Show everything" selected={!bucket} onPress={() => setBucket('')} />
+        {(['high', 'medium', 'low'] as Bucket[]).map((b) => <Chip key={b} label={`${BUCKET_LABEL[b]} (${buckets[b]})`} selected={bucket === b} onPress={() => setBucket(b)} />)}
+      </View>
+      {bucket ? (
+        <>
+          <Txt sub size={14}>{BUCKET_HELP[bucket]} Look through some of them first; the buttons act on all {n}.</Txt>
+          {n > 0 ? (
+            confirm ? (
+              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Txt size={15}>{confirm === 'approve' ? (n === 1 ? 'Mark this 1 as fine?' : `Mark all ${n} as fine?`) : `${n === 1 ? 'Suspend this 1 account' : `Suspend all ${n} accounts`}? They can't sign in until reinstated.`}</Txt>
+                <Btn size="sm" kind={confirm === 'reject' ? 'danger' : 'primary'} busy={busy} label={confirm === 'approve' ? `Yes, all ${n} look fine` : `Yes, suspend ${n}`} onPress={() => run(confirm)} />
+                <Btn size="sm" kind="secondary" label="Cancel" onPress={() => setConfirm(null)} />
+              </View>
+            ) : (
+              <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                <Btn size="sm" label={`All ${n} look fine`} onPress={() => setConfirm('approve')} />
+                <Btn size="sm" kind="danger" label={`Suspend all ${n}`} onPress={() => setConfirm('reject')} />
+              </View>
+            )
+          ) : null}
+        </>
+      ) : <Txt sub size={14}>Pick a group to see only those members and decide them together.</Txt>}
+      {note ? <Notice tone={note.tone} icon={note.tone === 'success' ? 'check' : 'shield'}>{note.text}</Notice> : null}
+    </Card>
+  );
+}
+
 const RISK_BADGE: Record<RiskFlag['code'], string> = {
-  country_mismatch: 'Location mismatch', tor: 'Tor', hosting: 'VPN or hosting', dropped_i: 'Dropped "I"', spelling: 'British spelling', scam_phrases: 'Scam wording',
+  country_mismatch: 'Location mismatch', scam_hub: 'Scam-hub country', shared_signup: 'Shared sign-up address', random_name: 'Random username', tor: 'Tor', hosting: 'VPN or hosting', dropped_i: 'Dropped "I"', spelling: 'British spelling', scam_phrases: 'Scam wording',
 };
 
 /** Hints from where a member signs in. They are for a person to judge; nothing is blocked automatically. */

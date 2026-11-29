@@ -289,7 +289,7 @@ export interface Member {
   /** Countries and network types seen at sign-in, derived from the IP with a local database. The IP is never kept. */
   network?: MemberNetwork;
   /** Risk review state: the open moderation item, and the flags an admin last marked as fine. */
-  risk?: { openItemId?: string; clearedKey?: string };
+  risk?: { openItemId?: string; clearedKey?: string; /** accounts that signed up from the same address within weeks (old-site check) */ sharedSignup?: number };
   createdAt: string;
   lastActiveAt: string;
   /** When contacts were last sent a safety notice about this member (sent once). */
@@ -363,6 +363,8 @@ export interface Report {
 export type ModerationKind = 'photo' | 'message' | 'report' | 'profile' | 'risk' | 'member' | 'email' | 'takedown';
 export interface ModerationItem {
   id: string;
+  /** Possible-scammer items: how sure the scoring is (see network-risk.ts). */
+  confidence?: 'high' | 'medium' | 'low';
   kind: ModerationKind;
   refId: string;
   memberId: string; // member the item is about

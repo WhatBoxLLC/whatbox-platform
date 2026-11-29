@@ -274,8 +274,14 @@ export class AdminController {
   }
   // Every site the admin may see (all for WhatBox, their own for an owner).
   @Get('dashboard') async dashboardAll(@Headers('authorization') a: string, @Query('days') d?: string) { return this.p.adminDashboardAll(await this.admin(a), Number(d)); }
-  @Get('sites/:site/moderation') async mod(@Headers('authorization') a: string, @Param('site') s: string, @Query('status') st = 'pending') {
-    return this.p.adminModeration(await this.admin(a), s, st as any);
+  @Get('sites/:site/moderation') async mod(@Headers('authorization') a: string, @Param('site') s: string, @Query('status') st = 'pending', @Query('kind') kind?: string, @Query('confidence') confidence?: string) {
+    return this.p.adminModeration(await this.admin(a), s, st as any, { kind: kind || undefined, confidence: confidence || undefined });
+  }
+  @Get('sites/:site/moderation-risk') async riskBuckets(@Headers('authorization') a: string, @Param('site') s: string) {
+    return this.p.adminRiskBuckets(await this.admin(a), s);
+  }
+  @Post('sites/:site/moderation-risk') async bulkRisk(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: { confidence: 'high' | 'medium' | 'low'; decision: 'approve' | 'reject'; expected?: number }) {
+    return this.p.adminBulkRisk(await this.admin(a), s, b.confidence, b.decision, typeof b.expected === 'number' ? b.expected : undefined);
   }
   @Post('sites/:site/moderation/:id') async decide(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { decision: ModerationDecision; text?: string }) {
     return this.p.adminDecide(await this.admin(a), s, id, b.decision, b.text);

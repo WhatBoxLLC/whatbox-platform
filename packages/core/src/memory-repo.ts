@@ -313,12 +313,18 @@ export class MemorySiteRepo implements SiteRepo {
   async countReports(t: string) { return this.d.reports.filter((r) => r.targetId === t).length; }
   async saveModeration(i: ModerationItem) { this.upsert(this.d.moderation, i, (x) => x.id === i.id); }
   async getModeration(id: string) { return clone(this.d.moderation.find((m) => m.id === id) ?? null); }
-  async listModeration(status: ReviewStatus | 'all') {
+  async listModeration(status: ReviewStatus | 'all', opts: { kind?: string; confidence?: string; limit?: number } = {}) {
     return clone(
       this.d.moderation
-        .filter((m) => status === 'all' || m.status === status)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+        .filter((m) => (status === 'all' || m.status === status) && (!opts.kind || m.kind === opts.kind) && (opts.confidence === undefined || (m.confidence ?? '') === opts.confidence))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .slice(0, opts.limit ?? 200),
     );
+  }
+  async countPendingByConfidence(kind: string) {
+    const out: Record<string, number> = {};
+    for (const m of this.d.moderation) if (m.status === 'pending' && m.kind === kind) out[m.confidence ?? ''] = (out[m.confidence ?? ''] ?? 0) + 1;
+    return out;
   }
 
   async listEvents() { return clone(this.d.events!); }

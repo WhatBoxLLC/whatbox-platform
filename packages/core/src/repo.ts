@@ -2,7 +2,7 @@
 // a control database); the clickable preview implements them in memory.
 import type {
   AdminUser, AuditEntry, EventRsvp, SiteEvent, Block, Favorite, MemberEvent, Pass, ContactOptIn, ContentPage, Gender, Like, Member, Message, ModerationItem,
-  Photo, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, UsageKind, VerificationChallenge, View,
+  Photo, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, TrafficHit, UsageKind, VerificationChallenge, View,
 } from './types';
 
 export interface AdminSession { token: string; adminId: string; expiresAt: string }
@@ -140,6 +140,16 @@ export interface SiteRepo {
   savePushToken(t: PushToken): Promise<void>;
   listPushTokens(memberId: string): Promise<PushToken[]>;
   deletePushToken(token: string): Promise<void>;
+
+  // dashboard counters. Everything stays in this site's own database.
+  markActive(memberId: string, day: string): Promise<void>; // once per member per day
+  bumpDaily(metric: 'sign_ins', day: string, n?: number): Promise<void>;
+  // Today's random salt for visitor hashes: returns the stored one, or stores `fresh`. Deleted after 2 days.
+  trafficSalt(day: string, fresh: string): Promise<string>;
+  // Counts a public page view. A new visit starts when the visitor is new today or was idle 30 minutes.
+  recordHit(h: TrafficHit): Promise<void>;
+  // Raw daily counts from sinceDay on (inclusive); top pages and referrers from topSinceDay on.
+  kpis(sinceDay: string, topSinceDay: string, nowIso: string): Promise<SiteKpiRaw>;
 
   // admin stats
   stats(nowIso: string): Promise<{

@@ -67,6 +67,19 @@ export interface SiteSettings {
     newMemberDays: number; // how long a new member gets a visibility boost
     passCooldownDays: number; // a passed profile can reappear after this
   };
+  /** Optional Google Analytics / Google Ads tags. Off unless the owner turns them on. */
+  googleTags?: GoogleTags;
+}
+
+/**
+ * Google tags for one site. They load only on the public pages (never in the member app or the
+ * native apps), and only after the visitor accepts cookies on that site.
+ */
+export interface GoogleTags {
+  enabled: boolean;
+  ga4Id?: string; // Google Analytics 4 measurement ID, e.g. G-ABC123XYZ
+  adsId?: string; // Google Ads tag ID, e.g. AW-123456789
+  adsJoinLabel?: string; // conversion label fired when a visitor clicks Join on the public site
 }
 
 export type Units = 'imperial' | 'metric';
@@ -515,6 +528,8 @@ export interface PublicSite {
   explicitPhotosAllowed: boolean;
   publicTeasers: boolean;
   units: Units;
+  /** Present only when the owner turned Google tags on. restricted: sensitive site, no ad personalization or Google signals. */
+  googleTags?: { ga4Id?: string; adsId?: string; adsJoinLabel?: string; restricted: boolean };
 }
 
 export interface SearchFilters {
@@ -544,6 +559,68 @@ export interface SiteStats {
   paid: number; // members on Paid or VIP
   messagesToday: number;
   openModeration: number;
+}
+
+// ---------- Admin dashboard (KPIs) ----------
+
+export interface DayCount { day: string; n: number } // day is YYYY-MM-DD in UTC
+export interface TrafficDay { day: string; views: number; visitors: number; visits: number }
+
+/** One public page view, already cleaned up. visitor is a salted hash that changes every day. */
+export interface TrafficHit { day: string; at: string; path: string; refHost: string; visitor: string }
+
+/** Raw daily counts from one site's own database. The service fills gaps and adds totals. */
+export interface SiteKpiRaw {
+  members: number;
+  signups: DayCount[]; // new accounts made on this platform (imported members are left out)
+  signupsCompleted: DayCount[]; // of those, the ones who finished their profile, by the day they joined
+  imported: { total: number; returned: number; days: DayCount[] }; // by import day; returned = signed in since
+  active: { day: number; week: number; month: number }; // members seen in the last 1 / 7 / 30 days
+  activeDaily: DayCount[];
+  signIns: DayCount[];
+  messages: DayCount[];
+  photos: DayCount[];
+  moderationAdded: DayCount[];
+  moderationWaiting: number;
+  traffic: TrafficDay[];
+  topPages: { path: string; views: number }[];
+  referrers: { host: string; views: number }[];
+}
+
+export type KpiMetric = 'views' | 'visitors' | 'visits' | 'signups' | 'signIns' | 'active' | 'messages' | 'photos' | 'moderation';
+export interface KpiDay { day: string; views: number; visitors: number; visits: number; signups: number; signIns: number; active: number; messages: number; photos: number; moderation: number }
+
+export interface SiteDashboard {
+  siteId: string;
+  name: string;
+  slug: string;
+  mode: SiteMode;
+  days: number;
+  from: string; // first day shown
+  to: string; // today (UTC)
+  series: KpiDay[];
+  totals: Record<KpiMetric, { now: number; before: number }>; // this period vs the one before it
+  members: number;
+  active: { day: number; week: number; month: number };
+  signupsCompleted: number;
+  imported: { total: number; returned: number; days: DayCount[] };
+  moderationWaiting: number;
+  topPages: { path: string; views: number }[];
+  referrers: { host: string; views: number }[];
+  trafficSince?: string; // first day with any page views counted
+  error?: string; // the site's database could not be read
+}
+
+export interface NetworkDashboard {
+  days: number;
+  from: string;
+  to: string;
+  series: KpiDay[];
+  totals: Record<KpiMetric, { now: number; before: number }>;
+  members: number;
+  active: { day: number; week: number; month: number };
+  moderationWaiting: number;
+  sites: SiteDashboard[];
 }
 
 export interface AdminMemberRow {

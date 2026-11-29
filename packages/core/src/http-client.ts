@@ -149,6 +149,8 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     saveField: (id, def) => req('PUT', s(id) + '/fields/' + def.key, def),
     deleteField: (id, key) => req('DELETE', s(id) + '/fields/' + key),
     stats: (id) => req('GET', s(id) + '/stats'),
+    dashboard: (id, days) => req('GET', s(id) + '/dashboard?days=' + days),
+    dashboardAll: (days) => req('GET', '/v1/admin/dashboard?days=' + days),
     moderation: (id, status) => req('GET', s(id) + '/moderation?status=' + status),
     decide: (id, item, decision, text) => req('POST', s(id) + '/moderation/' + item, { decision, text }),
     recheckModeration: (id) => req('POST', s(id) + '/moderation-recheck', {}),

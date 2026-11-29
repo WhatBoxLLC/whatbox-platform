@@ -185,3 +185,55 @@ CREATE TABLE IF NOT EXISTS webhook_events (
   at       timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (provider, event_id)
 );
+
+-- Admin dashboard counters. Counts only: no IP addresses, no cookies, nothing shared with other sites.
+-- One row per member per day they used the site (daily / weekly / monthly active members).
+CREATE TABLE IF NOT EXISTS member_days (
+  day        date NOT NULL,
+  member_id  text NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  PRIMARY KEY (day, member_id)
+);
+-- Simple daily counters, e.g. sign_ins.
+CREATE TABLE IF NOT EXISTS daily_counts (
+  metric  text NOT NULL,
+  day     date NOT NULL,
+  n       integer NOT NULL DEFAULT 0,
+  PRIMARY KEY (metric, day)
+);
+-- Public page views, counted without cookies. A visitor is a hash of IP + browser with a random salt
+-- that changes every day; the salt and the hashes are deleted after 2 days, so nobody (us included)
+-- can link a visitor across days or back to an IP address. Only the daily totals are kept.
+CREATE TABLE IF NOT EXISTS traffic_salts (
+  day   date PRIMARY KEY,
+  salt  text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS traffic_visitors (
+  day      date NOT NULL,
+  visitor  text NOT NULL,
+  last_at  timestamptz NOT NULL,
+  PRIMARY KEY (day, visitor)
+);
+CREATE TABLE IF NOT EXISTS traffic_daily (
+  day       date PRIMARY KEY,
+  views     integer NOT NULL DEFAULT 0,
+  visitors  integer NOT NULL DEFAULT 0,
+  visits    integer NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS traffic_pages (
+  day    date NOT NULL,
+  path   text NOT NULL,
+  views  integer NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, path)
+);
+CREATE TABLE IF NOT EXISTS traffic_referrers (
+  day    date NOT NULL,
+  host   text NOT NULL, -- '' = direct or unknown
+  views  integer NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, host)
+);
+-- Start the active-member history from what we already know: each member's last active day.
+-- Imported members count only once they have used the new site.
+INSERT INTO member_days (day, member_id)
+  SELECT (last_active_at AT TIME ZONE 'UTC')::date, id FROM members
+  WHERE NOT (doc ? 'imported') OR last_active_at > (doc->'imported'->>'at')::timestamptz
+  ON CONFLICT DO NOTHING;

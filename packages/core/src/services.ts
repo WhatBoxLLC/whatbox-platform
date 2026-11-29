@@ -3,6 +3,9 @@
 import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, unitsForCountry } from './geo';
+import {
+  buildSiteDashboard, cleanHitPath, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, utcDay, addDays, validateGoogleTags,
+} from './analytics';
 import type { ControlRepo, Clock, EventSink, IdTokenVerifier, Notifier, PaymentGateway, PhotoStore, SiteProvisioner, SiteRepo } from './repo';
 import { systemClock } from './repo';
 import { DEFAULT_LICENSING, DEFAULT_NOTIFY, DEFAULT_STRICT, isGender, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
@@ -15,7 +18,7 @@ import type {
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
   ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
   PhotoKind, PhotoRating, PhotoView, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
-  SiteSettings, SiteStats, SiteTheme, EventRsvp, EventView, ProfileEvent, RsvpStatus, SiteEvent,
+  SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, EventView, ProfileEvent, RsvpStatus, SiteEvent,
 } from './types';
 
 export interface PlatformDeps {
@@ -127,7 +130,29 @@ export class Platform {
       explicitPhotosAllowed: site.settings.explicitPhotosAllowed,
       publicTeasers: site.settings.mode !== 'sensitive' && site.settings.publicTeasers,
       units: site.settings.units,
+      googleTags: publicGoogleTags(site),
     };
+  }
+
+  // ---------------- Public page views (cookieless) ----------------
+
+  /**
+   * Counts one view of a public page. Nothing about the visitor is stored except a hash of their
+   * IP and browser with today's random salt, which is deleted after 2 days.
+   */
+  async recordPageView(site: Site, input: { path: unknown; referrer: unknown; ip?: string; userAgent?: string }) {
+    if (isBotAgent(input.userAgent) || !input.ip) return { counted: false };
+    const path = cleanHitPath(input.path);
+    if (!path) return { counted: false };
+    // A generous cap per network, so a script can't flood the counts.
+    const n = await this.deps.control.hit(`hit:${site.id}:${input.ip}`, 3600, this.iso());
+    if (n > 600) return { counted: false };
+    const repo = await this.repo(site);
+    const at = this.iso(), day = utcDay(at);
+    const salt = await repo.trafficSalt(day, randomId() + randomId());
+    const visitor = (await hmacHex(new TextEncoder().encode(salt), `${site.id}|${input.ip}|${input.userAgent}`)).slice(0, 32);
+    await repo.recordHit({ day, at, path, refHost: referrerHost(input.referrer, site.domains), visitor });
+    return { counted: true };
   }
 
   async publicPages(site: Site): Promise<ContentPage[]> {
@@ -215,6 +240,9 @@ export class Platform {
     const repo = await this.repo(site);
     const token = site.slug + '.' + randomId();
     await repo.saveSession({ token: await this.sessionKey(site, token), memberId: member.id, expiresAt: new Date(this.now().getTime() + SESSION_TTL_MS).toISOString() });
+    const day = utcDay(this.now());
+    await repo.bumpDaily('sign_ins', day).catch(() => {});
+    await repo.markActive(member.id, day).catch(() => {});
     this.changed();
     return { token, isNew: isNew || !member.profileComplete };
   }
@@ -276,10 +304,13 @@ export class Platform {
     const me = await repo.getMember(s.memberId);
     if (!me) throw new RuleError('signed_out', 'Please sign in.', 401);
     if (me.status === 'suspended') throw new RuleError('suspended', 'This account is suspended.', 403);
-    // touch activity at most once a minute
-    if (this.now().getTime() - Date.parse(me.lastActiveAt) > 60_000) {
+    // touch activity at most once a minute, and note each day they use the site
+    const today = utcDay(this.now());
+    const newDay = me.lastActiveAt.slice(0, 10) !== today;
+    if (newDay || this.now().getTime() - Date.parse(me.lastActiveAt) > 60_000) {
       me.lastActiveAt = this.iso();
       await repo.saveMember(me);
+      if (newDay) await repo.markActive(me.id, today).catch(() => {});
     }
     return { site, repo, me, platform };
   }
@@ -1341,6 +1372,37 @@ export class Platform {
     return { ...base, openModeration: (await repo.listModeration('pending')).length };
   }
 
+  /** KPI dashboard for one site, from that site's own database only. */
+  async adminDashboard(admin: AdminUser, siteId: string, days?: number): Promise<SiteDashboard> {
+    const site = await this.adminSite(admin, siteId);
+    return this.siteDashboard(site, this.dashboardDays(days));
+  }
+
+  /** Every site this admin may see, added up: all sites for WhatBox, only their own for an owner. */
+  async adminDashboardAll(admin: AdminUser, days?: number): Promise<NetworkDashboard> {
+    const n = this.dashboardDays(days);
+    const all = await this.deps.control.listSites();
+    const mine = admin.role === 'platform' ? all : all.filter((s) => admin.siteIds.includes(s.id));
+    const sites = await Promise.all(mine.map((s) => this.siteDashboard(s, n)));
+    return combineDashboards(sites, n, utcDay(this.now()));
+  }
+
+  private dashboardDays(days?: number) {
+    return (DASHBOARD_DAYS as readonly number[]).includes(Number(days)) ? Number(days) : 30;
+  }
+
+  private async siteDashboard(site: Site, days: number): Promise<SiteDashboard> {
+    const today = utcDay(this.now());
+    try {
+      const repo = await this.repo(site);
+      const raw = await repo.kpis(addDays(today, -(2 * days - 1)), addDays(today, -(days - 1)), this.iso());
+      return buildSiteDashboard(site, raw, days, today);
+    } catch (e) {
+      console.error(`dashboard ${site.slug}`, e);
+      return emptySiteDashboard(site, days, today, 'This site\'s numbers could not be loaded right now.');
+    }
+  }
+
   async adminModeration(admin: AdminUser, siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all'): Promise<ModerationView[]> {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
@@ -1715,7 +1777,8 @@ export class Platform {
       site.theme = { ...site.theme, ...patch.theme };
     }
     if (patch.settings) {
-      const { membership, mode, ...rest } = patch.settings;
+      const { membership, mode, googleTags, ...rest } = patch.settings;
+      if (googleTags) site.settings.googleTags = validateGoogleTags(googleTags, site.settings.googleTags);
       if (mode && mode !== site.settings.mode && admin.role !== 'platform') {
         throw new RuleError('forbidden', 'Only WhatBox can change a site mode.', 403);
       }

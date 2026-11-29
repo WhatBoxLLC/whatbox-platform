@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { landingStyle } from '@whatbox/core';
 import { appUrl, getPages, getSite } from '../lib/site';
+import { Measure } from './measure';
 import { UpdateBanner } from './UpdateBanner';
 import './globals.css';
 
@@ -64,6 +65,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             <small>© {new Date().getFullYear()} WhatBox, LLC</small>
           </div>
         </footer>
+        <Measure api={(process.env.PUBLIC_API_URL ?? process.env.API_URL ?? 'http://localhost:4000').replace(/\/$/, '')} site={site.slug} tags={site.googleTags} />
       </body>
     </html>
   );

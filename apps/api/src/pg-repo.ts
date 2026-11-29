@@ -2,7 +2,7 @@
 // PgControlRepo talks to the shared control database; each PgSiteRepo talks to one site's own database.
 import type {
   AdminChallenge, AdminSession, AdminUser, Block, EventRsvp, SiteEvent, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
-  Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteRepo, Subscription, UsageKind, AuditEntry, VerificationChallenge, View,
+  Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
 } from '@whatbox/core';
 import type { Pool } from 'pg';
 
@@ -234,6 +234,9 @@ export class PgSiteRepo implements SiteRepo {
   // True the first time an event id is seen.
   async cleanup(now: string) {
     await this.db.query('DELETE FROM sessions WHERE expires_at < $1', [now]);
+    // Visitor hashes and their salts are only needed for today's counts; daily totals stay.
+    await this.db.query("DELETE FROM traffic_salts WHERE day < ($1::timestamptz AT TIME ZONE 'UTC')::date - 2", [now]);
+    await this.db.query("DELETE FROM traffic_visitors WHERE day < ($1::timestamptz AT TIME ZONE 'UTC')::date - 2", [now]);
     await this.db.query('DELETE FROM challenges WHERE expires_at < $1', [now]);
     await this.db.query("DELETE FROM subscriptions WHERE status='pending' AND created_at < $1::timestamptz - interval '2 days'", [now]);
     await this.db.query("DELETE FROM webhook_events WHERE at < $1::timestamptz - interval '90 days'", [now]);
@@ -368,6 +371,72 @@ export class PgSiteRepo implements SiteRepo {
     return r ? { token: r.token, memberId: r.member_id, expiresAt: iso(r.expires_at) } : null;
   }
   async deleteSession(t: string) { await this.db.query('DELETE FROM sessions WHERE token=$1', [t]); }
+
+  // ---- dashboard counters
+  async markActive(memberId: string, day: string) {
+    await this.db.query('INSERT INTO member_days (day, member_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [day, memberId]);
+  }
+  async bumpDaily(metric: 'sign_ins', day: string, n = 1) {
+    await this.db.query('INSERT INTO daily_counts (metric, day, n) VALUES ($1,$2,$3) ON CONFLICT (metric, day) DO UPDATE SET n = daily_counts.n + $3', [metric, day, n]);
+  }
+  async trafficSalt(day: string, fresh: string) {
+    await this.db.query('INSERT INTO traffic_salts (day, salt) VALUES ($1,$2) ON CONFLICT DO NOTHING', [day, fresh]);
+    return (await this.db.query('SELECT salt FROM traffic_salts WHERE day=$1', [day])).rows[0].salt as string;
+  }
+  async recordHit(h: TrafficHit) {
+    // One round trip: upsert the visitor, then count a visitor / visit from what that upsert saw.
+    await this.db.query(
+      `WITH prev AS (SELECT last_at FROM traffic_visitors WHERE day=$1 AND visitor=$2),
+       up AS (INSERT INTO traffic_visitors (day, visitor, last_at) VALUES ($1,$2,$3)
+              ON CONFLICT (day, visitor) DO UPDATE SET last_at = GREATEST(traffic_visitors.last_at, $3) RETURNING 1),
+       flags AS (SELECT (NOT EXISTS (SELECT 1 FROM prev))::int AS new_visitor,
+                        (NOT EXISTS (SELECT 1 FROM prev) OR (SELECT last_at FROM prev) < $3::timestamptz - interval '30 minutes')::int AS new_visit
+                 FROM up)
+       INSERT INTO traffic_daily (day, views, visitors, visits) SELECT $1, 1, new_visitor, new_visit FROM flags
+       ON CONFLICT (day) DO UPDATE SET views = traffic_daily.views + 1, visitors = traffic_daily.visitors + EXCLUDED.visitors, visits = traffic_daily.visits + EXCLUDED.visits`,
+      [h.day, h.visitor, h.at],
+    );
+    await this.db.query('INSERT INTO traffic_pages (day, path, views) VALUES ($1,$2,1) ON CONFLICT (day, path) DO UPDATE SET views = traffic_pages.views + 1', [h.day, h.path]);
+    await this.db.query('INSERT INTO traffic_referrers (day, host, views) VALUES ($1,$2,1) ON CONFLICT (day, host) DO UPDATE SET views = traffic_referrers.views + 1', [h.day, h.refHost]);
+  }
+  async kpis(since: string, topSince: string, nowIso: string): Promise<SiteKpiRaw> {
+    const q = async (sql: string, args: unknown[] = [since]) => (await this.db.query(sql, args)).rows;
+    const days = (rows: any[]) => rows.map((r) => ({ day: r.day as string, n: Number(r.n) }));
+    const D = (col: string) => `to_char((${col} AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD')`;
+    const NATIVE = "NOT (doc ? 'imported')";
+    const SEEN = "(NOT (doc ? 'imported') OR last_active_at > (doc->'imported'->>'at')::timestamptz)";
+    const [head] = await q(
+      `SELECT (SELECT count(*) FROM members) AS members,
+         (SELECT count(*) FROM members WHERE doc ? 'imported') AS imp,
+         (SELECT count(*) FROM members WHERE doc ? 'imported' AND last_active_at > (doc->'imported'->>'at')::timestamptz) AS imp_back,
+         (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $1::timestamptz - interval '1 day') AS d1,
+         (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $1::timestamptz - interval '7 days') AS d7,
+         (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $1::timestamptz - interval '30 days') AS d30,
+         (SELECT count(*) FROM moderation WHERE status='pending') AS waiting`, [nowIso]);
+    const since0 = since + 'T00:00:00Z';
+    return {
+      members: Number(head.members),
+      signups: days(await q(`SELECT ${D('created_at')} AS day, count(*) AS n FROM members WHERE ${NATIVE} AND created_at >= $1 GROUP BY 1 ORDER BY 1`, [since0])),
+      signupsCompleted: days(await q(`SELECT ${D('created_at')} AS day, count(*) AS n FROM members WHERE ${NATIVE} AND profile_complete AND created_at >= $1 GROUP BY 1 ORDER BY 1`, [since0])),
+      imported: {
+        total: Number(head.imp), returned: Number(head.imp_back),
+        days: days(await q(`SELECT ${D("(doc->'imported'->>'at')::timestamptz")} AS day, count(*) AS n FROM members WHERE doc ? 'imported' GROUP BY 1 ORDER BY 1`, [])),
+      },
+      active: { day: Number(head.d1), week: Number(head.d7), month: Number(head.d30) },
+      activeDaily: days(await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, count(*) AS n FROM member_days WHERE day >= $1 GROUP BY 1 ORDER BY 1`)),
+      signIns: days(await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, n FROM daily_counts WHERE metric='sign_ins' AND day >= $1 ORDER BY 1`)),
+      messages: days(await q(`SELECT ${D('at')} AS day, count(*) AS n FROM messages WHERE id NOT LIKE 'msg\\_imp\\_%' AND at >= $1 GROUP BY 1 ORDER BY 1`, [since0])),
+      photos: days(await q(`SELECT ${D("(doc->>'createdAt')::timestamptz")} AS day, count(*) AS n FROM photos WHERE id NOT LIKE 'ph\\_imp\\_%' AND (doc->>'createdAt')::timestamptz >= $1 GROUP BY 1 ORDER BY 1`, [since0])),
+      moderationAdded: days(await q(`SELECT ${D('created_at')} AS day, count(*) AS n FROM moderation WHERE id NOT LIKE 'mod\\_imp\\_%' AND created_at >= $1 GROUP BY 1 ORDER BY 1`, [since0])),
+      moderationWaiting: Number(head.waiting),
+      traffic: (await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, views, visitors, visits FROM traffic_daily WHERE day >= $1 ORDER BY 1`))
+        .map((r: any) => ({ day: r.day, views: Number(r.views), visitors: Number(r.visitors), visits: Number(r.visits) })),
+      topPages: (await q('SELECT path, sum(views)::int AS views FROM traffic_pages WHERE day >= $1 GROUP BY path ORDER BY 2 DESC, 1 LIMIT 10', [topSince]))
+        .map((r: any) => ({ path: r.path, views: Number(r.views) })),
+      referrers: (await q('SELECT host, sum(views)::int AS views FROM traffic_referrers WHERE day >= $1 GROUP BY host ORDER BY 2 DESC, 1 LIMIT 10', [topSince]))
+        .map((r: any) => ({ host: r.host, views: Number(r.views) })),
+    };
+  }
 
   async stats(nowIso: string) {
     const r = (await this.db.query(

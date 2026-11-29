@@ -6,7 +6,7 @@ import type { AccessRow, Platform, ProfilePatch } from './services';
 import type {
   ActivityKind, ActivityList, AdminMemberProfile, AdminMemberRow, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
-  SearchResult, Site, EventView, RsvpStatus, SiteEvent, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview,
+  SearchResult, Site, EventView, RsvpStatus, SiteEvent, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard,
 } from './types';
 
 export class ApiError extends Error {
@@ -80,6 +80,10 @@ export interface AdminApi {
   saveField(siteId: string, def: ProfileFieldDef): Promise<Site>;
   deleteField(siteId: string, key: string): Promise<Site>;
   stats(siteId: string): Promise<SiteStats>;
+  /** KPI charts for one site: traffic, sign-ups, active members, messages, photos, moderation. days: 7, 30 or 90. */
+  dashboard(siteId: string, days: number): Promise<SiteDashboard>;
+  /** The same, added up over every site this admin may see. */
+  dashboardAll(days: number): Promise<NetworkDashboard>;
   moderation(siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all'): Promise<ModerationView[]>;
   decide(siteId: string, itemId: string, decision: ModerationDecision, text?: string): Promise<ModerationView[]>;
   /** Marks waiting "contact info in profile" items fine when today's check no longer finds contact details. */
@@ -192,6 +196,8 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     saveField: (s, d) => wrap(async () => platform.adminSaveField(await admin(), s, d)),
     deleteField: (s, k) => wrap(async () => platform.adminDeleteField(await admin(), s, k)),
     stats: (s) => wrap(async () => platform.adminStats(await admin(), s)),
+    dashboard: (s, d) => wrap(async () => platform.adminDashboard(await admin(), s, d)),
+    dashboardAll: (d) => wrap(async () => platform.adminDashboardAll(await admin(), d)),
     moderation: (s, st) => wrap(async () => platform.adminModeration(await admin(), s, st)),
     decide: (s, i, d, text) => wrap(async () => platform.adminDecide(await admin(), s, i, d, text)),
     recheckModeration: (s) => wrap(async () => platform.adminRecheckModeration(await admin(), s)),

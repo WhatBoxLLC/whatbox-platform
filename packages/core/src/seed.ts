@@ -4,6 +4,7 @@ import { DEFAULT_MEMBERSHIP } from './rules';
 import { starterPages } from './starter-content';
 import { ACCESSIBILITY_FIELD, DATEALITTLE_NICHE, DISABILITY_DETAILS_FIELD, DWARFISM_TYPE_FIELD, HFRIENDS_NICHE, STATURE_FIELD, upgradeNicheFields } from './niche';
 import { DEFAULT_LICENSING } from './types';
+import { lifestyleFields } from './couples';
 import type {
   AdminUser, ContentPage, Gender, Member, Message, ModerationItem, Photo, PrivateAccess, ProfileFieldDef, Site,
   SiteSettings, Tier, View, Like, SiteEvent, EventRsvp,
@@ -139,13 +140,27 @@ export function seedSites(now: Date): Site[] {
       ],
       ownerIds: ['adm_owner'], createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
+    {
+      // Adult site: web only (the apps refuse it), couples and singles, no public teasers, photos reviewed before they show.
+      id: 'site_swingandscore', slug: 'swingandscore', name: 'SwingAndScore', domains: ['swingandscore.com', 'swingandscore.localhost'],
+      tagline: 'The lifestyle, minus the guesswork.',
+      audience: 'For couples and singles in the swinger lifestyle. Adults 18+ only.',
+      theme: {
+        ground: '#F7F2F4', surface: '#FFFFFF', ink: '#221722', sub: '#5A4858', line: '#E7DAE2', accent: '#8E2459',
+        accentSoft: '#F5E3EC', second: '#C8952E', alert: '#9A2E3A', headingFont: 'Fraunces', bodyFont: 'Figtree', radius: 999, style: 'warm',
+        fontsHref: 'https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Figtree:wght@400;500;600;700&display=swap',
+      },
+      settings: settings({ mode: 'adult', publicTeasers: false, couples: true, photoModeration: 'pre', paymentProvider: 'none' }),
+      fields: lifestyleFields(1),
+      ownerIds: ['adm_owner'], createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
+    },
   ];
 }
 
 export function seedAdmins(): AdminUser[] {
   return [
     { id: 'adm_platform', email: DEMO_PLATFORM_EMAIL, name: 'WhatBox Platform Admin', role: 'platform', siteIds: [] },
-    { id: 'adm_owner', email: DEMO_OWNER_EMAIL, name: 'Site Owner', role: 'owner', siteIds: ['site_afterh', 'site_hfriends', 'site_datealittle'] },
+    { id: 'adm_owner', email: DEMO_OWNER_EMAIL, name: 'Site Owner', role: 'owner', siteIds: ['site_afterh', 'site_hfriends', 'site_datealittle', 'site_swingandscore'] },
   ];
 }
 
@@ -240,6 +255,23 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
       createdAt: t(60 * 24 * (3 + Math.floor(r() * 300))),
       lastActiveAt: online ? t(Math.floor(r() * 10)) : t(30 + Math.floor(r() * 60 * 24 * 6)),
     };
+    if (site.settings.couples) {
+      // Demo couples: every third profile is two people, in a mix of combinations.
+      m.seekingCouples = gender === 'nonbinary' ? ['mf', 'ff', 'mm', 'other'] : ['mf'];
+      if (i % 3 === 0) {
+        const pg: Gender = i % 9 === 0 ? 'woman' : i % 9 === 3 ? (gender === 'woman' ? 'woman' : 'man') : gender === 'woman' ? 'man' : 'woman';
+        const pf: Member['fields'] = {};
+        for (const f of fieldDefs) {
+          if (!f.perPerson) continue;
+          if (f.type === 'select' && f.options) pf[f.key] = pick(r, f.options);
+          else if (f.type === 'height') pf[f.key] = (pg === 'man' ? 172 : 158) + ((i * 29) % 21);
+        }
+        m.kind = 'couple';
+        m.partner = { name: pick(r, pg === 'man' ? MEN : WOMEN), gender: pg, birthYear: year - (age - 3 + Math.floor(r() * 7)), fields: pf };
+        m.seeking = ['woman'];
+        m.seekingCouples = ['mf', 'ff'];
+      } else m.kind = 'single';
+    }
     if (i % 7 === 5) { m.createdAt = t(60 * 24 * (1 + (i % 9))); m.verifiedAt = m.createdAt; } // a few new members
     if (name === 'Rosa' && big) {
       m.about = "Weekend hiker, weekday baker. I was diagnosed a few years ago and it took a while to feel like myself again. Now I'm ready to meet someone kind, curious and up for a sunrise trail now and then.";

@@ -1,10 +1,11 @@
-import { ApiError, GENDERS, type Gender, type Member } from '@whatbox/core';
+import { ApiError, GENDERS, type CoupleMix, type Gender, type Member } from '@whatbox/core';
 import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { IS_PREVIEW } from '../lib/backend';
 import { useSession } from '../lib/session';
 import { AuthFrame } from '../ui/AuthFrame';
+import { CoupleFields, KindPicker, PartnerBasics, partnerDraft, partnerPatch, SeekingBoth, type PartnerDraft } from '../ui/CoupleEditor';
 import { FieldsEditor } from '../ui/FieldsEditor';
 import { Btn, ChipPicker, ErrorText, Eyebrow, Field, H, Notice, Txt } from '../ui/kit';
 import { PhotoManager } from '../ui/PhotoManager';
@@ -33,6 +34,10 @@ export default function Onboarding() {
   const [miles, setMiles] = useState<number | null>(50);
   const [fields, setFields] = useState<Member['fields']>(me?.member.fields ?? {});
   const [about, setAbout] = useState('');
+  // Couple sites only
+  const [kind, setKind] = useState<'single' | 'couple'>(me?.member.kind ?? 'couple');
+  const [partner, setPartner] = useState<PartnerDraft>(partnerDraft(me?.member.partner));
+  const [seekingCouples, setSeekingCouples] = useState<CoupleMix[]>(me?.member.seekingCouples ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,13 +59,25 @@ export default function Onboarding() {
           <View style={{ gap: 8 }}>
             <Eyebrow>Step 2 of 4</Eyebrow>
             <H size={32}>The basics</H>
-            <Txt sub>Only your display name, age and city appear on your card.</Txt>
+            <Txt sub>Only your display name, {site.couples ? 'ages' : 'age'} and city appear on your card.</Txt>
           </View>
-          <Field label="Display name" value={name} onChangeText={setName} placeholder="A nickname, not your full name" maxLength={24} />
+          {site.couples ? <KindPicker kind={kind} onKind={setKind} /> : null}
+          {site.couples && kind === 'couple' ? <H size={20} level={2}>Partner one</H> : null}
+          <Field label={site.couples && kind === 'couple' ? 'Display name for you both' : 'Display name'} value={name} onChangeText={setName} placeholder="A nickname, not your full name" maxLength={24} />
           <Field label="Birth year" value={year} onChangeText={(v) => setYear(v.replace(/\D/g, '').slice(0, 4))} placeholder="1988" keyboardType="number-pad" hint="You must be 18 or older. Only your age is shown." />
-          <ChipPicker label="I am a" options={GENDERS.map((g) => g.label)} value={gender ? label(gender) : undefined} onChange={(v: string) => setGender(GENDERS.find((g) => g.label === v)!.value)} />
-          <ChipPicker label="I want to meet" multi options={GENDERS.map((g) => g.label)} value={seeking.map(label)} onChange={(v: string[]) => setSeeking(v.map((x) => GENDERS.find((g) => g.label === x)!.value))} />
-          <Txt sub size={13} style={{ marginTop: -8 }}>Pick all that apply.</Txt>
+          <ChipPicker label={site.couples && kind === 'couple' ? 'Partner one is a' : 'I am a'} options={GENDERS.map((g) => g.label)} value={gender ? label(gender) : undefined} onChange={(v: string) => setGender(GENDERS.find((g) => g.label === v)!.value)} />
+          {site.couples ? (
+            <>
+              {kind === 'couple' ? <PartnerBasics partner={partner} onPartner={setPartner} /> : null}
+              <H size={20} level={2}>{kind === 'couple' ? 'We want to meet' : 'I want to meet'}</H>
+              <SeekingBoth seeking={seeking} onSeeking={setSeeking} couples={seekingCouples} onCouples={setSeekingCouples} />
+            </>
+          ) : (
+            <>
+              <ChipPicker label="I want to meet" multi options={GENDERS.map((g) => g.label)} value={seeking.map(label)} onChange={(v: string[]) => setSeeking(v.map((x) => GENDERS.find((g) => g.label === x)!.value))} />
+              <Txt sub size={13} style={{ marginTop: -8 }}>Pick all that apply.</Txt>
+            </>
+          )}
           <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-end' }}>
             <View style={{ flex: 1 }}><Field label="Ages from" value={ageMin} onChangeText={(v) => setAgeMin(v.replace(/\D/g, '').slice(0, 2))} placeholder={String(defaultAges(year)[0])} keyboardType="number-pad" /></View>
             <View style={{ flex: 1 }}><Field label="to" value={ageMax} onChangeText={(v) => setAgeMax(v.replace(/\D/g, '').slice(0, 2))} placeholder={String(defaultAges(year)[1])} keyboardType="number-pad" /></View>
@@ -70,10 +87,12 @@ export default function Onboarding() {
           <Txt sub size={13} style={{ marginTop: -8 }}>Browse and Discover start from these choices. You can change them any time.</Txt>
           <ErrorText error={error} />
           <Btn label="Continue" size="lg" busy={busy} onPress={() => {
-            if (!gender || !seeking.length) { setError('Choose who you are and who you want to meet.'); return; }
+            if (!gender || !(seeking.length || (site.couples && seekingCouples.length))) { setError('Choose who you are and who you want to meet.'); return; }
+            if (site.couples && kind === 'couple' && (!partner.gender || !partner.year)) { setError("Add partner two's birth year and gender."); return; }
             if (!loc) { setError('Tell us where you live so we can show people near you.'); return; }
             const [dMin, dMax] = defaultAges(year);
-            save(3, { displayName: name, birthYear: Number(year), gender, seeking, location: loc.input, ageMin: Number(ageMin) || dMin, ageMax: Number(ageMax) || dMax, maxMiles: miles });
+            const couple = site.couples ? { kind, seekingCouples, ...(kind === 'couple' ? { partner: partnerPatch(partner) } : {}) } : {};
+            save(3, { displayName: name, birthYear: Number(year), gender, seeking, ...couple, location: loc.input, ageMin: Number(ageMin) || dMin, ageMax: Number(ageMax) || dMax, maxMiles: miles });
           }} />
         </View>
       ) : null}
@@ -82,13 +101,13 @@ export default function Onboarding() {
         <View style={{ gap: 20 }}>
           <View style={{ gap: 8 }}>
             <Eyebrow>Step 3 of 4</Eyebrow>
-            <H size={32}>About you</H>
+            <H size={32}>{site.couples && kind === 'couple' ? 'About you two' : 'About you'}</H>
             <Txt sub>Share as much or as little as you like. You can change this later.</Txt>
           </View>
-          <FieldsEditor fields={site.fields} value={fields} onChange={setFields} />
-          <Field label="About me" value={about} onChangeText={setAbout} multiline numberOfLines={5} style={{ minHeight: 120, textAlignVertical: 'top' }} placeholder="What should people know about you?" hint="Phone numbers, emails and links are not allowed here." />
+          {site.couples ? <CoupleFields fields={site.fields} value={fields} onChange={setFields} kind={kind} partner={partner} onPartner={setPartner} /> : <FieldsEditor fields={site.fields} value={fields} onChange={setFields} />}
+          <Field label={site.couples && kind === 'couple' ? 'About us' : 'About me'} value={about} onChangeText={setAbout} multiline numberOfLines={5} style={{ minHeight: 120, textAlignVertical: 'top' }} placeholder="What should people know about you?" hint="Phone numbers, emails and links are not allowed here." />
           <ErrorText error={error} />
-          <Btn label="Continue" size="lg" busy={busy} onPress={() => save(4, { fields, about })} />
+          <Btn label="Continue" size="lg" busy={busy} onPress={() => save(4, { fields, about, ...(site.couples && kind === 'couple' ? { partner: partnerPatch(partner) } : {}) })} />
         </View>
       ) : null}
 

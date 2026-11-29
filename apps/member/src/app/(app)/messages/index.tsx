@@ -1,4 +1,4 @@
-import type { ConversationSummary } from '@whatbox/core';
+import { agesLabel, type ConversationSummary } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
@@ -33,7 +33,7 @@ export default function Messages() {
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
-                      <Txt bold size={17}>{c.other.displayName}, {c.other.age}</Txt>
+                      <Txt bold size={17}>{c.other.displayName}, {agesLabel(c.other)}</Txt>
                       {c.fromVip ? <Badge label="★ VIP" tone="alert" /> : null}
                     </View>
                     <Txt sub size={13}>{relTime(c.last.at)}</Txt>

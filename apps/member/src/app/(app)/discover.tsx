@@ -1,6 +1,6 @@
 // Discover: one blended stack (active, new and good-fit people together), reviewed one at a time.
 // Phones swipe; the web uses the X and heart buttons or the arrow keys.
-import type { DiscoverCard } from '@whatbox/core';
+import { agesLabel, type DiscoverCard } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, PanResponder, Platform, Pressable, ScrollView, View } from 'react-native';
@@ -146,7 +146,7 @@ export default function Discover() {
                 </Pressable>
                 <Pressable onPress={() => router.push(`/member/${top.id}`)} accessibilityLabel={`Open ${top.displayName}'s full profile`} style={{ padding: 16, gap: 6, backgroundColor: t.surface }}>
                   <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-                    <Txt bold size={22}>{top.displayName}, {top.age}</Txt>
+                    <Txt bold size={22}>{top.displayName}, {agesLabel(top)}</Txt>
                     <Txt sub size={14}>{top.city}{top.miles !== null ? ` · ${awayLabel(top.miles, me!.member.unitsResolved)}` : ''}</Txt>
                   </View>
                   {top.facts.length ? <Txt size={14} color={t.accent} bold numberOfLines={1}>{top.facts.join(' · ')}</Txt> : null}

@@ -214,7 +214,7 @@ test('owner admin: site switcher only lists managed sites; owners cannot change 
   const st = await admin.start(DEMO_OWNER_EMAIL);
   admin.setToken((await admin.verify(st.challengeId, st.devCode!)).token);
   const me = await admin.me();
-  assert.equal(me.sites.length, 3);
+  assert.equal(me.sites.length, 4);
   await assert.rejects(admin.updateSite('site_afterh', { settings: { mode: 'standard' } }), /Only WhatBox/);
   const site = await admin.updateSite('site_afterh', { settings: { membership: { tiers: { free: { seeWhoViewed: true } } } } });
   assert.equal(site.settings.membership.tiers.free.seeWhoViewed, true);
@@ -393,22 +393,22 @@ test('platform admin: create a site, assign an owner, suspend, usage and estimat
   const pa = await adminSignIn(mp, 'admin@whatbox.test');
   await assert.rejects(pa.createSite({ slug: 'swing', name: 'Swing', domains: ['afterh.com'], mode: 'adult', ownerIds: [] }), (e: ApiError) => e.code === 'domain_taken');
   const newOwner = await pa.saveOwner({ email: 'Pat@Example.com', name: 'Pat', siteIds: [] });
-  const site = await pa.createSite({ slug: 'swingandscore', name: 'SwingAndScore', domains: ['https://www.SwingAndScore.com/'], mode: 'adult', ownerIds: [newOwner.id] });
-  assert.deepEqual(site.domains, ['swingandscore.com']);
+  const site = await pa.createSite({ slug: 'swingermatch', name: 'SwingerMatch', domains: ['https://www.SwingerMatch.com/'], mode: 'adult', ownerIds: [newOwner.id] });
+  assert.deepEqual(site.domains, ['swingermatch.com']);
   assert.equal(site.settings.membership.paywallEnabled, false);
   assert.equal(site.settings.explicitPhotosAllowed, false);
   assert.equal(site.settings.paymentProvider, 'none');
 
   // The new owner sees only the new site
   const pat = await adminSignIn(mp, 'pat@example.com');
-  assert.deepEqual((await pat.me()).sites.map((x) => x.slug), ['swingandscore']);
+  assert.deepEqual((await pat.me()).sites.map((x) => x.slug), ['swingermatch']);
   await assert.rejects(pat.updateSite(site.id, { settings: { paymentProvider: 'paypal' } }), (e: ApiError) => e.code === 'provider_not_allowed');
 
   // Members can sign up on the new site, and its data is separate
-  const m = createLocalMemberApi(mp.platform, 'swingandscore.com', 'web');
+  const m = createLocalMemberApi(mp.platform, 'swingermatch.com', 'web');
   const st = await m.startVerification('email', 'new@example.com');
   m.setToken((await m.verify(st.challengeId, st.devCode!)).token);
-  assert.equal((await m.site()).name, 'SwingAndScore');
+  assert.equal((await m.site()).name, 'SwingerMatch');
 
   // Suspend: members are turned away, admins still see it
   await pa.platformUpdateSite(site.id, { status: 'suspended' });

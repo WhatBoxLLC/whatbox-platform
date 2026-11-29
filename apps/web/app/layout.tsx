@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { landingStyle } from '@whatbox/core';
 import { appUrl, getPages, getSite } from '../lib/site';
+import { UpdateBanner } from './UpdateBanner';
 import './globals.css';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -42,6 +43,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
       <head>{t.fontsHref ? <link rel="stylesheet" href={t.fontsHref} /> : null}</head>
       <body style={vars} className={`style-${style}`}>
         <a className="skip" href="#main">Skip to main content</a>
+        <UpdateBanner />
         <header className="top">
           <div className="wrap">
             <Logo name={site.name} accent={t.accent} second={t.second} />

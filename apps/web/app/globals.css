@@ -102,3 +102,11 @@ summary{font-weight:700;cursor:pointer}
 .style-warm details{border:0;box-shadow:0 4px 12px color-mix(in srgb,var(--ink) 6%,transparent)}
 
 @media(max-width:820px){.hero{grid-template-columns:1fr;padding-block:36px;gap:28px}.nav .hide-sm{display:none}}
+/* "A new version is available" strip (UpdateBanner.tsx) */
+.update-banner{background:var(--accentSoft);color:var(--ink);border-bottom:1px solid var(--line);font-size:15px}
+.update-banner .wrap{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding-block:8px}
+.update-banner .wrap>span:first-child{flex:1 1 220px}
+.update-actions{display:flex;gap:8px;margin-left:auto}
+.update-banner button{min-height:36px;padding:0 14px;border-radius:min(var(--radius),18px);font:700 14px var(--body),system-ui,sans-serif;cursor:pointer}
+.update-reload{background:var(--accent);color:#fff;border:1.5px solid var(--accent)}
+.update-later{background:transparent;color:var(--ink);border:1.5px solid var(--line)}

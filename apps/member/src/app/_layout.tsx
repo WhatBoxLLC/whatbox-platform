@@ -4,6 +4,7 @@ import { ActivityIndicator, Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SessionProvider, useSession } from '../lib/session';
 import { PrototypeBar } from '../ui/PrototypeBar';
+import { UpdateBanner } from '../ui/UpdateBanner';
 
 function WebHead() {
   const { site } = useSession();
@@ -33,6 +34,7 @@ function Shell() {
     <View style={{ flex: 1, backgroundColor: site.theme.ground }}>
       <WebHead />
       <PrototypeBar />
+      <UpdateBanner />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: site.theme.ground } }} />
     </View>
   );

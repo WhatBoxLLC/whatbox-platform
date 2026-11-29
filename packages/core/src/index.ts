@@ -13,3 +13,4 @@ export * from './starter-content';
 export * from './memory-platform';
 export * from './stub-payments';
 export * from './zoned-time';
+export * from './update-check';

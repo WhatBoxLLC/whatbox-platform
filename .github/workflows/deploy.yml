@@ -104,8 +104,8 @@ jobs:
       - name: Build images in Azure Container Registry
         run: |
           az acr build -r "${{ steps.base.outputs.acr }}" -f infra/docker/api.Dockerfile -t "whatbox-api:$TAG" . &
-          az acr build -r "${{ steps.base.outputs.acr }}" -f infra/docker/web.Dockerfile -t "whatbox-web:$TAG" . &
-          az acr build -r "${{ steps.base.outputs.acr }}" -f infra/docker/member.Dockerfile -t "whatbox-member:$TAG" \
+          az acr build -r "${{ steps.base.outputs.acr }}" -f infra/docker/web.Dockerfile -t "whatbox-web:$TAG" --build-arg BUILD_ID="$TAG" . &
+          az acr build -r "${{ steps.base.outputs.acr }}" -f infra/docker/member.Dockerfile -t "whatbox-member:$TAG" --build-arg BUILD_ID="$TAG" \
             --build-arg EXPO_PUBLIC_API_URL="${{ steps.base.outputs.api }}" \
             --build-arg EXPO_PUBLIC_OAUTH_JSON="${{ vars.EXPO_PUBLIC_OAUTH_JSON }}" . &
           wait -n && wait -n && wait -n

@@ -5,6 +5,7 @@
 import type { Metadata } from 'next';
 import { HOME_SLUG, landingStyle, type ContentPage, type PublicSite } from '@whatbox/core';
 import { appUrl, baseUrl, getPages, getSite } from '../lib/site';
+import { FriendsScene, MeetupScene } from './scenes';
 
 type Section = { heading: string; cards: { title: string; text: string }[] };
 
@@ -38,18 +39,9 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 function Art({ style }: { style: string }) {
-  // Decorative only: no member photos on the public page.
-  if (style === 'warm') {
-    return (
-      <svg className="art" viewBox="0 0 360 300" aria-hidden="true">
-        <circle cx="120" cy="150" r="96" fill="var(--accentSoft)" />
-        <circle cx="236" cy="130" r="74" fill="var(--second)" opacity=".28" />
-        <circle cx="210" cy="222" r="46" fill="var(--accent)" opacity=".18" />
-        <path d="M180 214c-40-26-66-50-66-80 0-20 15-35 34-35 14 0 25 8 32 19 7-11 18-19 32-19 19 0 34 15 34 35 0 30-26 54-66 80z" fill="var(--accent)" />
-        <circle cx="70" cy="62" r="10" fill="var(--second)" /><circle cx="300" cy="238" r="8" fill="var(--accent)" /><circle cx="312" cy="58" r="14" fill="var(--accentSoft)" />
-      </svg>
-    );
-  }
+  // Illustrations only: no member photos on the public page, and none on sensitive sites.
+  if (style === 'accessible') return <FriendsScene />;
+  if (style === 'warm') return <MeetupScene />;
   return null;
 }
 

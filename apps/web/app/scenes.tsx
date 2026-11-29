@@ -7,7 +7,7 @@ const HAIR = { dark: '#2A1C17', brown: '#5A3825', auburn: '#8C3B1F', blond: '#C9
 const INK = '#2A2730';
 
 type Hair = 'short' | 'long' | 'bun' | 'curly' | 'bald' | 'bob';
-type Arm = 'down' | 'wave' | 'cup' | 'sign' | 'hold' | 'cane' | 'reach';
+type Arm = 'down' | 'wave' | 'cup' | 'glass' | 'sign' | 'hold' | 'cane' | 'reach';
 type Pose = 'stand' | 'chair' | 'wheelchair';
 
 interface PersonProps {
@@ -18,6 +18,8 @@ interface PersonProps {
   left?: Arm; right?: Arm; beard?: boolean; glasses?: 'clear' | 'dark'; hearingAid?: boolean; skirt?: boolean;
   /** Where a 'hold' or 'reach' hand ends, in scene coordinates. */
   handTo?: [number, number];
+  /** Drink color for a 'glass' hand. */
+  glassFill?: string;
 }
 
 function HairBack({ cx, cy, r, hair, color }: { cx: number; cy: number; r: number; hair: Hair; color: string }) {
@@ -118,6 +120,7 @@ function Person(p: PersonProps) {
       case 'down': hand = [sx + side * 6, sy + A]; d = `M${sx} ${sy}L${hand[0]} ${hand[1]}`; break;
       case 'wave': { const ex = sx + side * 14; const ey = sy + A * 0.35; hand = [ex + side * 4, sy - A * 0.45]; d = `M${sx} ${sy}L${ex} ${ey}L${hand[0]} ${hand[1]}`; break; }
       case 'cup': { const ex = sx + side * 4; const ey = sy + A * 0.55; hand = [cx + side * 2 + dir * 12, sy + A * 0.25]; d = `M${sx} ${sy}L${ex} ${ey}L${hand[0]} ${hand[1]}`; extra = <g><rect x={hand[0] - 5} y={hand[1] - 13} width={10} height={12} rx={2} fill="#FFFFFF" stroke={INK} strokeWidth={1.4} /><path d={`M${hand[0] + 5} ${hand[1] - 10}q5 2 0 6`} fill="none" stroke={INK} strokeWidth={1.4} /></g>; break; }
+      case 'glass': { const ex = sx + side * 4; const ey = sy + A * 0.55; hand = [cx + side * 2 + dir * 14, sy + A * 0.2]; d = `M${sx} ${sy}L${ex} ${ey}L${hand[0]} ${hand[1]}`; extra = <g><path d={`M${hand[0] - 8} ${hand[1] - 18}h16l-8 9z`} fill={p.glassFill ?? '#F2C14E'} stroke="#F6E9F0" strokeWidth={1.6} strokeLinejoin="round" /><path d={`M${hand[0]} ${hand[1] - 9}v9`} stroke="#F6E9F0" strokeWidth={1.6} /></g>; break; }
       case 'sign': { const ex = sx + side * 13; const ey = sy + A * 0.5; hand = [cx + side * 9 + dir * 8, sy - (side > 0 ? 6 : -4)]; d = `M${sx} ${sy}L${ex} ${ey}L${hand[0]} ${hand[1]}`; extra = <path d={`M${hand[0]} ${hand[1]}l${side * 2} -7M${hand[0]} ${hand[1]}l${side * 6} -5`} stroke={p.skin} strokeWidth={3} strokeLinecap="round" />; break; }
       case 'cane': { hand = [sx + side * 14, sy + A * 0.9]; d = `M${sx} ${sy}L${hand[0]} ${hand[1]}`; extra = <path d={`M${hand[0]} ${hand[1]}L${hand[0] + side * 6} ${p.ground}M${hand[0] - side * 6} ${hand[1] - 1}h${side * 8}`} stroke="#7B5A3C" strokeWidth={4} strokeLinecap="round" />; break; }
       case 'hold': case 'reach': { hand = p.handTo ?? [sx + side * 20, sy + A * 0.7]; const ex = (sx + hand[0]) / 2 + side * 2; const ey = Math.max(sy, hand[1]) + 6; d = `M${sx} ${sy}Q${ex} ${ey} ${hand[0]} ${hand[1]}`; break; }
@@ -217,35 +220,39 @@ export function MeetupScene() {
   );
 }
 
-/** Adult sites (SwingAndScore): a night out, with no people at all. A skyline, a moon, and two glasses meeting in a toast. */
+/** Adult sites (SwingAndScore): couples meeting other couples for drinks on a night out. Social, dressed, never suggestive. */
 export function EveningScene() {
-  const towers = [[0, 210, 46], [50, 180, 38], [92, 228, 30], [126, 160, 44], [174, 200, 34], [212, 140, 40], [256, 190, 28], [288, 170, 46], [338, 214, 32], [374, 150, 42], [420, 196, 36], [460, 172, 60]];
-  const glass = (x: number, tilt: number, fill: string) => (
-    <g transform={`translate(${x} 150) rotate(${tilt})`}>
-      <path d="M-34 0 H34 L4 46 V104 H-4 V46 Z" fill="rgba(255,255,255,.08)" stroke="#F6E9F0" strokeWidth="3" strokeLinejoin="round" />
-      <path d="M-25 13 H25 L4 41 H-4 Z" fill={fill} />
-      <path d="M-24 104 H24" stroke="#F6E9F0" strokeWidth="4" strokeLinecap="round" />
-    </g>
-  );
+  const g = 304;
+  const towers = [[0, 150, 46], [50, 120, 38], [92, 168, 30], [126, 104, 44], [174, 140, 34], [212, 92, 40], [256, 130, 28], [288, 112, 46], [338, 154, 32], [374, 98, 42], [420, 136, 36], [460, 116, 60]];
   return (
-    <svg className="scene" viewBox="0 0 520 340" role="img" aria-label="Illustration: two cocktail glasses meeting in a toast in front of a city skyline at night.">
+    <svg className="scene" viewBox="0 0 520 340" role="img" aria-label="Illustration: three couples meeting for drinks on a night out in the city. A man and woman, two men, and two women chat and raise their glasses.">
       <defs>
         <linearGradient id="night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#1B1020" /><stop offset="1" stopColor="color-mix(in srgb, var(--accent) 45%, #1B1020)" /></linearGradient>
+        <clipPath id="night-clip"><rect x="0" y="0" width="520" height="340" rx="28" /></clipPath>
       </defs>
-      <rect x="0" y="0" width="520" height="340" rx="28" fill="url(#night)" />
-      {[[40, 40], [120, 70], [190, 30], [300, 56], [350, 24], [470, 110], [250, 90], [80, 110]].map(([x, y]) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.8" fill="#F6E9F0" opacity=".7" />)}
-      <circle cx="430" cy="64" r="30" fill="var(--second)" />
-      <circle cx="444" cy="54" r="27" fill="#1B1020" />
-      <g fill="#2B1830">
-        {towers.map(([x, top, w]) => <rect key={x} x={x} y={top} width={w} height={340 - top} />)}
-      </g>
-      <g fill="var(--second)" opacity=".55">
-        {towers.flatMap(([x, top, w]) => [0, 1, 2].map((r) => <rect key={`${x}-${r}`} x={x + 8 + (r % 2) * (w - 24)} y={top + 16 + r * 26} width="6" height="8" />))}
-      </g>
-      {glass(222, -12, 'var(--accent)')}
-      {glass(298, 12, 'var(--second)')}
-      <g stroke="#F6E9F0" strokeWidth="3" strokeLinecap="round">
-        <path d="M260 120 v-16" /><path d="M246 126 l-10 -10" /><path d="M274 126 l10 -10" />
+      <g clipPath="url(#night-clip)">
+        <rect x="0" y="0" width="520" height="340" fill="url(#night)" />
+        {[[40, 30], [120, 54], [190, 22], [300, 44], [350, 18], [250, 70], [80, 84]].map(([x, y]) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.8" fill="#F6E9F0" opacity=".7" />)}
+        <circle cx="440" cy="52" r="24" fill="var(--second)" />
+        <circle cx="451" cy="44" r="21" fill="#1B1020" />
+        <g fill="#2B1830">{towers.map(([x, top, w]) => <rect key={x} x={x} y={top} width={w} height={340 - top} />)}</g>
+        <g fill="var(--second)" opacity=".4">
+          {towers.flatMap(([x, top, w]) => [0, 1].map((r) => <rect key={`${x}-${r}`} x={x + 8 + (r % 2) * (w - 24)} y={top + 14 + r * 24} width="6" height="8" />))}
+        </g>
+        <Lights w={520} y={10} colors={['#F2C14E', '#E7A0C0', '#F2C14E']} />
+        <rect x="0" y={g} width="520" height="40" fill="#120B16" opacity=".7" />
+        {/* High table between the first two couples. */}
+        <ellipse cx="190" cy="222" rx="30" ry="6" fill="#4A3048" />
+        <path d="M190 226V302M176 302h28" stroke="#4A3048" strokeWidth="5" strokeLinecap="round" />
+        {/* A man and a woman, holding hands. */}
+        <Person x={60} ground={g} dir={1} skin={SKIN.e} hair="long" hairColor={HAIR.auburn} top="#C23B7D" pants="#2B2233" skirt left="glass" right="hold" handTo={[84, 250]} glassFill="#E7A0C0" />
+        <Person x={108} ground={g} dir={1} skin={SKIN.c} hair="short" hairColor={HAIR.dark} top="#3E5C8A" pants="#22202B" left="hold" right="glass" handTo={[84, 250]} beard />
+        {/* Two men, greeting them. */}
+        <Person x={272} ground={g} dir={-1} skin={SKIN.a} hair="bald" hairColor={HAIR.dark} top="#D89A2B" pants="#22202B" left="glass" right="hold" handTo={[296, 250]} beard />
+        <Person x={320} ground={g} dir={-1} skin={SKIN.d} hair="short" hairColor={HAIR.blond} top="#5E8C7A" pants="#2B2233" glasses="clear" left="hold" right="wave" handTo={[296, 250]} />
+        {/* Two women, arriving. */}
+        <Person x={410} ground={g} dir={-1} skin={SKIN.b} hair="curly" hairColor={HAIR.dark} top="#8E5BB5" pants="#22202B" left="glass" right="hold" handTo={[434, 250]} />
+        <Person x={458} ground={g} dir={-1} skin={SKIN.f} hair="bob" hairColor={HAIR.blond} top="#D9566E" pants="#2B2233" skirt left="hold" right="down" handTo={[434, 250]} />
       </g>
     </svg>
   );

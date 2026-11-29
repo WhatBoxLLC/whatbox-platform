@@ -129,11 +129,12 @@ link)
     fi
     id=$(dom show --domain-name "$m" --query id -o tsv)
     grep -qiF "$id" <<<"$linked" || linked="$linked"$'\n'"$id"
-    from=$(jq -c --arg k "$root" --arg v "DoNotReply@$m" '.[$k] = $v' <<<"$from")
+    # Keyed by domain, and by the site id (site_<name>) for API builds that look senders up by id.
+    from=$(jq -c --arg k "$root" --arg id "site_${root%%.*}" --arg v "DoNotReply@$m" '.[$k] = $v | .[$id] = $v' <<<"$from")
     echo "$m verified: codes for $root now come from DoNotReply@$m"
   done
   # Admin codes go to WhatBox staff: send them from the first verified site domain unless set.
-  from=$(jq -c 'if has("admin") then . else (to_entries | map(select(.key != "*" and .key != "admin")) | .[0].value // empty) as $a | if $a then .admin = $a else . end end' <<<"$from")
+  from=$(jq -c 'if has("admin") then . else (to_entries | map(select(.key != "*" and .key != "admin" and (.key | startswith("site_") | not))) | .[0].value // empty) as $a | if $a then .admin = $a else . end end' <<<"$from")
   ids=$(grep -v '^$' <<<"$linked" | sort -u | tr '\n' ' ')
   # shellcheck disable=SC2086
   az communication update -n "$ACS" -g "$RG" --linked-domains $ids -o none

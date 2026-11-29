@@ -62,6 +62,13 @@ jobs:
         run: |
           deployer=$(az ad sp show --id "${{ vars.AZURE_CLIENT_ID }}" --query id -o tsv)
           echo "deployer=$deployer" >> "$GITHUB_OUTPUT"
+          # WhatBox AI needs the Cognitive Services provider on the subscription. Registering is a
+          # subscription-level action this deploy identity may not be allowed; say how to fix it if so.
+          if [ "$(az provider show -n Microsoft.CognitiveServices --query registrationState -o tsv 2>/dev/null)" != "Registered" ]; then
+            az provider register -n Microsoft.CognitiveServices --wait -o none 2>/dev/null || {
+              echo "::error::The Azure subscription isn't set up for Azure AI yet. In Azure Cloud Shell run: az provider register -n Microsoft.CognitiveServices --wait   then run this deploy again."
+              exit 1; }
+          fi
           # Keep site sending domains linked by infra/scripts/email-domain.sh (none on a first deploy).
           acs=$(az resource list -g "$RG" --resource-type Microsoft.Communication/communicationServices --query "[0].id" -o tsv)
           email_links='[]'

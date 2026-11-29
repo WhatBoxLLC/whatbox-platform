@@ -6,7 +6,7 @@ set -euo pipefail
 ENV="${1:-dev}"; LOC="${2:-centralus}"; REPO="WhatBoxLLC/whatbox-platform"; RG="whatbox-$ENV"
 SUB=$(az account show --query id -o tsv); TENANT=$(az account show --query tenantId -o tsv)
 for p in Microsoft.App Microsoft.ContainerRegistry Microsoft.DBforPostgreSQL Microsoft.KeyVault \
-         Microsoft.Communication Microsoft.OperationalInsights Microsoft.Storage Microsoft.ManagedIdentity; do
+         Microsoft.Communication Microsoft.OperationalInsights Microsoft.Storage Microsoft.ManagedIdentity Microsoft.CognitiveServices; do
   az provider register -n "$p" -o none
 done
 az group create -n "$RG" -l "$LOC" -o none

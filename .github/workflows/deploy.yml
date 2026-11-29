@@ -62,11 +62,18 @@ jobs:
         run: |
           deployer=$(az ad sp show --id "${{ vars.AZURE_CLIENT_ID }}" --query id -o tsv)
           echo "deployer=$deployer" >> "$GITHUB_OUTPUT"
+          # Keep site sending domains linked by infra/scripts/email-domain.sh (none on a first deploy).
+          acs=$(az resource list -g "$RG" --resource-type Microsoft.Communication/communicationServices --query "[0].id" -o tsv)
+          email_links='[]'
+          if [ -n "$acs" ]; then email_links=$(az resource show --ids "$acs" --query "properties.linkedDomains || \`[]\`" -o json | jq -c .); fi
+          echo "email_links=$email_links" >> "$GITHUB_OUTPUT"
+          echo "keeping $(jq length <<<"$email_links") linked email domain(s)"
           # Postgres sometimes reports ServerIsBusy (Azure maintenance or a previous change still
           # applying). Wait and retry rather than failing the whole deploy.
           for attempt in 1 2 3 4; do
             if out=$(az deployment group create -g "$RG" -f infra/main.bicep --name "base-$TAG" \
               -p env="$ENV" ${LOC:+location=$LOC} deployApps=false sharedEnvironmentId="${SHARED_ENV/#none/}" deployerObjectId="$deployer" postgresAdminPassword="$PG_PW" \
+                 linkedEmailDomainIds="$email_links" \
                  paypalJson="$PAYPAL_JSON" oauthClientsJson="$OAUTH_JSON" expoAccessToken="$EXPO_TOKEN" \
               --query properties.outputs -o json 2>base-err.txt); then break; fi
             cat base-err.txt
@@ -113,10 +120,13 @@ jobs:
           web_domains=$(domains "whatbox-$ENV-web")
           app_domains=$(domains "whatbox-$ENV-app")
           echo "keeping $(jq length <<<"$web_domains") public site and $(jq length <<<"$app_domains") member app domain(s)"
+          # Keep each site's email sender set by infra/scripts/email-domain.sh link.
+          email_from=$(az containerapp list -g "$RG" --query "[?name=='whatbox-$ENV-api'] | [0].properties.template.containers[0].env[?name=='ACS_EMAIL_FROM_JSON'].value | [0]" -o tsv)
+          echo "email senders: ${email_from:-default}"
           az deployment group create -g "$RG" -f infra/main.bicep --name "apps-$TAG" \
             -p env="$ENV" ${LOC:+location=$LOC} deployApps=true sharedEnvironmentId="${SHARED_ENV/#none/}" imageTag="$TAG" deployerObjectId="${{ steps.base.outputs.deployer }}" postgresAdminPassword="$PG_PW" \
                paypalJson="$PAYPAL_JSON" oauthClientsJson="$OAUTH_JSON" expoAccessToken="$EXPO_TOKEN" \
-               seedAdminEmail="$ADMIN_EMAIL" webCustomDomains="$web_domains" appCustomDomains="$app_domains" -o none
+               seedAdminEmail="$ADMIN_EMAIL" linkedEmailDomainIds='${{ steps.base.outputs.email_links }}' emailFromJson="$email_from" webCustomDomains="$web_domains" appCustomDomains="$app_domains" -o none
         env:
           PG_PW: ${{ secrets.PG_ADMIN_PASSWORD }}
           PAYPAL_JSON: ${{ secrets.PAYPAL_JSON || '{}' }}

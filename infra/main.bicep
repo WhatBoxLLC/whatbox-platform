@@ -40,6 +40,11 @@ param extraCorsOrigins string = ''
 @description('SMS sender numbers JSON, e.g. {"*":"+18005550100"}, once a number is bought in Communication Services.')
 param acsSmsFromJson string = ''
 
+@description('Site sending domains already linked to Communication Services (resource ids), as the deploy workflow reads them back from Azure. infra/scripts/email-domain.sh link adds them; passing them in keeps a redeploy from unlinking them.')
+param linkedEmailDomainIds array = []
+@description('Email senders JSON the API runs with, read back from Azure the same way, e.g. {"afterh.com":"DoNotReply@mail.afterh.com"}. Empty: Azure\'s shared sender only.')
+param emailFromJson string = ''
+
 @description('Custom domains already bound to the public site app, as the deploy workflow reads them back from Azure. Passed in so a redeploy keeps every domain and certificate that infra/scripts/add-domain.sh bound.')
 param webCustomDomains array = []
 @description('Custom domains already bound to the member app (app.<domain>). Same as webCustomDomains.')
@@ -222,7 +227,7 @@ resource acs 'Microsoft.Communication/communicationServices@2023-04-01' = {
   name: '${name}-acs-${suffix}'
   location: 'global'
   tags: tags
-  properties: { dataLocation: 'United States', linkedDomains: [emailDomain.id] }
+  properties: { dataLocation: 'United States', linkedDomains: concat([emailDomain.id], filter(linkedEmailDomainIds, d => toLower(d) != toLower(emailDomain.id))) }
 }
 
 resource acsSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
@@ -297,7 +302,8 @@ var apiEnv = [
   { name: 'SITE_KEYS_JSON', secretRef: 'site-keys-json' }
   { name: 'NOTIFIER', value: 'acs' }
   { name: 'ACS_CONNECTION_STRING', secretRef: 'acs-connection-string' }
-  { name: 'ACS_EMAIL_FROM_JSON', value: string({ '*': 'DoNotReply@${emailDomain.properties.mailFromSenderDomain}' }) }
+  // Each site's verified sender (infra/scripts/email-domain.sh link), with Azure's shared sender as the fallback.
+  { name: 'ACS_EMAIL_FROM_JSON', value: string(union(empty(emailFromJson) ? {} : json(emailFromJson), { '*': 'DoNotReply@${emailDomain.properties.mailFromSenderDomain}' })) }
   { name: 'ACS_SMS_FROM_JSON', value: acsSmsFromJson }
   { name: 'PHOTO_STORE', value: 'azure' }
   { name: 'AZURE_STORAGE_ACCOUNT', value: storage.name }

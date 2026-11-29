@@ -630,3 +630,67 @@ test('events: admins create and cancel, members RSVP, profiles show events only 
   assert.equal((await b.event(ev.id)).status, 'cancelled');
   assert.ok((await a.events('past')).every((e) => e.past));
 });
+
+test('contact check ignores ordinary English that used to be flagged', () => {
+  for (const ok of [
+    "A giver at heart. more later\n\nWho I'd like to meet: Tallish, more latter",
+    "I love to laugh.Me too", "I'm at home. me too", "between 1990-2000 2005 I lived abroad",
+    "36-24-36 5 10 170", "no mixed signal from me", "snap is fun", "kids ages 12, 15 and 17, born 2008 2010",
+  ]) assert.equal(findContactInfo(ok).length, 0, ok);
+  for (const bad of [
+    'jo at gmail', 'bob @ yahoo.com', 'jo [at] mysite [dot] net', '+1 (303) 555-0199', 'Text me 303.555.0199.',
+    'my snap is jojo_22', 'snap: johnny', 'visit mysite.com today', 'five five five one two three four five six seven',
+  ]) assert.ok(findContactInfo(bad).length, bad);
+  const t = 'Call 303-555-0199 any time';
+  const [m] = findContactInfo(t);
+  assert.equal(t.slice(m.start, m.end), '303-555-0199');
+  assert.equal(m.kind, 'phone');
+});
+
+test('admin sees full flagged profile text, can redact or edit it, and re-check clears stale flags', async () => {
+  const { mp, api } = await signIn();
+  const me = await api.me();
+  const long = 'I love hiking and long dinners. '.repeat(15);
+  await api.updateMe({ about: `${long}Text me at 303-555-0199 after work.` });
+  const admin = createLocalAdminApi(mp.platform);
+  const st = await admin.start(DEMO_OWNER_EMAIL);
+  admin.setToken((await admin.verify(st.challengeId, st.devCode!)).token);
+  const find = async () => (await admin.moderation('site_afterh', 'pending')).find((i) => i.kind === 'profile' && i.memberId === me.member.id);
+  let item = (await find())!;
+  assert.ok(item.profileText!.endsWith('after work.'), 'whole text, not cut at 280');
+  assert.equal(item.contactMatches!.length, 1);
+  assert.equal(item.profileText!.slice(item.contactMatches![0].start, item.contactMatches![0].end), '303-555-0199');
+
+  await admin.decide('site_afterh', item.id, 'redact');
+  assert.equal(await find(), undefined);
+  let mine = await api.me();
+  assert.ok(mine.member.about.startsWith(long.trim()));
+  assert.match(mine.member.about, /Text me at \[contact info removed\] after work\./);
+
+  await api.updateMe({ about: 'Find me on snap: jojo_22 please' });
+  item = (await find())!;
+  await admin.decide('site_afterh', item.id, 'edit', 'Ask me for my snap once we have talked.');
+  mine = await api.me();
+  assert.equal(mine.member.about, 'Ask me for my snap once we have talked.');
+
+  // an item flagged by the old, looser rule: no contact info by today's check
+  const repo = await (mp.platform as any).repo(await (mp.platform as any).adminSite({ role: 'platform' }, 'site_afterh'));
+  await api.updateMe({ about: 'A giver at heart. more later' });
+  await repo.saveModeration({ id: 'mod_stale', kind: 'profile', refId: me.member.id, memberId: me.member.id, summary: 'x', reasons: ['contact info in profile'], status: 'pending', createdAt: new Date().toISOString() });
+  const r = await admin.recheckModeration('site_afterh');
+  assert.ok(r.cleared >= 1);
+  assert.ok(!r.items.some((i) => i.id === 'mod_stale'));
+  assert.equal((await api.me()).member.about, 'A giver at heart. more later', 're-check changes no profile text');
+});
+
+test('admin can open a member profile with every photo', async () => {
+  const { mp, api } = await signIn();
+  const me = await api.me();
+  await api.addPhoto({ kind: 'private', tone: ['#111111', '#222222'] });
+  const admin = createLocalAdminApi(mp.platform);
+  const st = await admin.start(DEMO_OWNER_EMAIL);
+  admin.setToken((await admin.verify(st.challengeId, st.devCode!)).token);
+  const v = await admin.memberProfile('site_afterh', me.member.id);
+  assert.equal(v.profile.id, me.member.id);
+  assert.ok(v.photos.some((p) => p.kind === 'private' && !p.placeholder), 'admin sees private photos unlocked');
+});

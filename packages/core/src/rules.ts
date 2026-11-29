@@ -45,28 +45,62 @@ export function checkPhotoAllowed(
 
 // ---------- Message screening ----------
 
-const EMAIL_RE = /[A-Z0-9._%+-]+\s*(?:@|\(at\)|\[at\]|\sat\s)\s*[A-Z0-9.-]+\s*(?:\.|\(dot\)|\[dot\]|\sdot\s)\s*[A-Z]{2,}/gi;
-const URL_RE = /\b(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+\.(?:com|net|org|io|me|co|app|ly)\b(?:\/\S*)?/gi;
-// 10+ digits, allowing spaces, dots, dashes, parentheses between them
-const PHONE_RE = /(?:\+?\d[\s().-]*){10,}/g;
-const HANDLE_RE = /\b(?:whats\s?app|telegram|signal|snap(?:chat)?|insta(?:gram)?|kik|wechat|hangouts|google\s?chat|ig)\b\s*[:@-]?\s*@?[\w.]{0,30}/gi;
+// Tuned on imported profiles (Nov 2026): ordinary English like "a giver at heart. more later",
+// year ranges like "1990-2000 2005", body measurements and "mixed signal" used to be flagged.
+// Each pattern now needs something that only contact details have.
+const MAIL_PROVIDERS = 'gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|aol|icloud|me\\.com|proton(?:mail)?|gmx|comcast|att|verizon|zoho|yandex|mail';
+// a real address: name@domain.tld (a space either side of @ is allowed)
+const EMAIL_RE = /[A-Z0-9._%+-]+ ?@ ?[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}\b/gi;
+// a disguised address: "jo (at) yahoo (dot) com", "jo at gmail", "jo [at] example [dot] net"
+const EMAIL_SPELLED_RE = new RegExp(
+  String.raw`[A-Z0-9._%+-]+\s*(?:\(at\)|\[at\]|\{at\}|\bat\b)\s*(?:(?:${MAIL_PROVIDERS})\b(?:\s*(?:\.|\(dot\)|\[dot\]|\{dot\}|\bdot\b)\s*[A-Z]{2,4}\b)?|[A-Z0-9-]+\s*(?:\(dot\)|\[dot\]|\{dot\}|\bdot\b)\s*[A-Z]{2,4}\b)`,
+  'gi',
+);
+// links: anything with http(s):// or www., or a bare lower-case name.com/.net/.org/.info/.biz/.io
+// (case-sensitive so "laugh.Me too" or "deal.Co-workers", a missing space after a period, is not a link)
+const URL_RE = /\b(?:https?:\/\/|www\.)\S+/gi;
+const BARE_DOMAIN_RE = /\b[a-z0-9][a-z0-9-]*\.(?:com|net|org|info|biz|io)\b(?:\/\S*)?/g;
+// 10 to 15 digits, allowing spaces, dots, dashes, parentheses between them; checked by looksLikePhone
+const PHONE_RE = /\+?\(?\d[\d\s().-]{8,}\d/g;
+const HANDLE_KEYWORDS = String.raw`whats\s?app|telegram|signal|snap(?:chat)?|insta(?:gram)?|kik|wechat|skype|discord|ig`;
+// a handle needs a separator ("snap: jo", "kik - jo", "whatsapp @jo") or a name that looks like a handle (a digit, _ or .)
+const HANDLE_RE = new RegExp(
+  String.raw`\b(?:${HANDLE_KEYWORDS})\b(?:\s*(?:id|name|handle|user\s?name|is|me|at))*\s*(?:[:=@-]\s*@?[A-Z0-9_.]{2,30}|@?(?=[A-Z0-9_.]*[0-9_.][A-Z0-9_.]*\b)[A-Z0-9_.]{3,30}[A-Z0-9_])`,
+  'gi',
+);
 const SPELLED_DIGITS_RE = /\b(?:(?:zero|one|two|three|four|five|six|seven|eight|nine)[\s,.-]*){7,}/gi;
 
-export interface ContactMatch { start: number; end: number; kind: 'email' | 'url' | 'phone' | 'handle' }
+function looksLikePhone(s: string): boolean {
+  const groups = s.match(/\d+/g) ?? [];
+  const digits = groups.join('').length;
+  if (digits < 10 || digits > 15) return false;
+  if (groups.length === 1) return true;
+  // "1990-2000 2005": years, not a number
+  if (groups.every((g) => /^(?:19|20)\d\d$/.test(g) || g.length <= 2)) return false;
+  // "36-24-36 5 10 170" or "30 35 40 45 50": too many small groups to be a phone number
+  if (groups.length > 5) return false;
+  if (groups.filter((g) => g.length >= 3).length < 2) return false;
+  return groups.every((g, i) => g.length >= 2 || i === 0);
+}
+
+export type ContactKind = 'email' | 'url' | 'phone' | 'handle';
+export interface ContactMatch { start: number; end: number; kind: ContactKind }
 
 export function findContactInfo(text: string): ContactMatch[] {
   const out: ContactMatch[] = [];
-  const scan = (re: RegExp, kind: ContactMatch['kind']) => {
+  const scan = (re: RegExp, kind: ContactKind, ok: (s: string) => boolean = () => true) => {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(text))) {
-      const s = m[0].trimEnd();
-      if (s.length) out.push({ start: m.index, end: m.index + s.length, kind });
+      const s = m[0].replace(/[\s.,;:!?)-]+$/, '');
+      if (s.length && ok(s)) out.push({ start: m.index, end: m.index + s.length, kind });
     }
   };
   scan(EMAIL_RE, 'email');
+  scan(EMAIL_SPELLED_RE, 'email');
   scan(URL_RE, 'url');
-  scan(PHONE_RE, 'phone');
+  scan(BARE_DOMAIN_RE, 'url');
+  scan(PHONE_RE, 'phone', looksLikePhone);
   scan(SPELLED_DIGITS_RE, 'phone');
   scan(HANDLE_RE, 'handle');
   // merge overlaps
@@ -78,6 +112,18 @@ export function findContactInfo(text: string): ContactMatch[] {
     else merged.push({ ...m });
   }
   return merged;
+}
+
+/** Replaces only the contact details, keeping the rest of the text. */
+export function redactContactInfo(text: string, placeholder = '[contact info removed]'): string {
+  const matches = findContactInfo(text);
+  let out = '';
+  let pos = 0;
+  for (const m of matches) {
+    out += text.slice(pos, m.start) + placeholder;
+    pos = m.end;
+  }
+  return out + text.slice(pos);
 }
 
 export function maskContactInfo(text: string): string {

@@ -7,13 +7,13 @@ import type { ControlRepo, Clock, EventSink, IdTokenVerifier, Notifier, PaymentG
 import { systemClock } from './repo';
 import { DEFAULT_LICENSING, DEFAULT_NOTIFY, DEFAULT_STRICT, isGender, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
 import {
-  ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, formatHeight, maskContactInfo, milesBetween,
+  ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage,
 } from './rules';
 import type {
-  AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminMemberRow, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
+  AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminMemberProfile, AdminMemberRow, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
-  ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationView, MyProfile, Photo,
+  ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
   PhotoKind, PhotoRating, PhotoView, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
   SiteSettings, SiteStats, SiteTheme, EventRsvp, EventView, ProfileEvent, RsvpStatus, SiteEvent,
 } from './types';
@@ -1354,16 +1354,23 @@ export class Platform {
         if (p) v.photo = { id: p.id, kind: p.kind, rating: p.rating, status: p.status, url: this.fileUrl(site, p), tone: p.tone };
       }
       if (i.kind === 'message') v.messageBody = (await repo.getMessage(i.refId))?.body;
+      if (i.kind === 'profile') {
+        const about = members.get(i.memberId)?.about ?? '';
+        v.profileText = about;
+        v.contactMatches = findContactInfo(about);
+      }
       out.push(v);
     }
     return out;
   }
 
-  async adminDecide(admin: AdminUser, siteId: string, itemId: string, decision: 'approve' | 'reject') {
+  async adminDecide(admin: AdminUser, siteId: string, itemId: string, decision: ModerationDecision, text?: string) {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     const item = await repo.getModeration(itemId);
     if (!item) throw new RuleError('not_found', 'Item not found.', 404);
+    if (decision === 'redact' || decision === 'edit') return this.adminFixProfileText(admin, site, repo, item, decision, text);
+    if (decision !== 'approve' && decision !== 'reject') throw new RuleError('bad_decision', 'Unknown decision.');
     const status = decision === 'approve' ? 'approved' : 'rejected';
     if (item.kind === 'photo') {
       const p = await repo.getPhoto(item.refId);
@@ -1388,6 +1395,64 @@ export class Platform {
     await this.audit(admin, `moderation.${decision}`, site.id, item.memberId, item.kind);
     this.changed();
     return this.adminModeration(admin, siteId, 'pending');
+  }
+
+  /** Keeps the rest of About me: removes only the contact details (redact), or saves the admin's corrected text (edit). */
+  private async adminFixProfileText(admin: AdminUser, site: Site, repo: SiteRepo, item: ModerationItem, decision: 'redact' | 'edit', text?: string) {
+    if (item.kind !== 'profile') throw new RuleError('bad_decision', 'Only profile text can be edited here.');
+    const m = await repo.getMember(item.memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    let about: string;
+    if (decision === 'redact') about = redactContactInfo(m.about);
+    else {
+      if (typeof text !== 'string') throw new RuleError('bad_text', 'Send the corrected text.');
+      about = text.trim();
+      // imported profiles can be longer than today's limit; an edit may keep that length but not grow past it
+      const max = Math.max(ABOUT_MAX, m.about.length);
+      if (about.length > max) throw new RuleError('about_long', `Keep it under ${max} characters.`);
+    }
+    await repo.saveMember({ ...m, about });
+    await repo.saveModeration({ ...item, status: 'approved', decidedAt: this.iso(), decidedBy: admin.email });
+    await this.audit(admin, `moderation.${decision}`, site.id, item.memberId, item.kind);
+    this.changed();
+    return this.adminModeration(admin, site.id, 'pending');
+  }
+
+  /** Imported items were flagged by an older, looser check. Marks them fine when today's check finds no contact details. */
+  async adminRecheckModeration(admin: AdminUser, siteId: string): Promise<{ cleared: number; items: ModerationView[] }> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    let cleared = 0;
+    // listModeration returns at most 200, so keep going while a full page still yields clears
+    for (let round = 0; round < 50; round++) {
+      const items = (await repo.listModeration('pending')).filter((i) => i.kind === 'profile' && i.reasons.length === 1 && i.reasons[0] === 'contact info in profile');
+      const members = new Map((await repo.getMembers(items.map((i) => i.memberId))).map((m) => [m.id, m]));
+      let now = 0;
+      for (const i of items) {
+        const m = members.get(i.memberId);
+        if (m && findContactInfo(m.about).length) continue;
+        await repo.saveModeration({ ...i, status: 'approved', decidedAt: this.iso(), decidedBy: `${admin.email} (re-check)` });
+        now++;
+      }
+      cleared += now;
+      if (!now) break;
+    }
+    if (cleared) await this.audit(admin, 'moderation.recheck', site.id, undefined, `${cleared} cleared`);
+    this.changed();
+    return { cleared, items: await this.adminModeration(admin, siteId, 'pending') };
+  }
+
+  /** The member's profile as other members see it, plus every photo (pending, private, rejected) for the admin.
+   *  Nothing is recorded: no profile view, no notification. Contact details stay encrypted and are not included. */
+  async adminMemberProfile(admin: AdminUser, siteId: string, memberId: string): Promise<AdminMemberProfile> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const m = await repo.getMember(memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    const ctx: MemberCtx = { site, repo, me: m, platform: 'web' };
+    const profile = await this.buildProfile(ctx, m, true);
+    const photos = (await repo.listPhotos(m.id)).map((p) => this.photoView(ctx, p, { owner: true }));
+    return { profile, photos, status: m.status, profileComplete: m.profileComplete, createdAt: m.createdAt, imported: !!m.imported };
   }
 
   async adminMembers(admin: AdminUser, siteId: string, opts: { search?: string; page?: number }) {

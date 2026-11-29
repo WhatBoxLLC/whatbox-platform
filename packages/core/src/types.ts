@@ -552,11 +552,29 @@ export interface AdminMemberRow {
   reports: number;
 }
 
+export interface AdminMemberProfile {
+  /** Exactly what other members see (approved photos only, private photos locked). */
+  profile: MemberProfile;
+  /** Every photo the member has, with its review status, for the admin. */
+  photos: PhotoView[];
+  status: MemberStatus;
+  profileComplete: boolean;
+  createdAt: string;
+  imported: boolean;
+}
+
 export interface ModerationView extends ModerationItem {
   memberName: string;
   photo?: PhotoView;
   messageBody?: string;
+  /** Profile items: the member's whole About me as it is now (the summary is cut at 280 characters). */
+  profileText?: string;
+  /** Profile items: where the contact check finds contact details in profileText today. */
+  contactMatches?: { start: number; end: number; kind: 'email' | 'url' | 'phone' | 'handle' }[];
 }
+
+/** approve/reject as before; redact removes only the contact details; edit saves the admin's corrected text. */
+export type ModerationDecision = 'approve' | 'reject' | 'redact' | 'edit';
 
 // ---------- Places (worldwide) ----------
 export interface GeoPlace { id: string; name: string; region: string; country: string; lat: number; lng: number; postal?: string }

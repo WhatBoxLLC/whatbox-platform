@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
-  findContactInfo, type Gender, type GeoPlace, type GeoProvider, isGender, type Member, type ModerationItem, type Photo, type PhotoKind,
+  findContactInfo, flagMember, type Gender, memberFlags, type NicheFlag, type GeoPlace, type GeoProvider, isGender, type Member, type ModerationItem, type Photo, type PhotoKind,
   type PhotoStore, type ProfileFieldDef, type Site, type SiteCrypto, type SiteRepo, PHOTO_LIMITS, unitsForCountry,
 } from '@whatbox/core';
 import { type Bundle, bump, photoPath, type SrcLocation, type SrcMember, type SrcPhoto } from './bundle';
@@ -120,6 +120,8 @@ export interface LoadReport {
   photos: Record<string, number>;
   relations: Record<string, number>;
   moderation: number;
+  /** Niche review flags by reason (DateALittle, HFriends). */
+  niche: Record<string, number>;
 }
 
 const short = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 24);
@@ -132,10 +134,11 @@ export async function loadBundles(bundles: Bundle[], d: LoadDeps): Promise<LoadR
   const year = d.now.getUTCFullYear();
   const report: LoadReport = {
     site: d.site.slug, dryRun: d.dryRun, bundles: bundles.map((b) => ({ source: b.info.source, members: b.members.length })),
-    members: {}, photos: {}, relations: {}, moderation: 0,
+    members: {}, photos: {}, relations: {}, moderation: 0, niche: {},
   };
   const idByKey = new Map<string, string>();
   const moderation: ModerationItem[] = [];
+  const niche: { memberId: string; f: NicheFlag }[] = [];
   const flagItem = (memberId: string, refId: string, kind: ModerationItem['kind'], summary: string, reason: string, createdAt = at) =>
     moderation.push({ id: 'mod_imp_' + short(`${kind}:${refId}:${reason}`), kind, refId, memberId, summary, reasons: [reason], status: 'pending', createdAt });
 
@@ -202,6 +205,8 @@ export async function loadBundles(bundles: Bundle[], d: LoadDeps): Promise<LoadR
     if (src.flags.includes('spam_suspected')) flagItem(id, id, 'profile', 'Imported member: flagged as possible spam on the old site', 'spam suspected on the old site');
     if (src.flags.includes('suspended')) flagItem(id, id, 'profile', 'Imported member: was suspended on the old site', 'suspended on the old site');
     if (member.about && findContactInfo(member.about).length) flagItem(id, id, 'profile', member.about.slice(0, 280), 'contact info in profile');
+    // Niche sites: answers that don't add up (e.g. "no dwarfism" at 3'4"), fetish or "third" wording. Review only.
+    for (const f of memberFlags(d.site, member)) { niche.push({ memberId: id, f }); bump(report.niche, f.reason); }
 
     // Photos
     const withHash: { bundle: Bundle; photo: SrcPhoto; hash: string; data: Buffer }[] = [];
@@ -264,6 +269,7 @@ export async function loadBundles(bundles: Bundle[], d: LoadDeps): Promise<LoadR
     const prior = await d.repo.getModeration(item.id);
     if (!prior) await d.repo.saveModeration(item); // a moderator's earlier decision stays
   }
+  if (!d.dryRun) for (const n of niche) await flagMember(d.repo, n.memberId, n.f, at);
   return report;
 }
 

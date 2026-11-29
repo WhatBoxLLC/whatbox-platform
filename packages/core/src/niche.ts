@@ -1,0 +1,238 @@
+// Keeping a niche site on-niche (DateALittle: dwarfism and short stature; HFriends: disability).
+//
+// 1. Browse and Discover show members inside the niche by default; a member can choose to include everyone.
+// 2. Review flags for Owner Admin when a profile's answers don't add up (for example "average height"
+//    with a height of 3'4", or a dwarfism type with an average height), or when wording suggests a
+//    fetish/"gawker" account or a couple looking for a "third". Nothing here bans anyone: it only puts
+//    the member in the moderation queue, and the site admin decides.
+// Pure functions, unit tested in test/niche.test.ts.
+import { formatHeight } from './rules';
+import type { Gender, Member, NicheSettings, ProfileFieldDef, Site } from './types';
+
+// ---------------- Field definitions ----------------
+
+/** DateALittle "Type of dwarfism": the old site's list, tidied. One per member. */
+export const DWARFISM_TYPES = [
+  'Achondroplasia', 'Hypochondroplasia', 'Pseudoachondroplasia', 'Diastrophic dysplasia',
+  'Spondyloepiphyseal dysplasia (SED)', 'Spondyloepimetaphyseal dysplasia (SEMD)', 'Spondylometaphyseal dysplasia (SMD)',
+  'Multiple epiphyseal dysplasia (MED)', 'Metaphyseal chondrodysplasia', 'Acromesomelic dysplasia', 'Mesomelic dysplasia',
+  'Campomelic dysplasia', 'Chondrodysplasia punctata', 'Cleidocranial dysplasia', 'Ellis-van Creveld syndrome',
+  'Kniest dysplasia', 'Larsen syndrome', 'Leri-Weill dyschondrosteosis', 'Metatropic dysplasia',
+  'Osteogenesis imperfecta (OI)', 'Morquio syndrome (MPS IV)', 'Other mucopolysaccharidosis (MPS)',
+  'Primordial dwarfism (MOPD, Seckel)', 'Russell-Silver syndrome', 'Turner syndrome', 'Growth hormone deficiency',
+  'Laron syndrome', 'Pituitary or hormonal', 'Hypophosphatemia or rickets', 'Another type',
+  'Not sure / no diagnosis', 'Prefer not to say',
+] as const;
+const NOT_A_TYPE = new Set<string>(['Not sure / no diagnosis', 'Prefer not to say']);
+
+export const STATURE_FIELD: ProfileFieldDef = {
+  key: 'stature', label: 'Stature', type: 'select', options: ['Little person', 'Short stature', 'Average height', 'Prefer not to say'],
+  required: true, filterable: true, showOnProfile: true, section: 'details', order: 1,
+};
+export const DWARFISM_TYPE_FIELD: ProfileFieldDef = {
+  key: 'dwarfism_type', label: 'Type of dwarfism', type: 'select', options: [...DWARFISM_TYPES],
+  showOnProfile: true, sensitive: true, section: 'details', order: 1.5,
+};
+
+/** HFriends: broad categories, no diagnosis needed. Pick all that apply. */
+export const DISABILITY_CATEGORIES = [
+  'Wheelchair user', 'Uses a mobility aid', 'Other physical disability', 'Limb difference or amputee',
+  'Deaf or hard of hearing', 'Blind or low vision', 'Speech or communication', 'Learning or intellectual disability',
+  'Neurodivergent', 'Chronic illness', 'Mental health', 'Other', 'No disability', 'Prefer not to say',
+] as const;
+export const ACCESSIBILITY_FIELD: ProfileFieldDef = {
+  key: 'accessibility', label: 'About my disability', type: 'multiselect', options: [...DISABILITY_CATEGORIES],
+  exclusive: ['No disability', 'Prefer not to say'], filterable: true, showOnProfile: true, sensitive: true, section: 'details', order: 1,
+};
+export const DISABILITY_DETAILS_FIELD: ProfileFieldDef = {
+  key: 'disability_details', label: 'More about my disability (optional)', type: 'text', maxLength: 500, multiline: true,
+  showOnProfile: true, sensitive: true, section: 'details', order: 1.5,
+};
+
+export const DATEALITTLE_NICHE: NicheSettings = {
+  kind: 'dwarfism', field: 'stature', outside: ['Average height'],
+  includeLabel: 'Include average-height members',
+};
+export const HFRIENDS_NICHE: NicheSettings = {
+  kind: 'disability', field: 'accessibility', outside: ['No disability'],
+  includeLabel: 'Include members without a disability',
+};
+
+/** Brings DateALittle and HFriends up to the fields and niche settings above. Keeps options an admin added. Safe to re-run. */
+export function upgradeNicheFields(site: Site): boolean {
+  const before = JSON.stringify({ f: site.fields, n: site.settings.niche });
+  const merge = (want: ProfileFieldDef, extra: ProfileFieldDef[] = []) => {
+    const i = site.fields.findIndex((f) => f.key === want.key);
+    if (i < 0) { site.fields.push({ ...want }); return; }
+    const cur = site.fields[i];
+    const options = [...(want.options ?? []), ...(cur.options ?? []).filter((o) => !want.options?.includes(o))];
+    site.fields[i] = { ...cur, type: want.type, options, ...(want.exclusive ? { exclusive: want.exclusive } : {}) };
+    for (const e of extra) if (!site.fields.some((f) => f.key === e.key)) site.fields.push({ ...e, order: cur.order + 0.5 });
+  };
+  if (site.slug === 'datealittle') {
+    merge(STATURE_FIELD, [DWARFISM_TYPE_FIELD]);
+    site.settings.niche ??= { ...DATEALITTLE_NICHE };
+  } else if (site.slug === 'hfriends') {
+    merge(ACCESSIBILITY_FIELD, [DISABILITY_DETAILS_FIELD]);
+    site.settings.niche ??= { ...HFRIENDS_NICHE };
+  } else return false;
+  return JSON.stringify({ f: site.fields, n: site.settings.niche }) !== before;
+}
+
+// ---------------- Browse default ----------------
+
+/** True when the member's answer puts them outside the site's niche. No answer, or "Prefer not to say", stays inside. */
+export function outsideNiche(site: Site, m: Pick<Member, 'fields'>): boolean {
+  const n = site.settings.niche;
+  if (!n) return false;
+  const v = m.fields[n.field];
+  if (Array.isArray(v)) return v.length > 0 && v.every((x) => n.outside.includes(x));
+  return typeof v === 'string' && n.outside.includes(v);
+}
+
+// ---------------- Review flags ----------------
+
+export interface NicheFlag {
+  /** Stable code, so the same concern isn't raised twice. */
+  code: 'stature_short' | 'stature_tall' | 'stature_mixed' | 'disability_mixed' | 'disability_all' | 'couple_third' | 'fetish';
+  reason: string;
+  signals: string[];
+}
+
+const isWomanish = (g: Gender) => g === 'woman' || g === 'trans_ftm';
+const isManish = (g: Gender) => g === 'man';
+
+/** Heights in cm. "Average height" members this short, or little people this tall, get a second look. */
+export const STATURE_LIMITS = {
+  /** Says average height, but 4'6" or shorter. */
+  averageMax: 137,
+  /** Says little person (or names a dwarfism type), but at least this tall: women 5'2", men 5'4", everyone else 5'3". */
+  littleMin: { woman: 157, man: 163, other: 160 },
+  /** Says short stature (no dwarfism), but at least: women 5'5", men 5'9", everyone else 5'7". */
+  shortMin: { woman: 165, man: 175, other: 170 },
+};
+const forGender = (g: Gender, t: { woman: number; man: number; other: number }) => (isWomanish(g) ? t.woman : isManish(g) ? t.man : t.other);
+
+/** Answers that don't add up for this site's niche (height, gender and stated condition). */
+export function profileFlags(site: Site, m: Pick<Member, 'fields' | 'gender'>): NicheFlag[] {
+  const kind = site.settings.niche?.kind;
+  const out: NicheFlag[] = [];
+  const h = typeof m.fields.height === 'number' ? m.fields.height : undefined;
+  const ht = (cm: number) => `${formatHeight(cm, 'imperial')} (${cm} cm)`;
+  const gender = GENDER_LABEL[m.gender] ?? m.gender;
+  if (kind === 'dwarfism') {
+    const stature = typeof m.fields.stature === 'string' ? m.fields.stature : undefined;
+    const type = typeof m.fields.dwarfism_type === 'string' ? m.fields.dwarfism_type : undefined;
+    const namesType = !!type && !NOT_A_TYPE.has(type);
+    const facts = [`Stature: ${stature ?? 'not answered'}`, ...(type ? [`Type of dwarfism: ${type}`] : []), ...(h ? [`Height: ${ht(h)}`] : []), `Gender: ${gender}`];
+    if (stature === 'Average height' && h !== undefined && h <= STATURE_LIMITS.averageMax) {
+      out.push({ code: 'stature_short', reason: 'Says average height, but is very short', signals: facts });
+    }
+    if ((stature === 'Little person' || (namesType && stature !== 'Average height')) && h !== undefined && h >= forGender(m.gender, STATURE_LIMITS.littleMin)) {
+      out.push({ code: 'stature_tall', reason: 'Says little person, but height is average', signals: facts });
+    } else if (stature === 'Short stature' && h !== undefined && h >= forGender(m.gender, STATURE_LIMITS.shortMin)) {
+      out.push({ code: 'stature_tall', reason: 'Says short stature, but height is average', signals: facts });
+    }
+    if (stature === 'Average height' && namesType) {
+      out.push({ code: 'stature_mixed', reason: 'Says average height, but also names a type of dwarfism', signals: facts });
+    }
+  }
+  if (kind === 'disability') {
+    const v = Array.isArray(m.fields.accessibility) ? (m.fields.accessibility as string[]) : [];
+    const real = v.filter((x) => x !== 'No disability' && x !== 'Prefer not to say');
+    if (v.includes('No disability') && real.length) {
+      out.push({ code: 'disability_mixed', reason: 'Says no disability, but also picked disabilities', signals: [`About my disability: ${v.join(', ')}`] });
+    }
+    if (real.length >= DISABILITY_ALL_MIN) {
+      out.push({ code: 'disability_all', reason: 'Picked almost every disability type', signals: [`About my disability: ${v.join(', ')}`] });
+    }
+  }
+  return out;
+}
+
+/** Picking this many categories (of 12) looks like ticking every box, a pattern Jeff saw from gawkers on the old site. */
+export const DISABILITY_ALL_MIN = 8;
+
+const GENDER_LABEL: Record<string, string> = { woman: 'Woman', man: 'Man', nonbinary: 'Non-Binary', trans_mtf: 'Trans M2F', trans_ftm: 'Trans F2M' };
+
+// Wording. Written to catch the obvious cases; an admin reviews every hit, so a false positive costs a click.
+const PARTNER = '(?:wife|husband|hubby|partner|girlfriend|boyfriend|gf|bf|fianc[eé]e?)';
+const COUPLE_THIRD: RegExp[] = [
+  /\bunicorns?\b/i,
+  /\b(?:looking for|seeking|searching for|want|need|find|for) (?:a|our) (?:third|3rd)\b(?! (?:date|time|year|grade|shift|job|child|kid|son|daughter|place))/i,
+  /\bour (?:third|3rd)\b(?! (?:date|time|year|anniversary|child|kid|son|daughter))/i,
+  /\b(?:threesomes?|three[- ]?somes?|3[- ]?somes?|ffm|mfm|mmf|fmf)\b/i,
+  new RegExp(`\\bjoin (?:us|me and my ${PARTNER}|my ${PARTNER} and (?:me|i))\\b`, 'i'),
+  new RegExp(`\\b(?:my|our) ${PARTNER} and i (?:are|want|would|like|love|enjoy|both|have been)\\b`, 'i'),
+  new RegExp(`\\bme and my ${PARTNER} (?:are|want|would|like|love|enjoy)\\b`, 'i'),
+  /\bwe(?:'re| are) an? (?:(?:happily|open|married|fun|attractive|loving|young|bi|bisexual)[ ,]+)*couple\b/i,
+  /\b(?:couple|we(?:'re| are)) (?:looking|seeking|searching) for (?:a |another )?(?:woman|girl|lady|man|guy|female|male|playmate|friend to (?:play|join))\b/i,
+  /\b(?:hot ?wife|cuckold|cuck|swingers?|lifestyle couple|for us both|to share with my (?:wife|husband))\b/i,
+];
+const SMALL = '(?:little|small|short|tiny|petite|dwarf|midget)';
+const SMALL_PERSON = `(?:midgets?|dwarfs?|${SMALL} (?:people|persons?|women|woman|girls?|ladies|lady|men|man|guys?))`;
+const FETISH_COMMON: RegExp[] = [
+  /\bfetish\w*/i,
+  /\bkink(?:s|y)?\b/i,
+];
+const FETISH_DWARFISM: RegExp[] = [
+  /\bmidgets?\b/i,
+  new RegExp(`\\b(?:always|never) (?:wanted|been curious|had the chance) to (?:try|be with|date|sleep with|have sex with|f\\w*k|hook up with) (?:a |an )?${SMALL}`, 'i'),
+  new RegExp(`\\b(?:curious about|obsessed with|attracted only to|only into|turned on by) ${SMALL} (?:people|persons?|women|woman|girls?|ladies|men|guys?)\\b`, 'i'),
+  new RegExp(`\\b${SMALL} (?:people|women|woman|girls?|ladies|men|guys?) (?:turn me on|are (?:so )?(?:hot|sexy))\\b`, 'i'),
+  /\b(?:dwarf|midget) (?:porn|sex|lover|lovers|chaser)\b/i,
+  /\b(?:size difference|pocket[- ]sized?)\b/i,
+  new RegExp(`${SMALL_PERSON}[^.!?\\n]{0,40}\\bbucket list|\\bbucket list[^.!?\\n]{0,40}${SMALL_PERSON}`, 'i'),
+];
+const FETISH_DISABILITY: RegExp[] = [
+  /\bdevotees?\b/i,
+  /\bpretenders?\b/i,
+  /\b(?:amputee|stump|wheelchair|brace|cast|crutch) (?:lover|admirer|fan|chaser|fetish)s?\b/i,
+  /\b(?:stumps|amputees|wheelchairs|leg braces|crutches) (?:turn me on|are (?:so )?(?:hot|sexy))\b/i,
+  /\b(?:always|never) (?:wanted|been curious) to (?:try|be with|date|sleep with|have sex with) (?:a |an )?(?:amputee|disabled|paraplegic|quadriplegic|wheelchair)/i,
+];
+
+/** Where in a text the wording checks hit, with a short excerpt around each hit. */
+export function textFlags(site: Site, text: string, where: string): NicheFlag[] {
+  const kind = site.settings.niche?.kind;
+  if (!kind || !text) return [];
+  const out: NicheFlag[] = [];
+  // "No devotees", "not into kink": a hit right after a negation is the member setting a boundary, not a red flag.
+  const negated = (h: RegExpExecArray) =>
+    /\b(?:no|not|non|don'?t|do not|never|without|anti|zero|nor|aren'?t|isn'?t)\b[^.!?\n]{0,20}$/i.test(text.slice(Math.max(0, h.index - 30), h.index))
+    || /^[\s,:-]{0,3}(?:are |is |need )?(?:not welcome|not allowed|need not apply|not apply|unwelcome|not wanted|stay away|keep away|go away|move on|keep scrolling|swipe left)/i.test(text.slice(h.index + h[0].length, h.index + h[0].length + 30));
+  const first = (re: RegExp) => {
+    for (const h of text.matchAll(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'))) if (!negated(h as RegExpExecArray)) return h as RegExpExecArray;
+    return null;
+  };
+  const hits = (res: RegExp[]) => res.map(first).filter((x): x is RegExpExecArray => !!x);
+  const couple = hits(COUPLE_THIRD);
+  if (couple.length) out.push({ code: 'couple_third', reason: 'May be a couple looking for a "third"', signals: [...new Set(couple.map((h) => `${where}: "${excerpt(text, h.index, h[0].length)}"`))].slice(0, 3) });
+  const fetish = hits([...FETISH_COMMON, ...(kind === 'dwarfism' ? FETISH_DWARFISM : FETISH_DISABILITY)]);
+  if (fetish.length) out.push({ code: 'fetish', reason: 'Wording suggests a fetish or "gawker" interest', signals: [...new Set(fetish.map((h) => `${where}: "${excerpt(text, h.index, h[0].length)}"`))].slice(0, 3) });
+  return out;
+}
+
+export function excerpt(text: string, at: number, len: number, pad = 60): string {
+  const s = Math.max(0, at - pad), e = Math.min(text.length, at + len + pad);
+  return (s > 0 ? '…' : '') + text.slice(s, e).replace(/\s+/g, ' ').trim() + (e < text.length ? '…' : '');
+}
+
+/** Every flag for a member's profile: answers plus the wording of About me and any free-text fields. */
+export function memberFlags(site: Site, m: Pick<Member, 'fields' | 'gender' | 'about'>): NicheFlag[] {
+  if (!site.settings.niche) return [];
+  const flags = profileFlags(site, m);
+  const texts: [string, string][] = [['About me', m.about]];
+  for (const def of site.fields) if (def.type === 'text' && typeof m.fields[def.key] === 'string') texts.push([def.label, m.fields[def.key] as string]);
+  for (const [where, t] of texts) mergeFlags(flags, textFlags(site, t, where));
+  return flags;
+}
+
+export function mergeFlags(into: NicheFlag[], more: NicheFlag[]) {
+  for (const f of more) {
+    const cur = into.find((x) => x.code === f.code);
+    if (cur) cur.signals = [...new Set([...cur.signals, ...f.signals])].slice(0, 6);
+    else into.push({ ...f, signals: [...f.signals] });
+  }
+  return into;
+}

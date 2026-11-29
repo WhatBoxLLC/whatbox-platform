@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import {
-  findContactInfo, type Gender, type GeoPlace, type GeoProvider, isGender, type Member, type ModerationItem, type Photo, type PhotoKind,
+  findContactInfo, type Gender, type MemberNetwork, riskFlags, riskKey, riskReasons, type GeoPlace, type GeoProvider, isGender, type Member, type ModerationItem, type Photo, type PhotoKind,
   type PhotoStore, type ProfileFieldDef, type Site, type SiteCrypto, type SiteRepo, PHOTO_LIMITS, unitsForCountry,
 } from '@whatbox/core';
 import { type Bundle, bump, photoPath, type SrcLocation, type SrcMember, type SrcPhoto } from './bundle';
@@ -57,6 +57,7 @@ export function mergeMembers(bundles: Bundle[]): MergedMember[] {
       m.createdAt = minIso(m.createdAt, src.createdAt);
       m.lastActiveAt = maxIso(m.lastActiveAt, src.lastActiveAt);
       m.flags = [...new Set([...m.flags, ...src.flags])];
+      m.network = mergeNetworks(m.network, src.network);
       cur.photos.push(...photos);
     }
   }
@@ -263,6 +264,74 @@ export async function loadBundles(bundles: Bundle[], d: LoadDeps): Promise<LoadR
   if (!d.dryRun) for (const item of moderation) {
     const prior = await d.repo.getModeration(item.id);
     if (!prior) await d.repo.saveModeration(item); // a moderator's earlier decision stays
+  }
+  return report;
+}
+
+/** Adds up sign-in countries from more than one source (AfterH: SkaDate and the older site). */
+export function mergeNetworks(a?: MemberNetwork, b?: MemberNetwork): MemberNetwork | undefined {
+  if (!a || !b) return a ?? b;
+  const by = new Map(a.countries.map((c) => [c.code, { ...c }]));
+  for (const c of b.countries) {
+    const cur = by.get(c.code);
+    if (!cur) by.set(c.code, { ...c });
+    else { cur.count += c.count; if (c.lastAt > cur.lastAt) cur.lastAt = c.lastAt; }
+  }
+  const hosting = [a.hosting, b.hosting].filter((h): h is NonNullable<typeof h> => !!h).sort((x, y) => y.lastAt.localeCompare(x.lastAt))[0];
+  const torAt = [a.torAt, b.torAt].filter(Boolean).sort().pop();
+  return { countries: [...by.values()].sort((x, y) => y.count - x.count), ...(hosting ? { hosting } : {}), ...(torAt ? { torAt } : {}) };
+}
+
+export interface RiskCheckReport {
+  site: string;
+  dryRun: boolean;
+  members: Record<string, number>;
+  /** Flagged members by the country they signed in from (counts only). */
+  flaggedFrom: Record<string, number>;
+}
+
+/**
+ * One-time clean-up: compares where old-site members signed in from with the country on their
+ * profile here, and puts the ones that don't fit in the moderation queue ("Sign-in location").
+ * Changes nothing else: no profile text, no status, nobody suspended. The sign-in countries are
+ * used for the check and not stored on the member. Safe to repeat: an item is raised once per
+ * member, and "Looks fine" or an open item is respected.
+ */
+export async function riskCheckImported(bundles: Bundle[], d: Pick<LoadDeps, 'site' | 'repo' | 'crypto' | 'now' | 'dryRun'>): Promise<RiskCheckReport> {
+  for (const b of bundles) {
+    if (b.info.site !== d.site.slug) throw new Error(`This bundle is for "${b.info.site}", not "${d.site.slug}". Sites never share data.`);
+  }
+  const report: RiskCheckReport = { site: d.site.slug, dryRun: d.dryRun, members: {}, flaggedFrom: {} };
+  for (const g of mergeMembers(bundles)) {
+    const m = await d.repo.findMemberByHash('email', await d.crypto.lookupHash(g.email));
+    if (!m) { bump(report.members, 'not on the site'); continue; }
+    bump(report.members, 'checked');
+    if (!g.m.network?.countries.length) bump(report.members, 'no sign-in IP to check (profile text still checked)');
+    if (!m.country) bump(report.members, 'no country on their profile yet');
+    // new-site sign-ins count too: someone seen at home here is not flagged for old travel
+    const view = { country: m.country, network: mergeNetworks(g.m.network, m.network), about: m.about };
+    const key = riskKey(view);
+    if (!key) {
+      bump(report.members, riskFlags(view).length ? 'fits their profile (VPN or hosting seen, not queued)' : 'fits their profile');
+      continue;
+    }
+    if (key === m.risk?.clearedKey) { bump(report.members, 'already marked fine'); continue; }
+    const open = m.risk?.openItemId ? await d.repo.getModeration(m.risk.openItemId) : null;
+    if (open?.status === 'pending') { bump(report.members, 'already in the queue'); continue; }
+    const id = 'mod_imp_risk_' + short(m.id);
+    const prior = await d.repo.getModeration(id);
+    if (prior) { bump(report.members, prior.status === 'pending' ? 'already in the queue' : 'already decided'); continue; }
+    const all = riskFlags(view), flags = all.filter((f) => f.review);
+    const reasons = [...riskReasons(all), 'old site sign-ins'];
+    bump(report.members, 'flagged for review');
+    for (const f of flags) bump(report.members, `flagged: ${riskReasons([f])[0]}`);
+    for (const c of g.m.network?.countries ?? []) if (c.code !== m.country && flags.some((f) => f.code === 'country_mismatch')) report.flaggedFrom[c.code] = (report.flaggedFrom[c.code] ?? 0) + 1;
+    if (d.dryRun) continue;
+    await d.repo.saveModeration({
+      id, kind: 'risk', refId: m.id, memberId: m.id, status: 'pending', createdAt: d.now.toISOString(), reasons,
+      summary: `On the old site: ${flags.map((f) => f.text).join(' ')}`,
+    });
+    await d.repo.saveMember({ ...m, risk: { ...m.risk, openItemId: id } });
   }
   return report;
 }

@@ -58,7 +58,7 @@ export class PublicController extends SiteScoped {
     return this.p.signInWithProvider(await this.site(r), b.provider, String(b.idToken ?? ''), { ip: r.ip });
   }
   @Post('auth/verify') async verify(@Req() r: Request, @Body() b: { challengeId: string; code: string }) {
-    return this.p.verifyCode(await this.site(r), String(b.challengeId), String(b.code));
+    return this.p.verifyCode(await this.site(r), String(b.challengeId), String(b.code), { ip: r.ip });
   }
   @Post('auth/sign-out') async signOut(@Req() r: Request) {
     const t = bearer(r.headers.authorization);

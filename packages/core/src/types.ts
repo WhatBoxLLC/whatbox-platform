@@ -1,6 +1,7 @@
 // Domain types shared by the API, the member app and the public site.
 // Control-plane records (sites, admins) live in the shared control database.
 // Everything under "Per-site records" lives in that site's own database.
+import type { MemberNetwork, RiskFlag } from './network-risk';
 
 export type SiteMode = 'standard' | 'sensitive' | 'adult';
 export type ClientPlatform = 'web' | 'ios' | 'android';
@@ -219,6 +220,10 @@ export interface Member {
   identityHashes?: string[]; // HMACs of "apple:<sub>" / "google:<sub>" for social sign-in
   /** Set on members brought over from an old site: which source systems and when. */
   imported?: { sources: string[]; at: string };
+  /** Countries and network types seen at sign-in, derived from the IP with a local database. The IP is never kept. */
+  network?: MemberNetwork;
+  /** Risk review state: the open moderation item, and the flags an admin last marked as fine. */
+  risk?: { openItemId?: string; clearedKey?: string };
   createdAt: string;
   lastActiveAt: string;
 }
@@ -277,7 +282,8 @@ export interface Report {
   at: string;
 }
 
-export type ModerationKind = 'photo' | 'message' | 'report' | 'profile';
+/** risk: where they sign in from doesn't fit their profile (see network-risk.ts). */
+export type ModerationKind = 'photo' | 'message' | 'report' | 'profile' | 'risk';
 export interface ModerationItem {
   id: string;
   kind: ModerationKind;
@@ -434,7 +440,7 @@ export interface MemberProfile extends MemberCard {
 export interface CheckoutStart { checkoutUrl: string; subscriptionId: string }
 
 export interface MyProfile {
-  member: Omit<Member, 'emailHash' | 'emailEnc' | 'phoneHash' | 'phoneEnc'> & { contact: string; unitsResolved: Units };
+  member: Omit<Member, 'emailHash' | 'emailEnc' | 'phoneHash' | 'phoneEnc' | 'network' | 'risk'> & { contact: string; unitsResolved: Units };
   perms: TierPerms; // what I can do right now (full access while the paywall is off)
   paywallEnabled: boolean;
   subscription?: { tier: 'paid' | 'vip'; status: SubscriptionStatus; currentPeriodEnd?: string; provider: string };
@@ -634,6 +640,8 @@ export interface AdminMemberRow {
   lastActiveAt: string;
   photoCount: number;
   reports: number;
+  /** Hints from where they sign in (country mismatch, Tor, VPN or hosting). For review, never automatic. */
+  flags: RiskFlag[];
 }
 
 export interface AdminMemberProfile {
@@ -645,6 +653,11 @@ export interface AdminMemberProfile {
   profileComplete: boolean;
   createdAt: string;
   imported: boolean;
+  flags: RiskFlag[];
+  /** Where they sign in from, by country and network type (derived; the IP is never kept). */
+  network?: { countries: { code: string; name: string; count: number; lastAt: string }[]; hosting?: { org: string; lastAt: string }; torAt?: string };
+  /** The profile country, for comparing with the sign-in countries. */
+  country?: string;
 }
 
 export interface ModerationView extends ModerationItem {
@@ -655,6 +668,8 @@ export interface ModerationView extends ModerationItem {
   profileText?: string;
   /** Profile items: where the contact check finds contact details in profileText today. */
   contactMatches?: { start: number; end: number; kind: 'email' | 'url' | 'phone' | 'handle' }[];
+  /** Risk items: today's hints for the member (they can change after the item was raised). */
+  flags?: RiskFlag[];
 }
 
 /** approve/reject as before; redact removes only the contact details; edit saves the admin's corrected text. */

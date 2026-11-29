@@ -32,7 +32,7 @@ check)
     --query "[].{domain:name, management:domainManagement, sender:mailFromSenderDomain}" -o table
   echo
   echo "## Linked to $ACS"
-  az communication show -n "$ACS" -g "$RG" --query "properties.linkedDomains" -o tsv | sed 's|.*/||'
+  az communication show -n "$ACS" -g "$RG" --query "linkedDomains || properties.linkedDomains" -o tsv | sed 's|.*/||'
   echo
   echo "## API sender setting"
   az containerapp show -n "$API" -g "$RG" --query "properties.template.containers[0].env[?name=='ACS_EMAIL_FROM_JSON'].value | [0]" -o tsv
@@ -45,11 +45,17 @@ check)
     | where TimeGenerated > ago(24h) and ContainerAppName_s == '$API'
     | where Log_s has_any ('notify', 'email', 'Email', 'ACS', 'sender', 'Throttl', '429', 'TooManyRequests', 'Error')
     | project TimeGenerated, Log_s | order by TimeGenerated desc | take 60" 2>&1 | cut -c1-400 || echo "(could not read the API log)"
+  echo "### Live API log (last 300 lines, email-related)"
+  az containerapp logs show -n "$API" -g "$RG" --type console --tail 300 --format text 2>&1 \
+    | grep -iE 'notify|email|acs|sender|throttl|429|toomany|error' | tail -60 | cut -c1-400 || echo "(nothing matched)"
   echo
   echo "## Communication Services email logs"
   acsid=$(az communication show -n "$ACS" -g "$RG" --query id -o tsv)
   wsid=$(az monitor log-analytics workspace show -g "$RG" -n "$PREFIX-$ENV-logs" --query id -o tsv)
-  if [ -z "$(az monitor diagnostic-settings list --resource "$acsid" --query "[?name=='email-logs'].name" -o tsv)" ]; then
+  if ! az provider show -n Microsoft.Insights --query registrationState -o tsv 2>/dev/null | grep -q Registered; then
+    az provider register -n Microsoft.Insights -o none 2>&1 || echo "Couldn't register Microsoft.Insights (needs subscription Owner/Contributor)."
+    echo "Microsoft.Insights is being registered for this subscription; run email-check again in a few minutes for delivery logs."
+  elif [ -z "$(az monitor diagnostic-settings list --resource "$acsid" --query "[?name=='email-logs'].name" -o tsv)" ]; then
     az monitor diagnostic-settings create --resource "$acsid" -n email-logs --workspace "$wsid" -o none --logs '[
       {"category":"EmailSendMailOperational","enabled":true},
       {"category":"EmailStatusUpdateOperational","enabled":true}]'
@@ -98,7 +104,7 @@ verify)
   done
   ;;
 link)
-  linked=$(az communication show -n "$ACS" -g "$RG" --query "properties.linkedDomains" -o tsv)
+  linked=$(az communication show -n "$ACS" -g "$RG" --query "linkedDomains || properties.linkedDomains" -o tsv)
   from=$(az containerapp show -n "$API" -g "$RG" --query "properties.template.containers[0].env[?name=='ACS_EMAIL_FROM_JSON'].value | [0]" -o tsv)
   [ -n "$from" ] || from='{}'
   for d in "$@"; do

@@ -404,6 +404,7 @@ export class Platform {
         headline: this.headline(ctx.site, m),
         likedByMe: liked.has(m.id),
         isNew: now.getTime() - Date.parse(m.createdAt) < ctx.site.settings.discover.newMemberDays * 86_400_000,
+        vip: this.tierOf(m) === 'vip',
       };
     });
   }
@@ -710,7 +711,8 @@ export class Platform {
     if (f.withPhoto) cards = cards.filter((c) => c.mainPhoto);
     const byId = new Map(rows.map((m) => [m.id, m]));
 
-    const sort = f.sort ?? 'best';
+    const sort = f.sort ?? 'recent';
+    if (sort !== 'recent' && !this.perms(ctx).sortBrowse) throw this.upgradeError(ctx, (p) => p.sortBrowse !== false, 'sort by distance or new members');
     const vipFrom = new Set((await ctx.repo.listLikesTo(ctx.me.id)).filter((l) => l.vip).map((l) => l.fromId));
     const score = new Map(cards.map((c) => [c.id, this.score(ctx, byId.get(c.id)!, !!c.mainPhoto, vipFrom.has(c.id))]));
     cards.sort((a, b) => {
@@ -766,7 +768,7 @@ export class Platform {
     this.changed();
     return {
       ...card,
-      about: m.about, gender: m.gender, lastActiveAt: m.lastActiveAt,
+      about: m.about, gender: m.gender,
       ...(m.hiddenPrefs?.seeking ? {} : { seeking: m.seeking }),
       ...(m.hiddenPrefs?.ages ? {} : { ageMin: m.ageMin, ageMax: m.ageMax }),
       ...(preview ? { preview: true } : {}),
@@ -1562,7 +1564,7 @@ export class Platform {
     const network = m.network ? {
       countries: m.network.countries.map((c) => ({ ...c, name: countryName(c.code) })), hosting: m.network.hosting, torAt: m.network.torAt,
     } : undefined;
-    return { profile, photos, status: m.status, profileComplete: m.profileComplete, createdAt: m.createdAt, imported: !!m.imported, flags: riskFlags(m), network, country: m.country };
+    return { profile, photos, status: m.status, profileComplete: m.profileComplete, createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, imported: !!m.imported, flags: riskFlags(m), network, country: m.country };
   }
 
   async adminMembers(admin: AdminUser, siteId: string, opts: { search?: string; page?: number }) {

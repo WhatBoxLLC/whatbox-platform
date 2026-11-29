@@ -3,7 +3,7 @@
 import {
   ApiError, type AdminApi, type AdminEventRow, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView,
-  type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms,
+  type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
 } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
@@ -572,7 +572,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose }: { api: AdminApi;
                       {p.tier !== 'free' ? <Badge label={p.tier === 'vip' ? 'VIP' : 'Paid'} /> : null}
                     </View>
                     <Txt sub size={14}>{p.gender}{p.seeking ? ` · looking for ${p.seeking.join(', ')}` : ''}{p.ageMin ? ` · ages ${p.ageMin} to ${p.ageMax}` : ''}</Txt>
-                    <Txt sub size={14}>Joined {relTime(data.createdAt)} · active {relTime(p.lastActiveAt)}</Txt>
+                    <Txt sub size={14}>Joined {relTime(data.createdAt)} · active {relTime(data.lastActiveAt)}</Txt>
                   </View>
                 </View>
                 {p.cautions.length ? p.cautions.map((c) => <Notice key={c} tone="warn">{c}</Notice>) : null}
@@ -967,6 +967,7 @@ const PERMS: { key: keyof TierPerms; label: string; kind: 'bool' | 'tiers' }[] =
   { key: 'seeWhoViewed', label: 'See who viewed them', kind: 'bool' },
   { key: 'startConversations', label: 'Start conversations', kind: 'bool' },
   { key: 'priorityLikes', label: 'Their likes go to the top', kind: 'bool' },
+  { key: 'sortBrowse', label: 'Sort Browse by distance or new members', kind: 'bool' },
   { key: 'seeLikesFrom', label: 'See likes from', kind: 'tiers' },
   { key: 'readMessagesFrom', label: 'Read and answer messages from', kind: 'tiers' },
 ];
@@ -997,7 +998,7 @@ function TierMatrix({ site, save }: { site: Site; save: (p: Parameters<AdminApi[
           <View key={p.key} style={{ flexDirection: 'row', borderTopWidth: 1, borderColor: t.line, backgroundColor: i % 2 ? t.ground : t.surface, alignItems: 'center' }}>
             <View style={{ flex: 1.6, padding: 10 }}><Txt size={14}>{p.label}</Txt></View>
             {TIERS.map((x) => {
-              const v = ms.tiers[x][p.key];
+              const v = p.key === 'sortBrowse' ? canSortBrowse(ms, x) : ms.tiers[x][p.key];
               return (
                 <View key={x} style={{ flex: 1, padding: 8 }}>
                   {p.kind === 'bool' ? (

@@ -42,6 +42,9 @@ export interface TierPerms {
   startConversations: boolean;
   readMessagesFrom: Tier[]; // a message from a sender outside this list stays sealed until upgrade
   priorityLikes: boolean; // likes go to the top of the recipient's list
+  /** Browse sorting beyond Recently active (Closest, New members). Unset on sites saved before this
+   *  existed: Free off, Paid and VIP on. Everyone has it while the paywall is off. */
+  sortBrowse?: boolean;
 }
 
 export interface MembershipSettings {
@@ -387,6 +390,7 @@ export interface MemberCard {
   headline: string;
   likedByMe: boolean;
   isNew: boolean; // joined recently
+  vip: boolean; // on the VIP tier: marked so they stand out in Browse
 }
 
 export interface StrictPrefs { seeking: boolean; age: boolean; distance: boolean }
@@ -417,7 +421,7 @@ export interface MemberProfile extends MemberCard {
   preview?: boolean;
   /** Events they're going to or went to. Only when they chose to show them. */
   events?: ProfileEvent[];
-  lastActiveAt: string;
+  // No join date or last-active date here: members never see them. Admins get them on AdminMemberProfile.
   details: { key: string; label: string; value: string }[];
   /** Red notices for viewers, e.g. a member who marked "Other" as their status. */
   cautions: string[];
@@ -546,6 +550,7 @@ export interface SearchFilters {
   withPhoto?: boolean;
   onlineNow?: boolean;
   fields?: Record<string, string[]>; // field key -> any of these values
+  /** Default 'recent' (last active first). Ordering only: no timestamps are sent to members. */
   sort?: 'best' | 'recent' | 'newest' | 'closest';
   page?: number;
   pageSize?: number;
@@ -652,6 +657,7 @@ export interface AdminMemberProfile {
   status: MemberStatus;
   profileComplete: boolean;
   createdAt: string;
+  lastActiveAt: string;
   imported: boolean;
   flags: RiskFlag[];
   /** Where they sign in from, by country and network type (derived; the IP is never kept). */

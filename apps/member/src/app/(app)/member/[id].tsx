@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { awayLabel } from '../../../lib/distance';
 import { useSession } from '../../../lib/session';
-import { Badge, Btn, Card, Chip, ErrorText, Field, H, Icon, Loading, Notice, PhotoTile, relTime, Txt, useTheme, useWide } from '../../../ui/kit';
+import { Badge, Btn, Card, Chip, ErrorText, Field, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide } from '../../../ui/kit';
 
 export default function ProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -125,7 +125,7 @@ export default function ProfileScreen() {
                   </View>
                 ) : null}
               </View>
-              <Txt sub style={{ marginTop: 6 }}>{[p.city, p.region].filter(Boolean).join(', ')}{p.miles !== null ? ` · ${awayLabel(p.miles, me!.member.unitsResolved, true)}` : ''} · {p.online ? 'Online now' : `Active ${relTime(p.lastActiveAt)}`}</Txt>
+              <Txt sub style={{ marginTop: 6 }}>{[p.city, p.region].filter(Boolean).join(', ')}{p.miles !== null ? ` · ${awayLabel(p.miles, me!.member.unitsResolved, true)}` : ''}{p.online ? ' · Online now' : ''}</Txt>
             </View>
 
             {preview ? (

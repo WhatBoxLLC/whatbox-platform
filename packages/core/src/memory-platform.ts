@@ -2,10 +2,11 @@
 import { DevKeyProvider, SiteCrypto } from './crypto';
 import { MemoryControlRepo, MemorySiteRepo, type ControlSnapshot, type SiteSnapshot } from './memory-repo';
 import type { Clock, IdTokenVerifier, Notifier, PaymentGateway } from './repo';
+import type { IpIntel } from './network-risk';
 import { DEMO_MEMBER_EMAIL, seedAdmins, seedSite, seedSites } from './seed';
 import { Platform } from './services';
 import { LocalEventHub } from './events';
-import { seedDemoAnalytics } from './demo-analytics';
+import { seedDemoAnalytics, seedDemoRisk } from './demo-analytics';
 
 export interface MemoryPlatformSnapshot { v: 1; control: ControlSnapshot; sites: Record<string, SiteSnapshot> }
 
@@ -29,6 +30,7 @@ export async function createMemoryPlatform(opts: {
   payments?: Partial<Record<string, PaymentGateway>>;
   idTokens?: IdTokenVerifier;
   demoAnalytics?: boolean; // placeholder dashboard history (the preview turns it on)
+  ipIntel?: IpIntel; // tests only: stands in for the API's local IP database
 } = {}): Promise<MemoryPlatform> {
   const keys = new DevKeyProvider(opts.masterKey ?? 'preview-master-key');
   const now = opts.clock?.now() ?? new Date();
@@ -48,7 +50,10 @@ export async function createMemoryPlatform(opts: {
         demoMemberHash: { emailHash: await crypto.lookupHash(DEMO_MEMBER_EMAIL), emailEnc: await crypto.encrypt(DEMO_MEMBER_EMAIL) },
       });
       const repo = new MemorySiteRepo(seed);
-      if (opts.demoAnalytics) { await seedDemoAnalytics(repo, site, now, seed.members.map((m) => m.id)); await repo.cleanup(now.toISOString()); }
+      if (opts.demoAnalytics) {
+        await seedDemoAnalytics(repo, site, now, seed.members.map((m) => m.id)); await repo.cleanup(now.toISOString());
+        if (site.slug === 'afterh') await seedDemoRisk(repo, now, seed.members.find((m) => m.profileComplete && m.displayName && m.gender === 'man' && m.country)?.id);
+      }
       sites.set(site.id, repo);
     }
   }
@@ -66,7 +71,7 @@ export async function createMemoryPlatform(opts: {
       return r;
     },
     keys, notifier, clock: opts.clock, exposeDevCodes: opts.exposeDevCodes ?? true, onChange: opts.onChange, rateLimitScale: opts.rateLimitScale, idTokens: opts.idTokens, events: new LocalEventHub(),
-    allowSelfServeTier: opts.allowSelfServeTier ?? true, payments: opts.payments,
+    allowSelfServeTier: opts.allowSelfServeTier ?? true, payments: opts.payments, ipIntel: opts.ipIntel,
   });
 
   return {

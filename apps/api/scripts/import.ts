@@ -11,6 +11,12 @@
 //   remove   deletes every imported member on a site (not demo data, not real sign-ups)
 //     npm run import -w @whatbox/api -- remove --site afterh [--dry-run]
 //
+//   risk-check  one-time clean-up: queues members whose old-site sign-in countries don't fit the
+//     country on their profile ("Sign-in location" in Moderation). Changes nothing else.
+//     npm run import -w @whatbox/api -- risk-check --site afterh --bundle <dir> [--bundle <dir>] [--dry-run]
+//   Extracts look sign-in IPs up in DB-IP Lite (downloaded then; --no-ip-check skips it) and keep only
+//   the derived countries in the bundle, never the IPs.
+//
 // In Azure (the "Import members" workflow), --bundle blob:<prefix> reads bundles from the private
 // "imports" container, and --report-blob <name> writes the counts back there for the workflow summary.
 //
@@ -27,7 +33,8 @@ import { PgControlRepo, PgSiteRepo, siteDbName } from '../src/pg-repo';
 import { createPhotoStore } from '../src/photos';
 import { readBundle } from '../src/import/bundle';
 import { extractLegacy, LEGACY_SITES, type LegacySite } from '../src/import/legacy';
-import { loadBundles, removeImported } from '../src/import/load';
+import { loadBundles, removeImported, riskCheckImported } from '../src/import/load';
+import { LocalIpIntel } from '../src/ipintel';
 import { extractSkadate } from '../src/import/skadate';
 
 function args(argv: string[]) {
@@ -87,7 +94,7 @@ async function argsFromBlob(): Promise<string[]> {
   const blob = importsContainer().getBlockBlobClient('jobs/next.json');
   const task = JSON.parse((await blob.downloadToBuffer()).toString('utf8')) as { args: string[] };
   await blob.delete(); // single use
-  if (!Array.isArray(task.args) || !['load', 'remove'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove", ...]}');
+  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check", ...]}');
   return task.args.map(String);
 }
 
@@ -97,20 +104,26 @@ async function argsFromBlob(): Promise<string[]> {
   const [cmd, ...rest] = argv;
   const a = args(rest);
   const dryRun = a['dry-run']?.[0] === 'true';
+  const ipIntel = async () => {
+    if (a['no-ip-check']) return undefined;
+    const i = new LocalIpIntel({ tor: false, countryUrl: config.geoipCountryUrl || undefined, asnUrl: config.geoipAsnUrl || undefined });
+    if (!(await i.loadNow())) console.warn('IP country database did not load: sign-in countries are left out of this bundle.');
+    return i;
+  };
 
   if (cmd === 'extract-legacy') {
     const site = one(a, 'site') as LegacySite;
     if (!LEGACY_SITES.includes(site)) throw new Error(`--site must be one of ${LEGACY_SITES.join(', ')}`);
     const conn = process.env.SOURCE_MSSQL;
     if (!conn) throw new Error('Set SOURCE_MSSQL to the restored database connection string.');
-    const info = await extractLegacy(site, conn, one(a, 'out'));
+    const info = await extractLegacy(site, conn, one(a, 'out'), { photos: a.photos?.[0] !== 'false', ipIntel: await ipIntel() });
     console.log(JSON.stringify({ source: info.source, site: info.site, counts: info.counts, skipped: info.skipped }, null, 2));
     return;
   }
   if (cmd === 'extract-skadate') {
     const url = process.env.SOURCE_MYSQL;
     if (!url) throw new Error('Set SOURCE_MYSQL to mysql://user:pass@host:3306/database');
-    const info = await extractSkadate(url, one(a, 'out'), { photosDir: one(a, 'photos', false) || undefined });
+    const info = await extractSkadate(url, one(a, 'out'), { photosDir: one(a, 'photos', false) || undefined, ipIntel: await ipIntel() });
     console.log(JSON.stringify({ source: info.source, site: info.site, counts: info.counts, skipped: info.skipped }, null, 2));
     return;
   }
@@ -130,7 +143,7 @@ async function argsFromBlob(): Promise<string[]> {
     if (name) await importsContainer().getBlockBlobClient(name).upload(text, Buffer.byteLength(text), { blobHTTPHeaders: { blobContentType: 'application/json' } });
   };
   try {
-    if (cmd === 'load') {
+    if (cmd === 'load' || cmd === 'risk-check') {
       const given: string[] = [];
       for (const b of a.bundle ?? []) {
         if (!b.startsWith('blob:')) { given.push(b); continue; }
@@ -141,14 +154,13 @@ async function argsFromBlob(): Promise<string[]> {
       if (!dirs.length) throw new Error('Give at least one --bundle folder.');
       const bundles = [];
       for (const d of dirs) bundles.push(await readBundle(d));
-      const report = await loadBundles(bundles, {
-        site, repo, crypto: new SiteCrypto(keyProvider(), site.id), geo: new WorldGeo(), photos, now: new Date(), dryRun,
-      });
-      await output(report);
+      const crypto = new SiteCrypto(keyProvider(), site.id);
+      if (cmd === 'risk-check') await output(await riskCheckImported(bundles, { site, repo, crypto, now: new Date(), dryRun }));
+      else await output(await loadBundles(bundles, { site, repo, crypto, geo: new WorldGeo(), photos, now: new Date(), dryRun }));
     } else if (cmd === 'remove') {
       await output(await removeImported(repo, site, photos, dryRun));
     } else {
-      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove (see the top of scripts/import.ts)');
+      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check (see the top of scripts/import.ts)');
     }
   } finally {
     if (tmp) await rm(tmp, { recursive: true, force: true }); // the downloaded bundle holds member data

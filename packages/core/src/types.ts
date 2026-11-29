@@ -1,6 +1,7 @@
 // Domain types shared by the API, the member app and the public site.
 // Control-plane records (sites, admins) live in the shared control database.
 // Everything under "Per-site records" lives in that site's own database.
+import type { MemberNetwork, RiskFlag } from './network-risk';
 
 export type SiteMode = 'standard' | 'sensitive' | 'adult';
 export type ClientPlatform = 'web' | 'ios' | 'android';
@@ -41,6 +42,9 @@ export interface TierPerms {
   startConversations: boolean;
   readMessagesFrom: Tier[]; // a message from a sender outside this list stays sealed until upgrade
   priorityLikes: boolean; // likes go to the top of the recipient's list
+  /** Browse sorting beyond Recently active (Closest, New members). Unset on sites saved before this
+   *  existed: Free off, Paid and VIP on. Everyone has it while the paywall is off. */
+  sortBrowse?: boolean;
 }
 
 export interface MembershipSettings {
@@ -69,6 +73,18 @@ export interface SiteSettings {
   };
   /** Optional Google Analytics / Google Ads tags. Off unless the owner turns them on. */
   googleTags?: GoogleTags;
+  /** Niche sites (DateALittle, HFriends): who Browse shows by default, and which review checks run. */
+  niche?: NicheSettings;
+}
+
+export interface NicheSettings {
+  kind: 'dwarfism' | 'disability';
+  /** The profile field that says whether a member is part of the niche. */
+  field: string;
+  /** Answers that mean "not part of the niche". No answer and "Prefer not to say" still count as inside. */
+  outside: string[];
+  /** Browse checkbox that includes everyone else. */
+  includeLabel: string;
 }
 
 /**
@@ -115,6 +131,9 @@ export interface ProfileFieldDef {
   exclusive?: string[];
   /** When a member picks this option, everyone viewing their profile sees this message in red. */
   caution?: { option: string; message: string };
+  /** text only: longest answer (default 200), and whether it gets a multi-line box. */
+  maxLength?: number;
+  multiline?: boolean;
 }
 
 export interface Site {
@@ -210,6 +229,8 @@ export interface Member {
   hiddenPrefs?: HiddenPrefs;
   /** Opt in to list the site events they're going to (or went to) on their profile. Off by default. */
   showEvents?: boolean;
+  /** Niche sites: Browse and Discover also show members outside the niche (e.g. average height). Off by default. */
+  showEveryone?: boolean;
   about: string;
   fields: Record<string, string | string[] | number | boolean>;
   status: MemberStatus;
@@ -220,6 +241,10 @@ export interface Member {
   identityHashes?: string[]; // HMACs of "apple:<sub>" / "google:<sub>" for social sign-in
   /** Set on members brought over from an old site: which source systems and when. */
   imported?: { sources: string[]; at: string };
+  /** Countries and network types seen at sign-in, derived from the IP with a local database. The IP is never kept. */
+  network?: MemberNetwork;
+  /** Risk review state: the open moderation item, and the flags an admin last marked as fine. */
+  risk?: { openItemId?: string; clearedKey?: string };
   createdAt: string;
   lastActiveAt: string;
   /** When contacts were last sent a safety notice about this member (sent once). */
@@ -280,7 +305,9 @@ export interface Report {
   at: string;
 }
 
-export type ModerationKind = 'photo' | 'message' | 'report' | 'profile';
+/** risk: where they sign in from doesn't fit their profile (see network-risk.ts).
+ *  member: the account as a whole needs a look (answers that don't add up, fetish or "third" wording). refId is the member id. */
+export type ModerationKind = 'photo' | 'message' | 'report' | 'profile' | 'risk' | 'member';
 export interface ModerationItem {
   id: string;
   kind: ModerationKind;
@@ -295,6 +322,10 @@ export interface ModerationItem {
   createdAt: string;
   decidedAt?: string;
   decidedBy?: string;
+  /** member items: the evidence, one line each (e.g. "Stature: Average height", "Height: 3′ 4″ (102 cm)"). */
+  signals?: string[];
+  /** member items: a key of the evidence, so a concern marked "Looks fine" isn't raised again for the same answers. */
+  evidenceKey?: string;
 }
 
 // ---------------- Events ----------------
@@ -387,6 +418,7 @@ export interface MemberCard {
   headline: string;
   likedByMe: boolean;
   isNew: boolean; // joined recently
+  vip: boolean; // on the VIP tier: marked so they stand out in Browse
 }
 
 export interface StrictPrefs { seeking: boolean; age: boolean; distance: boolean }
@@ -417,7 +449,7 @@ export interface MemberProfile extends MemberCard {
   preview?: boolean;
   /** Events they're going to or went to. Only when they chose to show them. */
   events?: ProfileEvent[];
-  lastActiveAt: string;
+  // No join date or last-active date here: members never see them. Admins get them on AdminMemberProfile.
   details: { key: string; label: string; value: string }[];
   /** Red notices for viewers, e.g. a member who marked "Other" as their status. */
   cautions: string[];
@@ -440,7 +472,7 @@ export interface MemberProfile extends MemberCard {
 export interface CheckoutStart { checkoutUrl: string; subscriptionId: string }
 
 export interface MyProfile {
-  member: Omit<Member, 'emailHash' | 'emailEnc' | 'phoneHash' | 'phoneEnc'> & { contact: string; unitsResolved: Units };
+  member: Omit<Member, 'emailHash' | 'emailEnc' | 'phoneHash' | 'phoneEnc' | 'network' | 'risk'> & { contact: string; unitsResolved: Units };
   perms: TierPerms; // what I can do right now (full access while the paywall is off)
   paywallEnabled: boolean;
   subscription?: { tier: 'paid' | 'vip'; status: SubscriptionStatus; currentPeriodEnd?: string; provider: string };
@@ -534,6 +566,8 @@ export interface PublicSite {
   explicitPhotosAllowed: boolean;
   publicTeasers: boolean;
   units: Units;
+  /** Niche sites: Browse shows this checkbox to include members outside the niche. */
+  nicheIncludeLabel?: string;
   /** Present only when the owner turned Google tags on. restricted: sensitive site, no ad personalization or Google signals. */
   googleTags?: { ga4Id?: string; adsId?: string; adsJoinLabel?: string; restricted: boolean };
 }
@@ -545,7 +579,10 @@ export interface SearchFilters {
   withinMiles?: number | null;
   withPhoto?: boolean;
   onlineNow?: boolean;
+  /** Niche sites: also show members outside the niche. Defaults to the member's showEveryone choice. */
+  everyone?: boolean;
   fields?: Record<string, string[]>; // field key -> any of these values
+  /** Default 'recent' (last active first). Ordering only: no timestamps are sent to members. */
   sort?: 'best' | 'recent' | 'newest' | 'closest';
   page?: number;
   pageSize?: number;
@@ -640,6 +677,8 @@ export interface AdminMemberRow {
   lastActiveAt: string;
   photoCount: number;
   reports: number;
+  /** Hints from where they sign in (country mismatch, Tor, VPN or hosting). For review, never automatic. */
+  flags: RiskFlag[];
 }
 
 export interface AdminMemberProfile {
@@ -650,11 +689,21 @@ export interface AdminMemberProfile {
   status: MemberStatus;
   profileComplete: boolean;
   createdAt: string;
+  lastActiveAt: string;
   imported: boolean;
+  /** Niche review flags (answers that don't add up, fetish or "third" wording). Empty on non-niche sites. */
+  nicheFlags: { code: string; reason: string; signals: string[] }[];
+  /** Every profile answer, including ones not shown on the profile (hidden: true), e.g. type of dwarfism or disability categories. */
+  answers: { key: string; label: string; value: string; hidden: boolean }[];
   /** Reports other members made about this person, newest first. */
   reports: { count: number; recent: { reason: string; at: string; reporterName: string; about?: 'message' | 'photo' }[] };
   /** Set once their contacts were sent a safety notice. */
   safetyNoticeAt?: string;
+  flags: RiskFlag[];
+  /** Where they sign in from, by country and network type (derived; the IP is never kept). */
+  network?: { countries: { code: string; name: string; count: number; lastAt: string }[]; hosting?: { org: string; lastAt: string }; torAt?: string };
+  /** The profile country, for comparing with the sign-in countries. */
+  country?: string;
 }
 
 export interface ModerationView extends ModerationItem {
@@ -665,6 +714,8 @@ export interface ModerationView extends ModerationItem {
   profileText?: string;
   /** Profile items: where the contact check finds contact details in profileText today. */
   contactMatches?: { start: number; end: number; kind: 'email' | 'url' | 'phone' | 'handle' }[];
+  /** Risk items: today's hints for the member (they can change after the item was raised). */
+  flags?: RiskFlag[];
 }
 
 /** approve/reject as before; redact removes only the contact details; edit saves the admin's corrected text. */

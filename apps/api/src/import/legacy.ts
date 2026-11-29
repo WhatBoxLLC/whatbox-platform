@@ -2,10 +2,12 @@
 // Reads a restored SQL Server copy of the backup and writes a bundle. Never writes to the source.
 //
 // Not carried over: passwords (the new platform signs in with an emailed code), real names,
-// IP addresses, billing details, chat rooms, blogs, ratings, deleted accounts and couple profiles.
+// IP addresses (only the country and network type derived from them, see network.ts), billing details, chat rooms, blogs, ratings, deleted accounts and couple profiles.
 import sql from 'mssql';
 import { writeFile } from 'node:fs/promises';
 import { normalizeImage } from '../photos';
+import type { LocalIpIntel } from '../ipintel';
+import { networkFromHistory } from './network';
 import { bump, type BundleInfo, type SrcMember, type SrcPhoto, type SrcRelation, photoPath, prepareBundleDir, writeBundle } from './bundle';
 import {
   cleanText, countryCode, isoDate, joinAbout, legacyDrinking, legacyGender, legacyGoal, legacyHeight, legacyKids,
@@ -19,14 +21,14 @@ export const LEGACY_SITES: LegacySite[] = ['afterh', 'hfriends', 'datealittle'];
 const DELETED_FOLDER = 2147483647;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export async function extractLegacy(site: LegacySite, connectionString: string, outDir: string, opts: { photos?: boolean } = {}) {
+export async function extractLegacy(site: LegacySite, connectionString: string, outDir: string, opts: { photos?: boolean; ipIntel?: LocalIpIntel } = {}) {
   if (!LEGACY_SITES.includes(site)) throw new Error('Unknown legacy site ' + site);
   await prepareBundleDir(outDir);
   const pool = await new sql.ConnectionPool(connectionString).connect();
   const q = async <T = any>(text: string) => (await pool.request().query(text)).recordset as T[];
   const info: BundleInfo = { source: 'aspnetdating', site, extractedAt: new Date().toISOString(), counts: {}, skipped: {} };
   try {
-    const users = await q(`SELECT u_username, u_email, u_gender, u_interested_in, u_birthdate, u_usersince, u_lastonline, u_lastlogin,
+    const users = await q(`SELECT u_username, u_email, u_gender, u_interested_in, u_birthdate, u_usersince, u_lastonline, u_lastlogin, u_signup_ip,
       u_country, u_state, u_city, u_zip_code, u_latitude, u_longitude, u_deleted, u_spamsuspected FROM Users`);
     const answers = new Map<string, Map<number, string>>();
     for (const a of await q(`SELECT u_username, pq_id, pa_value FROM ProfileAnswers`)) {
@@ -56,7 +58,7 @@ export async function extractLegacy(site: LegacySite, connectionString: string, 
       const set = (k: string, v: string | string[] | number | undefined) => { if (v !== undefined) fields[k] = v; };
       if (site === 'afterh') set('hsv_status', legacyStatus(a.get(Q.q20)));
       if (site === 'hfriends') set('accessibility', legacyAccessibility(a.get(Q.q20), a.get(Q.q21)));
-      if (site === 'datealittle') set('stature', legacyStature(a.get(Q.q20)));
+      if (site === 'datealittle') { const st = legacyStature(a.get(Q.q20)); set('stature', st.stature); set('dwarfism_type', st.type); }
       set('relationship_goal', legacyGoal(a.get(Q.lookingFor)));
       set('height', legacyHeight(a.get(Q.height)));
       set('kids', legacyKids(a.get(Q.haveKids), a.get(Q.wantKids)));
@@ -88,6 +90,23 @@ export async function extractLegacy(site: LegacySite, connectionString: string, 
     }
     const byKey = new Map(members.map((m) => [m.key, m]));
     const key = (u: string) => 'legacy:' + String(u).toLowerCase();
+
+    // Sign-in countries from the old IP log, looked up here; the IPs themselves stay behind.
+    if (opts.ipIntel?.ready) {
+      const hist = new Map<string, { ip: unknown; at?: string | null; count?: number }[]>();
+      for (const r of await q(`SELECT u_username, ipl_ip, MAX(ipl_timestamp) at, COUNT(*) n FROM IPLogs GROUP BY u_username, ipl_ip`)) {
+        const k = key(r.u_username);
+        if (byKey.has(k)) (hist.get(k) ?? hist.set(k, []).get(k)!).push({ ip: r.ipl_ip, at: isoDate(r.at), count: r.n });
+      }
+      for (const u of users) {
+        const k = key(u.u_username);
+        if (u.u_signup_ip && byKey.has(k)) (hist.get(k) ?? hist.set(k, []).get(k)!).push({ ip: u.u_signup_ip, at: isoDate(u.u_usersince) });
+      }
+      for (const m of members) {
+        const n = networkFromHistory(hist.get(m.key) ?? [], opts.ipIntel);
+        if (n) { m.network = n; bump(info.counts, 'members with sign-in countries'); } else bump(info.counts, 'members with no sign-in IP to check');
+      }
+    } else bump(info.skipped, 'sign-in country check (IP database not loaded)');
 
     // Photos are stored inside the database. Main first, then in upload order.
     const albums = new Map<number, number>((await q(`SELECT pa_id, pa_access FROM PhotoAlbums`)).map((r) => [r.pa_id, r.pa_access]));

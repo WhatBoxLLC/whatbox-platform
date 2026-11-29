@@ -1,6 +1,7 @@
 // In-memory repositories. Used by tests and by the browser preview, where state is
 // snapshotted to localStorage. Each site gets its own MemorySiteRepo instance, mirroring
 // the one-database-per-site layout of production.
+import { pruneNetwork } from './network-risk';
 import type { AdminChallenge, AdminSession, ControlRepo, MemberQuery, MemberSession, SiteRepo } from './repo';
 import type { UsageKind, AuditEntry, EventRsvp, SiteEvent,
   AdminUser, Block, Favorite, Pass, ContactOptIn, ContentPage, Like, Member, Message, ModerationItem, Photo,
@@ -323,6 +324,7 @@ export class MemorySiteRepo implements SiteRepo {
     a.visitors = a.visitors.filter((x) => x.day >= keep);
     const stale = new Date(Date.parse(now) - 2 * 86400e3).toISOString();
     d.subscriptions = (d.subscriptions ?? []).filter((s) => !(s.status === 'pending' && s.createdAt < stale));
+    for (const m of d.members) if (m.network) { const n = pruneNetwork(m.network, new Date(now)); if (n) m.network = n; else delete m.network; }
     const lapsed: string[] = [];
     for (const s of d.subscriptions) {
       if (s.status === 'cancelled' && s.currentPeriodEnd && s.currentPeriodEnd < now) { s.status = 'expired'; s.updatedAt = now; lapsed.push(s.memberId); }

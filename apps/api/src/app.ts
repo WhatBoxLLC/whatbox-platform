@@ -58,7 +58,7 @@ export class PublicController extends SiteScoped {
     return this.p.signInWithProvider(await this.site(r), b.provider, String(b.idToken ?? ''), { ip: r.ip });
   }
   @Post('auth/verify') async verify(@Req() r: Request, @Body() b: { challengeId: string; code: string }) {
-    return this.p.verifyCode(await this.site(r), String(b.challengeId), String(b.code));
+    return this.p.verifyCode(await this.site(r), String(b.challengeId), String(b.code), { ip: r.ip });
   }
   @Post('auth/sign-out') async signOut(@Req() r: Request) {
     const t = bearer(r.headers.authorization);
@@ -223,6 +223,9 @@ export class AdminController {
   }
   @Post('sites/:site/moderation-recheck') async recheck(@Headers('authorization') a: string, @Param('site') s: string) {
     return this.p.adminRecheckModeration(await this.admin(a), s);
+  }
+  @Post('sites/:site/niche-checks') async nicheChecks(@Headers('authorization') a: string, @Param('site') s: string) {
+    return this.p.adminRunNicheChecks(await this.admin(a), s);
   }
   @Get('sites/:site/members') async members(@Headers('authorization') a: string, @Param('site') s: string, @Query('search') q?: string, @Query('page') page?: string) {
     return this.p.adminMembers(await this.admin(a), s, { search: q || undefined, page: Number(page) || 1 });

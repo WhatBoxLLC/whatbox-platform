@@ -2,6 +2,7 @@
 import { lookupPostal } from './geo';
 import { DEFAULT_MEMBERSHIP } from './rules';
 import { starterPages } from './starter-content';
+import { ACCESSIBILITY_FIELD, DATEALITTLE_NICHE, DISABILITY_DETAILS_FIELD, DWARFISM_TYPE_FIELD, HFRIENDS_NICHE, STATURE_FIELD, upgradeNicheFields } from './niche';
 import { DEFAULT_LICENSING } from './types';
 import type {
   AdminUser, ContentPage, Gender, Member, Message, ModerationItem, Photo, PrivateAccess, ProfileFieldDef, Site,
@@ -60,8 +61,9 @@ export const STATUS_FIELD: ProfileFieldDef = {
 
 /** Brings older site field definitions up to date. Returns true if anything changed. */
 export function upgradeSiteFields(site: Site): boolean {
+  const niche = upgradeNicheFields(site);
   const i = site.fields.findIndex((f) => f.key === 'hsv_status' && f.type === 'select');
-  if (i < 0) return false;
+  if (i < 0) return niche;
   site.fields[i] = { ...STATUS_FIELD, label: site.fields[i].label, order: site.fields[i].order };
   return true;
 }
@@ -112,9 +114,10 @@ export function seedSites(now: Date): Site[] {
         ground: '#F2F6FA', surface: '#FFFFFF', ink: '#16263A', sub: '#43556B', line: '#DCE4EE', accent: '#2F5D8A',
         accentSoft: '#E1EBF5', second: '#E0B23C', alert: '#9A4A2E', ...HFRIENDS_TYPE, radius: 10, style: 'accessible',
       },
-      settings: settings({ mode: 'standard', publicTeasers: true }),
+      settings: settings({ mode: 'standard', publicTeasers: true, niche: { ...HFRIENDS_NICHE } }),
       fields: [
-        { key: 'accessibility', label: 'About my disability', type: 'multiselect', options: ['Wheelchair user', 'Uses a mobility aid', 'Deaf or hard of hearing', 'Blind or low vision', 'Chronic illness', 'Neurodivergent', 'Prefer not to say'], filterable: true, showOnProfile: true, sensitive: true, section: 'details', order: 1 },
+        ACCESSIBILITY_FIELD,
+        DISABILITY_DETAILS_FIELD,
         ...commonFields(2),
       ],
       ownerIds: ['adm_owner'], createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
@@ -128,9 +131,10 @@ export function seedSites(now: Date): Site[] {
         accentSoft: '#F0E6F4', second: '#3E9C8C', alert: '#9A4A2E', headingFont: 'Nunito', bodyFont: 'Figtree', radius: 16, style: 'warm',
         fontsHref: 'https://fonts.googleapis.com/css2?family=Nunito:wght@700;800&family=Figtree:wght@400;500;600;700&display=swap',
       },
-      settings: settings({ mode: 'standard', publicTeasers: true }),
+      settings: settings({ mode: 'standard', publicTeasers: true, niche: { ...DATEALITTLE_NICHE } }),
       fields: [
-        { key: 'stature', label: 'Stature', type: 'select', options: ['Little person', 'Average height', 'Prefer not to say'], required: true, filterable: true, showOnProfile: true, section: 'details', order: 1 },
+        STATURE_FIELD,
+        DWARFISM_TYPE_FIELD,
         ...commonFields(2),
       ],
       ownerIds: ['adm_owner'], createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
@@ -219,6 +223,13 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
       else if (f.type === 'height') fields[f.key] = (gender === 'man' ? 170 : 155) + ((i * 37) % 23);
       else if (f.type === 'multiselect' && f.options) fields[f.key] = some(r, f.options.filter((o) => o !== 'Prefer not to say'), f.key === 'interests' ? 3 + Math.floor(r() * 3) : 1);
     }
+    // DateALittle demo people: height and type that match their stature, so the review checks stay quiet
+    if (typeof fields.stature === 'string') {
+      const base = fields.stature === 'Little person' ? 100 : fields.stature === 'Short stature' ? 142 : fields.stature === 'Average height' ? (gender === 'man' ? 170 : 158) : 0;
+      if (base) fields.height = base + ((i * 37) % 15); else delete fields.height;
+      if (fields.stature === 'Little person') fields.dwarfism_type = pick(r, ['Achondroplasia', 'Achondroplasia', 'Hypochondroplasia', 'Diastrophic dysplasia', 'Spondyloepiphyseal dysplasia (SED)', 'Prefer not to say']);
+      else delete fields.dwarfism_type;
+    }
     const online = r() < 0.3;
     const m: Member = {
       id: `m_${site.slug}_${i + 1}`, displayName: name, verifiedAt: t(60 * 24 * (20 + i)), profileComplete: true,
@@ -264,7 +275,7 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
     if (f.key === 'hsv_status') demo.fields[f.key] = ['HSV-1'];
     else if (f.key === 'interests') demo.fields[f.key] = ['Hiking', 'Cooking', 'Live music', 'Dogs'];
     else if (f.key === 'relationship_goal') demo.fields[f.key] = 'Long-term';
-    else if (f.type === 'height') demo.fields[f.key] = 180;
+    else if (f.type === 'height') demo.fields[f.key] = fieldDefs.some((d) => d.key === 'stature') ? 122 : 180;
     else if (f.type === 'select' && f.options) demo.fields[f.key] = f.options[0];
     else if (f.type === 'multiselect' && f.options) demo.fields[f.key] = [f.options[0]];
   }

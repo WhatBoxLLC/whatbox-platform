@@ -111,7 +111,17 @@ link)
   [ -n "$from" ] || from='{}'
   for d in "$@"; do
     m=$(sub "$d"); root="${m#mail.}"
-    st=$(dom show --domain-name "$m" --query "[verificationStates.Domain.status, verificationStates.SPF.status, verificationStates.DKIM.status, verificationStates.DKIM2.status]" -o tsv | tr '\n\t' '  ')
+    states() { dom show --domain-name "$m" --query "[verificationStates.Domain.status, verificationStates.SPF.status, verificationStates.DKIM.status, verificationStates.DKIM2.status]" -o tsv | tr '\n\t' '  '; }
+    st=$(states)
+    if [ "$(tr -s ' ' '\n' <<<"$st" | grep -cx Verified)" != 4 ]; then
+      # Not all verified yet: ask Azure to check the records that aren't (each check waits for its result).
+      i=0
+      for t in Domain SPF DKIM DKIM2; do
+        i=$((i+1)); [ "$(cut -d' ' -f$i <<<"$st")" = Verified ] && continue
+        dom initiate-verification --domain-name "$m" --verification-type "$t" -o none 2>&1 | grep -v WARNING || true
+      done
+      st=$(states)
+    fi
     if [ "$(tr -s ' ' '\n' <<<"$st" | grep -cx Verified)" != 4 ]; then echo "$m not verified yet ($st), skipped"; continue; fi
     if [ -z "$(az communication email domain sender-username list --email-service-name "$SVC" -g "$RG" --domain-name "$m" --query "[?name=='donotreply'||name=='DoNotReply'].name" -o tsv)" ]; then
       az communication email domain sender-username create --email-service-name "$SVC" -g "$RG" --domain-name "$m" \

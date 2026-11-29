@@ -1,6 +1,7 @@
 // Placeholder seed data. No real member data is used anywhere in the prototype.
 import { lookupPostal } from './geo';
 import { DEFAULT_MEMBERSHIP } from './rules';
+import { starterPages } from './starter-content';
 import { DEFAULT_LICENSING } from './types';
 import type {
   AdminUser, ContentPage, Gender, Member, Message, ModerationItem, Photo, PrivateAccess, ProfileFieldDef, Site,
@@ -29,6 +30,21 @@ function settings(over: Partial<SiteSettings>): SiteSettings {
     discover: { newMemberDays: 14, passCooldownDays: 30 },
     ...over,
   };
+}
+
+// HFriends uses Atkinson Hyperlegible, a typeface made by the Braille Institute for low-vision readers.
+const HFRIENDS_TYPE = {
+  headingFont: 'Atkinson Hyperlegible', bodyFont: 'Atkinson Hyperlegible',
+  fontsHref: 'https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap',
+};
+
+/** Brings an older site's look up to date: sets the layout style, and HFriends' old default fonts. Returns true if anything changed. */
+export function upgradeSiteTheme(site: Site): boolean {
+  let changed = false;
+  const tpl = seedSites(new Date()).find((t) => t.slug === site.slug);
+  if (!site.theme.style) { site.theme.style = tpl?.theme.style ?? (site.settings.mode === 'sensitive' ? 'discreet' : 'warm'); changed = true; }
+  if (site.slug === 'hfriends' && site.theme.headingFont === 'Libre Franklin' && site.theme.bodyFont === 'Figtree') { Object.assign(site.theme, HFRIENDS_TYPE); changed = true; }
+  return changed;
 }
 
 const tierRoll = (x: number): Tier => (x < 0.1 ? 'vip' : x < 0.25 ? 'paid' : 'free');
@@ -76,7 +92,7 @@ export function seedSites(now: Date): Site[] {
       theme: {
         ground: '#F6F3EE', surface: '#FFFFFF', ink: '#1E2629', sub: '#46524F', line: '#E4DED5', accent: '#22655F',
         accentSoft: '#E3EFEC', second: '#D98A5F', alert: '#9A4A2E', headingFont: 'Bricolage Grotesque', bodyFont: 'Figtree',
-        radius: 999, fontsHref: FONTS,
+        radius: 999, fontsHref: FONTS, style: 'discreet',
       },
       settings: settings({
         mode: 'sensitive', publicTeasers: false,
@@ -94,8 +110,7 @@ export function seedSites(now: Date): Site[] {
       audience: 'Dating and friendship for people with disabilities',
       theme: {
         ground: '#F2F6FA', surface: '#FFFFFF', ink: '#16263A', sub: '#43556B', line: '#DCE4EE', accent: '#2F5D8A',
-        accentSoft: '#E1EBF5', second: '#E0B23C', alert: '#9A4A2E', headingFont: 'Libre Franklin', bodyFont: 'Figtree', radius: 10,
-        fontsHref: 'https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@600;700&family=Figtree:wght@400;500;600;700&display=swap',
+        accentSoft: '#E1EBF5', second: '#E0B23C', alert: '#9A4A2E', ...HFRIENDS_TYPE, radius: 10, style: 'accessible',
       },
       settings: settings({ mode: 'standard', publicTeasers: true }),
       fields: [
@@ -110,7 +125,7 @@ export function seedSites(now: Date): Site[] {
       audience: 'Dating for little people and the people who love them',
       theme: {
         ground: '#FBF5F8', surface: '#FFFFFF', ink: '#2B1E2E', sub: '#5C4A5F', line: '#EBDDE5', accent: '#7A4E8C',
-        accentSoft: '#F0E6F4', second: '#3E9C8C', alert: '#9A4A2E', headingFont: 'Nunito', bodyFont: 'Figtree', radius: 16,
+        accentSoft: '#F0E6F4', second: '#3E9C8C', alert: '#9A4A2E', headingFont: 'Nunito', bodyFont: 'Figtree', radius: 16, style: 'warm',
         fontsHref: 'https://fonts.googleapis.com/css2?family=Nunito:wght@700;800&family=Figtree:wght@400;500;600;700&display=swap',
       },
       settings: settings({ mode: 'standard', publicTeasers: true }),
@@ -344,36 +359,5 @@ function seedEvents(site: Site, now: Date, members: Member[]): { events: SiteEve
 }
 
 function seedPages(site: Site, now: Date): ContentPage[] {
-  const at = now.toISOString();
-  const n = site.name;
-  const pages: ContentPage[] = [
-    { slug: 'about', kind: 'page', title: `About ${n}`, placement: 'footer', published: true, updatedAt: at,
-      summary: `${n} is ${site.audience.toLowerCase()}.`,
-      body: `${n} is ${site.audience.toLowerCase()}. It is part of the WhatBox network of niche dating communities.\n\nEvery member verifies an email address or phone number before they can browse, and our safety team reviews flagged messages and photos.\n\n[Site admin: tell your story here.]`,
-      seoTitle: `About ${n}`, seoDescription: `${site.audience}. Verified members, private photos you control.` },
-    { slug: 'privacy', kind: 'page', title: 'Privacy policy', placement: 'footer', published: true, updatedAt: at,
-      summary: 'How we handle your information.', body: '[Privacy policy text goes here. Have counsel review before launch.]' },
-    { slug: 'terms', kind: 'page', title: 'Terms of service', placement: 'footer', published: true, updatedAt: at,
-      summary: 'The rules for using the site.', body: '[Terms of service text goes here. Have counsel review before launch.]' },
-    { slug: 'safety-tips', kind: 'page', title: 'Safety tips', placement: 'footer', published: true, updatedAt: at,
-      summary: 'Simple habits that keep online dating safe.',
-      body: 'Meet somewhere public for the first few dates, and tell a friend where you will be.\n\nNever send money, gift cards or crypto to someone you met online, whatever the story.\n\nKeep the conversation on the site until you trust the person. Our screening cannot protect you on other apps.\n\nIf something feels off, report the member. Reports are private.' },
-    { slug: 'faq', kind: 'page', title: 'Common questions', placement: 'footer', published: true, updatedAt: at,
-      summary: 'Answers to what people ask most.',
-      body: `Is ${n} free?\nYes. Joining, browsing and messaging are free. [Describe any optional upgrade here.]\n\nCan anyone see my profile without an account?\n${site.settings.mode === 'sensitive' ? 'No. Profiles are only visible to verified, signed-in members.' : 'Only if you turn on a public teaser in your settings. It is off by default.'}\n\nWhy do you need my email or phone?\nTo send a one-time code that proves you are a real person. It is never shown to other members.` },
-  ];
-  if (site.slug === 'afterh') {
-    pages.push(
-      { slug: 'dating-after-diagnosis', kind: 'article', category: 'Getting started', title: 'Dating after an HSV diagnosis', placement: 'guides', published: true, updatedAt: at,
-        summary: 'A diagnosis changes less than it feels like on day one. Here is how members got back out there.',
-        body: '[Sample article. The site admin writes and edits this page in Owner Admin.]\n\nA diagnosis can feel like a door closing. Many members say the hardest part was the first conversation, which is exactly the part this community takes off the table.' },
-      { slug: 'talking-with-a-new-partner', kind: 'article', category: 'Relationships', title: 'Talking about HSV with a new partner', placement: 'guides', published: true, updatedAt: at,
-        summary: 'When and how to bring it up, for the times you date outside the community.',
-        body: '[Sample article. The site admin writes and edits this page in Owner Admin.]' },
-      { slug: 'spotting-romance-scams', kind: 'article', category: 'Safety', title: 'Spotting romance scams', placement: 'guides', published: true, updatedAt: at,
-        summary: 'Gift cards, overseas emergencies and "let\'s move to WhatsApp": the patterns to watch for.',
-        body: 'Scammers follow scripts. The most common: they work overseas (an oil rig, the military, a contract job), they fall for you fast, and then an emergency comes up that only money can fix.\n\nOn this site, messages that ask for money, gift cards or crypto are paused for review before they reach anyone.' },
-    );
-  }
-  return pages;
+  return starterPages(site, now);
 }

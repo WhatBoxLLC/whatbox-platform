@@ -19,7 +19,11 @@ export interface SiteTheme {
   bodyFont: string;
   radius: number; // button radius, 999 = pill
   fontsHref?: string; // Google Fonts stylesheet for the web
+  style?: SiteLandingStyle; // public site layout; sensitive sites are always 'discreet'
 }
+
+/** Public site layouts: discreet (sensitive sites), accessible (larger text, strong focus, plain shapes), warm (rounded, playful). */
+export type SiteLandingStyle = 'discreet' | 'accessible' | 'warm';
 
 // Membership tiers. Each site owner edits what each tier can do. Pricing is by tier, never by gender.
 export type Tier = 'free' | 'paid' | 'vip';
@@ -112,6 +116,7 @@ export interface Site {
   createdAt: string;
   status?: SiteStatus; // missing means active
   licensing?: SiteLicensing;
+  starterPages?: string[]; // starter page slugs already added once (so an admin's deletion sticks)
 }
 
 export type SiteStatus = 'active' | 'suspended';

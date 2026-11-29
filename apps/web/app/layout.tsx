@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
+import { landingStyle } from '@whatbox/core';
 import { appUrl, getPages, getSite } from '../lib/site';
 import './globals.css';
 
@@ -9,6 +10,7 @@ export async function generateMetadata(): Promise<Metadata> {
     title: { default: `${site.name}: ${site.audience}`, template: `%s | ${site.name}` },
     description: `${site.tagline} ${site.audience}. Verified members, private photos you control.`,
     openGraph: { siteName: site.name, type: 'website' },
+    robots: { index: true, follow: true },
   };
 }
 
@@ -30,30 +32,34 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const t = site.theme;
   const vars = {
     '--ground': t.ground, '--surface': t.surface, '--ink': t.ink, '--sub': t.sub, '--line': t.line, '--accent': t.accent,
-    '--accentSoft': t.accentSoft, '--heading': `'${t.headingFont}'`, '--body': `'${t.bodyFont}'`, '--radius': t.radius + 'px',
+    '--accentSoft': t.accentSoft, '--second': t.second, '--heading': `'${t.headingFont}'`, '--body': `'${t.bodyFont}'`, '--radius': t.radius + 'px',
   } as React.CSSProperties;
   const app = await appUrl();
+  const style = landingStyle(site);
+  const footer = pages.filter((p) => p.placement === 'footer');
   return (
     <html lang="en">
       <head>{t.fontsHref ? <link rel="stylesheet" href={t.fontsHref} /> : null}</head>
-      <body style={vars}>
+      <body style={vars} className={`style-${style}`}>
+        <a className="skip" href="#main">Skip to main content</a>
         <header className="top">
           <div className="wrap">
             <Logo name={site.name} accent={t.accent} second={t.second} />
             <nav className="nav" aria-label="Main">
               <a className="hide-sm" href="/#how">How it works</a>
-              <a className="hide-sm" href="/#privacy">Privacy</a>
+              <a className="hide-sm" href="/#privacy">{style === 'discreet' ? 'Privacy' : style === 'accessible' ? 'Built for everyone' : 'Why us'}</a>
               <a className="hide-sm" href="/guides">Guides</a>
               <a className="btn secondary" href={`${app}/join?mode=signin`}>Sign in</a>
             </nav>
           </div>
         </header>
-        <main>{children}</main>
+        <main id="main" tabIndex={-1}>{children}</main>
         <footer className="footer">
           <div className="wrap">
-            <strong style={{ color: '#fff', fontSize: 18 }}>{site.name}</strong>
+            <strong className="footer-name">{site.name}</strong>
             <span>{site.audience}. Part of the WhatBox network.</span>
-            <nav aria-label="Footer">{pages.filter((p) => p.placement === 'footer').map((p) => <a key={p.slug} href={`/${p.slug}`}>{p.title}</a>)}</nav>
+            {footer.length ? <nav aria-label="Footer">{footer.map((p) => <a key={p.slug} href={`/${p.slug}`}>{p.title}</a>)}<a href="/guides">Guides</a></nav> : null}
+            <small>© {new Date().getFullYear()} WhatBox, LLC</small>
           </div>
         </footer>
       </body>

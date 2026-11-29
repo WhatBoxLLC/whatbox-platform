@@ -531,7 +531,7 @@ function Pages({ api, site }: { api: AdminApi; site: Site }) {
                 <View style={{ flex: 1, minWidth: 200 }}>
                   <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
                     <Txt bold>{p.title}</Txt>
-                    <Badge label={p.placement === 'guides' ? 'Guide' : p.placement === 'footer' ? 'Footer' : 'Hidden'} tone="dark" />
+                    <Badge label={p.slug === 'home' ? 'Home page' : p.placement === 'guides' ? 'Guide' : p.placement === 'footer' ? 'Footer' : 'Hidden'} tone="dark" />
                     {!p.published ? <Badge label="Draft" tone="alert" /> : null}
                   </View>
                   <Txt sub size={13}>/{p.slug} · updated {relTime(p.updatedAt)}</Txt>
@@ -549,7 +549,9 @@ function Pages({ api, site }: { api: AdminApi; site: Site }) {
           <ChipPicker label="Where it appears" options={['guides', 'footer', 'none']} value={edit.placement} onChange={(v: any) => setEdit({ ...edit, placement: v, kind: v === 'guides' ? 'article' : 'page' })} />
           {edit.placement === 'guides' ? <Field label="Category" value={edit.category ?? ''} onChangeText={(v) => setEdit({ ...edit, category: v })} /> : null}
           <Field label="Summary" value={edit.summary} onChangeText={(v) => setEdit({ ...edit, summary: v })} hint="Shown on cards and used as the search-result description if you leave the SEO description empty." />
-          <Field label="Body" value={edit.body} onChangeText={(v) => setEdit({ ...edit, body: v })} multiline style={{ minHeight: 220, textAlignVertical: 'top' }} hint="Separate paragraphs with a blank line." />
+          <Field label="Body" value={edit.body} onChangeText={(v) => setEdit({ ...edit, body: v })} multiline style={{ minHeight: 220, textAlignVertical: 'top' }} hint={edit.slug === 'home'
+            ? 'Your home page. Title is the headline, Summary the intro. In the body: lines starting with "- " are the checklist, a line starting with "## " starts a section, and each card is a title line with its text on the next line. Leave a blank line between blocks.'
+            : 'Separate paragraphs with a blank line.'} />
           <Field label="SEO title (optional)" value={edit.seoTitle ?? ''} onChangeText={(v) => setEdit({ ...edit, seoTitle: v })} />
           <Field label="SEO description (optional)" value={edit.seoDescription ?? ''} onChangeText={(v) => setEdit({ ...edit, seoDescription: v })} />
           <Toggle label="Published" value={edit.published} onChange={(v) => setEdit({ ...edit, published: v })} />

@@ -1,0 +1,84 @@
+{
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "base": {
+      "node": "22.12.0"
+    },
+    "phone-test": {
+      "extends": "base",
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "environment": "preview"
+    },
+    "store": {
+      "extends": "base",
+      "distribution": "store",
+      "autoIncrement": true,
+      "environment": "production"
+    },
+    "afterh-test": {
+      "extends": "phone-test",
+      "env": {
+        "APP_SITE": "afterh",
+        "EXPO_PUBLIC_SITE": "afterh"
+      }
+    },
+    "afterh": {
+      "extends": "store",
+      "env": {
+        "APP_SITE": "afterh",
+        "EXPO_PUBLIC_SITE": "afterh"
+      }
+    },
+    "hfriends-test": {
+      "extends": "phone-test",
+      "env": {
+        "APP_SITE": "hfriends",
+        "EXPO_PUBLIC_SITE": "hfriends"
+      }
+    },
+    "hfriends": {
+      "extends": "store",
+      "env": {
+        "APP_SITE": "hfriends",
+        "EXPO_PUBLIC_SITE": "hfriends"
+      }
+    },
+    "datealittle-test": {
+      "extends": "phone-test",
+      "env": {
+        "APP_SITE": "datealittle",
+        "EXPO_PUBLIC_SITE": "datealittle"
+      }
+    },
+    "datealittle": {
+      "extends": "store",
+      "env": {
+        "APP_SITE": "datealittle",
+        "EXPO_PUBLIC_SITE": "datealittle"
+      }
+    }
+  },
+  "submit": {
+    "afterh": {
+      "android": {
+        "track": "internal"
+      }
+    },
+    "hfriends": {
+      "android": {
+        "track": "internal"
+      }
+    },
+    "datealittle": {
+      "android": {
+        "track": "internal"
+      }
+    }
+  }
+}

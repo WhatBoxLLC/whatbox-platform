@@ -5,6 +5,7 @@ import { appUrl, getPages, getSite } from '../lib/site';
 import { Measure } from './measure';
 import { UpdateBanner } from './UpdateBanner';
 import { AgeGate } from './AgeGate';
+import { AppBadges } from './AppBadges';
 import './globals.css';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -80,6 +81,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
                 {site.mode === 'adult' ? <a href="/report-content">Report content</a> : null}
               </nav>
             ) : null}
+            <AppBadges site={site} />
             <small>© {new Date().getFullYear()} WhatBox, LLC</small>
           </div>
         </footer>

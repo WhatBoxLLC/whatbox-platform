@@ -5,7 +5,7 @@
 import type { Metadata } from 'next';
 import { HOME_SLUG, landingStyle, type ContentPage, type PublicSite } from '@whatbox/core';
 import { appUrl, baseUrl, getPages, getSite } from '../lib/site';
-import { FriendsScene, MeetupScene } from './scenes';
+import { EveningScene, FriendsScene, MeetupScene } from './scenes';
 
 type Section = { heading: string; cards: { title: string; text: string }[] };
 
@@ -44,6 +44,7 @@ function Art({ style, image, alt }: { style: string; image?: string; alt?: strin
   if (image && /^(https:\/\/|\/(?!\/))\S+$/.test(image)) return <img className="scene photo" src={image} alt={alt ?? ''} />;
   if (style === 'accessible') return <FriendsScene />;
   if (style === 'warm') return <MeetupScene />;
+  if (style === 'evening') return <EveningScene />;
   return null;
 }
 

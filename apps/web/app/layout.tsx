@@ -11,7 +11,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const site = await getSite();
   return {
     title: { default: `${site.name}: ${site.audience}`, template: `%s | ${site.name}` },
-    description: `${site.tagline} ${site.audience}. Verified members, private photos you control.`,
+    description: `${site.tagline} ${site.audience.replace(/\.$/, '')}. Verified members, private photos you control.`,
     openGraph: { siteName: site.name, type: 'website' },
     robots: { index: true, follow: true },
   };
@@ -67,7 +67,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <footer className="footer">
           <div className="wrap">
             <strong className="footer-name">{site.name}</strong>
-            <span>{site.audience}. Part of the WhatBox network.</span>
+            <span>{site.audience.replace(/\.$/, '')}. Part of the WhatBox network.</span>
             {topics.length ? (
               <nav aria-label="Resources" className="footer-topics">
                 <a href="/guides"><strong>Resources</strong></a>

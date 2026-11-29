@@ -20,3 +20,4 @@ export * from './update-check';
 export * from './mail';
 export * from './safety-notice';
 export * from './network-risk';
+export * from './content';

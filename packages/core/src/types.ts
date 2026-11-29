@@ -396,6 +396,14 @@ export interface ContentPage {
   published: boolean;
   placement: 'footer' | 'guides' | 'none';
   updatedAt: string;
+  /** Date (YYYY-MM-DD) the facts were last checked. Shown as "Last reviewed" on articles. */
+  reviewedAt?: string;
+  /** Box shown above the article: 'medical' = not medical advice, 'products' = we are not paid by these sellers. */
+  notice?: 'medical' | 'products';
+  /** Where the facts come from, listed under the article. */
+  sources?: { title: string; url: string }[];
+  /** Slugs of articles to suggest at the end. Same-category articles fill the rest. */
+  related?: string[];
 }
 
 export interface VerificationChallenge {

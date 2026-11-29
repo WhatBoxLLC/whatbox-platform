@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { articleCategories, categorySlug, faqPairs, parseBody, parseInline, relatedArticles, seedSites, starterPages, type ContentPage } from '../src/index';
+
+const now = new Date('2026-11-29T00:00:00Z');
+
+test('body parser: headings, lists, Q&A, paragraphs', () => {
+  const blocks = parseBody('Intro text.\n\n## Section\nFirst para.\n\n- one\n- two\n\nIs it free?\nYes.\n\nLead in:\n- a\n- b');
+  assert.deepEqual(blocks.map((b) => b.type), ['paragraph', 'heading', 'paragraph', 'list', 'titled', 'paragraph', 'list']);
+  assert.deepEqual(parseInline('See [this](/faq), **bold** and [bad](javascript:alert(1)).').map((r) => r.type), ['text', 'link', 'text', 'bold', 'text', 'text', 'text']);
+});
+
+test('faq pairs come from question titles', () => {
+  const p = { body: 'Is it free?\nYes.\n\nWho runs it?\nWhatBox.\n\nNot a question\nText' } as ContentPage;
+  assert.deepEqual(faqPairs(p).map((f) => f.q), ['Is it free?', 'Who runs it?']);
+});
+
+for (const site of seedSites(now)) {
+  test(`${site.slug}: article library is large, linked and well formed`, () => {
+    const pages = starterPages(site, now);
+    const slugs = new Set(pages.map((p) => p.slug));
+    assert.equal(slugs.size, pages.length, 'duplicate slugs');
+    const guides = pages.filter((p) => p.placement === 'guides');
+    assert.ok(guides.length >= 18, `${site.slug} has ${guides.length} guides`);
+    assert.ok(articleCategories(pages).length >= 4);
+    for (const g of guides) {
+      const where = `${site.slug}/${g.slug}`;
+      assert.match(g.slug, /^[a-z0-9][a-z0-9-]{0,60}$/, where);
+      assert.ok(g.seoTitle && g.seoTitle.length <= 75, `${where} SEO title ${g.seoTitle?.length}`);
+      assert.ok(g.seoDescription && g.seoDescription.length >= 80 && g.seoDescription.length <= 170, `${where} SEO description ${g.seoDescription?.length}`);
+      assert.ok(g.category, where);
+      for (const r of g.related ?? []) assert.ok(slugs.has(r), `${where} related ${r} missing`);
+      for (const b of parseBody(g.body)) {
+        const texts = b.type === 'list' ? b.items : b.type === 'titled' ? [b.title, b.text] : [b.text];
+        for (const t of texts) for (const r of parseInline(t)) {
+          if (r.type !== 'link') continue;
+          if (r.href.startsWith('/')) assert.ok(slugs.has(r.href.slice(1)) || r.href === '/guides', `${where} links to missing ${r.href}`);
+          else assert.match(r.href, /^https:\/\//, `${where} ${r.href}`);
+        }
+      }
+      if (g.notice) assert.match(g.reviewedAt ?? '', /^\d{4}-\d{2}-\d{2}$/, `${where} needs a reviewed date`);
+      for (const s of g.sources ?? []) assert.match(s.url, /^https:\/\//, where);
+      assert.ok(!/\bmidget/i.test(g.body + g.title), `${where} uses a slur`);
+      assert.ok(relatedArticles(g, pages).length === 3, where);
+    }
+    assert.equal(categorySlug('Community & wellbeing'), 'community-and-wellbeing');
+  });
+}
+
+test('AfterH says plainly there is no cure', () => {
+  const pages = starterPages(seedSites(now).find((s) => s.slug === 'afterh')!, now);
+  for (const slug of ['is-there-a-cure-for-herpes', 'herpes-vaccine-and-cure-research', 'herpes-facts']) {
+    const p = pages.find((x) => x.slug === slug)!;
+    assert.match(p.body, /no cure/i, slug);
+    assert.equal(p.notice, 'medical', slug);
+  }
+});

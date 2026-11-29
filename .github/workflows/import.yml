@@ -35,6 +35,11 @@ on:
         description: "AfterH only: current SkaDate .sql dump in the imports container (blank to skip)"
         type: string
         default: ''
+      dead_signups:
+        description: "Members who signed up on the old site but never used it (left within the hour, no messages, unverified...)"
+        type: choice
+        options: [flag, suspend, remove]
+        default: flag
       skadate_photos:
         description: "AfterH only: zip of SkaDate's ow_userfiles folder in the imports container (blank: no photos)"
         type: string
@@ -61,6 +66,7 @@ jobs:
       LEGACY: ${{ inputs.legacy_backup }}
       SKADATE: ${{ inputs.skadate_dump }}
       SKAPHOTOS: ${{ inputs.skadate_photos }}
+      DEAD: ${{ inputs.dead_signups }}
       PREFIX: bundles/${{ inputs.site }}-${{ github.run_id }}
     steps:
       - uses: actions/checkout@v4
@@ -150,8 +156,8 @@ jobs:
           job="whatbox-$ENV-import"
           report="reports/$SITE-${{ github.run_id }}.json"
           case "$MODE" in
-            dry-run) args=(load --site "$SITE" --bundle "blob:$PREFIX" --dry-run --report-blob "$report") ;;
-            load)    args=(load --site "$SITE" --bundle "blob:$PREFIX" --report-blob "$report") ;;
+            dry-run) args=(load --site "$SITE" --bundle "blob:$PREFIX" --dead-signups "$DEAD" --dry-run --report-blob "$report") ;;
+            load)    args=(load --site "$SITE" --bundle "blob:$PREFIX" --dead-signups "$DEAD" --report-blob "$report") ;;
             remove)  args=(remove --site "$SITE" --report-blob "$report") ;;
           esac
           # The job reads (and deletes) this file, so its own settings and secrets stay untouched.

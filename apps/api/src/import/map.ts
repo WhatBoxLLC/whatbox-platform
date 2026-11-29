@@ -119,6 +119,13 @@ export function joinAbout(about: string[], meet: string | undefined, max = 2000)
 }
 
 /** Display names on the new platform: the old public username, tidied and capped. */
+/** SkaDate makes up short names like "h6jm" or "9b5kcu0s" at signup. Real picks like "mike77" are kept. */
+export function looksGenerated(username: string): boolean {
+  if (!/^[a-z0-9]{3,10}$/.test(username)) return false;
+  if (!/[aeiouy]/.test(username)) return true;
+  return /\d/.test(username.replace(/\d+$/, '')); // a digit somewhere other than the end
+}
+
 export function displayNameFrom(username: string): string {
   const s = username.replace(/[_.]+/g, ' ').replace(/\s+/g, ' ').trim();
   return (s || 'Member').slice(0, 30);

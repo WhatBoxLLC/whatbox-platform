@@ -53,10 +53,15 @@ export function mergeMembers(bundles: Bundle[]): MergedMember[] {
       if (m.ageMin === undefined) { m.ageMin = src.ageMin; m.ageMax = src.ageMax; }
       if (!m.location.city && !m.location.lat && !m.location.postal) m.location = src.location;
       if (!m.about) m.about = src.about;
-      if (!m.username) m.username = src.username;
+      // A name the member chose on one site beats one the other site made up.
+      if (!m.username || (m.usernameGenerated && src.username && !src.usernameGenerated)) {
+        m.username = src.username; m.usernameGenerated = src.usernameGenerated;
+      }
+      // Someone counts as a dead signup only if they never used ANY of the old sites.
+      const dead = m.flags.includes('dead_signup') && src.flags.includes('dead_signup');
       m.createdAt = minIso(m.createdAt, src.createdAt);
       m.lastActiveAt = maxIso(m.lastActiveAt, src.lastActiveAt);
-      m.flags = [...new Set([...m.flags, ...src.flags])];
+      m.flags = [...new Set([...m.flags, ...src.flags])].filter((f) => f !== 'dead_signup' || dead);
       cur.photos.push(...photos);
     }
   }
@@ -110,6 +115,8 @@ export interface LoadDeps {
   photos?: PhotoStore; // without it, photos are counted but not copied
   now: Date;
   dryRun: boolean;
+  /** Signups that never used the old site: flag them for review (default), suspend them, or leave them out. */
+  deadSignups?: 'flag' | 'suspend' | 'remove';
 }
 
 export interface LoadReport {
@@ -155,6 +162,20 @@ export async function loadBundles(bundles: Bundle[], d: LoadDeps): Promise<LoadR
       continue;
     }
     const src = g.m;
+    const dead = src.flags.includes('dead_signup');
+    if (dead) bump(report.members, 'never used the old site (signed up and left)');
+    if (dead && d.deadSignups === 'remove') {
+      for (const k of g.keys) idByKey.delete(k); // their likes and messages go too
+      if (existing && !d.dryRun) {
+        for (const p of await d.repo.listPhotos(existing.id)) if (p.blobKey) await d.photos?.delete(d.site, p.blobKey);
+        await d.repo.deleteMember(existing.id);
+      }
+      bump(report.members, existing ? 'removed (never used the old site)' : 'left out (never used the old site)');
+      continue;
+    }
+    // A made-up name is not shown: the member picks one at first sign-in.
+    const displayName = src.usernameGenerated ? '' : displayNameFrom(src.username);
+    if (!displayName) bump(report.members, 'old site made up their username (picks a name at first sign-in)');
     const gender: Gender = src.gender && isGender(src.gender) ? src.gender : 'woman';
     const place = await resolvePlace(d.geo, src.location);
     if (!place) bump(report.members, 'no usable location (asked on first sign-in)');
@@ -172,12 +193,12 @@ export async function loadBundles(bundles: Bundle[], d: LoadDeps): Promise<LoadR
     const member: Member = {
       ...(existing ?? {}),
       id,
-      displayName: displayNameFrom(src.username),
+      displayName,
       emailHash,
       emailEnc: existing?.emailEnc ?? await d.crypto.encrypt(g.email),
       verifiedAt: src.createdAt,
       // Incomplete profiles go through profile setup when the member first signs in.
-      profileComplete: !!place && ageOk && !missingRequired && src.gender !== null,
+      profileComplete: !!displayName && !!place && ageOk && !missingRequired && src.gender !== null,
       birthYear: ageOk ? birthYear : year - 30,
       gender,
       seeking: seekingFor(gender, src.seeking),
@@ -187,7 +208,7 @@ export async function loadBundles(bundles: Bundle[], d: LoadDeps): Promise<LoadR
       units: existing?.units ?? (place ? unitsForCountry(place.country) : undefined),
       about: src.about,
       fields,
-      status: existing?.status ?? 'active',
+      status: dead && d.deadSignups === 'suspend' ? 'suspended' : existing?.status ?? 'active',
       tier: existing?.tier ?? 'free',
       hideExplicit: existing?.hideExplicit ?? true,
       createdAt: src.createdAt,
@@ -200,6 +221,7 @@ export async function loadBundles(bundles: Bundle[], d: LoadDeps): Promise<LoadR
 
     if (src.flags.includes('not_approved')) flagItem(id, id, 'profile', 'Imported member: was waiting for approval on the old site', 'not approved on the old site');
     if (src.flags.includes('spam_suspected')) flagItem(id, id, 'profile', 'Imported member: flagged as possible spam on the old site', 'spam suspected on the old site');
+    if (dead && d.deadSignups !== 'suspend') flagItem(id, id, 'profile', 'Imported member: signed up on the old site but never used it (possible bot)', 'never used the old site');
     if (src.flags.includes('suspended')) flagItem(id, id, 'profile', 'Imported member: was suspended on the old site', 'suspended on the old site');
     if (member.about && findContactInfo(member.about).length) flagItem(id, id, 'profile', member.about.slice(0, 280), 'contact info in profile');
 

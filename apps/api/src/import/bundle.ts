@@ -30,6 +30,8 @@ export interface SrcMember {
   key: string; // "<source>:<old id>", used only to connect relations inside one run
   email: string;
   username: string; // the public name members knew them by; real names are not carried over
+  /** The old site made the username up (SkaDate does, e.g. "h6jm"); the member never chose it. */
+  usernameGenerated?: boolean;
   gender: SrcGender | null;
   seeking: SrcGender[];
   birthDate?: string; // YYYY-MM-DD
@@ -40,7 +42,8 @@ export interface SrcMember {
   fields: Record<string, string | string[] | number>;
   createdAt: string;
   lastActiveAt: string;
-  /** Things a moderator should look at, e.g. "not_approved" or "spam_suspected" on the old site. */
+  /** Things a moderator should look at, e.g. "not_approved" or "spam_suspected" on the old site.
+   *  "dead_signup": never really used the old site (left within the hour, no messages, unverified...). */
   flags: string[];
   photos: SrcPhoto[];
 }

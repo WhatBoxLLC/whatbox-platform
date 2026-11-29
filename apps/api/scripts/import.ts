@@ -131,6 +131,8 @@ async function argsFromBlob(): Promise<string[]> {
   };
   try {
     if (cmd === 'load') {
+      const deadSignups = (one(a, 'dead-signups', false) || 'flag') as 'flag' | 'suspend' | 'remove';
+      if (!['flag', 'suspend', 'remove'].includes(deadSignups)) throw new Error('--dead-signups must be flag, suspend or remove');
       const given: string[] = [];
       for (const b of a.bundle ?? []) {
         if (!b.startsWith('blob:')) { given.push(b); continue; }
@@ -142,7 +144,7 @@ async function argsFromBlob(): Promise<string[]> {
       const bundles = [];
       for (const d of dirs) bundles.push(await readBundle(d));
       const report = await loadBundles(bundles, {
-        site, repo, crypto: new SiteCrypto(keyProvider(), site.id), geo: new WorldGeo(), photos, now: new Date(), dryRun,
+        site, repo, crypto: new SiteCrypto(keyProvider(), site.id), geo: new WorldGeo(), photos, now: new Date(), dryRun, deadSignups,
       });
       await output(report);
     } else if (cmd === 'remove') {

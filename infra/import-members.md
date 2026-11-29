@@ -53,7 +53,7 @@ Note that the dev "Load demo data" deploy option wipes all member data on dev, i
 
 | Old site | New platform |
 |---|---|
-| Username | Display name (real names are not carried over) |
+| Username | Display name (real names are not carried over). SkaDate made up names like "h6jm" at signup; those are not shown, and the member picks a name at first sign-in (a name they chose on the older site wins) |
 | Email | Sign-in email (stored only as a keyed hash plus site-key encryption) |
 | Gender / looking for | Gender / looking for. Couples: not supported yet, left behind |
 | Birth date | Birth year (missing or under 18: asked at first sign-in) |
@@ -69,6 +69,12 @@ Note that the dev "Load demo data" deploy option wipes all member data on dev, i
 | Primary photo / other photos / private photos | Main / public / private (up to 1 + 6 + 6) |
 | Photos approved on the old site | Approved. Unapproved or explicit ones wait in moderation (explicit ones as private, since explicit photos are off on these sites) |
 | Interests (winks), favourites, blocks, profile views, private photo access, mailbox messages | Likes, favorites, blocks, views, granted private access, messages |
+
+**Dead signups** (SkaDate): accounts with three or more of: email never verified, gone within an hour of
+joining, never sent a message, no photo, not approved, almost no profile answers. The workflow's
+`dead_signups` input decides: `flag` (moderation item, the default), `suspend`, or `remove` (left out,
+and removed if an earlier run brought them in). Someone who used either old AfterH system is never a dead signup.
+AfterH was loaded with `remove` (Jeff, Nov 29).
 
 Every member starts on the Free tier (the paywall is off at launch).
 Imported members with contact details in "About me", or flagged on the old site (spam suspected,

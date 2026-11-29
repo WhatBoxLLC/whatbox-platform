@@ -6,7 +6,7 @@ import { DevKeyProvider, MemorySiteRepo, SiteCrypto, seedSites } from '@whatbox/
 import type { Bundle, SrcMember } from '../src/import/bundle';
 import {
   bits, cleanText, countryCode, joinAbout, legacyAccessibility, legacyGoal, legacyHeight, legacyKids, legacyStatus, legacyStature,
-  seekingFor, skadateGenders, skadateGoal, skadateHeight, skadateInterests, skadateStatus,
+  looksGenerated, seekingFor, skadateGenders, skadateGoal, skadateHeight, skadateInterests, skadateStatus,
 } from '../src/import/map';
 import { choosePhotos, keepFields, loadBundles, mergeMembers } from '../src/import/load';
 
@@ -99,4 +99,40 @@ test('loads into the named site only, and re-runs update instead of duplicating'
   assert.ok(m?.imported && m.profileComplete && m.city === 'Denver' && m.displayName === 'sunny');
   assert.notEqual(m.emailEnc, 'a@example.com');
   assert.equal((await repo.listMessagesInvolving(m.id)).length, 1);
+});
+
+test('names SkaDate made up are not shown, and dead signups can be left out', async () => {
+  assert.equal(looksGenerated('h6jm'), true);
+  assert.equal(looksGenerated('hbkzl'), true);
+  assert.equal(looksGenerated('9b5kcu0s'), true);
+  assert.equal(looksGenerated('mike77'), false);
+  assert.equal(looksGenerated('sunny'), false);
+  assert.equal(looksGenerated('Sunny_Day'), false);
+
+  // A real name from the older site replaces the made-up one; dead only if dead everywhere.
+  const merged = mergeMembers([
+    bundle('skadate', [src({ key: 'skadate:3', username: 'x7kq2', usernameGenerated: true, flags: ['dead_signup'] })]),
+    bundle('aspnetdating', [src({ key: 'legacy:3', username: 'sunny' })]),
+  ]);
+  assert.equal(merged[0].m.username, 'sunny');
+  assert.ok(!merged[0].m.flags.includes('dead_signup'));
+
+  const site = seedSites(new Date())[0];
+  const repo = new MemorySiteRepo();
+  const crypto = new SiteCrypto(new DevKeyProvider('test-only'), site.id);
+  const geo = { countries: async () => [], postal: async () => ({ id: 'z', name: 'Denver', region: 'CO', country: 'US', lat: 39.7, lng: -105, postal: '80202' }), search: async () => [], place: async () => null, nearest: async () => null };
+  const deps = { site, repo: repo as any, crypto, geo, now: new Date('2026-11-28T00:00:00Z'), dryRun: false };
+  const b = bundle('skadate', [
+    src({ key: 'skadate:1', username: 'h6jm', usernameGenerated: true, fields: { hsv_status: ['HSV-2'] } }),
+    src({ key: 'skadate:2', email: 'bot@example.com', username: 'q9zz', usernameGenerated: true, fields: { hsv_status: ['HSV-2'] }, flags: ['dead_signup'] }),
+  ]);
+  await loadBundles([b], deps); // first run keeps both (flagged)
+  const bot = await repo.findMemberByHash('email', await crypto.lookupHash('bot@example.com'));
+  assert.ok(bot);
+  const r = await loadBundles([b], { ...deps, deadSignups: 'remove' as const });
+  assert.equal(r.members['removed (never used the old site)'], 1);
+  assert.equal(await repo.findMemberByHash('email', await crypto.lookupHash('bot@example.com')), null);
+  const real = await repo.findMemberByHash('email', await crypto.lookupHash('a@example.com'));
+  assert.equal(real?.displayName, '');
+  assert.equal(real?.profileComplete, false); // picks a name at first sign-in
 });

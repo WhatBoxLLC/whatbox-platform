@@ -68,19 +68,30 @@ export function SiteDashboardView({ api, siteId, onModeration, onOpenMember, mem
   );
 }
 
-export function NetworkDashboardView({ api, title = 'All sites', onPickSite }: { api: AdminApi; title?: string; onPickSite?: (siteId: string) => void }) {
+// Platform view. Tiles, chart days and Details open the items behind the number, listed site by site:
+// each site's list is read from that site's own database, and nothing is merged across sites.
+export function NetworkDashboardView({ api, title = 'All sites', onPickSite, onOpenMember, onModeration, memberOpen }: {
+  api: AdminApi; title?: string; onPickSite?: (siteId: string) => void;
+  onOpenMember?: (siteId: string, memberId: string) => void; onModeration?: (siteId: string) => void; memberOpen?: boolean;
+}) {
   const { days, setDays, data, error } = usePeriod((d) => api.dashboardAll(d), [api]);
-  const [pick, setPick] = useState<{ metric: KpiMetric; day: string } | null>(null);
+  const [pick, setPick] = useState<Pick | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const open = (metric: KpiMetric, from?: string, to?: string) => data && setPick({ metric, from: from ?? data.from, to: to ?? from ?? data.to });
+  const leave = (go?: (id: string) => void) => (go ? (id: string) => { setPick(null); setWaiting(false); go(id); } : undefined);
   return (
     <View style={{ gap: 16 }}>
       <Header title={title} days={days} setDays={setDays} range={data ? periodLabel(data) : ''} />
       {error ? <ErrorText error={error} /> : !data ? <Loading /> : (
         <>
-          <Tiles d={data} />
+          <Tiles d={data} onModeration={() => setWaiting(true)} moderationMore="See by site ›"
+            onOpen={(m) => open(m, m === 'active' ? addDays(data.to, -29) : undefined, m === 'active' ? data.to : undefined)} />
           <SiteTable sites={data.sites} onPickSite={onPickSite} />
-          <ChartGrid series={data.series} totals={data.totals} today={data.days === 1} onDay={(metric, day) => setPick({ metric, day })} />
+          <ChartGrid series={data.series} totals={data.totals} today={data.days === 1} onDay={(m, day) => open(m, day)} onAll={(m) => open(m)} />
           <TrafficNote />
-          <SiteSplit data={data} pick={pick} onClose={() => setPick(null)} onPickSite={onPickSite ? (id) => { setPick(null); onPickSite(id); } : undefined} />
+          <NetworkDetailPanel api={api} sites={data.sites} pick={pick} setPick={setPick} today={data.to} hidden={memberOpen}
+            onOpenMember={onOpenMember} onPickSite={leave(onPickSite)} onModeration={leave(onModeration)} />
+          {waiting ? <WaitingBySite sites={data.sites} onClose={() => setWaiting(false)} onModeration={leave(onModeration)} /> : null}
         </>
       )}
     </View>
@@ -129,7 +140,7 @@ function Tile({ label, value, sub, onPress, more = 'See who ›' }: { label: str
     : <View style={{ flexGrow: 1, flexBasis: 160 }}>{card}</View>;
 }
 
-function Tiles({ d, onModeration, onOpen }: { d: SiteDashboard | NetworkDashboard; onModeration?: () => void; onOpen?: (m: KpiMetric) => void }) {
+function Tiles({ d, onModeration, onOpen, moderationMore = 'Open the queue ›' }: { d: SiteDashboard | NetworkDashboard; onModeration?: () => void; onOpen?: (m: KpiMetric) => void; moderationMore?: string }) {
   const go = (m: KpiMetric) => (onOpen ? () => onOpen(m) : undefined);
   const t = useTheme();
   return (
@@ -142,7 +153,7 @@ function Tiles({ d, onModeration, onOpen }: { d: SiteDashboard | NetworkDashboar
         <Card style={{ gap: 4, flexGrow: 1, borderColor: d.moderationWaiting ? '#F0D3A6' : t.line }} pad={16}>
           <Txt sub size={13}>Waiting for review</Txt>
           <H size={28} level={3}>{num(d.moderationWaiting)}</H>
-          <Txt size={13} color={d.moderationWaiting ? '#8A5A12' : '#23663F'} bold>{d.moderationWaiting ? (onModeration ? 'Open the queue ›' : 'In moderation queues') : 'Queue is clear'}</Txt>
+          <Txt size={13} color={d.moderationWaiting ? '#8A5A12' : '#23663F'} bold>{d.moderationWaiting ? (onModeration ? moderationMore : 'In moderation queues') : 'Queue is clear'}</Txt>
         </Card>
       </Pressable>
     </View>
@@ -513,25 +524,89 @@ function ModerationList({ d, onOpenMember, onModeration }: { d: KpiDetail; onOpe
   );
 }
 
-// Platform view: one day of one chart, split by site. Each row opens that site's own dashboard.
-function SiteSplit({ data, pick, onClose, onPickSite }: { data: NetworkDashboard; pick: { metric: KpiMetric; day: string } | null; onClose: () => void; onPickSite?: (id: string) => void }) {
+// Platform view: the same lists as one site's details, one section per site, each loaded from that site alone.
+type SiteDetail = { s: SiteDashboard; d?: KpiDetail; error?: string };
+
+function NetworkDetailPanel({ api, sites, pick, setPick, today, hidden, onOpenMember, onPickSite, onModeration }: {
+  api: AdminApi; sites: SiteDashboard[]; pick: Pick | null; setPick: (p: Pick | null) => void; today: string; hidden?: boolean;
+  onOpenMember?: (siteId: string, memberId: string) => void; onPickSite?: (id: string) => void; onModeration?: (id: string) => void;
+}) {
   const t = useTheme();
+  const [rows, setRows] = useState<SiteDetail[] | null>(null);
+  useEffect(() => {
+    if (!pick) return;
+    let live = true;
+    setRows(null);
+    Promise.all(sites.map((s) => api.dashboardDetail(s.siteId, pick.metric, pick.from, pick.to).then(
+      (d): SiteDetail => ({ s, d }),
+      (e): SiteDetail => ({ s, error: e instanceof ApiError ? e.message : 'Could not load the details.' }),
+    ))).then((r) => { if (live) setRows(r); });
+    return () => { live = false; };
+  }, [api, sites, pick]);
   if (!pick) return null;
-  const rows = data.sites.map((s) => ({ s, n: s.series.find((x) => x.day === pick.day)?.[pick.metric] ?? 0 })).sort((a, b) => b.n - a.n);
-  const total = rows.reduce((a, r) => a + r.n, 0);
+  const metric = pick.metric === 'views' || pick.metric === 'visits' ? 'visitors' : pick.metric;
+  const count = (r: SiteDetail) => (!r.d ? 0 : r.d.traffic ? (pick.metric === 'views' ? r.d.traffic.views : pick.metric === 'visits' ? r.d.traffic.visits : r.d.traffic.visitors) : r.d.total);
+  const sorted = rows ? [...rows].sort((a, b) => count(b) - count(a)) : null;
+  const total = sorted ? sorted.reduce((a, r) => a + count(r), 0) : null;
+  // Sites with nothing in the range share one line, so the lists that matter come first.
+  const shown = sorted?.filter((r) => r.error || !r.d || count(r) > 0) ?? [];
+  const empty = sorted?.filter((r) => !r.error && r.d && count(r) === 0) ?? [];
+  const note = shown.find((r) => r.d?.note)?.d?.note;
   return (
-    <Sheet title={TITLES[pick.metric]} sub={`${dayLabel(pick.day, true)} · ${num(total)} across all sites`} onClose={onClose}>
+    <Sheet hidden={hidden} title={TITLES[pick.metric]} sub={`${rangeLabel(pick)}${total !== null ? ` · ${num(total)} across all sites` : ''}`}
+      onClose={() => setPick(null)} nav={<DayNav pick={pick} setPick={setPick} today={today} />}>
+      {!sorted ? <Loading /> : null}
+      {note ? <Txt sub size={13}>{note}</Txt> : null}
+      {sorted && !shown.length ? <Card pad={16}><Txt sub size={14}>Nothing on any site on these days.</Txt></Card> : null}
+      {shown.map((r) => {
+        const open = onOpenMember ? (id: string) => onOpenMember(r.s.siteId, id) : undefined;
+        return (
+          <View key={r.s.siteId} style={{ gap: 10, paddingTop: 4 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: 1, borderColor: t.line, paddingBottom: 6 }}>
+              <H size={17} level={3} style={{ flex: 1 }}>{`${r.s.name}${r.d ? ` · ${num(count(r))}` : ''}`}</H>
+              {onPickSite ? <Btn label="Open site ›" size="sm" kind="ghost" onPress={() => onPickSite(r.s.siteId)} accessibilityLabel={`Open the ${r.s.name} dashboard`} /> : null}
+            </View>
+            {r.error || !r.d ? <ErrorText error={r.error ?? 'Could not load the details.'} /> : (
+              <>
+                {r.d.traffic || r.d.total > r.d.shown ? <DetailSummary d={r.d} metric={metric} /> : null}
+                {r.d.people ? <PeopleList d={r.d} onOpenMember={open} /> : null}
+                {r.d.messages ? <MessageList d={r.d} onOpenMember={open} /> : null}
+                {r.d.photos ? <PhotoGrid d={r.d} onOpenMember={open} /> : null}
+                {r.d.moderation ? <ModerationList d={r.d} onOpenMember={open} onModeration={onModeration ? () => onModeration(r.s.siteId) : undefined} /> : null}
+                {r.d.traffic ? (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+                    <TopList title="Public pages" empty="No page views on these days." rows={r.d.traffic.pages.map((p) => ({ label: p.path, value: p.views }))} />
+                    <TopList title="Where visitors came from" empty="No page views on these days." rows={r.d.traffic.referrers.map((x) => ({ label: x.host || 'Direct or unknown', value: x.views }))} />
+                  </View>
+                ) : null}
+              </>
+            )}
+          </View>
+        );
+      })}
+      {shown.length && empty.length ? <Txt sub size={13}>{`None on ${empty.map((r) => r.s.name).join(', ')}.`}</Txt> : null}
+    </Sheet>
+  );
+}
+
+// Platform view: what is waiting for review on each site. Each row opens that site's moderation queue.
+function WaitingBySite({ sites, onClose, onModeration }: { sites: SiteDashboard[]; onClose: () => void; onModeration?: (id: string) => void }) {
+  const t = useTheme();
+  const rows = [...sites].sort((a, b) => b.moderationWaiting - a.moderationWaiting);
+  const total = rows.reduce((a, s) => a + s.moderationWaiting, 0);
+  return (
+    <Sheet title="Waiting for review" sub={`${num(total)} across all sites`} onClose={onClose}>
       <Card pad={0} style={{ overflow: 'hidden' }}>
-        {rows.map(({ s, n }, i) => (
-          <Pressable key={s.siteId} onPress={onPickSite ? () => onPickSite(s.siteId) : undefined} disabled={!onPickSite}
-            accessibilityRole={onPickSite ? 'button' : undefined}
+        {rows.map((s, i) => (
+          <Pressable key={s.siteId} onPress={onModeration ? () => onModeration(s.siteId) : undefined} disabled={!onModeration}
+            accessibilityRole={onModeration ? 'button' : undefined} accessibilityLabel={onModeration ? `Open the ${s.name} moderation queue` : undefined}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderTopWidth: i ? 1 : 0, borderColor: t.line }}>
-            <Txt bold size={15} color={onPickSite ? t.accent : undefined} style={{ flex: 1 }}>{s.name}{onPickSite ? ' ›' : ''}</Txt>
-            <Txt bold size={15}>{num(n)}</Txt>
+            <Txt bold size={15} color={onModeration ? t.accent : undefined} style={{ flex: 1 }}>{s.name}{onModeration ? ' ›' : ''}</Txt>
+            <Txt bold size={15}>{num(s.moderationWaiting)}</Txt>
           </Pressable>
         ))}
       </Card>
-      <Txt sub size={13}>Open a site to see the members, messages or pages behind its number. Each site's details come only from that site's own records.</Txt>
+      <Txt sub size={13}>Open a site to work through its own queue.</Txt>
     </Sheet>
   );
 }

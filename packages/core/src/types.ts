@@ -517,6 +517,10 @@ export interface MemberCard {
   age: number;
   city: string;
   region: string;
+  /** ISO two-letter code. */
+  country: string;
+  /** Ready to show: "Bushnell, FL, USA". See placeLabel. */
+  place: string;
   miles: number | null;
   online: boolean;
   photoCount: number;

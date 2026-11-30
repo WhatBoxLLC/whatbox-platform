@@ -127,7 +127,7 @@ export default function ProfileScreen() {
                 ) : null}
               </View>
               {p.couple ? <Txt bold style={{ marginTop: 6 }}>{coupleLabel(p)}</Txt> : null}
-              <Txt sub style={{ marginTop: 6 }}>{[p.city, p.region].filter(Boolean).join(', ')}{p.miles !== null ? ` · ${awayLabel(p.miles, me!.member.unitsResolved, true)}` : ''}{p.online ? ' · Online now' : ''}</Txt>
+              <Txt sub style={{ marginTop: 6 }}>{p.place}{p.miles !== null ? ` · ${awayLabel(p.miles, me!.member.unitsResolved, true)}` : ''}{p.online ? ' · Online now' : ''}</Txt>
             </View>
 
             {preview ? (

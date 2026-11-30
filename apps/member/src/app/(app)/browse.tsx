@@ -1,9 +1,10 @@
 import { agesLabel, COUPLE_MIXES, coupleLabel, GENDERS, tierFor, type MemberCard, type SearchFilters, type SearchResult } from '@whatbox/core';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { awayLabel, DISTANCE_STEPS, distanceLabel } from '../../lib/distance';
 import { useSession } from '../../lib/session';
+import { tabStorage } from '../../lib/storage';
 import {
   Badge, Btn, Card, Check, ChipPicker, Field, Grid, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide,
 } from '../../ui/kit';
@@ -11,6 +12,16 @@ import {
 const SORTS: { label: string; value: NonNullable<SearchFilters['sort']> }[] = [
   { label: 'Recently active', value: 'recent' }, { label: 'Closest', value: 'closest' }, { label: 'New members', value: 'newest' },
 ];
+
+// Opening a profile leaves Browse, so its filters, results and scroll spot are kept here and put back
+// on return. Filters also go in the tab's storage on the web, so a page reload keeps them.
+interface Kept { key: string; filters: SearchFilters; res: SearchResult | null; y: number }
+let kept: Kept | null = null;
+const keptKey = (siteId: string, memberId: string) => `browse:${siteId}:${memberId}`;
+function keptFilters(key: string): SearchFilters | null {
+  if (kept?.key === key) return kept.filters;
+  try { const raw = tabStorage.get(key); return raw ? (JSON.parse(raw) as SearchFilters) : null; } catch { return null; }
+}
 
 export default function Browse() {
   const { api, me, site, refreshMe } = useSession();
@@ -21,12 +32,16 @@ export default function Browse() {
   const defaults = useCallback((): SearchFilters => ({
     seeking: me!.member.seeking, ageMin: me!.member.ageMin, ageMax: me!.member.ageMax, withinMiles: me!.member.maxMiles === undefined ? 50 : me!.member.maxMiles, withPhoto: true, onlineNow: false, everyone: !!me!.member.showEveryone, sort: 'recent', page: 1, pageSize: 12, fields: {},
   }), [me]);
-  const [filters, setFilters] = useState<SearchFilters>(defaults);
+  const key = keptKey(site.id, me!.member.id);
+  const [filters, setFilters] = useState<SearchFilters>(() => keptFilters(key) ?? defaults());
   const [draft, setDraft] = useState(filters);
   // Ages are typed as text so a box can be empty while you type; they're checked when you search.
   const [ageFrom, setAgeFrom] = useState(String(filters.ageMin ?? ''));
   const [ageTo, setAgeTo] = useState(String(filters.ageMax ?? ''));
-  const [res, setRes] = useState<SearchResult | null>(null);
+  const [res, setRes] = useState<SearchResult | null>(() => (kept?.key === key ? kept.res : null));
+  const scroller = useRef<{ scrollTo(o: { y: number; animated?: boolean }): void } | null>(null);
+  const scrollY = useRef(kept?.key === key ? kept.y : 0);
+  const restoreY = useRef(scrollY.current);
   const [showFilters, setShowFilters] = useState(false);
   const [showMore, setShowMore] = useState(false);
   // Closest and New members can be a paid feature; Recently active is for everyone.
@@ -34,12 +49,22 @@ export default function Browse() {
   const sortTier = tierFor(site.membership, (p) => p.sortBrowse !== false);
   const [sortLocked, setSortLocked] = useState(false);
 
-  const load = useCallback(async (f: SearchFilters) => {
-    setRes(null);
+  const load = useCallback(async (f: SearchFilters, quiet = false) => {
+    if (!quiet) setRes(null);
     // Always search for who they want to meet now, so a profile change shows up straight away.
-    setRes(await api.search({ ...f, seeking: me!.member.seeking }));
-  }, [api, me]);
-  useEffect(() => { load(filters); }, [filters, load]);
+    const r = await api.search({ ...f, seeking: me!.member.seeking });
+    setRes(r);
+    kept = { key, filters: f, res: r, y: quiet ? scrollY.current : 0 };
+  }, [api, me, key]);
+  // Coming back from a profile: show the kept results at once and refresh them in place.
+  const first = useRef(true);
+  useEffect(() => {
+    const quiet = first.current && kept?.key === key && kept.res !== null && kept.filters === filters;
+    first.current = false;
+    if (!quiet) { scrollY.current = 0; restoreY.current = 0; }
+    tabStorage.set(key, JSON.stringify(filters));
+    load(filters, quiet);
+  }, [filters, load, key]);
 
   const apply = () => {
     // Remember "include everyone" so Discover and the next visit follow it too.
@@ -55,6 +80,11 @@ export default function Browse() {
     const d = { ...defaults(), sort: filters.sort };
     setDraft(d); setAgeFrom(String(d.ageMin)); setAgeTo(String(d.ageMax)); setShowMore(false);
     setFilters(d);
+  };
+  // Note the scroll spot as they leave (the page reports 0 while it is being taken down).
+  const openProfile = (id: string) => {
+    if (kept?.key === key) kept.y = scrollY.current;
+    router.push(`/member/${id}`);
   };
   const filterable = site.fields.filter((f) => f.filterable && (f.type === 'select' || f.type === 'multiselect'));
   const moreCount = filterable.filter((f) => draft.fields?.[f.key]?.length).length;
@@ -118,7 +148,12 @@ export default function Browse() {
   const pages = res ? Math.max(1, Math.ceil(res.total / res.pageSize)) : 1;
 
   return (
-    <ScrollView contentContainerStyle={{ paddingBottom: 48 }}>
+    <ScrollView ref={scroller as any} contentContainerStyle={{ paddingBottom: 48 }} scrollEventThrottle={100}
+      // Put the scroll spot back once the cards have been laid out tall enough to reach it.
+      onContentSizeChange={(_w, h) => {
+        if (restoreY.current > 0 && h > restoreY.current) { const y = restoreY.current; restoreY.current = 0; scroller.current?.scrollTo({ y, animated: false }); }
+      }}
+      onScroll={(e) => { scrollY.current = e.nativeEvent.contentOffset.y; }}>
       <View style={{ maxWidth: 1200, width: '100%', alignSelf: 'center', paddingHorizontal: 20, paddingTop: 28, flexDirection: wide ? 'row' : 'column', gap: 28, alignItems: 'flex-start' }}>
         {wide ? <View style={{ width: 300, ...(Platform.OS === 'web' ? ({ position: 'sticky', top: 16 } as object) : {}) }}>{panel}</View> : null}
         <View style={{ flex: 1, width: '100%', gap: 18 }}>
@@ -153,7 +188,7 @@ export default function Browse() {
             </Card>
           ) : (
             <Grid min={230}>
-              {res.people.map((p) => <PersonCard key={p.id} p={p} width="100%" onLiked={(liked) => setRes({ ...res, people: res.people.map((x) => (x.id === p.id ? { ...x, likedByMe: liked } : x)) })} />)}
+              {res.people.map((p) => <PersonCard key={p.id} p={p} width="100%" onOpen={openProfile} onLiked={(liked) => setRes({ ...res, people: res.people.map((x) => (x.id === p.id ? { ...x, likedByMe: liked } : x)) })} />)}
             </Grid>
           )}
           {res && pages > 1 ? (
@@ -170,13 +205,13 @@ export default function Browse() {
   );
 }
 
-function PersonCard({ p, width, onLiked }: { p: MemberCard; width: any; onLiked: (v: boolean) => void }) {
+function PersonCard({ p, width, onOpen, onLiked }: { p: MemberCard; width: any; onOpen: (id: string) => void; onLiked: (v: boolean) => void }) {
   const { api, me } = useSession();
   const units = me!.member.unitsResolved;
   const t = useTheme();
   return (
     <View style={{ width, backgroundColor: t.surface, borderWidth: p.vip ? 2 : 1, borderColor: p.vip ? t.alert : t.line, borderRadius: 18, overflow: 'hidden' }}>
-      <Pressable accessibilityLabel={`View ${p.displayName}'s profile`} onPress={() => router.push(`/member/${p.id}`)}>
+      <Pressable accessibilityLabel={`View ${p.displayName}'s profile`} onPress={() => onOpen(p.id)}>
         <PhotoTile photo={p.mainPhoto} radius={0} style={{ height: 230 }} silhouette="72%">
           <View style={{ position: 'absolute', top: 12, left: 12, flexDirection: 'row', gap: 6 }}>
             {p.vip ? <Badge label="★ VIP" tone="alert" /> : null}
@@ -189,7 +224,7 @@ function PersonCard({ p, width, onLiked }: { p: MemberCard; width: any; onLiked:
       </Pressable>
       <View style={{ padding: 14, paddingTop: 12, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <Pressable onPress={() => router.push(`/member/${p.id}`)} style={{ flex: 1 }}>
+          <Pressable onPress={() => onOpen(p.id)} style={{ flex: 1 }}>
             <Txt bold size={18}>{p.displayName}, {agesLabel(p)}</Txt>
           </Pressable>
           <Pressable
@@ -199,7 +234,7 @@ function PersonCard({ p, width, onLiked }: { p: MemberCard; width: any; onLiked:
             <Icon name="heart" size={20} color={t.alert} stroke={2.2} />
           </Pressable>
         </View>
-        <Txt sub size={14}>{p.city}{p.miles !== null ? ` · ${awayLabel(p.miles, units)}` : ''}</Txt>
+        <Txt sub size={14} numberOfLines={2}>{p.place}{p.miles !== null ? ` · ${awayLabel(p.miles, units)}` : ''}</Txt>
         <Txt size={14} numberOfLines={1} style={{ marginTop: 2 }}>{p.headline}</Txt>
       </View>
     </View>

@@ -2,7 +2,7 @@
 // so the rules a member hits are the same everywhere.
 import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
-import { builtinGeo, countryName, unitsForCountry } from './geo';
+import { builtinGeo, countryName, placeLabel, unitsForCountry } from './geo';
 import { type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence } from './network-risk';
 import { takedownLookups, takedownSpamHints } from './takedown';
 import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
@@ -794,6 +794,7 @@ export class Platform {
       const main = mine.find((p) => p.kind === 'main');
       return {
         id: m.id, displayName: m.displayName, age: ageFromBirthYear(m.birthYear, now), city: m.city, region: m.region,
+        country: m.country || 'US', place: placeLabel(m),
         miles: ctx.me.lat || ctx.me.lng ? Math.round(milesBetween(ctx.me, m)) : null,
         online: now.getTime() - Date.parse(m.lastActiveAt) < ONLINE_WINDOW_MS,
         photoCount: mine.filter((p) => p.kind !== 'private').length,

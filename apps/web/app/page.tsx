@@ -1,23 +1,27 @@
 // Public, crawlable landing page. Member profiles never appear here on sensitive sites.
 // The copy comes from the site's "home" page, which the site admin edits in Owner Admin:
 //   title = headline, summary = intro, SEO title/description = what search engines show,
-//   body = "- " lines for the checklist, then "## Section" headings, each followed by "Title\ntext" cards.
+//   body = "- " lines for the checklist, then "## Section" headings, each followed by "Title\ntext" cards
+//   and/or plain paragraphs and "- " lists (shown as text under the cards; links work).
 import type { Metadata } from 'next';
-import { HOME_SLUG, landingStyle, type ContentPage, type PublicSite } from '@whatbox/core';
+import { faqPairs, HOME_SLUG, landingStyle, parseBody, type ContentPage, type PublicSite } from '@whatbox/core';
+import { Body, Rich } from './body';
 import { appUrl, baseUrl, getPages, getSite } from '../lib/site';
 import { AppBadges } from './AppBadges';
 import { ArcadeScene, EveningScene, FriendsScene, MeetupScene } from './scenes';
 
-type Section = { heading: string; cards: { title: string; text: string }[] };
+type Section = { heading: string; cards: { title: string; text: string }[]; prose: string[] };
 
 function parseHome(home: ContentPage | undefined) {
   const checks: string[] = [];
   const sections: Section[] = [];
   for (const block of (home?.body ?? '').split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean)) {
-    if (block.startsWith('## ')) { sections.push({ heading: block.slice(3).trim(), cards: [] }); continue; }
+    if (block.startsWith('## ')) { sections.push({ heading: block.slice(3).trim(), cards: [], prose: [] }); continue; }
     if (!sections.length) { block.split('\n').forEach((l) => l.trim() && checks.push(l.replace(/^[-*]\s*/, '').trim())); continue; }
-    const [title, ...rest] = block.split('\n');
-    sections[sections.length - 1].cards.push({ title: title.trim(), text: rest.join(' ').trim() });
+    const cur = sections[sections.length - 1];
+    const [first] = parseBody(block);
+    if (first?.type === 'titled') cur.cards.push({ title: first.title, text: first.text });
+    else cur.prose.push(block);
   }
   return { checks, sections };
 }
@@ -58,16 +62,23 @@ export default async function Home() {
   const home = pages.find((p) => p.slug === HOME_SLUG);
   const { checks, sections } = parseHome(home ?? { body: fallback(site) } as ContentPage);
   const guides = pages.filter((p) => p.placement === 'guides');
+  const featured = guides.slice(0, 6);
+  const base = await baseUrl();
   const faq = pages.find((p) => p.slug === 'faq');
-  const ld = { '@context': 'https://schema.org', '@type': 'WebSite', name: site.name, description: home?.seoDescription || site.audience };
-  const faqLd = faq ? {
+  const ld = [
+    { '@context': 'https://schema.org', '@type': 'WebSite', name: site.name, url: base + '/', description: home?.seoDescription || site.audience },
+    { '@context': 'https://schema.org', '@type': 'Organization', name: site.name, url: base + '/', parentOrganization: { '@type': 'Organization', name: 'WhatBox, LLC' } },
+  ];
+  const faqItems = faq ? parseBody(faq.body).flatMap((b) => (b.type === 'titled' ? [b] : [])) : [];
+  const pairs = faq ? faqPairs(faq) : [];
+  const faqLd = pairs.length ? {
     '@context': 'https://schema.org', '@type': 'FAQPage',
-    mainEntity: faq.body.split(/\n\n+/).map((qa) => { const [q, ...a] = qa.split('\n'); return { '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a.join(' ') } }; }),
+    mainEntity: pairs.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
   } : null;
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld) }} />
-      {faqLd ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }} /> : null}
+      {ld.map((d, i) => <script key={i} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(d).replace(/</g, '\\u003c') }} />)}
+      {faqLd ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd).replace(/</g, '\\u003c') }} /> : null}
       <div className="hero-band">
         <div className="wrap hero">
           <div className="hero-copy">
@@ -94,15 +105,16 @@ export default async function Home() {
         <section key={s.heading} className={i % 2 === 0 ? 'band' : undefined} id={i === 0 ? 'how' : i === 1 ? 'privacy' : undefined}>
           <div className="wrap section">
             <h2 className="section-title">{s.heading}</h2>
-            <div className={i === 0 ? 'cols steps' : 'cols'}>
+            {s.cards.length ? <div className={i === 0 ? 'cols steps' : 'cols'}>
               {s.cards.map((c, j) => i === 0 ? (
                 <div key={c.title} className="step">
-                  <span className="num" aria-hidden="true">{j + 1}</span><h3>{c.title}</h3><p className="muted" style={{ margin: 0 }}>{c.text}</p>
+                  <span className="num" aria-hidden="true">{j + 1}</span><h3>{c.title}</h3><p className="muted" style={{ margin: 0 }}><Rich text={c.text} /></p>
                 </div>
               ) : (
-                <div className="card" key={c.title}><h3>{c.title}</h3><p className="muted" style={{ margin: 0 }}>{c.text}</p></div>
+                <div className="card" key={c.title}><h3>{c.title}</h3><p className="muted" style={{ margin: 0 }}><Rich text={c.text} /></p></div>
               ))}
-            </div>
+            </div> : null}
+            {s.prose.length ? <div className="home-prose"><Body body={s.prose.join('\n\n')} /></div> : null}
           </div>
         </section>
       ))}
@@ -111,7 +123,7 @@ export default async function Home() {
         <section className="wrap section" id="guides">
           <h2 className="section-title">Guides and stories</h2>
           <div className="cols">
-            {guides.map((g) => (
+            {featured.map((g) => (
               <article className="card guide" key={g.slug}>
                 <span className="eyebrow small">{g.category}</span>
                 <h3><a href={`/${g.slug}`}>{g.title}</a></h3>
@@ -119,16 +131,14 @@ export default async function Home() {
               </article>
             ))}
           </div>
+          {guides.length > featured.length ? <p style={{ margin: 0, fontWeight: 700 }}><a href="/guides">All {guides.length} articles and resources</a></p> : null}
         </section>
       ) : null}
 
       {faq ? (
         <section className="wrap section narrow">
           <h2 className="section-title">Common questions</h2>
-          {faq.body.split(/\n\n+/).map((qa, i) => {
-            const [q, ...a] = qa.split('\n');
-            return <details key={q} open={i === 0}><summary>{q}</summary><p className="muted">{a.join(' ')}</p></details>;
-          })}
+          {faqItems.map((qa, i) => <details key={qa.title} open={i === 0}><summary>{qa.title}</summary><p className="muted"><Rich text={qa.text} /></p></details>)}
         </section>
       ) : null}
 

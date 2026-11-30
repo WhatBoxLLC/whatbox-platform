@@ -5,6 +5,7 @@
 import type { ContentPage, Site, SiteLandingStyle } from './types';
 import type { PageDraft } from './content';
 import { afterhArticles } from './articles/afterh';
+import { afterhHomeAndFaq, afterhLandingPages, afterhLegacyHomeAndFaq } from './articles/afterh-landing';
 import { hfriendsArticles } from './articles/hfriends';
 import { datealittleArticles } from './articles/datealittle';
 import { swingandscoreArticles } from './articles/swingandscore';
@@ -126,26 +127,7 @@ const terms = (n: string): Draft => ({
 function afterh(site: Site): Draft[] {
   const n = site.name;
   return [
-    {
-      slug: HOME_SLUG, kind: 'page', title: site.tagline, placement: 'none',
-      summary: 'Everyone here understands. So you can skip the disclosure worry and get to the good part: meeting someone who gets it.',
-      seoTitle: `${n}: Herpes dating for people living with HSV-1 or HSV-2`,
-      seoDescription: 'A private, verified dating community for people with herpes (HSV-1 or HSV-2). No public profiles, private photos you control, discreet billing.',
-      body: [
-        '- No public profiles. Members are only visible after you sign in.',
-        '- Every account is verified by email or phone before it can browse.',
-        '- Discreet billing name and private photos you control.',
-        '## How it works',
-        'Verify\nConfirm your email or phone with a one-time code. It keeps out bots and most scammers before they reach anyone.',
-        'Make a profile\nShare as much or as little as you like. Add a main photo, up to six public photos and up to six private ones.',
-        'Connect\nBrowse members near you, send a like, and start a conversation when it feels right.',
-        '## Private by design',
-        'Hidden from search engines\nProfiles live behind sign-in. Search engines only see these public pages.',
-        'Private photos, your call\nMembers ask to see them. You approve, and you can revoke access any time.',
-        'Scam screening\nMessages are checked for money requests, off-site contact pushes and copy-paste spam.',
-        `Discreet billing\nIf you upgrade, your statement shows "${site.settings.billingDescriptor}", not the site name.`,
-      ].join('\n\n'),
-    },
+    afterhHomeAndFaq(site)[0],
     {
       slug: 'about', kind: 'page', title: `About ${n}`, placement: 'footer',
       summary: `${n} is a private dating community for people living with HSV-1 or HSV-2.`,
@@ -157,19 +139,7 @@ function afterh(site: Site): Draft[] {
         `${n} is part of the WhatBox network of niche dating communities.`,
       ].join('\n\n'),
     },
-    {
-      slug: 'faq', kind: 'page', title: 'Common questions', placement: 'footer',
-      summary: 'Answers to what people ask most.',
-      seoTitle: `${n} questions: privacy, cost and how it works`,
-      seoDescription: 'Is AfterH free? Can anyone see my profile? Answers to the questions people ask most.',
-      body: [
-        `Is ${n} free?\nYes. Joining, browsing and messaging are free.`,
-        'Can anyone see my profile without an account?\nNo. Profiles are only visible to verified, signed-in members, and they never appear in search engines.',
-        'Do I have to share my status?\nYou choose what to show on your profile, including "Prefer not to say".',
-        'Why do you need my email or phone?\nTo send a one-time code that proves you are a real person. It is never shown to other members.',
-        `What shows on my bank statement?\n"${site.settings.billingDescriptor}", never the site name.`,
-      ].join('\n\n'),
-    },
+    afterhHomeAndFaq(site)[1],
     safetyTips(n),
     privacy(n, site.settings.billingDescriptor, 'Health information. Anything you share about your health is treated as sensitive. It is only shown to signed-in members, only if you choose to show it, and it is never used for advertising.'),
     terms(n),
@@ -202,6 +172,7 @@ function afterh(site: Site): Draft[] {
     },
     scamGuide(n),
     ...afterhArticles(site),
+    ...afterhLandingPages(site),
   ];
 }
 
@@ -652,8 +623,22 @@ export async function addPolicyNotices(
 }
 
 /**
+ * Earlier wordings of starter pages we have since rewritten. A page that still reads exactly like one of these was
+ * never edited by an admin, so the deploy may bring it up to date. An edited page is never touched.
+ */
+function previousStarterVersions(site: Site): Map<string, Draft[]> {
+  const out = new Map<string, Draft[]>();
+  const old = site.slug === 'afterh' ? afterhLegacyHomeAndFaq(site) : [];
+  for (const d of old) out.set(d.slug, [...(out.get(d.slug) ?? []), d]);
+  return out;
+}
+
+const sameText = (a: Draft, b: ContentPage) =>
+  a.title === b.title && a.summary === b.summary && a.body === b.body && (a.seoTitle ?? '') === (b.seoTitle ?? '') && (a.seoDescription ?? '') === (b.seoDescription ?? '');
+
+/**
  * Adds the starter pages a site doesn't have yet. Safe to run on every deploy:
- * - a page an admin edited is never touched (an unedited old placeholder page is replaced)
+ * - a page an admin edited is never touched (an unedited old placeholder or earlier starter wording is replaced)
  * - a page added before (listed in site.starterPages) is never added again, so admin deletions stick
  * Returns the slugs it wrote; the caller saves the site if site.starterPages changed.
  */
@@ -663,12 +648,13 @@ export async function addStarterPages(
   const existing = new Map((await repo.listPages()).map((p) => [p.slug, p]));
   const done = new Set(site.starterPages ?? []);
   const wrote: string[] = [];
+  const previous = previousStarterVersions(site);
   for (const p of starterPages(site, now)) {
     const cur = existing.get(p.slug);
-    const replace = cur && isPlaceholderPage(cur);
+    const replace = cur && (isPlaceholderPage(cur) || (previous.get(p.slug) ?? []).some((old) => sameText(old, cur)));
     if (cur && !replace) { done.add(p.slug); continue; }
     if (!cur && done.has(p.slug)) continue;
-    await repo.savePage(p);
+    await repo.savePage(cur && !isPlaceholderPage(cur) ? { ...p, published: cur.published } : p);
     done.add(p.slug);
     wrote.push(p.slug);
   }

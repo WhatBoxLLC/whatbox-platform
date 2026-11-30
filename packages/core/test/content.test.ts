@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { articleCategories, categorySlug, faqPairs, parseBody, parseInline, relatedArticles, seedSites, starterPages, type ContentPage } from '../src/index';
+import { addStarterPages, articleCategories, categorySlug, faqPairs, parseBody, parseInline, relatedArticles, seedSites, starterPages, type ContentPage } from '../src/index';
 
 const now = new Date('2026-11-29T00:00:00Z');
 
@@ -54,4 +54,46 @@ test('AfterH says plainly there is no cure', () => {
     assert.match(p.body, /no cure/i, slug);
     assert.equal(p.notice, 'medical', slug);
   }
+});
+
+test('AfterH search landing pages: unique, linked, honest about the cure, FAQ markup', () => {
+  const site = seedSites(now).find((s) => s.slug === 'afterh')!;
+  const pages = starterPages(site, now);
+  const slugs = new Set(pages.map((p) => p.slug));
+  const landing = pages.filter((p) => p.placement === 'landing');
+  assert.ok(landing.length >= 7);
+  const titles = new Set(landing.map((p) => p.seoTitle));
+  assert.equal(titles.size, landing.length, 'each landing page needs its own SEO title');
+  for (const p of [...landing, pages.find((x) => x.slug === 'home')!, pages.find((x) => x.slug === 'faq')!]) {
+    assert.match(p.body, /no cure/i, p.slug);
+    assert.ok(!/\d[\d,.]*\s*(million|members)/i.test(p.body), `${p.slug} must not claim member counts`);
+    for (const b of parseBody(p.body)) {
+      const texts = b.type === 'list' ? b.items : b.type === 'titled' ? [b.title, b.text] : [b.text];
+      for (const t of texts) for (const r of parseInline(t)) if (r.type === 'link' && r.href.startsWith('/')) assert.ok(slugs.has(r.href.slice(1)), `${p.slug} -> ${r.href}`);
+    }
+    if (p.placement === 'landing') {
+      assert.ok(faqPairs(p).length >= 2 || p.slug === 'positive-singles-alternative', `${p.slug} FAQ`);
+      assert.ok(p.seoTitle!.length <= 70 && p.seoDescription!.length <= 165, p.slug);
+      for (const r of p.related ?? []) assert.ok(slugs.has(r), `${p.slug} related ${r}`);
+    }
+  }
+  assert.ok(faqPairs(pages.find((x) => x.slug === 'faq')!).length >= 8);
+  assert.deepEqual(parseBody('1. one\n2. two').map((b) => b.type === 'list' && b.ordered), [true]);
+});
+
+test('an unedited old AfterH home page and FAQ are upgraded; edited ones are kept', async () => {
+  const { afterhLegacyHomeAndFaq } = await import('../src/articles/afterh-landing');
+  const site = seedSites(now).find((s) => s.slug === 'afterh')!;
+  const at = '2026-11-01T00:00:00Z';
+  const [home, faq] = afterhLegacyHomeAndFaq(site).map((d) => ({ ...d, published: true, updatedAt: at }) as ContentPage);
+  const edited = { ...faq, body: faq.body + '\n\nCan I bring my dog?\nYes.' };
+  const pages = new Map<string, ContentPage>([['home', home], ['faq', edited]]);
+  const repo = { async listPages() { return [...pages.values()]; }, async savePage(p: ContentPage) { pages.set(p.slug, p); } };
+  site.starterPages = [...starterPages(site, now).map((p) => p.slug)];
+  const wrote = await addStarterPages(site, repo, now);
+  assert.ok(wrote.includes('home'));
+  assert.ok(!wrote.includes('faq'));
+  assert.match(pages.get('home')!.seoTitle!, /Herpes Dating Site/);
+  assert.match(pages.get('faq')!.body, /bring my dog/);
+  assert.deepEqual(await addStarterPages(site, repo, now), [], 'second deploy changes nothing');
 });

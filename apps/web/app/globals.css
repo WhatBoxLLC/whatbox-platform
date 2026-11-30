@@ -183,8 +183,9 @@ summary{font-weight:700;cursor:pointer}
 /* Phone app placeholders (AppBadges.tsx) */
 .app-badges{display:grid;gap:8px}
 .app-badges-title{font-weight:700;font-size:15px}
-.app-badges-row{display:flex;flex-wrap:wrap;gap:10px}
-.app-badge{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:6px 14px;border-radius:10px;border:1.5px dashed currentColor;font-weight:700;font-size:15px;line-height:1.15;opacity:.9}
-.app-badge small{display:block;font-weight:500;font-size:11px;letter-spacing:.02em}
+.app-badges-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-width:420px}
+.join .app-badges-row{max-width:none}
+.app-badge{display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:6px 10px;border-radius:10px;border:1.5px dashed currentColor;font-weight:700;font-size:15px;line-height:1.15;opacity:.9}
+.app-badge small{display:block;white-space:nowrap;font-weight:500;font-size:11px;letter-spacing:.02em}
 .join .app-badges{border-top:1px solid var(--line);padding-top:14px;color:var(--sub)}
 .join .app-badges .app-badge{color:var(--ink)}

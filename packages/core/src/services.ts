@@ -2060,7 +2060,7 @@ export class Platform {
     if (raw.messagePairs) {
       out.messages = raw.messagePairs.map((p) => ({ ...p, fromName: name(p.fromId), toName: name(p.toId) }));
       out.shown = out.messages.reduce((t, r) => t + r.n, 0);
-      out.note = 'Who wrote to whom, not what they wrote. To read a conversation, open the member and use Review messages (it is logged).';
+      out.note = 'Who wrote to whom. Tap a row to read that conversation (read-only; each one you open is recorded in the audit log).';
     }
     if (raw.photos) {
       out.photos = raw.photos.flatMap((p) => {

@@ -14,7 +14,7 @@ import { adminApi, IS_PREVIEW } from '../../lib/backend';
 import { storage } from '../../lib/storage';
 import { PlatformPanel } from '../../ui/PlatformPanel';
 import { AuditList } from '../../ui/AuditList';
-import { NetworkDashboardView, SiteDashboardView } from '../../ui/Dashboard';
+import { NetworkDashboardView, SiteDashboardView, type OpenConversation } from '../../ui/Dashboard';
 import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
 import {
   Avatar, Badge, Btn, Card, Check, Chip, ChipPicker, ErrorText, Field, fonts, H, Icon, Loading, Notice, PhotoTile,
@@ -128,6 +128,8 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
   const showPlatform = () => { if (!platformView && confirmLeave()) setPlatformView(true); };
   const [dashMember, setDashMember] = useState<string | null>(null);
   const [netMember, setNetMember] = useState<{ siteId: string; memberId: string } | null>(null);
+  // A conversation opened from the dashboard's Messages sent list. It steps aside while a profile is open on top.
+  const [convo, setConvo] = useState<OpenConversation | null>(null);
   const pickTab = (k: Tab) => { if (k === tab && !platformView) return; if (!confirmLeave()) return; setTab(k); setPlatformView(false); };
   const [site, setSite] = useState<Site | null>(null);
   const [stats, setStats] = useState<SiteStats | null>(null);
@@ -202,7 +204,8 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
               <H size={28}>WhatBox platform</H>
               <NetworkDashboardView api={api} title="All sites at a glance" onPickSite={(id) => { pickSite(id); setTab('overview'); }}
                 onModeration={(id) => { pickSite(id); setTab('moderation'); }}
-                onOpenMember={(id, member) => setNetMember({ siteId: id, memberId: member })} memberOpen={!!netMember} />
+                onOpenMember={(id, member) => setNetMember({ siteId: id, memberId: member })} onOpenConversation={setConvo} memberOpen={!!netMember || !!convo} />
+              <ConversationPanel api={api} convo={netMember ? null : convo} onClose={() => setConvo(null)} onOpenMember={(id, member) => setNetMember({ siteId: id, memberId: member })} />
               {netMember ? <MemberProfilePanel api={api} siteId={netMember.siteId} memberId={netMember.memberId} onClose={() => setNetMember(null)} /> : null}
               <PlatformPanel api={api} onSitesChanged={reload} />
             </>
@@ -214,7 +217,8 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
           </View>
           {!site || !siteId ? <Loading /> : (
             <>
-              {tab === 'overview' ? <><SiteDashboardView api={api} siteId={siteId} onModeration={() => setTab('moderation')} onOpenMember={setDashMember} memberOpen={!!dashMember} />
+              {tab === 'overview' ? <><SiteDashboardView api={api} siteId={siteId} onModeration={() => setTab('moderation')} onOpenMember={setDashMember} onOpenConversation={setConvo} memberOpen={!!dashMember || !!convo} />
+                <ConversationPanel api={api} convo={dashMember ? null : convo} onClose={() => setConvo(null)} onOpenMember={(_, member) => setDashMember(member)} />
                 <MemberProfilePanel api={api} siteId={siteId} memberId={dashMember} onClose={() => setDashMember(null)} /><Overview stats={stats} site={site} go={pickTab} /><AuditList api={api} siteId={siteId} refreshKey={site} /></> : null}
               {tab === 'moderation' ? <Moderation api={api} siteId={siteId} niche={!!site.settings.niche} onChange={reloadStats} /> : null}
               {tab === 'members' ? <Members api={api} siteId={siteId} /> : null}
@@ -922,24 +926,7 @@ function MessageReview({ api, siteId, memberId, name }: { api: AdminApi; siteId:
       {open ? (
         <>
           <Pressable onPress={() => setOpen(null)} accessibilityRole="button"><Txt bold size={14} color={t.accent}>← All conversations</Txt></Pressable>
-          {!msgs ? <Loading /> : msgs.map((m) => {
-            const mine = m.fromId === memberId;
-            const contact = findContactInfo(m.body);
-            return (
-              <View key={m.id} style={{ alignSelf: mine ? 'flex-start' : 'flex-end', maxWidth: '85%', gap: 2 }}>
-                <View style={{ backgroundColor: mine ? '#FFF4E5' : t.ground, borderRadius: 12, padding: 10, borderWidth: m.flags.length ? 1.5 : 0, borderColor: t.alert }}>
-                  <Txt sub size={12}>{mine ? name : open.otherName} · {new Date(m.at).toLocaleString()}</Txt>
-                  <Highlighted text={m.body} matches={contact} />
-                </View>
-                {m.held || m.flags.length ? (
-                  <View style={{ flexDirection: 'row', gap: 4, flexWrap: 'wrap', alignSelf: mine ? 'flex-start' : 'flex-end' }}>
-                    {m.held ? <Badge label="held, not delivered" tone="dark" /> : null}
-                    {m.flags.map((f) => <Badge key={f} label={f.replace('_', ' ')} tone="alert" />)}
-                  </View>
-                ) : null}
-              </View>
-            );
-          })}
+          {!msgs ? <Loading /> : <Thread msgs={msgs} memberId={memberId} name={name} otherName={open.otherName} />}
         </>
       ) : !rows ? <Loading /> : rows.length === 0 ? <Txt sub size={14}>No messages.</Txt> : rows.map((r) => (
         <Pressable key={r.otherId} onPress={() => setOpen(r)} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, borderTopWidth: 1, borderColor: t.line }}>
@@ -952,6 +939,78 @@ function MessageReview({ api, siteId, memberId, name }: { api: AdminApi; siteId:
         </Pressable>
       ))}
     </View>
+  );
+}
+
+/** Message bubbles of one conversation, oldest first: flags, held messages and contact info highlighted. */
+function Thread({ msgs, memberId, name, otherName }: { msgs: AdminMessageRow[]; memberId: string; name: string; otherName: string }) {
+  const t = useTheme();
+  if (!msgs.length) return <Txt sub size={14}>No messages.</Txt>;
+  return (
+    <>
+      {msgs.map((m) => {
+        const mine = m.fromId === memberId;
+        const contact = findContactInfo(m.body);
+        return (
+          <View key={m.id} style={{ alignSelf: mine ? 'flex-start' : 'flex-end', maxWidth: '85%', gap: 2 }}>
+            <View style={{ backgroundColor: mine ? '#FFF4E5' : t.surface, borderRadius: 12, padding: 10, borderWidth: m.flags.length ? 1.5 : 1, borderColor: m.flags.length ? t.alert : t.line }}>
+              <Txt sub size={12}>{mine ? name : otherName} · {new Date(m.at).toLocaleString()}</Txt>
+              <Highlighted text={m.body} matches={contact} />
+            </View>
+            {m.held || m.flags.length ? (
+              <View style={{ flexDirection: 'row', gap: 4, flexWrap: 'wrap', alignSelf: mine ? 'flex-start' : 'flex-end' }}>
+                {m.held ? <Badge label="held, not delivered" tone="dark" /> : null}
+                {m.flags.map((f) => <Badge key={f} label={f.replace('_', ' ')} tone="alert" />)}
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+    </>
+  );
+}
+
+
+
+/** One conversation opened straight from the dashboard's Messages sent list. Opening it is recorded in the audit log. */
+function ConversationPanel({ api, convo, onClose, onOpenMember }: { api: AdminApi; convo: OpenConversation | null; onClose: () => void; onOpenMember: (siteId: string, id: string) => void }) {
+  const t = useTheme();
+  const wide = useWide();
+  const [msgs, setMsgs] = useState<AdminMessageRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    setMsgs(null); setError(null);
+    if (convo) api.memberConversation(convo.siteId, convo.fromId, convo.toId).then(setMsgs, (e) => setError(e instanceof ApiError ? e.message : 'Could not load the conversation.'));
+  }, [api, convo]);
+  if (!convo) return null;
+  const who = (id: string, name: string) => (
+    <Pressable onPress={() => onOpenMember(convo.siteId, id)} accessibilityRole="link" accessibilityLabel={`Open ${name}'s profile`}>
+      <Txt bold size={14} color={t.accent}>{name}</Txt>
+    </Pressable>
+  );
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <View style={{ flex: 1, backgroundColor: 'rgba(10,14,13,0.55)', alignItems: 'center', justifyContent: 'center', padding: wide ? 32 : 0 }}>
+        <View style={{ backgroundColor: t.ground, borderRadius: wide ? 18 : 0, width: '100%', maxWidth: 720, maxHeight: '100%', flex: wide ? undefined : 1, overflow: 'hidden' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderColor: t.line, gap: 10, backgroundColor: t.surface }}>
+            <View style={{ flex: 1, gap: 4 }}>
+              <H size={20} level={2}>{`${convo.fromName} and ${convo.toName}`}</H>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                <Txt sub size={14}>Profiles:</Txt>{who(convo.fromId, convo.fromName)}<Txt sub size={14}>·</Txt>{who(convo.toId, convo.toName)}
+              </View>
+            </View>
+            <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close conversation" style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="x" />
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
+            <Txt sub size={13}>Read-only, for safety reviews. Nothing is marked as read, and opening this conversation is recorded in the audit log.</Txt>
+            <ErrorText error={error} />
+            {error ? null : !msgs ? <Loading /> : <Thread msgs={msgs} memberId={convo.fromId} name={convo.fromName} otherName={convo.toName} />}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
   );
 }
 

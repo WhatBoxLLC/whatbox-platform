@@ -37,10 +37,14 @@ function usePeriod<T>(load: (days: number) => Promise<T>, deps: unknown[]) {
 }
 
 type Pick = { metric: KpiMetric; from: string; to: string };
+/** A sender and recipient pair from the Messages sent list, to read their conversation (the admin screen logs it). */
+export type OpenConversation = { siteId: string; fromId: string; fromName: string; toId: string; toName: string };
+type MessagePair = NonNullable<KpiDetail['messages']>[number];
 
 // memberOpen: the admin has a member's profile open on top, so the details sheet steps aside until it closes.
-export function SiteDashboardView({ api, siteId, onModeration, onOpenMember, memberOpen }: {
-  api: AdminApi; siteId: string; onModeration?: () => void; onOpenMember?: (memberId: string) => void; memberOpen?: boolean;
+export function SiteDashboardView({ api, siteId, onModeration, onOpenMember, onOpenConversation, memberOpen }: {
+  api: AdminApi; siteId: string; onModeration?: () => void; onOpenMember?: (memberId: string) => void;
+  onOpenConversation?: (c: OpenConversation) => void; memberOpen?: boolean;
 }) {
   const { days, setDays, data, error } = usePeriod((d) => api.dashboard(siteId, d), [api, siteId]);
   const [pick, setPick] = useState<Pick | null>(null);
@@ -61,7 +65,8 @@ export function SiteDashboardView({ api, siteId, onModeration, onOpenMember, mem
           </View>
           <TrafficNote since={data.trafficSince} />
           <DetailPanel api={api} siteId={siteId} pick={pick} setPick={setPick} today={data.to} hidden={memberOpen}
-            onOpenMember={onOpenMember} onModeration={onModeration ? () => { setPick(null); onModeration(); } : undefined} />
+            onOpenMember={onOpenMember} onModeration={onModeration ? () => { setPick(null); onModeration(); } : undefined}
+            onOpenPair={onOpenConversation ? (m) => onOpenConversation({ siteId, ...pairOf(m) }) : undefined} />
         </>
       )}
     </View>
@@ -70,9 +75,10 @@ export function SiteDashboardView({ api, siteId, onModeration, onOpenMember, mem
 
 // Platform view. Tiles, chart days and Details open the items behind the number, listed site by site:
 // each site's list is read from that site's own database, and nothing is merged across sites.
-export function NetworkDashboardView({ api, title = 'All sites', onPickSite, onOpenMember, onModeration, memberOpen }: {
+export function NetworkDashboardView({ api, title = 'All sites', onPickSite, onOpenMember, onOpenConversation, onModeration, memberOpen }: {
   api: AdminApi; title?: string; onPickSite?: (siteId: string) => void;
-  onOpenMember?: (siteId: string, memberId: string) => void; onModeration?: (siteId: string) => void; memberOpen?: boolean;
+  onOpenMember?: (siteId: string, memberId: string) => void; onOpenConversation?: (c: OpenConversation) => void;
+  onModeration?: (siteId: string) => void; memberOpen?: boolean;
 }) {
   const { days, setDays, data, error } = usePeriod((d) => api.dashboardAll(d), [api]);
   const [pick, setPick] = useState<Pick | null>(null);
@@ -90,13 +96,15 @@ export function NetworkDashboardView({ api, title = 'All sites', onPickSite, onO
           <ChartGrid series={data.series} totals={data.totals} today={data.days === 1} onDay={(m, day) => open(m, day)} onAll={(m) => open(m)} />
           <TrafficNote />
           <NetworkDetailPanel api={api} sites={data.sites} pick={pick} setPick={setPick} today={data.to} hidden={memberOpen}
-            onOpenMember={onOpenMember} onPickSite={leave(onPickSite)} onModeration={leave(onModeration)} />
+            onOpenMember={onOpenMember} onOpenConversation={onOpenConversation} onPickSite={leave(onPickSite)} onModeration={leave(onModeration)} />
           {waiting ? <WaitingBySite sites={data.sites} onClose={() => setWaiting(false)} onModeration={leave(onModeration)} /> : null}
         </>
       )}
     </View>
   );
 }
+
+const pairOf = (m: MessagePair) => ({ fromId: m.fromId, fromName: m.fromName, toId: m.toId, toName: m.toName });
 
 const periodLabel = (d: { from: string; to: string }) => (d.from === d.to ? `Today, ${dayLabel(d.to, true)}, so far` : `${dayLabel(d.from)} to ${dayLabel(d.to, true)}`);
 
@@ -367,9 +375,9 @@ function DayNav({ pick, setPick, today }: { pick: Pick; setPick: (p: Pick) => vo
   );
 }
 
-function DetailPanel({ api, siteId, pick, setPick, today, onOpenMember, onModeration, hidden }: {
+function DetailPanel({ api, siteId, pick, setPick, today, onOpenMember, onOpenPair, onModeration, hidden }: {
   api: AdminApi; siteId: string; pick: Pick | null; setPick: (p: Pick | null) => void; today: string; hidden?: boolean;
-  onOpenMember?: (id: string) => void; onModeration?: () => void;
+  onOpenMember?: (id: string) => void; onOpenPair?: (m: MessagePair) => void; onModeration?: () => void;
 }) {
   const [data, setData] = useState<KpiDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -389,7 +397,7 @@ function DetailPanel({ api, siteId, pick, setPick, today, onOpenMember, onModera
           <DetailSummary d={data} metric={metric} />
           {data.note ? <Txt sub size={13}>{data.note}</Txt> : null}
           {data.people ? <PeopleList d={data} onOpenMember={onOpenMember} /> : null}
-          {data.messages ? <MessageList d={data} onOpenMember={onOpenMember} /> : null}
+          {data.messages ? <MessageList d={data} onOpenMember={onOpenMember} onOpenPair={onOpenPair} /> : null}
           {data.photos ? <PhotoGrid d={data} onOpenMember={onOpenMember} /> : null}
           {data.moderation ? <ModerationList d={data} onOpenMember={onOpenMember} onModeration={onModeration} /> : null}
           {data.traffic ? (
@@ -461,22 +469,33 @@ function PeopleList({ d, onOpenMember }: { d: KpiDetail; onOpenMember?: (id: str
   );
 }
 
-function MessageList({ d, onOpenMember }: { d: KpiDetail; onOpenMember?: (id: string) => void }) {
+function MessageList({ d, onOpenMember, onOpenPair }: { d: KpiDetail; onOpenMember?: (id: string) => void; onOpenPair?: (m: MessagePair) => void }) {
   const t = useTheme();
   if (!d.messages!.length) return <Card pad={16}><Txt sub size={14}>No messages on these days.</Txt></Card>;
   return (
     <Card pad={0} style={{ overflow: 'hidden' }}>
-      {d.messages!.map((m, i) => (
-        <View key={m.fromId + '>' + m.toId} style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, padding: 12, borderTopWidth: i ? 1 : 0, borderColor: t.line }}>
-          <MemberName id={m.fromId} name={m.fromName} onOpenMember={onOpenMember} />
-          <Txt sub size={15}>to</Txt>
-          <MemberName id={m.toId} name={m.toName} onOpenMember={onOpenMember} />
-          <View style={{ flex: 1, minWidth: 8 }} />
-          {m.held ? <Badge label={`${m.held} held`} tone="alert" /> : null}
-          {m.flagged && m.flagged !== m.held ? <Badge label={`${m.flagged} flagged`} /> : null}
-          <Txt size={14}>{`${num(m.n)} message${m.n === 1 ? '' : 's'} · last ${timeLabel(m.lastAt)}`}</Txt>
-        </View>
-      ))}
+      {d.messages!.map((m, i) => {
+        const row = (
+          <>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <MemberName id={m.fromId} name={m.fromName} onOpenMember={onOpenMember} />
+              <Txt sub size={15}>to</Txt>
+              <MemberName id={m.toId} name={m.toName} onOpenMember={onOpenMember} />
+              <View style={{ flex: 1, minWidth: 8 }} />
+              {m.held ? <Badge label={`${m.held} held`} tone="alert" /> : null}
+              {m.flagged && m.flagged !== m.held ? <Badge label={`${m.flagged} flagged`} /> : null}
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <Txt size={14} style={{ flex: 1 }}>{`${num(m.n)} message${m.n === 1 ? '' : 's'} · last ${timeLabel(m.lastAt)}`}</Txt>
+              {onOpenPair ? <Txt size={14} bold color={t.accent}>Read ›</Txt> : null}
+            </View>
+          </>
+        );
+        const style = { gap: 6, padding: 12, borderTopWidth: i ? 1 : 0, borderColor: t.line };
+        return onOpenPair
+          ? <Pressable key={m.fromId + '>' + m.toId} onPress={() => onOpenPair(m)} accessibilityRole="button" accessibilityLabel={`Read the conversation between ${m.fromName} and ${m.toName}`} style={style}>{row}</Pressable>
+          : <View key={m.fromId + '>' + m.toId} style={style}>{row}</View>;
+      })}
     </Card>
   );
 }
@@ -527,9 +546,10 @@ function ModerationList({ d, onOpenMember, onModeration }: { d: KpiDetail; onOpe
 // Platform view: the same lists as one site's details, one section per site, each loaded from that site alone.
 type SiteDetail = { s: SiteDashboard; d?: KpiDetail; error?: string };
 
-function NetworkDetailPanel({ api, sites, pick, setPick, today, hidden, onOpenMember, onPickSite, onModeration }: {
+function NetworkDetailPanel({ api, sites, pick, setPick, today, hidden, onOpenMember, onOpenConversation, onPickSite, onModeration }: {
   api: AdminApi; sites: SiteDashboard[]; pick: Pick | null; setPick: (p: Pick | null) => void; today: string; hidden?: boolean;
-  onOpenMember?: (siteId: string, memberId: string) => void; onPickSite?: (id: string) => void; onModeration?: (id: string) => void;
+  onOpenMember?: (siteId: string, memberId: string) => void; onOpenConversation?: (c: OpenConversation) => void;
+  onPickSite?: (id: string) => void; onModeration?: (id: string) => void;
 }) {
   const t = useTheme();
   const [rows, setRows] = useState<SiteDetail[] | null>(null);
@@ -570,7 +590,7 @@ function NetworkDetailPanel({ api, sites, pick, setPick, today, hidden, onOpenMe
               <>
                 {r.d.traffic || r.d.total > r.d.shown ? <DetailSummary d={r.d} metric={metric} /> : null}
                 {r.d.people ? <PeopleList d={r.d} onOpenMember={open} /> : null}
-                {r.d.messages ? <MessageList d={r.d} onOpenMember={open} /> : null}
+                {r.d.messages ? <MessageList d={r.d} onOpenMember={open} onOpenPair={onOpenConversation ? (m) => onOpenConversation({ siteId: r.s.siteId, ...pairOf(m) }) : undefined} /> : null}
                 {r.d.photos ? <PhotoGrid d={r.d} onOpenMember={open} /> : null}
                 {r.d.moderation ? <ModerationList d={r.d} onOpenMember={open} onModeration={onModeration ? () => onModeration(r.s.siteId) : undefined} /> : null}
                 {r.d.traffic ? (

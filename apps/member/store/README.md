@@ -8,6 +8,7 @@ Adult sites (SwingAndScore) stay web-only: explicit photos never go to the apps.
 | AfterH | AfterH | com.whatbox.afterh | `afterh-test`, `afterh` |
 | HFriends | HFriends | com.whatbox.hfriends | `hfriends-test`, `hfriends` |
 | DateALittle | DateALittle | com.whatbox.datealittle | `datealittle-test`, `datealittle` |
+| Player2Dating | Player2Dating | com.whatbox.player2dating | `player2dating-test`, `player2dating` |
 
 - `store/apps.js` lists the apps. `app.config.js` turns `app.json` into one of them using `APP_SITE`.
 - `<site>-test` makes a phone test build: an Android APK anyone can install from a link, and an

@@ -17,4 +17,9 @@ module.exports = {
     bundleId: 'com.whatbox.datealittle',
     ground: '#FBF5F8', accent: '#7A4E8C', second: '#3E9C8C',
   },
+  player2dating: {
+    name: 'Player2Dating',
+    bundleId: 'com.whatbox.player2dating',
+    ground: '#F5F4FB', accent: '#5B3FD9', second: '#12A99B',
+  },
 };

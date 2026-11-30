@@ -71,6 +71,22 @@
         "APP_SITE": "datealittle",
         "EXPO_PUBLIC_SITE": "datealittle"
       }
+    },
+    "player2dating-test": {
+      "extends": "phone-test",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
+        "APP_SITE": "player2dating",
+        "EXPO_PUBLIC_SITE": "player2dating"
+      }
+    },
+    "player2dating": {
+      "extends": "store",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
+        "APP_SITE": "player2dating",
+        "EXPO_PUBLIC_SITE": "player2dating"
+      }
     }
   },
   "submit": {
@@ -91,6 +107,14 @@
       }
     },
     "datealittle": {
+      "android": {
+        "track": "internal"
+      },
+      "ios": {
+        "appleTeamId": "35P9HDJ8R6"
+      }
+    },
+    "player2dating": {
       "android": {
         "track": "internal"
       },

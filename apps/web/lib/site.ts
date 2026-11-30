@@ -39,7 +39,8 @@ export async function getPage(slug: string) {
 
 export async function baseUrl() {
   const h = await headers();
-  const host = h.get('x-forwarded-host') ?? h.get('host') ?? 'localhost:3000';
+  // www. is redirected to the bare domain (next.config.ts), so canonical URLs never carry it.
+  const host = (h.get('x-forwarded-host') ?? h.get('host') ?? 'localhost:3000').replace(/^www\./, '');
   const proto = h.get('x-forwarded-proto') ?? (host.startsWith('localhost') ? 'http' : 'https');
   return `${proto}://${host}`;
 }

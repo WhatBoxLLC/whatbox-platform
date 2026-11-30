@@ -21,7 +21,10 @@ export function Body({ body }: { body: string }) {
     <div className="prose">
       {parseBody(body).map((b, i) => {
         if (b.type === 'heading') return b.level === 2 ? <h2 key={i}><Rich text={b.text} /></h2> : <h3 key={i}><Rich text={b.text} /></h3>;
-        if (b.type === 'list') return <ul key={i}>{b.items.map((t, j) => <li key={j}><Rich text={t} /></li>)}</ul>;
+        if (b.type === 'list') {
+          const items = b.items.map((t, j) => <li key={j}><Rich text={t} /></li>);
+          return b.ordered ? <ol key={i}>{items}</ol> : <ul key={i}>{items}</ul>;
+        }
         if (b.type === 'titled') return <div key={i} className="qa"><h3><Rich text={b.title} /></h3><p><Rich text={b.text} /></p></div>;
         return <p key={i}><Rich text={b.text} /></p>;
       })}

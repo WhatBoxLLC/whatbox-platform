@@ -472,11 +472,16 @@ export interface ContentPage {
   title: string;
   summary: string;
   body: string; // markdown-ish plain text, paragraphs split on blank lines
+  /** Guides: the topic. Search landing pages: the short link label used in the footer. */
   category?: string;
   seoTitle?: string;
   seoDescription?: string;
   published: boolean;
-  placement: 'footer' | 'guides' | 'none';
+  /** landing = a search landing page, linked from the home page and the footer's search links.
+   *  local = a state or city page, linked from the "near me" hub and from each other. */
+  placement: 'footer' | 'guides' | 'landing' | 'local' | 'none';
+  /** Keep this page out of search engines (noindex, left out of the sitemap), e.g. a local page still too thin. */
+  noindex?: boolean;
   updatedAt: string;
   /** Date (YYYY-MM-DD) the facts were last checked. Shown as "Last reviewed" on articles. */
   reviewedAt?: string;

@@ -1368,7 +1368,7 @@ function Pages({ api, site }: { api: AdminApi; site: Site }) {
                 <View style={{ flex: 1, minWidth: 200 }}>
                   <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
                     <Txt bold>{p.title}</Txt>
-                    <Badge label={p.slug === 'home' ? 'Home page' : p.placement === 'guides' ? 'Guide' : p.placement === 'footer' ? 'Footer' : 'Hidden'} tone="dark" />
+                    <Badge label={p.slug === 'home' ? 'Home page' : p.placement === 'guides' ? 'Guide' : p.placement === 'footer' ? 'Footer' : p.placement === 'landing' ? 'Search page' : p.placement === 'local' ? 'Local page' : 'Hidden'} tone="dark" />
                     {!p.published ? <Badge label="Draft" tone="alert" /> : null}
                   </View>
                   <Txt sub size={13}>/{p.slug} · updated {relTime(p.updatedAt)}</Txt>
@@ -1383,8 +1383,8 @@ function Pages({ api, site }: { api: AdminApi; site: Site }) {
         <Card style={{ gap: 14 }}>
           <Field label="Title" value={edit.title} onChangeText={(v) => setEdit({ ...edit, title: v, slug: edit.updatedAt ? edit.slug : v.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) })} />
           <Field label="Web address" value={edit.slug} onChangeText={(v) => setEdit({ ...edit, slug: v })} hint={`https://${site.domains[0]}/${edit.slug || '…'}`} editable={!edit.updatedAt} />
-          <ChipPicker label="Where it appears" options={['guides', 'footer', 'none']} value={edit.placement} onChange={(v: any) => setEdit({ ...edit, placement: v, kind: v === 'guides' ? 'article' : 'page' })} />
-          {edit.placement === 'guides' ? <Field label="Category" value={edit.category ?? ''} onChangeText={(v) => setEdit({ ...edit, category: v })} /> : null}
+          <ChipPicker label="Where it appears" options={['guides', 'landing', 'local', 'footer', 'none']} value={edit.placement} onChange={(v: any) => setEdit({ ...edit, placement: v, kind: v === 'guides' ? 'article' : 'page' })} />
+          {edit.placement === 'guides' || edit.placement === 'landing' || edit.placement === 'local' ? <Field label={edit.placement === 'guides' ? 'Category' : 'Short name'} value={edit.category ?? ''} onChangeText={(v) => setEdit({ ...edit, category: v })} /> : null}
           <Field label="Summary" value={edit.summary} onChangeText={(v) => setEdit({ ...edit, summary: v })} hint="Shown on cards and used as the search-result description if you leave the SEO description empty." />
           <Field label="Body" value={edit.body} onChangeText={(v) => setEdit({ ...edit, body: v })} multiline style={{ minHeight: 220, textAlignVertical: 'top' }} hint={edit.slug === 'home'
             ? 'Your home page. Title is the headline, Summary the intro. In the body: lines starting with "- " are the checklist, a line starting with "## " starts a section, and each card is a title line with its text on the next line. Leave a blank line between blocks.'
@@ -1404,6 +1404,7 @@ function Pages({ api, site }: { api: AdminApi; site: Site }) {
             </>
           ) : null}
           <Toggle label="Published" value={edit.published} onChange={(v) => setEdit({ ...edit, published: v })} />
+          <Toggle label="Hide from search engines" value={!!edit.noindex} onChange={(v) => setEdit({ ...edit, noindex: v || undefined })} />
           <ErrorText error={error} />
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
             <Btn label="Save page" onPress={async () => { try { setPages(await api.savePage(site.id, edit)); setEdit(null); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); } }} />

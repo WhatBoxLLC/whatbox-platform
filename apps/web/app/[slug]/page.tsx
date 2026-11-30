@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { categorySlug, faqPairs, HOME_SLUG, readingMinutes, relatedArticles } from '@whatbox/core';
-import { baseUrl, getPage, getPages, getSite } from '../../lib/site';
+import { appUrl, baseUrl, getPage, getPages, getSite } from '../../lib/site';
 import { Body } from '../body';
 
 type Props = { params: Promise<{ slug: string }> };
@@ -19,6 +19,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: { absolute: title.length > 50 ? title : `${title} | ${(await getSite()).name}` },
     description,
     alternates: { canonical: url },
+    ...(page.noindex ? { robots: { index: false, follow: true } } : {}),
     openGraph: { title, description, url, type: page.kind === 'article' ? 'article' : 'website', ...(page.kind === 'article' ? { modifiedTime: page.updatedAt } : {}) },
     twitter: { card: 'summary', title, description },
   };
@@ -52,7 +53,14 @@ export default async function ContentPage({ params }: Props) {
   }
   const faq = faqPairs(page);
   if (faq.length >= 2) ld.push({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) });
+  const isLanding = page.placement === 'landing' || page.placement === 'local';
   const related = isArticle ? relatedArticles(page, pages) : [];
+  // Search landing pages: a join card, then the page's chosen siblings (or the other landing pages).
+  const siblings = isLanding
+    ? [...(page.related ?? []).map((s) => pages.find((p) => p.slug === s)), ...pages.filter((p) => p.placement === 'landing')]
+        .filter((p, i, all): p is NonNullable<typeof p> => !!p && p.slug !== page.slug && all.findIndex((x) => x?.slug === p.slug) === i).slice(0, page.placement === 'local' ? 6 : 3)
+    : [];
+  const app = isLanding ? await appUrl() : '';
   return (
     <article className="article">
       {ld.map((d, i) => <script key={i} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(d).replace(/</g, '\\u003c') }} />)}
@@ -62,7 +70,7 @@ export default async function ContentPage({ params }: Props) {
         </nav>
       ) : null}
       <h1>{page.title}</h1>
-      {page.summary && isArticle ? <p className="lead" style={{ margin: 0 }}>{page.summary}</p> : null}
+      {page.summary && (isArticle || isLanding) ? <p className="lead" style={{ margin: 0 }}>{page.summary}</p> : null}
       {isArticle ? (
         <p className="meta muted">{readingMinutes(page)} min read{page.reviewedAt ? <> · Last reviewed <time dateTime={page.reviewedAt}>{longDate(page.reviewedAt)}</time></> : null}</p>
       ) : null}
@@ -85,6 +93,26 @@ export default async function ContentPage({ params }: Props) {
             {related.map((r) => (
               <div className="card guide" key={r.slug}>
                 {r.category ? <span className="eyebrow small">{r.category}</span> : null}
+                <h3><a href={`/${r.slug}`}>{r.title}</a></h3>
+                <p className="muted" style={{ margin: 0 }}>{r.summary}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+      {isLanding ? (
+        <section className="card join-card" aria-labelledby="join-h">
+          <h2 id="join-h">Join {site.name} free</h2>
+          <p className="muted" style={{ margin: 0 }}>Verify with a one-time code and make your profile in about two minutes. Your email or number is never shown to other members.</p>
+          <a className="btn primary" href={`${app}/join`}>Join free</a>
+        </section>
+      ) : null}
+      {siblings.length ? (
+        <section className="related" aria-labelledby="more-h">
+          <h2 id="more-h">More on {site.name}</h2>
+          <div className="cols">
+            {siblings.map((r) => (
+              <div className="card guide" key={r.slug}>
                 <h3><a href={`/${r.slug}`}>{r.title}</a></h3>
                 <p className="muted" style={{ margin: 0 }}>{r.summary}</p>
               </div>

@@ -9,7 +9,7 @@ import type { ContentPage } from './types';
 
 export type BodyBlock =
   | { type: 'heading'; level: 2 | 3; text: string }
-  | { type: 'list'; items: string[] }
+  | { type: 'list'; items: string[]; ordered?: boolean }
   | { type: 'titled'; title: string; text: string }
   | { type: 'paragraph'; text: string };
 
@@ -27,6 +27,7 @@ export function parseBody(body: string): BodyBlock[] {
       if (lines.length > 1) out.push(...parseBody(lines.slice(1).join('\n')));
       continue;
     }
+    if (lines.every((l) => /^\d+\.\s/.test(l))) { out.push({ type: 'list', ordered: true, items: lines.map((l) => l.replace(/^\d+\.\s+/, '')) }); continue; }
     if (lines.every((l) => l.startsWith('- '))) { out.push({ type: 'list', items: lines.map((l) => l.slice(2).trim()) }); continue; }
     if (lines.length > 1 && lines.slice(1).every((l) => l.startsWith('- '))) {
       out.push({ type: 'paragraph', text: lines[0] }, { type: 'list', items: lines.slice(1).map((l) => l.slice(2).trim()) });

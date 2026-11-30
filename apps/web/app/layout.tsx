@@ -42,6 +42,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const style = landingStyle(site);
   const footer = pages.filter((p) => p.placement === 'footer');
   const topics = articleCategories(pages);
+  const search = pages.filter((p) => p.placement === 'landing');
   return (
     <html lang="en">
       <head>
@@ -69,6 +70,11 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           <div className="wrap">
             <strong className="footer-name">{site.name}</strong>
             <span>{site.audience.replace(/\.$/, '')}. Part of the WhatBox network.</span>
+            {search.length ? (
+              <nav aria-label={site.name} className="footer-search">
+                {search.map((p) => <a key={p.slug} href={`/${p.slug}`}>{p.category || p.title}</a>)}
+              </nav>
+            ) : null}
             {topics.length ? (
               <nav aria-label="Resources" className="footer-topics">
                 <a href="/guides"><strong>Resources</strong></a>

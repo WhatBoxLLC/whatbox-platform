@@ -10,12 +10,15 @@ const config: NextConfig = {
   transpilePackages: ['@whatbox/core'],
   output: 'standalone', // small container image for Azure Container Apps
   async redirects() {
-    return Object.entries(LEGACY_DOMAINS).map(([from, to]) => ({
+    const legacy = Object.entries(LEGACY_DOMAINS).map(([from, to]) => ({
       source: '/:path*',
       has: [{ type: 'host' as const, value: `(?:www\\.)?${from.replace(/\./g, '\\.')}` }],
       destination: `https://${to}/:path*`,
       statusCode: 301 as const,
     }));
+    // www.afterh.com -> afterh.com: one address per page, so search engines don't split ranking between two copies.
+    const www = { source: '/:path*', has: [{ type: 'host' as const, value: 'www\\.(?<bare>.+)' }], destination: 'https://:bare/:path*', statusCode: 301 as const };
+    return [...legacy, www];
   },
 };
 export default config;

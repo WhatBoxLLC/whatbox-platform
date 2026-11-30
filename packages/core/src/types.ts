@@ -157,6 +157,8 @@ export interface Site {
   settings: SiteSettings;
   fields: ProfileFieldDef[];
   ownerIds: string[];
+  /** The owner account (business) this site belongs to. Missing on older records: see accountOfSite. */
+  accountId?: string;
   createdAt: string;
   status?: SiteStatus; // missing means active
   licensing?: SiteLicensing;
@@ -174,8 +176,27 @@ export interface SiteLicensing {
 }
 export const DEFAULT_LICENSING: SiteLicensing = { owned: false, baseMonthlyCents: 9900, ratesCents: { email: 0.2, sms: 2, storage_mb: 0.05, ai_screen: 0.5, ai_photo: 0.5 } };
 
+// An owner account is the business that owns one or more sites (WhatBox LLC, or a customer).
+// Its owner logins can only ever reach sites in this account. WhatBox's own account is built in and free.
+export interface OwnerAccount {
+  id: string;
+  name: string;
+  free: boolean; // true: never billed (WhatBox's own sites)
+  createdAt: string;
+  notes?: string; // Platform Admin only
+}
+export const WHATBOX_ACCOUNT_ID = 'acct_whatbox';
+export const WHATBOX_ACCOUNT: OwnerAccount = { id: WHATBOX_ACCOUNT_ID, name: 'WhatBox', free: true, createdAt: '2026-11-01T00:00:00.000Z' };
+/** Which account a site belongs to. Older records without one: WhatBox's own (free) sites go to WhatBox. */
+export function accountOfSite(site: Pick<Site, 'accountId' | 'licensing'>): string | undefined {
+  return site.accountId ?? (site.licensing?.owned ? WHATBOX_ACCOUNT_ID : undefined);
+}
+export interface PlatformAccountRow extends OwnerAccount {
+  builtIn: boolean; siteIds: string[]; ownerIds: string[]; members: number; estimateCents: number;
+}
+
 export interface PlatformSiteRow {
-  id: string; slug: string; name: string; mode: SiteMode; status: SiteStatus; domains: string[]; ownerIds: string[];
+  id: string; slug: string; name: string; mode: SiteMode; status: SiteStatus; domains: string[]; ownerIds: string[]; accountId?: string;
   members: number; usage: Partial<Record<UsageKind, number>>; licensing: SiteLicensing; estimateCents: number;
   aiPhotoCheck: boolean; // WhatBox AI checks this site's new photos
 }
@@ -191,8 +212,8 @@ export interface AiCallerRow {
 export interface AiOverview { available: boolean; message?: string; url?: string; month: string; callers: AiCallerRow[]; totalChecks: number; totalCents: number }
 export interface AiCallerPatch { name?: string; enabled?: boolean; billable?: boolean; rateCents?: number; perMinute?: number }
 
-export interface PlatformOverview { month: string; sites: PlatformSiteRow[]; owners: AdminUser[] }
-export interface NewSiteInput { slug: string; name: string; domains: string[]; mode: SiteMode; ownerIds: string[]; templateSiteId?: string; tagline?: string; audience?: string }
+export interface PlatformOverview { month: string; accounts: PlatformAccountRow[]; sites: PlatformSiteRow[]; owners: AdminUser[] }
+export interface NewSiteInput { slug: string; name: string; domains: string[]; mode: SiteMode; ownerIds: string[]; accountId?: string; templateSiteId?: string; tagline?: string; audience?: string }
 
 export type AdminRole = 'platform' | 'owner';
 export interface AdminUser {
@@ -201,6 +222,7 @@ export interface AdminUser {
   name: string;
   role: AdminRole;
   siteIds: string[]; // ignored for platform admins (they see all)
+  accountId?: string; // owners: the one account they belong to. They can only reach that account's sites.
 }
 
 // ---------- Per-site records ----------

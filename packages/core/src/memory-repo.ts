@@ -5,24 +5,25 @@ import { pruneNetwork } from './network-risk';
 import { addDays, reportDay, reportDayStart } from './analytics';
 import type { AdminChallenge, AdminSession, ControlRepo, MailKind, MailLogEntry, MemberCredential, MemberQuery, MemberSession, SiteRepo } from './repo';
 import type { Campaign, MailSend, MailSendStatus, MemberStatus, UsageKind, AuditEntry, EventRsvp, SiteEvent,
-  AdminUser, Block, Favorite, Pass, ContactOptIn, ContentPage, Like, Member, Message, ModerationItem, Photo,
+  AdminUser, OwnerAccount, Block, Favorite, Pass, ContactOptIn, ContentPage, Like, Member, Message, ModerationItem, Photo,
   PrivateAccess, SiteKpiRaw, TrafficDay, TrafficHit, KpiDetailRaw, KpiMetric, PushToken, Report, Subscription, ReviewStatus, Site, VerificationChallenge, View,
 } from './types';
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
-export interface ControlSnapshot { sites: Site[]; admins: AdminUser[]; sessions: AdminSession[] }
+export interface ControlSnapshot { sites: Site[]; admins: AdminUser[]; sessions: AdminSession[]; accounts?: OwnerAccount[] }
 
 export class MemoryControlRepo implements ControlRepo {
   sites: Site[] = [];
   admins: AdminUser[] = [];
   sessions: AdminSession[] = [];
+  accounts: OwnerAccount[] = [];
 
   constructor(snap?: Partial<ControlSnapshot>) {
     if (snap) Object.assign(this, clone(snap));
   }
   snapshot(): ControlSnapshot {
-    return clone({ sites: this.sites, admins: this.admins, sessions: this.sessions });
+    return clone({ sites: this.sites, admins: this.admins, sessions: this.sessions, accounts: this.accounts });
   }
   async listSites() { return clone(this.sites); }
   async getSite(id: string) { return clone(this.sites.find((s) => s.id === id) ?? null); }
@@ -41,6 +42,10 @@ export class MemoryControlRepo implements ControlRepo {
     this.admins = this.admins.filter((x) => x.id !== id);
     this.sessions = this.sessions.filter((x) => x.adminId !== id);
   }
+  async listAccounts() { return clone([...this.accounts].sort((a, b) => a.name.localeCompare(b.name))); }
+  async getAccount(id: string) { return clone(this.accounts.find((a) => a.id === id) ?? null); }
+  async saveAccount(a: OwnerAccount) { this.accounts = [...this.accounts.filter((x) => x.id !== a.id), clone(a)]; }
+  async deleteAccount(id: string) { this.accounts = this.accounts.filter((x) => x.id !== id); }
   async getAdmin(id: string) { return clone(this.admins.find((a) => a.id === id) ?? null); }
   async getAdminByEmail(email: string) {
     return clone(this.admins.find((a) => a.email.toLowerCase() === email.toLowerCase()) ?? null);

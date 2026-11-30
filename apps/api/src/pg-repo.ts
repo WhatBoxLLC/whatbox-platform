@@ -1,6 +1,6 @@
 // PostgreSQL implementations of the core repositories.
 // PgControlRepo talks to the shared control database; each PgSiteRepo talks to one site's own database.
-import type {
+import type { OwnerAccount,
   Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus,
   AdminChallenge, AdminSession, AdminUser, Block, MemberCredential, EventRsvp, SiteEvent, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
   Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, KpiDetailRaw, KpiMetric, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
@@ -32,6 +32,12 @@ export class PgControlRepo implements ControlRepo {
     await this.db.query('INSERT INTO admins (id, email, doc) VALUES ($1,$2,$3) ON CONFLICT (id) DO UPDATE SET email=$2, doc=$3', [a.id, a.email, a]);
   }
   async deleteAdmin(id: string) { await this.db.query('DELETE FROM admins WHERE id=$1', [id]); }
+  async listAccounts() { return docs<OwnerAccount>((await this.db.query("SELECT doc FROM owner_accounts ORDER BY doc->>'name'")).rows); }
+  async getAccount(id: string) { return (await this.db.query('SELECT doc FROM owner_accounts WHERE id=$1', [id])).rows[0]?.doc ?? null; }
+  async saveAccount(a: OwnerAccount) {
+    await this.db.query('INSERT INTO owner_accounts (id, doc) VALUES ($1,$2) ON CONFLICT (id) DO UPDATE SET doc=EXCLUDED.doc', [a.id, a]);
+  }
+  async deleteAccount(id: string) { await this.db.query('DELETE FROM owner_accounts WHERE id=$1', [id]); }
   async getAdmin(id: string) { return (await this.db.query('SELECT doc FROM admins WHERE id=$1', [id])).rows[0]?.doc ?? null; }
   async getAdminByEmail(email: string) {
     return (await this.db.query('SELECT doc FROM admins WHERE lower(email)=lower($1)', [email])).rows[0]?.doc ?? null;

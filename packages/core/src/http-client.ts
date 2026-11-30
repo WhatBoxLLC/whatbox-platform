@@ -194,6 +194,8 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     platformUpdateSite: (id, patch) => req('PATCH', '/v1/admin/platform/sites/' + encodeURIComponent(id), patch),
     saveOwner: (input) => req('POST', '/v1/admin/platform/owners', input),
     deleteOwner: (id) => req('DELETE', '/v1/admin/platform/owners/' + encodeURIComponent(id)),
+    saveAccount: (input) => req('POST', '/v1/admin/platform/accounts', input),
+    deleteAccount: (id) => req('DELETE', '/v1/admin/platform/accounts/' + encodeURIComponent(id)),
     ai: (month) => req('GET', '/v1/admin/platform/ai' + (month ? '?month=' + encodeURIComponent(month) : '')),
     aiAddCaller: (input) => req('POST', '/v1/admin/platform/ai/callers', input),
     aiUpdateCaller: (id, patch) => req('PATCH', '/v1/admin/platform/ai/callers/' + encodeURIComponent(id), patch),

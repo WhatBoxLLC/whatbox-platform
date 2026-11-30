@@ -3,7 +3,7 @@ import { lookupPostal } from './geo';
 import { DEFAULT_MEMBERSHIP } from './rules';
 import { starterPages } from './starter-content';
 import { ACCESSIBILITY_FIELD, DATEALITTLE_NICHE, DISABILITY_DETAILS_FIELD, DWARFISM_TYPE_FIELD, HFRIENDS_NICHE, STATURE_FIELD, upgradeNicheFields } from './niche';
-import { DEFAULT_LICENSING } from './types';
+import { DEFAULT_LICENSING, WHATBOX_ACCOUNT_ID } from './types';
 import { lifestyleFields } from './couples';
 import { DEMO_GAMES, gamingFields } from './gaming';
 import type {
@@ -108,7 +108,7 @@ export function seedSites(now: Date): Site[] {
         STATUS_FIELD,
         ...commonFields(2),
       ],
-      ownerIds: ['adm_owner'], createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
+      ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
     {
       id: 'site_hfriends', slug: 'hfriends', name: 'HFriends', domains: ['hfriends.com', 'hfriends.localhost'],
@@ -124,7 +124,7 @@ export function seedSites(now: Date): Site[] {
         DISABILITY_DETAILS_FIELD,
         ...commonFields(2),
       ],
-      ownerIds: ['adm_owner'], createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
+      ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
     {
       id: 'site_datealittle', slug: 'datealittle', name: 'DateALittle', domains: ['datealittle.com', 'datealittle.localhost'],
@@ -141,7 +141,7 @@ export function seedSites(now: Date): Site[] {
         DWARFISM_TYPE_FIELD,
         ...commonFields(2),
       ],
-      ownerIds: ['adm_owner'], createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
+      ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
     {
       // Adult site: web only (the apps refuse it), couples and singles, no public teasers, photos reviewed before they show.
@@ -155,7 +155,7 @@ export function seedSites(now: Date): Site[] {
       },
       settings: settings({ mode: 'adult', publicTeasers: false, couples: true, photoModeration: 'pre', paymentProvider: 'none' }),
       fields: lifestyleFields(1),
-      ownerIds: ['adm_owner'], createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
+      ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
     {
       // Mainstream site for gamers. Gamer tags are contact details here: they are kept out of profiles and hidden in messages.
@@ -172,7 +172,7 @@ export function seedSites(now: Date): Site[] {
         ...gamingFields(1),
         ...commonFields(6),
       ],
-      ownerIds: ['adm_owner'], createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
+      ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
   ];
 }
@@ -180,7 +180,7 @@ export function seedSites(now: Date): Site[] {
 export function seedAdmins(): AdminUser[] {
   return [
     { id: 'adm_platform', email: DEMO_PLATFORM_EMAIL, name: 'WhatBox Platform Admin', role: 'platform', siteIds: [] },
-    { id: 'adm_owner', email: DEMO_OWNER_EMAIL, name: 'Site Owner', role: 'owner', siteIds: ['site_afterh', 'site_hfriends', 'site_datealittle', 'site_swingandscore', 'site_player2dating'] },
+    { id: 'adm_owner', email: DEMO_OWNER_EMAIL, name: 'Site Owner', role: 'owner', accountId: WHATBOX_ACCOUNT_ID, siteIds: ['site_afterh', 'site_hfriends', 'site_datealittle', 'site_swingandscore', 'site_player2dating'] },
   ];
 }
 

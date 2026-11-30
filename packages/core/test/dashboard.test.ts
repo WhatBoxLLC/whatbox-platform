@@ -79,7 +79,7 @@ test('sign-ups leave imported members out; sign-ins and active members are count
 
 test('dashboards respect site access: owners see only their sites', async () => {
   const mp = await createMemoryPlatform();
-  await mp.control.saveAdmin({ id: 'adm_other', email: 'other@example.com', name: 'Other', role: 'owner', siteIds: ['site_datealittle'] });
+  await mp.control.saveAdmin({ id: 'adm_other', email: 'other@example.com', name: 'Other', role: 'owner', accountId: 'acct_whatbox', siteIds: ['site_datealittle'] });
   const other = await adminFor(mp, 'other@example.com');
   await assert.rejects(other.dashboard('site_afterh', 30), (e: ApiError) => e.status === 403);
   const all = await other.dashboardAll(30);
@@ -145,7 +145,7 @@ test('drill-down: the members, messages and pages behind a number, for one site 
   assert.ok(!JSON.stringify(msgs).includes('secret words'));
 
   await assert.rejects(owner.dashboardDetail('site_hfriends', 'signups', '2026-01-01', '2026-12-31'), /120 days/);
-  await mp.control.saveAdmin({ id: 'adm_other', email: 'other@example.com', name: 'Other', role: 'owner', siteIds: ['site_datealittle'] });
+  await mp.control.saveAdmin({ id: 'adm_other', email: 'other@example.com', name: 'Other', role: 'owner', accountId: 'acct_whatbox', siteIds: ['site_datealittle'] });
   const other = await adminFor(mp, 'other@example.com');
   await assert.rejects(other.dashboardDetail('site_hfriends', 'signups', today), (e: ApiError) => e.status === 403);
 });

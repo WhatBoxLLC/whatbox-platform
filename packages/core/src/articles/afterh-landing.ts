@@ -109,6 +109,7 @@ export function afterhHomeAndFaq(site: Site): PageDraft[] {
 
         - [Herpes dating](/herpes-dating): how dating with herpes works, and where to start
         - [Herpes singles](/herpes-singles): meeting HSV singles near you, online and in person
+        - [Herpes dating near me](/herpes-dating-near-me): pages for every US state and 25 big cities
         - [HSV-1 dating](/hsv-1-dating) and [HSV-2 dating](/hsv-2-dating): what each type means for dating
         - [Free herpes dating site](/free-herpes-dating-site): what is free on ${n}, and what an upgrade adds
         - [Herpes dating app](/herpes-dating-app): ${n} on your phone
@@ -209,6 +210,7 @@ export function afterhLandingPages(site: Site): PageDraft[] {
         On ${n}, you set your city or postal code and see members by distance. We never ask for or show a street address. Filters for age, what someone is looking for, and more help you narrow it down.
 
         ## Beyond the app
+        - **Your state or city.** See [herpes dating near me](/herpes-dating-near-me) for local pages.
         - **Local social groups.** Many cities have private herpes social groups: potlucks, game nights, hikes. They are hard to find because members keep them quiet. See [Finding herpes support groups and social groups near you](/finding-herpes-support-groups).
         - **Events.** Members can post meetups and say they are going. Exact addresses are only shared with people who RSVP.
         - **Friends first.** Not every connection has to be a date. Say on your profile if you are open to friendship.

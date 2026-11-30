@@ -5,6 +5,7 @@
 import type { ContentPage, Site, SiteLandingStyle } from './types';
 import type { PageDraft } from './content';
 import { afterhArticles } from './articles/afterh';
+import { afterhLocalPages } from './articles/afterh-local';
 import { afterhHomeAndFaq, afterhLandingPages, afterhLegacyHomeAndFaq } from './articles/afterh-landing';
 import { hfriendsArticles } from './articles/hfriends';
 import { datealittleArticles } from './articles/datealittle';
@@ -173,6 +174,7 @@ function afterh(site: Site): Draft[] {
     scamGuide(n),
     ...afterhArticles(site),
     ...afterhLandingPages(site),
+    ...afterhLocalPages(site),
   ];
 }
 

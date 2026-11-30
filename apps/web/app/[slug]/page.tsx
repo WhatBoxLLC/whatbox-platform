@@ -19,6 +19,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: { absolute: title.length > 50 ? title : `${title} | ${(await getSite()).name}` },
     description,
     alternates: { canonical: url },
+    ...(page.noindex ? { robots: { index: false, follow: true } } : {}),
     openGraph: { title, description, url, type: page.kind === 'article' ? 'article' : 'website', ...(page.kind === 'article' ? { modifiedTime: page.updatedAt } : {}) },
     twitter: { card: 'summary', title, description },
   };
@@ -52,12 +53,12 @@ export default async function ContentPage({ params }: Props) {
   }
   const faq = faqPairs(page);
   if (faq.length >= 2) ld.push({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) });
-  const isLanding = page.placement === 'landing';
+  const isLanding = page.placement === 'landing' || page.placement === 'local';
   const related = isArticle ? relatedArticles(page, pages) : [];
   // Search landing pages: a join card, then the page's chosen siblings (or the other landing pages).
   const siblings = isLanding
     ? [...(page.related ?? []).map((s) => pages.find((p) => p.slug === s)), ...pages.filter((p) => p.placement === 'landing')]
-        .filter((p, i, all): p is NonNullable<typeof p> => !!p && p.slug !== page.slug && all.findIndex((x) => x?.slug === p.slug) === i).slice(0, 3)
+        .filter((p, i, all): p is NonNullable<typeof p> => !!p && p.slug !== page.slug && all.findIndex((x) => x?.slug === p.slug) === i).slice(0, page.placement === 'local' ? 6 : 3)
     : [];
   const app = isLanding ? await appUrl() : '';
   return (

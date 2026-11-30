@@ -97,3 +97,38 @@ test('an unedited old AfterH home page and FAQ are upgraded; edited ones are kep
   assert.match(pages.get('faq')!.body, /bring my dog/);
   assert.deepEqual(await addStarterPages(site, repo, now), [], 'second deploy changes nothing');
 });
+
+test('AfterH local pages: 50 states, 25 metros and a hub, all linked, unique and honest', async () => {
+  const { US_STATES, US_METROS } = await import('../src/articles/us-places');
+  const site = seedSites(now).find((s) => s.slug === 'afterh')!;
+  const pages = starterPages(site, now);
+  const slugs = new Set(pages.map((p) => p.slug));
+  const local = pages.filter((p) => p.placement === 'local');
+  assert.equal(US_STATES.length, 50);
+  assert.equal(US_METROS.length, 25);
+  assert.equal(local.length, 75);
+  assert.ok(slugs.has('herpes-dating-near-me'));
+  const names = new Set(US_STATES.map((s) => s.name));
+  for (const st of US_STATES) for (const nb of st.neighbors) assert.ok(names.has(nb), `${st.name} neighbour ${nb}`);
+  for (const mt of US_METROS) assert.ok(names.has(mt.state) || mt.state === 'District of Columbia', mt.name);
+  assert.equal(new Set(local.map((p) => p.seoTitle)).size, 75);
+  assert.equal(new Set(local.map((p) => p.seoDescription)).size, 75);
+  for (const p of [...local, pages.find((x) => x.slug === 'herpes-dating-near-me')!]) {
+    assert.match(p.slug, /^[a-z0-9][a-z0-9-]{0,60}$/, p.slug);
+    assert.ok(p.seoTitle!.length <= 70, `${p.slug} title ${p.seoTitle!.length}`);
+    assert.ok(p.seoDescription!.length <= 170, `${p.slug} description ${p.seoDescription!.length}`);
+    assert.match(p.body, /no cure/i, p.slug);
+    assert.ok(faqPairs(p).length >= 3, p.slug);
+    for (const r of p.related ?? []) assert.ok(slugs.has(r), `${p.slug} related ${r}`);
+    for (const b of parseBody(p.body)) {
+      const texts = b.type === 'list' ? b.items : b.type === 'titled' ? [b.title, b.text] : [b.text];
+      for (const t of texts) for (const r of parseInline(t)) {
+        if (r.type === 'link' && r.href.startsWith('/')) assert.ok(slugs.has(r.href.slice(1)), `${p.slug} -> ${r.href}`);
+        if (r.type === 'link' && !r.href.startsWith('/')) assert.match(r.href, /^https:\/\//);
+      }
+    }
+  }
+  const tx = pages.find((p) => p.slug === 'herpes-dating-texas')!;
+  assert.match(tx.body, /\[Dallas\]\(\/herpes-dating-dallas\)/);
+  assert.match(tx.body, /DFW Friends/);
+});

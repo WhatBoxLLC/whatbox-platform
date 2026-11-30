@@ -7,7 +7,7 @@ import { type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReaso
 import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import {
-  buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, utcDay, addDays, validateGoogleTags,
+  buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
 } from './analytics';
 import type { AiAdmin, ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoCheck, PhotoChecker, PhotoStore, SecurityChange, SignInMethod, SiteProvisioner, SiteRepo } from './repo';
 import {
@@ -231,7 +231,7 @@ export class Platform {
     const n = await this.deps.control.hit(`hit:${site.id}:${input.ip}`, 3600, this.iso());
     if (n > 600) return { counted: false };
     const repo = await this.repo(site);
-    const at = this.iso(), day = utcDay(at);
+    const at = this.iso(), day = reportDay(at);
     const salt = await repo.trafficSalt(day, randomId() + randomId());
     const visitor = (await hmacHex(new TextEncoder().encode(salt), `${site.id}|${input.ip}|${input.userAgent}`)).slice(0, 32);
     await repo.recordHit({ day, at, path, refHost: referrerHost(input.referrer, site.domains), visitor });
@@ -379,7 +379,7 @@ export class Platform {
       id: randomId('ses_'), createdAt: now, lastUsedAt: now, method: meta.method, device: deviceLabel(meta.platform, meta.userAgent), remember,
     });
     await this.trimSessions(repo, member.id);
-    const day = utcDay(this.now());
+    const day = reportDay(this.now());
     await repo.bumpDaily('sign_ins', day).catch(() => {});
     await repo.noteSignIn(member.id, day).catch(() => {});
     await repo.markActive(member.id, day).catch(() => {});
@@ -468,8 +468,8 @@ export class Platform {
       await repo.saveSession(s).catch(() => {});
     }
     // touch activity at most once a minute, and note each day they use the site
-    const today = utcDay(this.now());
-    const newDay = me.lastActiveAt.slice(0, 10) !== today;
+    const today = reportDay(this.now());
+    const newDay = reportDay(me.lastActiveAt) !== today;
     if (newDay || this.now().getTime() - Date.parse(me.lastActiveAt) > 60_000) {
       me.lastActiveAt = this.iso();
       await repo.saveMember(me);
@@ -1978,7 +1978,7 @@ export class Platform {
     const all = await this.deps.control.listSites();
     const mine = admin.role === 'platform' ? all : all.filter((s) => admin.siteIds.includes(s.id));
     const sites = await Promise.all(mine.map((s) => this.siteDashboard(s, n)));
-    return combineDashboards(sites, n, utcDay(this.now()));
+    return combineDashboards(sites, n, reportDay(this.now()));
   }
 
   /**
@@ -2047,10 +2047,10 @@ export class Platform {
   }
 
   private async siteDashboard(site: Site, days: number): Promise<SiteDashboard> {
-    const today = utcDay(this.now());
+    const today = reportDay(this.now());
     try {
       const repo = await this.repo(site);
-      const raw = await repo.kpis(addDays(today, -(2 * days - 1)), addDays(today, -(days - 1)), this.iso());
+      const raw = await repo.kpis(addDays(today, -(days + compareDays(days) - 1)), addDays(today, -(days - 1)), this.iso());
       return buildSiteDashboard(site, raw, days, today);
     } catch (e) {
       console.error(`dashboard ${site.slug}`, e);

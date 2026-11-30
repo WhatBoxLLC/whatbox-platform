@@ -77,16 +77,25 @@
     "afterh": {
       "android": {
         "track": "internal"
+      },
+      "ios": {
+        "appleTeamId": "35P9HDJ8R6"
       }
     },
     "hfriends": {
       "android": {
         "track": "internal"
+      },
+      "ios": {
+        "appleTeamId": "35P9HDJ8R6"
       }
     },
     "datealittle": {
       "android": {
         "track": "internal"
+      },
+      "ios": {
+        "appleTeamId": "35P9HDJ8R6"
       }
     }
   }

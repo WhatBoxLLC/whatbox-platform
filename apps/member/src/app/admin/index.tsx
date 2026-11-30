@@ -15,6 +15,7 @@ import { storage } from '../../lib/storage';
 import { PlatformPanel } from '../../ui/PlatformPanel';
 import { AuditList } from '../../ui/AuditList';
 import { NetworkDashboardView, SiteDashboardView } from '../../ui/Dashboard';
+import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
 import {
   Avatar, Badge, Btn, Card, Check, Chip, ChipPicker, ErrorText, Field, fonts, H, Icon, Loading, Notice, PhotoTile,
   relTime, Segmented, ThemeOverrideProvider, Toggle, Txt, useTheme, useWide, type IconName,
@@ -123,10 +124,11 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
   const [tab, setTab] = useState<Tab>('overview');
   const isPlatform = me.admin.role === 'platform';
   const [platformView, setPlatformView] = useState(isPlatform);
-  const pickSite = (id: string) => { setSiteId(id); setPlatformView(false); };
+  const pickSite = (id: string) => { if (id === siteId && !platformView) return; if (!confirmLeave()) return; setSiteId(id); setPlatformView(false); };
+  const showPlatform = () => { if (!platformView && confirmLeave()) setPlatformView(true); };
   const [dashMember, setDashMember] = useState<string | null>(null);
   const [netMember, setNetMember] = useState<{ siteId: string; memberId: string } | null>(null);
-  const pickTab = (k: Tab) => { setTab(k); setPlatformView(false); };
+  const pickTab = (k: Tab) => { if (k === tab && !platformView) return; if (!confirmLeave()) return; setTab(k); setPlatformView(false); };
   const [site, setSite] = useState<Site | null>(null);
   const [stats, setStats] = useState<SiteStats | null>(null);
   const reloadStats = useCallback(() => { if (siteId) api.stats(siteId).then(setStats); }, [api, siteId]);
@@ -142,7 +144,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
     <View style={{ gap: 18 }}>
       <WhatBoxMark />
       {isPlatform ? (
-        <Pressable onPress={() => setPlatformView(true)} aria-current={platformView ? 'page' : undefined} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, minHeight: 42, borderRadius: 10, backgroundColor: platformView ? t.accentSoft : 'transparent' }}>
+        <Pressable onPress={showPlatform} aria-current={platformView ? 'page' : undefined} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, minHeight: 42, borderRadius: 10, backgroundColor: platformView ? t.accentSoft : 'transparent' }}>
           <Icon name="grid" size={18} color={platformView ? t.accent : t.sub} />
           <Txt bold={platformView} size={15} color={platformView ? t.accent : t.ink}>All sites and owners</Txt>
         </Pressable>
@@ -173,8 +175,8 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
         <Txt sub size={13}>{me.admin.email} · {me.admin.role === 'platform' ? 'Platform admin' : `Owner${me.admin.accountName ? ` · ${me.admin.accountName}` : ''}`}</Txt>
         <Txt sub size={12}>Stays signed in for 30 days after you last use the admin.</Txt>
         <View style={{ flexDirection: 'row', gap: 14, flexWrap: 'wrap' }}>
-          <Btn label="Sign out" kind="ghost" size="sm" style={{ paddingHorizontal: 0 }} onPress={() => onOut()} />
-          <Btn label="Sign out everywhere" kind="ghost" size="sm" style={{ paddingHorizontal: 0 }} onPress={() => onOut(true)} />
+          <Btn label="Sign out" kind="ghost" size="sm" style={{ paddingHorizontal: 0 }} onPress={() => confirmLeave() && onOut()} />
+          <Btn label="Sign out everywhere" kind="ghost" size="sm" style={{ paddingHorizontal: 0 }} onPress={() => confirmLeave() && onOut(true)} />
         </View>
       </View>
     </View>
@@ -187,7 +189,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
       ) : (
         <View style={{ backgroundColor: t.surface, borderBottomWidth: 1, borderColor: t.line, padding: 12, gap: 10 }}>
           <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
-            {isPlatform ? <Chip label="All sites" selected={platformView} onPress={() => setPlatformView(true)} /> : null}
+            {isPlatform ? <Chip label="All sites" selected={platformView} onPress={showPlatform} /> : null}
             {me.sites.map((s) => <SitePill key={s.id} s={s} on={!platformView && s.id === siteId} onPress={() => pickSite(s.id)} />)}
           </ScrollView>
           {!platformView ? <ScrollView horizontal contentContainerStyle={{ gap: 6 }}>{TABS.map((tb) => <Chip key={tb.key} label={tb.label + (tb.key === 'moderation' && stats?.openModeration ? ` · ${stats.openModeration}` : '')} selected={tb.key === tab} onPress={() => pickTab(tb.key)} />)}</ScrollView> : null}
@@ -213,10 +215,10 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
           {!site || !siteId ? <Loading /> : (
             <>
               {tab === 'overview' ? <><SiteDashboardView api={api} siteId={siteId} onModeration={() => setTab('moderation')} onOpenMember={setDashMember} memberOpen={!!dashMember} />
-                <MemberProfilePanel api={api} siteId={siteId} memberId={dashMember} onClose={() => setDashMember(null)} /><Overview stats={stats} site={site} go={setTab} /><AuditList api={api} siteId={siteId} refreshKey={site} /></> : null}
+                <MemberProfilePanel api={api} siteId={siteId} memberId={dashMember} onClose={() => setDashMember(null)} /><Overview stats={stats} site={site} go={pickTab} /><AuditList api={api} siteId={siteId} refreshKey={site} /></> : null}
               {tab === 'moderation' ? <Moderation api={api} siteId={siteId} niche={!!site.settings.niche} onChange={reloadStats} /> : null}
               {tab === 'members' ? <Members api={api} siteId={siteId} /> : null}
-              {tab === 'email' ? <EmailMembers api={api} site={site} go={setTab} /> : null}
+              {tab === 'email' ? <EmailMembers api={api} site={site} go={pickTab} /> : null}
               {tab === 'fields' ? <Fields api={api} site={site} onSite={setSite} /> : null}
               {tab === 'events' ? <Events api={api} site={site} /> : null}
               {tab === 'pages' ? <Pages api={api} site={site} /> : null}
@@ -689,6 +691,8 @@ function BasicsForm({ api, siteId, memberId, name, birthYear, onDone }: {
   const [y, setY] = useState(birthYear ? String(birthYear) : '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dirty = n.trim() !== name || (!!y && Number(y) !== birthYear);
+  useUnsavedGuard(dirty);
   return (
     <Card style={{ gap: 12 }}>
       <Txt bold>Fix name or birth year</Txt>
@@ -698,14 +702,15 @@ function BasicsForm({ api, siteId, memberId, name, birthYear, onDone }: {
         <View style={{ flex: 1, minWidth: 120 }}><Field label="Birth year" value={y} onChangeText={(v) => setY(v.replace(/\D/g, '').slice(0, 4))} keyboardType="number-pad" /></View>
       </View>
       <ErrorText error={error} />
-      <View style={{ flexDirection: 'row' }}>
-        <Btn size="sm" label="Save" busy={busy} onPress={async () => {
+      <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+        <Btn size="sm" label="Save" busy={busy} disabled={!dirty} onPress={async () => {
           setBusy(true); setError(null);
           try {
             await api.updateMemberBasics(siteId, memberId, { ...(n.trim() !== name ? { displayName: n } : {}), ...(y && Number(y) !== birthYear ? { birthYear: Number(y) } : {}) });
             onDone('Saved.');
           } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); } finally { setBusy(false); }
         }} />
+        <SaveState dirty={dirty} />
       </View>
     </Card>
   );
@@ -1000,7 +1005,9 @@ function CampaignEditor({ api, site, c, onChange, go }: { api: AdminApi; site: S
   const [note, setNote] = useState<{ tone: 'success' | 'error' | 'warn'; text: string } | null>(null);
   const [confirm, setConfirm] = useState(false);
   const editable = c.status === 'draft' || c.status === 'paused';
-  const dirty = (Object.keys(f) as (keyof typeof f)[]).some((k) => f[k] !== c[k]);
+  const dirty = editable && (Object.keys(f) as (keyof typeof f)[]).some((k) => f[k] !== c[k]);
+  useUnsavedGuard(dirty);
+  useEffect(() => { if (dirty) setNote((x) => x?.text === 'Saved.' ? null : x); }, [dirty]); // "Saved" goes as soon as something changes
   const refreshPreview = useCallback(() => api.campaignPreview(site.id, c.id).then(setPv, () => setPv(null)), [api, site.id, c.id]);
   useEffect(() => { refreshPreview(); }, [refreshPreview]);
   const run = async (key: string, fn: () => Promise<unknown>, ok?: string) => {
@@ -1048,7 +1055,10 @@ function CampaignEditor({ api, site, c, onChange, go }: { api: AdminApi; site: S
           <Field label="Heading" value={f.heading} onChangeText={(v) => setF({ ...f, heading: v })} />
           <Field label="Message" hint="Leave a blank line between paragraphs. {name} becomes the member's display name." value={f.body} onChangeText={(v) => setF({ ...f, body: v })} multiline style={{ minHeight: 220, textAlignVertical: 'top' }} />
           <Field label="Button" hint="It opens the sign-in page" value={f.buttonLabel} onChangeText={(v) => setF({ ...f, buttonLabel: v })} />
-          <Btn size="sm" label="Save changes" disabled={!dirty} busy={busy === 'save'} style={{ alignSelf: 'flex-start' }} onPress={() => run('save', async () => { await api.saveCampaign(site.id, { id: c.id, ...f }); }, 'Saved.')} />
+          <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+            <Btn size="sm" label="Save changes" disabled={!dirty} busy={busy === 'save'} onPress={() => run('save', async () => { await api.saveCampaign(site.id, { id: c.id, ...f }); }, 'Saved.')} />
+            <SaveState dirty={dirty} />
+          </View>
         </Card>
       ) : null}
 
@@ -1097,10 +1107,18 @@ const EMPTY_FIELD: ProfileFieldDef = { key: '', label: '', type: 'select', optio
 function Fields({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: Site) => void }) {
   const t = useTheme();
   const [edit, setEdit] = useState<ProfileFieldDef | null>(null);
+  const [orig, setOrig] = useState('');
   const [isNew, setIsNew] = useState(false);
   const [opts, setOpts] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const start = (f: ProfileFieldDef, fresh: boolean) => { setEdit({ ...f }); setIsNew(fresh); setOpts((f.options ?? []).join(', ')); setError(null); };
+  const snap = (f: ProfileFieldDef, o: string) => JSON.stringify([f, o]);
+  const dirty = !!edit && snap(edit, opts) !== orig;
+  useUnsavedGuard(dirty);
+  const start = (f: ProfileFieldDef, fresh: boolean) => {
+    if (!confirmDiscard(dirty)) return;
+    const o = (f.options ?? []).join(', ');
+    setEdit({ ...f }); setIsNew(fresh); setOpts(o); setOrig(snap({ ...f }, o)); setError(null);
+  };
   const fields = [...site.fields].sort((a, b) => a.order - b.order);
   return (
     <View style={{ gap: 14 }}>
@@ -1137,13 +1155,14 @@ function Fields({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
           </View>
           <ErrorText error={error} />
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-            <Btn label="Save field" onPress={async () => {
+            <Btn label="Save field" disabled={!dirty} onPress={async () => {
               try {
                 const def = { ...edit, options: opts.split(',').map((s) => s.trim()).filter(Boolean), order: isNew ? site.fields.length + 1 : edit.order };
                 onSite(await api.saveField(site.id, def)); setEdit(null);
               } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); }
             }} />
-            <Btn label="Cancel" kind="secondary" onPress={() => setEdit(null)} />
+            <Btn label="Cancel" kind="secondary" onPress={() => confirmDiscard(dirty) && setEdit(null)} />
+            <SaveState dirty={dirty} />
             {!isNew ? <Btn label="Delete field" kind="danger" onPress={async () => { onSite(await api.deleteField(site.id, edit.key)); setEdit(null); }} /> : null}
           </View>
         </Card>
@@ -1170,8 +1189,12 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
   const t = useTheme();
   const [rows, setRows] = useState<AdminEventRow[] | null>(null);
   const [f, setF] = useState<EventForm | null>(null);
+  const [orig, setOrig] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const dirty = !!f && JSON.stringify(f) !== orig;
+  useUnsavedGuard(dirty);
+  const open = (form: EventForm) => { setError(null); setF(form); setOrig(JSON.stringify(form)); };
   useEffect(() => { setRows(null); setF(null); api.events(site.id).then(setRows); }, [api, site.id]);
   if (!rows) return <Loading />;
   const now = new Date().toISOString();
@@ -1200,7 +1223,7 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
   if (!f) return (
     <View style={{ gap: 14 }}>
       <Txt sub>Events show only to signed-in members of {site.name}, never on the public site. Members can say they're going, and can choose to show their events on their profile. Listings are free for now; paid and promoted listings can come later.</Txt>
-      <Btn label="New event" icon="plus" style={{ alignSelf: 'flex-start' }} onPress={() => { setError(null); setF(toForm()); }} />
+      <Btn label="New event" icon="plus" style={{ alignSelf: 'flex-start' }} onPress={() => open(toForm())} />
       {rows.length ? (
         <Card pad={0} style={{ overflow: 'hidden' }}>
           {rows.map((e, i) => (
@@ -1213,7 +1236,7 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
                   {new Date(e.startsAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: e.timezone })} · {e.online ? 'Online' : [e.city, e.region].filter(Boolean).join(', ')} · {e.goingCount} going, {e.interestedCount} interested
                 </Txt>
               </View>
-              <Btn size="sm" kind="secondary" label="Edit" onPress={() => { setError(null); setF(toForm(e)); }} />
+              <Btn size="sm" kind="secondary" label="Edit" onPress={() => open(toForm(e))} />
             </View>
           ))}
         </Card>
@@ -1245,11 +1268,12 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
         {f.status === 'published' ? <Btn label="Save" busy={busy} onPress={() => save()} /> : <Btn label="Publish" busy={busy} onPress={() => save('published')} />}
         {f.status === 'draft' ? <Btn label="Save draft" kind="secondary" busy={busy} onPress={() => save('draft')} /> : null}
-        <Btn label="Back" kind="secondary" onPress={() => setF(null)} />
+        <Btn label="Back" kind="secondary" onPress={() => confirmDiscard(dirty) && setF(null)} />
         {f.id && f.status === 'published' ? <Btn label="Cancel event" kind="danger" busy={busy} onPress={() => save('cancelled')} /> : null}
         {f.id && f.status !== 'published' ? <Btn label="Delete" kind="danger" busy={busy} onPress={async () => {
           try { setRows(await api.deleteEvent(site.id, f.id!)); setF(null); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not delete.'); }
         }} /> : null}
+        <SaveState dirty={dirty} />
       </View>
     </Card>
   );
@@ -1266,7 +1290,11 @@ function Pages({ api, site }: { api: AdminApi; site: Site }) {
   const t = useTheme();
   const [pages, setPages] = useState<ContentPage[] | null>(null);
   const [edit, setEdit] = useState<ContentPage | null>(null);
+  const [orig, setOrig] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const dirty = !!edit && JSON.stringify(edit) !== orig;
+  useUnsavedGuard(dirty);
+  const open = (p: ContentPage) => { setEdit(p); setOrig(JSON.stringify(p)); setError(null); };
   useEffect(() => { api.pages(site.id).then(setPages); }, [api, site.id]);
   const blank: ContentPage = { slug: '', kind: 'article', title: '', summary: '', body: '', category: 'Guides', published: false, placement: 'guides', updatedAt: '' };
   if (!pages) return <Loading />;
@@ -1286,11 +1314,11 @@ function Pages({ api, site }: { api: AdminApi; site: Site }) {
                   </View>
                   <Txt sub size={13}>/{p.slug} · updated {relTime(p.updatedAt)}</Txt>
                 </View>
-                <Btn size="sm" kind="secondary" label="Edit" onPress={() => { setEdit(p); setError(null); }} />
+                <Btn size="sm" kind="secondary" label="Edit" onPress={() => open(p)} />
               </View>
             ))}
           </Card>
-          <Btn label="New page" icon="plus" style={{ alignSelf: 'flex-start' }} onPress={() => setEdit(blank)} />
+          <Btn label="New page" icon="plus" style={{ alignSelf: 'flex-start' }} onPress={() => open(blank)} />
         </>
       ) : (
         <Card style={{ gap: 14 }}>
@@ -1320,7 +1348,8 @@ function Pages({ api, site }: { api: AdminApi; site: Site }) {
           <ErrorText error={error} />
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
             <Btn label="Save page" onPress={async () => { try { setPages(await api.savePage(site.id, edit)); setEdit(null); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); } }} />
-            <Btn label="Cancel" kind="secondary" onPress={() => setEdit(null)} />
+            <Btn label="Cancel" kind="secondary" onPress={() => confirmDiscard(dirty) && setEdit(null)} />
+            <SaveState dirty={dirty} />
             {edit.updatedAt ? <Btn label="Delete" kind="danger" onPress={async () => { setPages(await api.deletePage(site.id, edit.slug)); setEdit(null); }} /> : null}
           </View>
         </Card>
@@ -1338,6 +1367,15 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
   const [plans, setPlans] = useState({ paid: site.settings.paymentPlans?.paid ?? '', vip: site.settings.paymentPlans?.vip ?? '' });
   const lim = site.settings.messageLimits;
   const [limits, setLimits] = useState({ a: String(lim.newConversationsPerHour), b: String(lim.messagesPerMinute), c: String(lim.duplicateRecipientThreshold) });
+  const savedPlans = site.settings.paymentPlans;
+  const dirty = {
+    descriptor: descriptor !== site.settings.billingDescriptor,
+    plans: plans.paid.trim() !== (savedPlans?.paid ?? '') || plans.vip.trim() !== (savedPlans?.vip ?? ''),
+    address: address.trim() !== (site.settings.mailingAddress ?? ''),
+    limits: limits.a !== String(lim.newConversationsPerHour) || limits.b !== String(lim.messagesPerMinute) || limits.c !== String(lim.duplicateRecipientThreshold),
+    accent: accent !== site.theme.accent,
+    hero: hero.url.trim() !== (site.theme.heroImage ?? '') || hero.alt.trim() !== (site.theme.heroAlt ?? ''),
+  };
   const save = async (patch: Parameters<AdminApi['updateSite']>[1]) => {
     setError(null);
     try { onSite(await api.updateSite(site.id, patch)); return true; } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); return false; }
@@ -1359,7 +1397,7 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
           <TierMatrix site={site} save={save} />
           <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
             <View style={{ flex: 1, minWidth: 160 }}><Field label="Billing descriptor" value={descriptor} onChangeText={setDescriptor} hint="What members see on their statement" /></View>
-            <Btn label="Save" size="sm" onPress={() => save({ settings: { billingDescriptor: descriptor } })} />
+            <SaveBar dirty={dirty.descriptor} values={descriptor} onSave={() => save({ settings: { billingDescriptor: descriptor } })} />
           </View>
         </>
       ), 'Pricing is by level, the same for every member. Defaults follow the WhatBox plan: Free can browse and reply to VIPs, Paid sees everything, VIP likes go first and anyone can answer VIP messages.')}
@@ -1369,14 +1407,14 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
           <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
             <View style={{ flex: 1, minWidth: 160 }}><Field label={`${site.settings.membership.tiers.paid.label} plan ID`} value={plans.paid} onChangeText={(v) => setPlans({ ...plans, paid: v })} placeholder="P-..." /></View>
             <View style={{ flex: 1, minWidth: 160 }}><Field label={`${site.settings.membership.tiers.vip.label} plan ID`} value={plans.vip} onChangeText={(v) => setPlans({ ...plans, vip: v })} placeholder="P-..." /></View>
-            <Btn label="Save plans" size="sm" onPress={() => save({ settings: { paymentPlans: { paid: plans.paid.trim() || undefined, vip: plans.vip.trim() || undefined } } })} />
+            <SaveBar label="Save plans" dirty={dirty.plans} values={plans} onSave={() => save({ settings: { paymentPlans: { paid: plans.paid.trim() || undefined, vip: plans.vip.trim() || undefined } } })} />
           </View>
         </>
       ), 'Create one monthly plan per level in your processor account and paste its ID here. Members pay on the processor\'s page; WhatBox never sees card numbers. Merchant credentials are set by WhatBox, not stored here.')}
       {section('Email', (
         <>
           <Field label="Postal address for emails" value={address} onChangeText={setAddress} multiline style={{ minHeight: 80 }} placeholder={'WhatBox LLC\nStreet address or PO box\nCity, State ZIP, Country'} />
-          <Btn label="Save address" size="sm" style={{ alignSelf: 'flex-start' }} onPress={() => save({ settings: { mailingAddress: address.trim() } })} />
+          <SaveBar label="Save address" dirty={dirty.address} values={address} onSave={() => save({ settings: { mailingAddress: address.trim() } })} />
         </>
       ), 'Printed at the bottom of every announcement email. US law (CAN-SPAM) requires a valid postal address; a PO box or registered mailbox is fine. Sign-in codes don\'t include it.')}
       {section('Units', (
@@ -1391,7 +1429,11 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
             <View style={{ flex: 1, minWidth: 140 }}><Field label="Messages per minute" keyboardType="number-pad" value={limits.b} onChangeText={(v) => setLimits({ ...limits, b: v })} /></View>
             <View style={{ flex: 1, minWidth: 140 }}><Field label="Hold copy-paste sent to" keyboardType="number-pad" value={limits.c} onChangeText={(v) => setLimits({ ...limits, c: v })} hint="people in 24 hours" /></View>
           </View>
-          <Btn label="Save limits" size="sm" style={{ alignSelf: 'flex-start' }} onPress={() => save({ settings: { messageLimits: { newConversationsPerHour: Number(limits.a) || 1, messagesPerMinute: Number(limits.b) || 1, duplicateRecipientThreshold: Number(limits.c) || 2 } } })} />
+          <SaveBar label="Save limits" dirty={dirty.limits} values={limits} onSave={async () => {
+            const ok = await save({ settings: { messageLimits: { newConversationsPerHour: Number(limits.a) || 1, messagesPerMinute: Number(limits.b) || 1, duplicateRecipientThreshold: Number(limits.c) || 2 } } });
+            if (ok) setLimits({ a: String(Number(limits.a) || 1), b: String(Number(limits.b) || 1), c: String(Number(limits.c) || 2) }); // show what was stored
+            return ok;
+          }} />
         </>
       ), 'These apply to every member, Premium included. Messages asking for money, gift cards or crypto are always held for review.')}
       {section('Photos', (
@@ -1405,13 +1447,19 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
           <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
             <View style={{ width: 180 }}><Field label="Accent color" value={accent} onChangeText={setAccent} /></View>
             <View style={{ width: 48, height: 48, borderRadius: 10, backgroundColor: /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#CCCCCC' }} />
-            <Btn label="Save color" size="sm" onPress={() => /^#[0-9a-f]{6}$/i.test(accent) ? save({ theme: { accent } }) : setError('Use a hex color like #22655F.')} />
+            <SaveBar label="Save color" dirty={dirty.accent} values={accent} onSave={() => {
+              if (/^#[0-9a-f]{6}$/i.test(accent)) return save({ theme: { accent } });
+              setError('Use a hex color like #22655F.'); return false;
+            }} />
           </View>
           {site.settings.mode !== 'sensitive' ? (
             <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
               <View style={{ flex: 2, minWidth: 220 }}><Field label="Home page photo" value={hero.url} onChangeText={(v) => setHero({ ...hero, url: v })} placeholder="https://..." hint="Leave empty to show the illustration. Use licensed stock, never a member's photo." /></View>
               <View style={{ flex: 2, minWidth: 220 }}><Field label="Photo description" value={hero.alt} onChangeText={(v) => setHero({ ...hero, alt: v })} hint="Read aloud by screen readers" /></View>
-              <Btn label="Save photo" size="sm" onPress={() => hero.url && !/^(https:\/\/|\/)/.test(hero.url.trim()) ? setError('Use an https:// address.') : save({ theme: { heroImage: hero.url.trim() || undefined, heroAlt: hero.alt.trim() || undefined } })} />
+              <SaveBar label="Save photo" dirty={dirty.hero} values={hero} onSave={() => {
+                if (hero.url && !/^(https:\/\/|\/)/.test(hero.url.trim())) { setError('Use an https:// address.'); return false; }
+                return save({ theme: { heroImage: hero.url.trim() || undefined, heroAlt: hero.alt.trim() || undefined } });
+              }} />
             </View>
           ) : null}
           <Toggle label="Members can opt in to a public teaser" hint={site.settings.mode === 'sensitive' ? 'Always off on sensitive sites. Nothing about members is ever public.' : 'A first name, age, city and main photo on a crawlable page.'} value={site.settings.publicTeasers} onChange={(v) => site.settings.mode === 'sensitive' ? setError('Sensitive sites never show public teasers.') : save({ settings: { publicTeasers: v } })} />
@@ -1427,10 +1475,9 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
 
 function GoogleTagsSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
   const g = site.settings.googleTags;
-  const [form, setForm] = useState({ ga4Id: g?.ga4Id ?? '', adsId: g?.adsId ?? '', adsJoinLabel: g?.adsJoinLabel ?? '' });
-  const [saved, setSaved] = useState(false);
+  const [form, setForm] = useState({ enabled: !!g?.enabled, ga4Id: g?.ga4Id ?? '', adsId: g?.adsId ?? '', adsJoinLabel: g?.adsJoinLabel ?? '' });
   const sensitive = site.settings.mode === 'sensitive', adult = site.settings.mode === 'adult';
-  const patch = (enabled: boolean) => save({ settings: { googleTags: { enabled, ga4Id: form.ga4Id, adsId: form.adsId, adsJoinLabel: form.adsJoinLabel } } }).then(setSaved);
+  const dirty = form.enabled !== !!g?.enabled || form.ga4Id !== (g?.ga4Id ?? '') || form.adsId !== (g?.adsId ?? '') || form.adsJoinLabel !== (g?.adsJoinLabel ?? '');
   return (
     <Card style={{ gap: 10 }}>
       <H size={18} level={2}>Google Analytics and Google Ads</H>
@@ -1445,15 +1492,12 @@ function GoogleTagsSection({ site, save }: { site: Site; save: (p: Parameters<Ad
         </Notice>
       ) : null}
       <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
-        <View style={{ flex: 1, minWidth: 180 }}><Field label="Google Analytics 4 measurement ID" value={form.ga4Id} onChangeText={(v) => { setForm({ ...form, ga4Id: v }); setSaved(false); }} placeholder="G-XXXXXXXXXX" autoCapitalize="characters" /></View>
-        <View style={{ flex: 1, minWidth: 180 }}><Field label="Google Ads tag ID" value={form.adsId} onChangeText={(v) => { setForm({ ...form, adsId: v }); setSaved(false); }} placeholder="AW-123456789" autoCapitalize="characters" /></View>
-        <View style={{ flex: 1, minWidth: 180 }}><Field label="Join click conversion label" value={form.adsJoinLabel} onChangeText={(v) => { setForm({ ...form, adsJoinLabel: v }); setSaved(false); }} placeholder="AbC-D_efG123" hint="Fires when a visitor clicks Join" /></View>
+        <View style={{ flex: 1, minWidth: 180 }}><Field label="Google Analytics 4 measurement ID" value={form.ga4Id} onChangeText={(v) => setForm({ ...form, ga4Id: v })} placeholder="G-XXXXXXXXXX" autoCapitalize="characters" /></View>
+        <View style={{ flex: 1, minWidth: 180 }}><Field label="Google Ads tag ID" value={form.adsId} onChangeText={(v) => setForm({ ...form, adsId: v })} placeholder="AW-123456789" autoCapitalize="characters" /></View>
+        <View style={{ flex: 1, minWidth: 180 }}><Field label="Join click conversion label" value={form.adsJoinLabel} onChangeText={(v) => setForm({ ...form, adsJoinLabel: v })} placeholder="AbC-D_efG123" hint="Fires when a visitor clicks Join" /></View>
       </View>
-      <Toggle label="Load Google tags on the public pages" hint={g?.enabled ? 'On. Visitors see a cookie choice first.' : 'Off. Nothing from Google loads.'} value={!!g?.enabled} onChange={(v) => patch(v)} />
-      <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-        <Btn label="Save IDs" size="sm" onPress={() => patch(!!g?.enabled)} />
-        {saved ? <Txt sub size={13}>Saved.</Txt> : null}
-      </View>
+      <Toggle label="Load Google tags on the public pages" hint={form.enabled ? 'On. Visitors see a cookie choice first.' : 'Off. Nothing from Google loads.'} value={form.enabled} onChange={(v) => setForm({ ...form, enabled: v })} />
+      <SaveBar dirty={dirty} values={form} onSave={() => save({ settings: { googleTags: form } })} />
     </Card>
   );
 }

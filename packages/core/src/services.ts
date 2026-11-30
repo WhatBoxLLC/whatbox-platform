@@ -848,15 +848,17 @@ export class Platform {
   async updateProfile(ctx: MemberCtx, patch: ProfilePatch): Promise<MyProfile> {
     const m = ctx.me;
     const year = this.now().getUTCFullYear();
+    // Display name and birth year are set once (sign-up, or first sign-in for imported members). After that only an
+    // admin can change them, so nobody can reinvent themselves to dodge reports or blocks. Re-sending the same value is fine.
+    const locked = m.profileComplete;
     if (patch.displayName !== undefined) {
-      const n = patch.displayName.trim();
-      if (n.length < 2 || n.length > NAME_MAX) throw new RuleError('bad_name', `Display name must be 2 to ${NAME_MAX} characters.`);
-      if (/\d{3,}|@|#\d|https?:/i.test(n) || findContactInfo(n).length) throw new RuleError('bad_name', 'Display names cannot contain contact details.');
+      const n = checkDisplayName(patch.displayName);
+      if (locked && m.displayName && n !== m.displayName) throw new RuleError('name_locked', "Your display name can't be changed once it's set. If it's wrong, the site's team can fix it for you.");
       m.displayName = n;
     }
     if (patch.birthYear !== undefined) {
-      if (year - patch.birthYear < 18) throw new RuleError('too_young', 'You must be 18 or older.');
-      if (year - patch.birthYear > 100) throw new RuleError('bad_age', 'Check your birth year.');
+      checkBirthYear(patch.birthYear, year);
+      if (locked && m.birthYear && patch.birthYear !== m.birthYear) throw new RuleError('birth_locked', "Your birth year can't be changed once it's set. If it's wrong, the site's team can fix it for you.");
       m.birthYear = patch.birthYear;
     }
     if (patch.gender) {
@@ -959,6 +961,9 @@ export class Platform {
         cur.gender = p.gender;
       }
       if (p.birthYear !== undefined) {
+        if (m.profileComplete && m.partner?.birthYear && p.birthYear !== m.partner.birthYear) {
+          throw new RuleError('birth_locked', "Your partner's birth year can't be changed once it's set. If it's wrong, the site's team can fix it for you.");
+        }
         // Both people on a couple account must be adults.
         if (year - p.birthYear < 18) throw new RuleError('too_young', 'Both partners must be 18 or older.');
         if (year - p.birthYear > 100) throw new RuleError('bad_age', "Check your partner's birth year.");
@@ -2347,7 +2352,7 @@ export class Platform {
     } : undefined;
     return {
       profile, photos, status: m.status, ...this.deletionInfo(m), profileComplete: m.profileComplete, createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, imported: !!m.imported,
-      flags: riskFlags(m), network, country: m.country,
+      flags: riskFlags(m), network, country: m.country, birthYear: m.birthYear || undefined,
       nicheFlags: memberFlags(site, m),
       answers: [...site.fields].sort((x, y) => x.order - y.order)
         .filter((def) => m.fields[def.key] !== undefined && m.fields[def.key] !== '')
@@ -3123,6 +3128,29 @@ export class Platform {
     return { ok: true };
   }
 
+  /** Fix a member's display name or birth year. Members can't change these once set; admins can. */
+  async adminUpdateMemberBasics(admin: AdminUser, siteId: string, memberId: string, patch: { displayName?: string; birthYear?: number }) {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const m = await repo.getMember(memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    const changes: string[] = [];
+    if (patch.displayName !== undefined) {
+      const n = checkDisplayName(patch.displayName);
+      if (n !== m.displayName) { changes.push(`name: ${m.displayName || '(none)'} -> ${n}`); m.displayName = n; }
+    }
+    if (patch.birthYear !== undefined) {
+      checkBirthYear(Number(patch.birthYear), this.now().getUTCFullYear());
+      if (patch.birthYear !== m.birthYear) { changes.push(`birth year: ${m.birthYear || '(none)'} -> ${patch.birthYear}`); m.birthYear = Number(patch.birthYear); }
+    }
+    if (changes.length) {
+      await repo.saveMember(m);
+      await this.audit(admin, 'member.basics', site.id, memberId, changes.join('; '));
+      this.changed();
+    }
+    return { ok: true };
+  }
+
   // Comp a member onto a tier (support, testing, or a promo).
   async adminSetMemberTier(admin: AdminUser, siteId: string, memberId: string, tier: Tier) {
     const site = await this.adminSite(admin, siteId);
@@ -3363,4 +3391,17 @@ export async function flagMember(repo: SiteRepo, memberId: string, f: NicheFlag,
     status: 'pending', createdAt: nowIso,
   });
   return true;
+}
+
+function checkDisplayName(raw: string): string {
+  const n = String(raw ?? '').trim();
+  if (n.length < 2 || n.length > NAME_MAX) throw new RuleError('bad_name', `Display name must be 2 to ${NAME_MAX} characters.`);
+  if (/\d{3,}|@|#\d|https?:/i.test(n) || findContactInfo(n).length) throw new RuleError('bad_name', 'Display names cannot contain contact details.');
+  return n;
+}
+
+function checkBirthYear(y: number, year: number) {
+  if (!Number.isInteger(y)) throw new RuleError('bad_age', 'Check the birth year.');
+  if (year - y < 18) throw new RuleError('too_young', 'You must be 18 or older.');
+  if (year - y > 100) throw new RuleError('bad_age', 'Check your birth year.');
 }

@@ -987,3 +987,29 @@ test('owner accounts: WhatBox holds its own free sites; owners only ever reach t
   assert.ok(solo.accountId && solo.accountId !== wb.id);
   assert.equal((await pa.platform()).accounts.find((a) => a.id === solo.accountId)!.name, 'Solo');
 });
+
+test('display name and birth year are locked once set; an admin can still fix them', async () => {
+  const mp = await createMemoryPlatform();
+  const api = createLocalMemberApi(mp.platform, 'afterh', 'web');
+  const st = await api.startVerification('email', 'locked.name@example.com');
+  api.setToken((await api.verify(st.challengeId, st.devCode!)).token);
+  // Before the profile is finished they can pick and re-pick.
+  await api.updateMe({ displayName: 'Jo' });
+  await api.updateMe({ displayName: 'Jordan', birthYear: 1990, gender: 'man', seeking: ['woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
+  assert.equal((await api.me()).member.profileComplete, true);
+  // Re-sending the same values (the profile form does) is fine.
+  await api.updateMe({ displayName: 'Jordan', birthYear: 1990, about: 'Hi' });
+  await assert.rejects(api.updateMe({ displayName: 'Someone Else' }), /can't be changed/);
+  await assert.rejects(api.updateMe({ birthYear: 1995 }), /can't be changed/);
+  const me = await api.me();
+  assert.equal(me.member.displayName, 'Jordan');
+  const site = (await mp.control.listSites()).find((s) => s.slug === 'afterh')!;
+  const owner = (await mp.control.getAdmin('adm_owner'))!;
+  await mp.platform.adminUpdateMemberBasics(owner, site.id, me.member.id, { displayName: 'Jordan B', birthYear: 1991 });
+  const after = (await api.me()).member;
+  assert.equal(after.displayName, 'Jordan B');
+  assert.equal(after.birthYear, 1991);
+  assert.equal((await mp.platform.adminMemberProfile(owner, site.id, me.member.id)).birthYear, 1991);
+  await assert.rejects(mp.platform.adminUpdateMemberBasics(owner, site.id, me.member.id, { displayName: 'call 5551234567' }), /contact details/);
+  assert.ok((await mp.platform.adminAudit(owner, site.id)).some((e) => e.action === 'member.basics'));
+});

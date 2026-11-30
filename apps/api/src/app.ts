@@ -340,6 +340,12 @@ export class AdminController {
   @Patch('sites/:site/members/:id/tier') async memberTier(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { tier: Tier }) {
     return this.p.adminSetMemberTier(await this.admin(a), s, id, b.tier);
   }
+  @Patch('sites/:site/members/:id/basics') async memberBasics(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { displayName?: string; birthYear?: number }) {
+    return this.p.adminUpdateMemberBasics(await this.admin(a), s, id, {
+      ...(typeof b.displayName === 'string' ? { displayName: b.displayName } : {}),
+      ...(b.birthYear !== undefined ? { birthYear: Number(b.birthYear) } : {}),
+    });
+  }
   @Get('sites/:site/pages') async pages(@Headers('authorization') a: string, @Param('site') s: string) { return this.p.adminPages(await this.admin(a), s); }
   @Put('sites/:site/pages/:slug') async savePage(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: ContentPage) {
     return this.p.adminSavePage(await this.admin(a), s, b);

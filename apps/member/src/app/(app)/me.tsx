@@ -1,6 +1,6 @@
 import { agesLabel, ApiError, type CoupleMix, DEFAULT_NOTIFY, DEFAULT_STRICT, GENDERS, type NotifyPrefs, type AccessRow, type Gender, type Member, type HiddenPrefs, type StrictPrefs } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useBilling } from '../../lib/billing';
 import { useSession } from '../../lib/session';
@@ -45,6 +45,20 @@ export default function Me() {
   );
 }
 
+/** One preference in its own box: the choice on top, its switches in a tinted footer so it's clear which switch belongs to which choice. */
+function PrefGroup({ title, children, rules }: { title?: string; children: ReactNode; rules: ReactNode }) {
+  const t = useTheme();
+  return (
+    <View role="group" aria-label={title} style={{ borderWidth: 1, borderColor: t.line, borderRadius: 14, overflow: 'hidden' }}>
+      <View style={{ padding: 16, gap: 10 }}>
+        {title ? <Txt bold size={16}>{title}</Txt> : null}
+        {children}
+      </View>
+      {rules ? <View style={{ backgroundColor: t.ground, borderTopWidth: 1, borderTopColor: t.line, paddingHorizontal: 16, paddingVertical: 6, gap: 2 }}>{rules}</View> : null}
+    </View>
+  );
+}
+
 function ProfileTab() {
   const { api, me, setMe, site } = useSession();
   const m = me!.member;
@@ -69,28 +83,46 @@ function ProfileTab() {
   const [error, setError] = useState<string | null>(null);
   return (
     <Card style={{ gap: 20 }}>
-      <Field label="Display name" value={name} onChangeText={setName} maxLength={24} />
-      {site.couples ? <CoupleBasics kind={kind} onKind={setKind} partner={partner} onPartner={setPartner} /> : null}
+      {m.profileComplete && m.displayName ? (
+        <View style={{ gap: 4 }}>
+          <Txt bold size={14}>Display name</Txt>
+          <Txt size={16}>{m.displayName}</Txt>
+          <Txt sub size={13}>Your display name and birth year can't be changed once they're set. If one is wrong, the site's team can fix it for you.</Txt>
+        </View>
+      ) : <Field label="Display name" value={name} onChangeText={setName} maxLength={24} />}
+      {site.couples ? <CoupleBasics kind={kind} onKind={setKind} partner={partner} onPartner={setPartner} yearLocked={m.profileComplete && !!m.partner?.birthYear} /> : null}
       <Field label={site.couples && kind === 'couple' ? 'About us' : 'About me'} value={about} onChangeText={setAbout} multiline style={{ minHeight: 120, textAlignVertical: 'top' }} hint="Contact details here are flagged for review." />
       <LocationPicker current={{ city: m.city, region: m.region, country: m.country, postal: m.postal }} onChange={setLoc} />
       <H size={18} level={2}>Who you want to meet</H>
-      <Txt sub size={14} style={{ marginTop: -12 }}>Discover and Browse start from these. A hard limit is never crossed. A preferred one widens when you run out of people, and those people are labelled.</Txt>
-      {site.couples ? <SeekingBoth seeking={seeking} onSeeking={setSeeking} couples={seekingCouples} onCouples={setSeekingCouples} /> : (
-        <ChipPicker label="Looking for" multi options={GENDERS.map((g) => g.plural)} value={seeking.map(plural)}
-          onChange={(ls: string[]) => ls.length && setSeeking(ls.map((l) => GENDERS.find((g) => g.plural === l)!.value))} />
-      )}
-      <Toggle label="Hard limit" value={strict.seeking} onChange={(v) => setStrict({ ...strict, seeking: v })} />
-      <Toggle label="Keep private" hint="Hide who you're looking for on your profile. It still decides who we suggest." value={!!hidden.seeking} onChange={(v) => setHidden({ ...hidden, seeking: v })} />
-      <View style={{ flexDirection: 'row', gap: 12 }}>
-        <View style={{ flex: 1 }}><Field label="Ages from" value={ageMin} onChangeText={(v) => setAgeMin(v.replace(/\D/g, '').slice(0, 2))} keyboardType="number-pad" /></View>
-        <View style={{ flex: 1 }}><Field label="to" value={ageMax} onChangeText={(v) => setAgeMax(v.replace(/\D/g, '').slice(0, 2))} keyboardType="number-pad" /></View>
-      </View>
-      <Toggle label="Hard limit" value={strict.age} onChange={(v) => setStrict({ ...strict, age: v })} />
-      <Toggle label="Keep private" hint="Hide your age range on your profile. It still decides who we suggest." value={!!hidden.ages} onChange={(v) => setHidden({ ...hidden, ages: v })} />
-      <ChipPicker label="Distance" options={DISTANCE_STEPS.map((d) => distanceLabel(d, units))} value={distanceLabel(miles, units)}
-        onChange={(l: string) => setMiles(DISTANCE_STEPS.find((d) => distanceLabel(d, units) === l)!)} />
-      <Toggle label="Hard limit" value={strict.distance} onChange={(v) => setStrict({ ...strict, distance: v })} />
-      <Toggle label="Show events I'm going to on my profile" hint="Off by default. When on, other members see the site events you're going to or went to, and you're listed on those events." value={showEvents} onChange={setShowEvents} />
+      <Txt sub size={14} style={{ marginTop: -12 }}>Discover and Browse start from these. Each one is flexible unless you turn on its "Only show" switch: when you run out of people, we widen it a little and label those people.</Txt>
+      <PrefGroup title="Looking for" rules={<>
+        <Toggle label="Only show the people I picked" hint="Off: when you run out, we may suggest others and label them." value={strict.seeking} onChange={(v) => setStrict({ ...strict, seeking: v })} />
+        <Toggle label="Hide on my profile" hint="Others won't see who you're looking for. It still decides who we suggest." value={!!hidden.seeking} onChange={(v) => setHidden({ ...hidden, seeking: v })} />
+      </>}>
+        {site.couples ? <SeekingBoth seeking={seeking} onSeeking={setSeeking} couples={seekingCouples} onCouples={setSeekingCouples} /> : (
+          <ChipPicker multi options={GENDERS.map((g) => g.plural)} value={seeking.map(plural)}
+            onChange={(ls: string[]) => ls.length && setSeeking(ls.map((l) => GENDERS.find((g) => g.plural === l)!.value))} />
+        )}
+      </PrefGroup>
+      <PrefGroup title="Ages" rules={<>
+        <Toggle label="Only show this age range" hint="Off: when you run out, we may suggest people a little older or younger and label them." value={strict.age} onChange={(v) => setStrict({ ...strict, age: v })} />
+        <Toggle label="Hide on my profile" hint="Others won't see your age range. It still decides who we suggest." value={!!hidden.ages} onChange={(v) => setHidden({ ...hidden, ages: v })} />
+      </>}>
+        <View style={{ flexDirection: 'row', gap: 12 }}>
+          <View style={{ flex: 1 }}><Field label="From" value={ageMin} onChangeText={(v) => setAgeMin(v.replace(/\D/g, '').slice(0, 2))} keyboardType="number-pad" /></View>
+          <View style={{ flex: 1 }}><Field label="To" value={ageMax} onChangeText={(v) => setAgeMax(v.replace(/\D/g, '').slice(0, 2))} keyboardType="number-pad" /></View>
+        </View>
+      </PrefGroup>
+      <PrefGroup title="Distance" rules={miles === null ? null : (
+        <Toggle label={`Only show people within ${distanceLabel(miles, units).replace(" ", "\u00A0")}`} hint="Off: when you run out, we may suggest people a bit farther away and label them." value={strict.distance} onChange={(v) => setStrict({ ...strict, distance: v })} />
+      )}>
+        <ChipPicker options={DISTANCE_STEPS.map((d) => distanceLabel(d, units))} value={distanceLabel(miles, units)}
+          onChange={(l: string) => setMiles(DISTANCE_STEPS.find((d) => distanceLabel(d, units) === l)!)} />
+      </PrefGroup>
+      <H size={18} level={2}>Events</H>
+      <PrefGroup rules={null}>
+        <Toggle label="Show events I'm going to on my profile" hint="Off by default. When on, other members see the site events you're going to or went to, and you're listed on those events." value={showEvents} onChange={setShowEvents} />
+      </PrefGroup>
       <H size={18} level={2}>About you on {site.name}</H>
       {site.couples ? <CoupleFields fields={site.fields} value={fields} onChange={setFields} kind={kind} partner={partner} onPartner={setPartner} /> : <FieldsEditor fields={site.fields} value={fields} onChange={setFields} />}
       {msg ? <Notice tone="success" icon="check">{msg}</Notice> : null}

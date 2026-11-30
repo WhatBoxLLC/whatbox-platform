@@ -20,12 +20,17 @@ export function KindPicker({ kind, onKind }: { kind: 'single' | 'couple'; onKind
 }
 
 /** The second person on a couple profile: name, birth year and gender. */
-export function PartnerBasics({ partner, onPartner }: { partner: PartnerDraft; onPartner: (p: PartnerDraft) => void }) {
+export function PartnerBasics({ partner, onPartner, yearLocked }: { partner: PartnerDraft; onPartner: (p: PartnerDraft) => void; yearLocked?: boolean }) {
   return (
     <View style={{ gap: 16 }}>
       <H size={20} level={2}>Partner two</H>
       <Field label="First name or nickname (optional)" value={partner.name} onChangeText={(v) => onPartner({ ...partner, name: v })} maxLength={24} />
-      <Field label="Birth year" value={partner.year} onChangeText={(v) => onPartner({ ...partner, year: v.replace(/\D/g, '').slice(0, 4) })} placeholder="1988" keyboardType="number-pad" hint="Both of you must be 18 or older." />
+      {yearLocked ? (
+        <View style={{ gap: 4 }}>
+          <Txt bold size={14}>Birth year</Txt>
+          <Txt size={16}>{partner.year}</Txt>
+        </View>
+      ) : <Field label="Birth year" value={partner.year} onChangeText={(v) => onPartner({ ...partner, year: v.replace(/\D/g, '').slice(0, 4) })} placeholder="1988" keyboardType="number-pad" hint="Both of you must be 18 or older. This can't be changed later." />}
       <ChipPicker label="Partner two is a" options={GENDERS.map((g) => g.label)} value={partner.gender ? glabel(partner.gender) : undefined}
         onChange={(v: string) => onPartner({ ...partner, gender: GENDERS.find((g) => g.label === v)!.value })} />
     </View>
@@ -33,8 +38,8 @@ export function PartnerBasics({ partner, onPartner }: { partner: PartnerDraft; o
 }
 
 /** Both of the above, for the profile editor. */
-export function CoupleBasics({ kind, onKind, partner, onPartner }: {
-  kind: 'single' | 'couple'; onKind: (k: 'single' | 'couple') => void; partner: PartnerDraft; onPartner: (p: PartnerDraft) => void;
+export function CoupleBasics({ kind, onKind, partner, onPartner, yearLocked }: {
+  kind: 'single' | 'couple'; onKind: (k: 'single' | 'couple') => void; partner: PartnerDraft; onPartner: (p: PartnerDraft) => void; yearLocked?: boolean;
 }) {
   return (
     <View style={{ gap: 16 }}>

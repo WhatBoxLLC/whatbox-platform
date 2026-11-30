@@ -125,6 +125,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
   const [platformView, setPlatformView] = useState(isPlatform);
   const pickSite = (id: string) => { setSiteId(id); setPlatformView(false); };
   const [dashMember, setDashMember] = useState<string | null>(null);
+  const [netMember, setNetMember] = useState<{ siteId: string; memberId: string } | null>(null);
   const pickTab = (k: Tab) => { setTab(k); setPlatformView(false); };
   const [site, setSite] = useState<Site | null>(null);
   const [stats, setStats] = useState<SiteStats | null>(null);
@@ -197,7 +198,10 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
           {platformView ? (
             <>
               <H size={28}>WhatBox platform</H>
-              <NetworkDashboardView api={api} title="All sites at a glance" onPickSite={(id) => { pickSite(id); setTab('overview'); }} />
+              <NetworkDashboardView api={api} title="All sites at a glance" onPickSite={(id) => { pickSite(id); setTab('overview'); }}
+                onModeration={(id) => { pickSite(id); setTab('moderation'); }}
+                onOpenMember={(id, member) => setNetMember({ siteId: id, memberId: member })} memberOpen={!!netMember} />
+              {netMember ? <MemberProfilePanel api={api} siteId={netMember.siteId} memberId={netMember.memberId} onClose={() => setNetMember(null)} /> : null}
               <PlatformPanel api={api} onSitesChanged={reload} />
             </>
           ) : (<>

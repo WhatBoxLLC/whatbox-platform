@@ -125,7 +125,7 @@ export default function Activity() {
                     </Pressable>
                     <View style={{ padding: 10, gap: 2 }}>
                       <Txt bold>{p.displayName}, {agesLabel(p)}</Txt>
-                      <Txt sub size={13}>{p.city} · {relTime(p.at)}</Txt>
+                      <Txt sub size={13} numberOfLines={2}>{p.place} · {relTime(p.at)}</Txt>
                       <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
                         {p.fitsMe ? <Txt size={12} color={t.accent} bold>Fits you</Txt> : null}
                         {p.serious ? <Txt size={12} color={t.accent} bold>Verified</Txt> : null}

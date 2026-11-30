@@ -52,6 +52,25 @@ export function countryName(code: string): string {
   try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code; } catch { return code; }
 }
 
+// Short names keep the place line on one row of a phone card.
+const SHORT_COUNTRY: Record<string, string> = { US: 'USA', GB: 'UK', AE: 'UAE' };
+
+/**
+ * Where a member is, for cards and profiles: "Bushnell, FL, USA", "Leeds, England, UK", "Singapore".
+ * Town and region come from our place list (never a street address). Older records without a
+ * country were all US. Repeats are dropped (city-states, towns named after their region).
+ */
+export function placeLabel(p: { city?: string; region?: string; country?: string }): string {
+  const code = (p.country || 'US').toUpperCase();
+  const country = SHORT_COUNTRY[code] ?? countryName(code);
+  const parts: string[] = [];
+  for (const part of [p.city, p.region, country]) {
+    const v = (part ?? '').trim();
+    if (v && !parts.some((x) => x.toLowerCase() === v.toLowerCase())) parts.push(v);
+  }
+  return parts.join(', ');
+}
+
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const km = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
   const r = Math.PI / 180, x = (b.lng - a.lng) * r * Math.cos(((a.lat + b.lat) / 2) * r), y = (b.lat - a.lat) * r;

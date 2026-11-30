@@ -1,4 +1,4 @@
-import { agesLabel, ApiError, type CoupleMix, DEFAULT_NOTIFY, DEFAULT_STRICT, GENDERS, type NotifyPrefs, type AccessRow, type Gender, type Member, type HiddenPrefs, type StrictPrefs } from '@whatbox/core';
+import { agesLabel, ApiError, type CoupleMix, DEFAULT_NOTIFY, DEFAULT_STRICT, GENDERS, placeLabel, type NotifyPrefs, type AccessRow, type Gender, type Member, type HiddenPrefs, type StrictPrefs } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
@@ -30,7 +30,7 @@ export default function Me() {
           <Avatar photo={me.photos.find((p) => p.kind === 'main')} size={64} />
           <View style={{ flex: 1 }}>
             <H size={28}>{me.member.displayName}</H>
-            <Txt sub size={14}>{me.member.city}, {me.member.region} · {site.membership.tiers[me.member.tier ?? 'free'].label} member</Txt>
+            <Txt sub size={14}>{placeLabel(me.member)} · {site.membership.tiers[me.member.tier ?? 'free'].label} member</Txt>
           </View>
         </View>
         <Segmented<Tab> value={tab} onChange={setTab} options={[

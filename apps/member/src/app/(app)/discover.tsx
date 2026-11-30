@@ -147,7 +147,7 @@ export default function Discover() {
                 <Pressable onPress={() => router.push(`/member/${top.id}`)} accessibilityLabel={`Open ${top.displayName}'s full profile`} style={{ padding: 16, gap: 6, backgroundColor: t.surface }}>
                   <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
                     <Txt bold size={22}>{top.displayName}, {agesLabel(top)}</Txt>
-                    <Txt sub size={14}>{top.city}{top.miles !== null ? ` · ${awayLabel(top.miles, me!.member.unitsResolved)}` : ''}</Txt>
+                    <Txt sub size={14} numberOfLines={2}>{top.place}{top.miles !== null ? ` · ${awayLabel(top.miles, me!.member.unitsResolved)}` : ''}</Txt>
                   </View>
                   {top.facts.length ? <Txt size={14} color={t.accent} bold numberOfLines={1}>{top.facts.join(' · ')}</Txt> : null}
                   <Txt size={15} numberOfLines={3}>{top.summary}</Txt>

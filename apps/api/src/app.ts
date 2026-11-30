@@ -59,7 +59,7 @@ export class PublicController extends SiteScoped {
   }
   // Public "Report content" form: anyone can ask for content to be removed.
   @Post('site/takedown') async takedown(@Req() r: Request, @Body() b: any) {
-    return this.p.submitTakedown(await this.site(r), { name: b?.name, contact: b?.contact, where: b?.where, details: b?.details, aboutMe: b?.aboutMe === true }, { ip: r.ip });
+    return this.p.submitTakedown(await this.site(r), { name: b?.name, contact: b?.contact, where: b?.where, details: b?.details, aboutMe: b?.aboutMe === true, honeypot: typeof b?.website === 'string' ? b.website : undefined, elapsedMs: typeof b?.elapsedMs === 'number' ? b.elapsedMs : undefined }, { ip: r.ip });
   }
   @Post('auth/start') async start(@Req() r: Request, @Body() b: { channel: 'email' | 'phone'; target: string }) {
     return this.p.startVerification(await this.site(r), b.channel, String(b.target ?? ''), { ip: r.ip });

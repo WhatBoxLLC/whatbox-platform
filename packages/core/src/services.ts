@@ -4,6 +4,7 @@ import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, unitsForCountry } from './geo';
 import { type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence } from './network-risk';
+import { takedownLookups, takedownSpamHints } from './takedown';
 import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import {
@@ -25,7 +26,7 @@ import type {
   AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
   ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
-  PhotoKind, PhotoRating, PhotoView, TakedownInput, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
+  PhotoKind, PhotoRating, PhotoView, TakedownInput, TakedownMatch, TakedownRequest, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
   Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, KpiDetail, KpiMetric, EventView, ProfileEvent, RsvpStatus, SiteEvent,
   AiCallerPatch, AiOverview,
 } from './types';
@@ -202,16 +203,20 @@ export class Platform {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact) || contact.length > 200) throw new RuleError('bad_contact', 'Enter an email address so we can reply.');
     if (details.length < 10) throw new RuleError('bad_details', 'Tell us a little about what should be removed and why.');
     if (details.length > 2000) throw new RuleError('bad_details', 'Keep it under 2,000 characters.');
+    // Bots: the hidden field filled in, or sent faster than a person can type. They get the same
+    // "thank you" so they learn nothing, and nothing is saved.
+    if (String(input.honeypot ?? '').trim() || (typeof input.elapsedMs === 'number' && input.elapsedMs < 3000)) return { ok: true };
     if (meta.ip) await this.limit(`takedown:${site.id}:${meta.ip}`, 3600, 5, 'Too many requests. Try again in an hour, or contact us through the help link.');
+    const spam = takedownSpamHints({ name, where, details });
     const crypto = this.crypto(site);
     const repo = await this.repo(site);
     const id = randomId('mod_');
     await repo.saveModeration({
       id, kind: 'takedown', refId: id, memberId: '',
       summary: `Removal request${input.aboutMe ? ' from someone pictured' : ''}: ${details.slice(0, 200)}`,
-      reasons: [input.aboutMe ? 'about the requester' : 'reported by someone else', 'public form'],
+      reasons: [input.aboutMe ? 'about the requester' : 'reported by someone else', 'public form', ...(spam.length ? ['looks like spam'] : [])],
       status: 'pending', createdAt: this.iso(),
-      takedown: { name, contactEnc: await crypto.encrypt(contact), contactMasked: maskTarget('email', contact), where, details, aboutMe: !!input.aboutMe },
+      takedown: { name, contactEnc: await crypto.encrypt(contact), contactMasked: maskTarget('email', contact), where, details, aboutMe: !!input.aboutMe, ...(spam.length ? { spam } : {}) },
     });
     this.changed();
     return { ok: true };
@@ -2114,11 +2119,49 @@ export class Platform {
       if (i.kind === 'takedown' && i.takedown) {
         v.memberName = i.takedown.name || 'someone using the public form';
         v.takedownContact = await this.crypto(site).decrypt(i.takedown.contactEnc).catch(() => i.takedown!.contactMasked);
-        v.takedown = { ...i.takedown, contactEnc: '' }; // ciphertext stays on the server
+        // Requests from before the spam check get it now, so an old bot request is marked too.
+        const spam = i.takedown.spam ?? takedownSpamHints(i.takedown);
+        v.takedown = { ...i.takedown, contactEnc: '', ...(spam.length ? { spam } : {}) }; // ciphertext stays on the server
+        v.takedownMatches = await this.takedownMatches(site, repo, i.takedown);
       }
       out.push(v);
     }
     return out;
+  }
+
+  /**
+   * The members a removal request points at, with all their photos, so the admin can see the photo
+   * being claimed. Links (profile or photo) are exact; display names match whole names only.
+   */
+  private async takedownMatches(site: Site, repo: SiteRepo, t: TakedownRequest): Promise<TakedownMatch[]> {
+    const look = takedownLookups(t.where, t.details);
+    const found = new Map<string, { m: Member; by: string }>();
+    const linked: string[] = [];
+    for (const pid of look.photoIds) {
+      const p = await repo.getPhoto(pid);
+      if (!p) continue;
+      linked.push(p.id);
+      const m = found.get(p.memberId)?.m ?? await repo.getMember(p.memberId);
+      if (m && !found.has(m.id)) found.set(m.id, { m, by: 'photo link' });
+    }
+    for (const m of await repo.getMembers(look.memberIds)) if (!found.has(m.id)) found.set(m.id, { m, by: 'profile link' });
+    for (const n of look.names) {
+      if (found.size >= 5) break;
+      const want = n.toLowerCase();
+      const { rows } = await repo.listAllMembers(100, 0, n);
+      for (const m of rows) if (m.displayName.toLowerCase() === want && !found.has(m.id)) found.set(m.id, { m, by: 'display name' });
+    }
+    const list = [...found.values()].slice(0, 5);
+    const photos = list.length ? await repo.listPhotosFor(list.map((x) => x.m.id)) : [];
+    return list.map(({ m, by }) => {
+      const mine = photos.filter((p) => p.memberId === m.id)
+        .sort((a, b) => Number(linked.includes(b.id)) - Number(linked.includes(a.id)) || a.sort - b.sort);
+      return {
+        memberId: m.id, memberName: m.displayName || 'Unnamed member', matchedBy: by, status: m.status,
+        photos: mine.map((p) => ({ id: p.id, kind: p.kind, rating: p.rating, status: p.status, url: this.fileUrl(site, p), tone: p.tone })),
+        linkedPhotoIds: linked.filter((id) => mine.some((p) => p.id === id)),
+      };
+    });
   }
 
   async adminDecide(admin: AdminUser, siteId: string, itemId: string, decision: ModerationDecision, text?: string) {
@@ -2128,13 +2171,15 @@ export class Platform {
     if (!item) throw new RuleError('not_found', 'Item not found.', 404);
     if (decision === 'redact' || decision === 'edit') return this.adminFixProfileText(admin, site, repo, item, decision, text);
     if (decision === 'remove_photo') {
-      const photoId = item.kind === 'photo' ? item.refId : item.photoId;
+      // Removal requests name the photo in `text` (it can be any of the matched members' photos) and
+      // stay open, so the admin can remove more than one and then mark the request done.
+      const photoId = item.kind === 'photo' ? item.refId : item.kind === 'takedown' ? text : item.photoId;
       const p = photoId ? await repo.getPhoto(photoId) : null;
       if (!p) throw new RuleError('not_found', 'Photo not found.', 404);
       await repo.savePhoto({ ...p, status: 'rejected' });
       if (p.status !== 'rejected') { try { this.deps.events?.emit(site, p.memberId, { type: 'photo', photoId: p.id, status: 'rejected' }); } catch { /* best effort */ } }
-      await repo.saveModeration({ ...item, status: 'approved', decidedAt: this.iso(), decidedBy: admin.email });
-      await this.audit(admin, 'moderation.remove_photo', site.id, item.memberId, item.kind);
+      if (item.kind !== 'takedown') await repo.saveModeration({ ...item, status: 'approved', decidedAt: this.iso(), decidedBy: admin.email });
+      await this.audit(admin, 'moderation.remove_photo', site.id, item.kind === 'takedown' ? p.memberId : item.memberId, item.kind);
       this.changed();
       return this.adminModeration(admin, siteId, 'pending');
     }

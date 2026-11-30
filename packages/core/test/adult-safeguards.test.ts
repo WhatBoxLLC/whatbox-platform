@@ -75,3 +75,61 @@ test('anyone can ask for content to be removed; admins see the request with the 
   await assert.rejects(mp.platform.submitTakedown(site, { contact: 'x@example.com', details: 'Another request here.' }, { ip: '203.0.113.9' }), (e: ApiError) => e.code === 'rate_limited');
   assert.match(PHOTO_CONSENT_STATEMENT, /18 or older/);
 });
+
+test('a removal request shows the photos of the member it names or links to, and the admin can remove one', async () => {
+  const mp = await createMemoryPlatform();
+  const site = await mp.platform.resolveSite('afterh');
+  const m = await member(mp, 'afterh', 'sunandmoon@example.com');
+  await m.updateMe({ displayName: 'SunAndMoon' });
+  let me = await m.addPhoto({ kind: 'main', tone: ['#111111', '#222222'] });
+  me = await m.addPhoto({ kind: 'public', tone: ['#333333', '#444444'] });
+  const [main, extra] = me.photos;
+  const memberId = me.member.id;
+  const pa = await admin(mp, 'admin@whatbox.test');
+
+  // By display name (any case, in quotes or not)
+  await mp.platform.submitTakedown(site, { contact: 'me@example.com', where: 'profile "sunandmoon"', details: 'That is my photo, posted without asking.', aboutMe: true });
+  let t = (await pa.moderation('site_afterh', 'pending')).find((i) => i.kind === 'takedown')!;
+  assert.equal(t.takedownMatches?.length, 1);
+  assert.equal(t.takedownMatches![0].memberId, memberId);
+  assert.equal(t.takedownMatches![0].matchedBy, 'display name');
+  assert.deepEqual(t.takedownMatches![0].photos.map((p) => p.id).sort(), [main.id, extra.id].sort());
+  assert.ok(!t.takedown!.spam, 'a real request is not marked as spam');
+  await pa.decide('site_afterh', t.id, 'reject');
+
+  // By a link to one photo: that photo is marked and listed first
+  await mp.platform.submitTakedown(site, { contact: 'me@example.com', where: `https://files.example/afterh/${memberId}/${extra.id}.jpg`, details: 'This picture is me, please take it down.' });
+  t = (await pa.moderation('site_afterh', 'pending')).find((i) => i.kind === 'takedown')!;
+  assert.equal(t.takedownMatches![0].matchedBy, 'photo link');
+  assert.deepEqual(t.takedownMatches![0].linkedPhotoIds, [extra.id]);
+  assert.equal(t.takedownMatches![0].photos[0].id, extra.id);
+  // Removing a photo keeps the request open until the admin marks it done
+  const after = await pa.decide('site_afterh', t.id, 'remove_photo', extra.id);
+  const still = after.find((i) => i.id === t.id)!;
+  assert.ok(still, 'request stays pending');
+  assert.equal(still.takedownMatches![0].photos.find((p) => p.id === extra.id)!.status, 'rejected');
+  assert.ok(!(await m.me()).photos.some((p) => p.id === extra.id && p.status !== 'rejected'));
+
+  // Nothing found: no matches, no error
+  await mp.platform.submitTakedown(site, { contact: 'x@example.com', where: 'NoSuchPerson', details: 'Someone is using my pictures here.' });
+  const none = (await pa.moderation('site_afterh', 'pending')).find((i) => i.kind === 'takedown' && i.takedown!.where === 'NoSuchPerson')!;
+  assert.deepEqual(none.takedownMatches, []);
+});
+
+test('removal form spam: the hidden field or a too-fast send is dropped; random letters are marked', async () => {
+  const mp = await createMemoryPlatform();
+  const site = await mp.platform.resolveSite('afterh');
+  const pa = await admin(mp, 'admin@whatbox.test');
+  const count = async () => (await pa.moderation('site_afterh', 'pending')).filter((i) => i.kind === 'takedown').length;
+  const ok1 = await mp.platform.submitTakedown(site, { contact: 'bot@example.com', details: 'Buy cheap followers now at our site.', honeypot: 'http://spam.example' });
+  const ok2 = await mp.platform.submitTakedown(site, { contact: 'bot@example.com', details: 'Buy cheap followers now at our site.', elapsedMs: 800 });
+  assert.deepEqual([ok1, ok2], [{ ok: true }, { ok: true }], 'bots get the same answer as people');
+  assert.equal(await count(), 0);
+
+  // The request Jeff saw: every field random letters
+  await mp.platform.submitTakedown(site, { name: 'IXudHXWDSqIGQdEsdmD', contact: 'i.xepizux.ol.e.j54@gmail.com', where: 'RAjSZopBPrDFetvhcJZjPfo', details: 'LKBrZvRVlJXgYZapVMDyfDqW', aboutMe: true, elapsedMs: 9000 });
+  const t = (await pa.moderation('site_afterh', 'pending')).find((i) => i.kind === 'takedown')!;
+  assert.ok(t.reasons.includes('looks like spam'));
+  assert.ok(t.takedown!.spam!.includes('the description is random letters'));
+  assert.ok(t.takedown!.spam!.includes('the name is random letters'));
+});

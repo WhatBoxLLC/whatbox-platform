@@ -867,13 +867,37 @@ export interface AdminMemberProfile {
 }
 
 /** A request to remove content, from the public "Report content" form. */
-export interface TakedownRequest { name: string; contactEnc: string; contactMasked: string; where: string; details: string; aboutMe: boolean }
-export interface TakedownInput { name?: string; contact: string; where?: string; details: string; aboutMe?: boolean }
+export interface TakedownRequest {
+  name: string; contactEnc: string; contactMasked: string; where: string; details: string; aboutMe: boolean;
+  /** Why it looks like a bot filled the form (random letters...). Still queued; a person decides. */
+  spam?: string[];
+}
+export interface TakedownInput {
+  name?: string; contact: string; where?: string; details: string; aboutMe?: boolean;
+  /** Hidden "website" field people never see. Bots fill it, and those requests are dropped. */
+  honeypot?: string;
+  /** How long the form was open before sending, in ms. Under 3 seconds is a bot. */
+  elapsedMs?: number;
+}
+/** A member a removal request seems to be about, with their photos, so the admin sees what is claimed. */
+export interface TakedownMatch {
+  memberId: string;
+  memberName: string;
+  /** How it was found: "profile link", "photo link" or "display name". */
+  matchedBy: string;
+  status: MemberStatus;
+  /** Every photo, public and private, removed ones included (status 'rejected'). */
+  photos: PhotoView[];
+  /** Photo ids the request linked to directly, shown first and outlined. */
+  linkedPhotoIds: string[];
+}
 
 export interface ModerationView extends ModerationItem {
   memberName: string;
   /** takedown items: the requester's contact address, decrypted for the admin who will reply. */
   takedownContact?: string;
+  /** takedown items: the members (and their photos) the request names or links to. */
+  takedownMatches?: TakedownMatch[];
   photo?: PhotoView;
   messageBody?: string;
   /** Profile items: the member's whole About me as it is now (the summary is cut at 280 characters). */

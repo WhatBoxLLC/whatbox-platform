@@ -2,7 +2,7 @@
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
   ApiError, type AdminApi, type CampaignView, type MemberStatus, type AdminEventRow, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
-  type AdminSiteSummary, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView,
+  type AdminSiteSummary, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminConversationRow, type AdminMessageRow, type SuspendReason,
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
 } from '@whatbox/core';
@@ -379,6 +379,11 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                     {i.takedown.where ? <Txt sub size={14}>Where: {i.takedown.where}</Txt> : null}
                     <Txt sub size={14}>{i.takedown.aboutMe ? 'They say they are pictured in it.' : 'Reported on behalf of someone else.'} Reply to: {i.takedownContact}</Txt>
                   </View>
+                  {i.takedown.spam?.length ? (
+                    <Notice tone="warn" icon="flag" title="Looks like spam">{`${i.takedown.spam.join(', ')}. Probably a bot, not a person. "No action needed" clears it.`.replace(/^./, (c) => c.toUpperCase())}</Notice>
+                  ) : null}
+                  <TakedownPhotos matches={i.takedownMatches ?? []} pending={i.status === 'pending'}
+                    onEnlarge={setBig} onProfile={setOpenId} onRemove={(photoId) => decide(i.id, 'remove_photo', photoId)} />
                   <Txt sub size={13}>Remove the content while you look into it. Anything showing someone under 18 must also be reported to the authorities (in the US, the NCMEC CyberTipline).</Txt>
                   {i.status === 'pending' ? (
                     <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
@@ -1471,5 +1476,50 @@ function TierMatrix({ site, save }: { site: Site; save: (p: Parameters<AdminApi[
         ))}
       </View>
     </ScrollView>
+  );
+}
+
+/**
+ * The photos a removal request is about: the members it names or links to, with every photo they
+ * have (public, private, pending and removed), so the admin can compare them with the claim.
+ */
+function TakedownPhotos({ matches, pending, onEnlarge, onProfile, onRemove }: {
+  matches: TakedownMatch[]; pending: boolean;
+  onEnlarge: (p: PhotoView) => void; onProfile: (memberId: string) => void; onRemove: (photoId: string) => void;
+}) {
+  const t = useTheme();
+  if (!matches.length) {
+    return <Txt sub size={14}>No member found from what they wrote. Search for the name or link on the Members tab.</Txt>;
+  }
+  return (
+    <View style={{ gap: 12 }}>
+      {matches.map((m) => (
+        <View key={m.memberId} style={{ gap: 8 }}>
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Txt bold size={15}>{m.memberName}</Txt>
+            <Badge label={`found by ${m.matchedBy}`} />
+            {m.status !== 'active' ? <Badge label={m.status} tone="dark" /> : null}
+            <Btn size="sm" kind="secondary" label="See profile" onPress={() => onProfile(m.memberId)} />
+          </View>
+          {m.photos.length === 0 ? <Txt sub size={13}>This member has no photos.</Txt> : (
+            <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
+              {m.photos.map((ph) => {
+                const linked = m.linkedPhotoIds.includes(ph.id);
+                const removed = ph.status === 'rejected';
+                return (
+                  <View key={ph.id} style={{ gap: 4, width: 110 }}>
+                    <Pressable onPress={() => onEnlarge(ph)} accessibilityRole="button" accessibilityLabel={`View ${m.memberName}'s ${ph.kind} photo larger`}>
+                      <PhotoTile photo={ph} style={{ width: 110, height: 110, opacity: removed ? 0.45 : 1, borderWidth: linked ? 3 : 0, borderColor: t.accent }} />
+                    </Pressable>
+                    <Txt sub size={12}>{linked ? 'Linked · ' : ''}{ph.kind}{ph.rating === 'explicit' ? ' · explicit' : ''}{removed ? ' · removed' : ''}</Txt>
+                    {pending && !removed ? <Btn size="sm" kind="danger" label="Remove" onPress={() => onRemove(ph.id)} /> : null}
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </View>
+      ))}
+    </View>
   );
 }

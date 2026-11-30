@@ -1,13 +1,13 @@
 // KPI dashboard for Owner Admin (one site) and Platform Admin (every site added up).
 // Numbers come from each site's own database; traffic is WhatBox's own cookieless count of the public pages.
-import { addDays, ApiError, type AdminApi, type KpiDay, type KpiDetail, type KpiMetric, type NetworkDashboard, type SiteDashboard } from '@whatbox/core';
+import { addDays, ApiError, REPORT_TIME_ZONE_LABEL, type AdminApi, type KpiDay, type KpiDetail, type KpiMetric, type NetworkDashboard, type SiteDashboard } from '@whatbox/core';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
 import Svg, { Line, Path } from 'react-native-svg';
 import { Avatar, Badge, Btn, Card, ErrorText, H, Icon, Loading, Notice, PhotoTile, Segmented, Txt, useTheme, useWide } from './kit';
 
-type Days = '7' | '30' | '90';
-const PERIODS: { value: Days; label: string }[] = [{ value: '7', label: '7 days' }, { value: '30', label: '30 days' }, { value: '90', label: '90 days' }];
+type Days = '1' | '7' | '30' | '90';
+const PERIODS: { value: Days; label: string }[] = [{ value: '1', label: 'Today' }, { value: '7', label: '7 days' }, { value: '30', label: '30 days' }, { value: '90', label: '90 days' }];
 const num = (n: number) => n.toLocaleString('en-US');
 const dayLabel = (d: string, withYear = false) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC' });
 
@@ -48,13 +48,13 @@ export function SiteDashboardView({ api, siteId, onModeration, onOpenMember, mem
   const open = (metric: KpiMetric, from?: string, to?: string) => data && setPick({ metric, from: from ?? data.from, to: to ?? from ?? data.to });
   return (
     <View style={{ gap: 16 }}>
-      <Header days={days} setDays={setDays} range={data ? `${dayLabel(data.from)} to ${dayLabel(data.to, true)}` : ''} />
+      <Header days={days} setDays={setDays} range={data ? periodLabel(data) : ''} />
       {error ? <ErrorText error={error} /> : !data ? <Loading /> : (
         <>
           {data.error ? <Notice tone="error" title="Some numbers are missing">{data.error}</Notice> : null}
           <Tiles d={data} onModeration={onModeration} onOpen={(m) => open(m, m === 'active' ? addDays(data.to, -29) : undefined, m === 'active' ? data.to : undefined)} />
           {data.imported.total ? <ImportNote d={data} /> : null}
-          <ChartGrid series={data.series} totals={data.totals} onDay={(m, day) => open(m, day)} onAll={(m) => open(m)} />
+          <ChartGrid series={data.series} totals={data.totals} today={data.days === 1} onDay={(m, day) => open(m, day)} onAll={(m) => open(m)} />
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
             <TopList title="Top public pages" empty="No page views yet." rows={data.topPages.map((p) => ({ label: p.path, value: p.views }))} />
             <TopList title="Where visitors came from" empty="No page views yet." rows={data.referrers.map((r) => ({ label: r.host || 'Direct or unknown', value: r.views }))} />
@@ -73,12 +73,12 @@ export function NetworkDashboardView({ api, title = 'All sites', onPickSite }: {
   const [pick, setPick] = useState<{ metric: KpiMetric; day: string } | null>(null);
   return (
     <View style={{ gap: 16 }}>
-      <Header title={title} days={days} setDays={setDays} range={data ? `${dayLabel(data.from)} to ${dayLabel(data.to, true)}` : ''} />
+      <Header title={title} days={days} setDays={setDays} range={data ? periodLabel(data) : ''} />
       {error ? <ErrorText error={error} /> : !data ? <Loading /> : (
         <>
           <Tiles d={data} />
           <SiteTable sites={data.sites} onPickSite={onPickSite} />
-          <ChartGrid series={data.series} totals={data.totals} onDay={(metric, day) => setPick({ metric, day })} />
+          <ChartGrid series={data.series} totals={data.totals} today={data.days === 1} onDay={(metric, day) => setPick({ metric, day })} />
           <TrafficNote />
           <SiteSplit data={data} pick={pick} onClose={() => setPick(null)} onPickSite={onPickSite ? (id) => { setPick(null); onPickSite(id); } : undefined} />
         </>
@@ -87,26 +87,29 @@ export function NetworkDashboardView({ api, title = 'All sites', onPickSite }: {
   );
 }
 
+const periodLabel = (d: { from: string; to: string }) => (d.from === d.to ? `Today, ${dayLabel(d.to, true)}, so far` : `${dayLabel(d.from)} to ${dayLabel(d.to, true)}`);
+
 function Header({ title, days, setDays, range }: { title?: string; days: Days; setDays: (d: Days) => void; range: string }) {
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
       <View style={{ gap: 2 }}>
         {title ? <H size={20} level={2}>{title}</H> : null}
-        <Txt sub size={14}>{range ? `${range} (UTC)` : ' '}</Txt>
+        <Txt sub size={14}>{range ? `${range} (${REPORT_TIME_ZONE_LABEL})` : ' '}</Txt>
       </View>
-      <View style={{ minWidth: 280 }}><Segmented<Days> value={days} onChange={setDays} options={PERIODS} /></View>
+      <View style={{ minWidth: 300, maxWidth: "100%" }}><Segmented<Days> value={days} onChange={setDays} options={PERIODS} /></View>
     </View>
   );
 }
 
-function Delta({ now, before }: { now: number; before: number }) {
+// Today is set against an average day of the week before; other periods against the same length before.
+function Delta({ now, before, today }: { now: number; before: number; today?: boolean }) {
   if (!before && !now) return <Txt sub size={13}>No change</Txt>;
-  if (!before) return <Txt sub size={13}>New this period</Txt>;
+  if (!before) return <Txt sub size={13}>{today ? 'None in the 7 days before' : 'New this period'}</Txt>;
   const pct = Math.round(((now - before) / before) * 100);
   const up = pct > 0;
   return (
     <Txt size={13} color={pct === 0 ? undefined : up ? '#23663F' : '#9A4A2E'} bold={pct !== 0}>
-      {pct === 0 ? 'Same as before' : `${up ? '▲' : '▼'} ${Math.abs(pct)}% vs previous`}
+      {pct === 0 ? (today ? 'Same as a usual day' : 'Same as before') : `${up ? '▲' : '▼'} ${Math.abs(pct)}% ${today ? 'vs 7-day avg' : 'vs previous'}`}
     </Txt>
   );
 }
@@ -131,10 +134,10 @@ function Tiles({ d, onModeration, onOpen }: { d: SiteDashboard | NetworkDashboar
   const t = useTheme();
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-      <Tile label="Unique visitors" value={num(d.totals.visitors.now)} sub={<Delta {...d.totals.visitors} />} onPress={go('visitors')} more="Pages and sources ›" />
-      <Tile label="New sign-ups" value={num(d.totals.signups.now)} sub={<Delta {...d.totals.signups} />} onPress={go('signups')} />
+      <Tile label="Unique visitors" value={num(d.totals.visitors.now)} sub={<Delta {...d.totals.visitors} today={d.days === 1} />} onPress={go('visitors')} more="Pages and sources ›" />
+      <Tile label="New sign-ups" value={num(d.totals.signups.now)} sub={<Delta {...d.totals.signups} today={d.days === 1} />} onPress={go('signups')} />
       <Tile label="Active members, last 30 days" value={num(d.active.month)} sub={<Txt sub size={13}>{`${num(d.active.day)} today · ${num(d.active.week)} this week`}</Txt>} onPress={go('active')} />
-      <Tile label="Messages sent" value={num(d.totals.messages.now)} sub={<Delta {...d.totals.messages} />} onPress={go('messages')} more="Who wrote to whom ›" />
+      <Tile label="Messages sent" value={num(d.totals.messages.now)} sub={<Delta {...d.totals.messages} today={d.days === 1} />} onPress={go('messages')} more="Who wrote to whom ›" />
       <Pressable onPress={onModeration} disabled={!onModeration} style={{ flexGrow: 1, flexBasis: 160 }} accessibilityRole={onModeration ? 'button' : undefined}>
         <Card style={{ gap: 4, flexGrow: 1, borderColor: d.moderationWaiting ? '#F0D3A6' : t.line }} pad={16}>
           <Txt sub size={13}>Waiting for review</Txt>
@@ -158,15 +161,15 @@ function ImportNote({ d }: { d: SiteDashboard }) {
   );
 }
 
-function ChartGrid({ series, totals, onDay, onAll }: {
-  series: KpiDay[]; totals: SiteDashboard['totals']; onDay?: (m: KpiMetric, day: string) => void; onAll?: (m: KpiMetric) => void;
+function ChartGrid({ series, totals, today, onDay, onAll }: {
+  series: KpiDay[]; totals: SiteDashboard['totals']; today?: boolean; onDay?: (m: KpiMetric, day: string) => void; onAll?: (m: KpiMetric) => void;
 }) {
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
       {CHARTS.map((c) => (
         <View key={c.key} style={{ flexGrow: 1, flexBasis: 340, minWidth: 0 }}>
           <BarChart title={c.title} hint={c.hint} unit={c.unit} data={series.map((d) => ({ day: d.day, n: d[c.key] }))}
-            total={c.key === 'active' ? `${num(totals.active.now)} a day on average` : `${num(totals[c.key].now)} in total`}
+            total={today ? `${num(totals[c.key].now)} today` : c.key === 'active' ? `${num(totals.active.now)} a day on average` : `${num(totals[c.key].now)} in total`}
             onDay={onDay ? (day) => onDay(c.key, day) : undefined} onAll={onAll ? () => onAll(c.key) : undefined} />
         </View>
       ))}
@@ -306,7 +309,7 @@ function SiteTable({ sites, onPickSite }: { sites: SiteDashboard[]; onPickSite?:
 function TrafficNote({ since }: { since?: string }) {
   return (
     <Txt sub size={13}>
-      {`Traffic is WhatBox's own count of the public pages: no cookies, no third parties, and no IP addresses kept. Visitors are counted once a day per device.${since ? ` Counting since ${dayLabel(since, true)}.` : ' Counting starts once this update is live.'} Days are in UTC.`}
+      {`Traffic is WhatBox's own count of the public pages: no cookies, no third parties, and no IP addresses kept. Visitors are counted once a day per device.${since ? ` Counting since ${dayLabel(since, true)}.` : ' Counting starts once this update is live.'} Days run midnight to midnight, ${REPORT_TIME_ZONE_LABEL}.`}
     </Txt>
   );
 }

@@ -3,12 +3,43 @@
 import { RuleError } from './rules';
 import type { DayCount, GoogleTags, KpiDay, KpiMetric, NetworkDashboard, Site, SiteDashboard, SiteKpiRaw } from './types';
 
-export const DASHBOARD_DAYS = [7, 30, 90] as const;
+/** 1 = Today. */
+export const DASHBOARD_DAYS = [1, 7, 30, 90] as const;
 export const KPI_METRICS: KpiMetric[] = ['views', 'visitors', 'visits', 'signups', 'signIns', 'active', 'messages', 'photos', 'moderation'];
 
 const DAY_MS = 86_400_000;
 export const utcDay = (d: Date | string) => (typeof d === 'string' ? new Date(d) : d).toISOString().slice(0, 10);
 export const addDays = (day: string, n: number) => utcDay(new Date(Date.parse(day + 'T00:00:00Z') + n * DAY_MS));
+
+/**
+ * Dashboard days run midnight to midnight in US Central time, where WhatBox is run, so "Today" matches the
+ * admin's own day. Counts are filed under this day when they happen, and timestamps are grouped the same way.
+ */
+export const REPORT_TIME_ZONE = 'America/Chicago';
+export const REPORT_TIME_ZONE_LABEL = 'Central time';
+let dayFmt: Intl.DateTimeFormat | undefined;
+let partsFmt: Intl.DateTimeFormat | undefined;
+/** The report day (YYYY-MM-DD, Central time) an instant falls on. */
+export function reportDay(d: Date | string): string {
+  dayFmt ??= new Intl.DateTimeFormat('en-CA', { timeZone: REPORT_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' });
+  return dayFmt.format(typeof d === 'string' ? new Date(d) : d);
+}
+function zoneOffsetMs(t: number): number {
+  partsFmt ??= new Intl.DateTimeFormat('en-US', { timeZone: REPORT_TIME_ZONE, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
+  const p = Object.fromEntries(partsFmt.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+  return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - Math.floor(t / 1000) * 1000;
+}
+/** The instant (ISO, UTC) a report day starts: midnight Central time. */
+export function reportDayStart(day: string): string {
+  const wall = Date.parse(day + 'T00:00:00Z');
+  let t = wall - zoneOffsetMs(wall);
+  t = wall - zoneOffsetMs(t); // again, in case daylight saving time changes between the guess and midnight
+  return new Date(t).toISOString();
+}
+/** How many days a period is compared with: Today is compared with the 7 days before it, other periods with the same length before. */
+export const compareDays = (days: number) => (days === 1 ? 7 : days);
+/** The first day the charts show: Today charts the 7 days before it too, so today can be seen against the week. */
+export const chartFrom = (days: number, today: string) => addDays(today, -(days === 1 ? 7 : days - 1));
 
 // Crawlers, link previews and headless browsers are not visitors.
 const BOT_UA = /bot|crawl|spider|slurp|facebookexternalhit|embedly|preview|headless|lighthouse|pingdom|monitor|curl|wget|python|axios|node-fetch|go-http/i;
@@ -81,12 +112,14 @@ const emptyDay = (day: string): KpiDay => ({ day, views: 0, visitors: 0, visits:
 const emptyTotals = () => Object.fromEntries(KPI_METRICS.map((k) => [k, { now: 0, before: 0 }])) as SiteDashboard['totals'];
 
 /**
- * Builds one site's dashboard. `raw` must cover 2 × days, so each total can be compared with the
- * period before it. Active members is a daily figure, so its total is the daily average.
+ * Builds one site's dashboard. `raw` must cover days + compareDays(days), so each total can be compared with
+ * the period before it. Today is compared with the daily average of the 7 days before it. Active members is a
+ * daily figure, so its total is the daily average.
  */
 export function buildSiteDashboard(site: Site, raw: SiteKpiRaw, days: number, today: string): SiteDashboard {
   const from = addDays(today, -(days - 1));
-  const start = addDays(from, -days);
+  const cmp = compareDays(days);
+  const start = addDays(from, -cmp);
   const byDay = new Map<string, KpiDay>();
   for (let d = start; d <= today; d = addDays(d, 1)) byDay.set(d, emptyDay(d));
   const put = (rows: DayCount[], key: KpiMetric) => { for (const r of rows) { const x = byDay.get(r.day); if (x) x[key] += r.n; } };
@@ -101,12 +134,14 @@ export function buildSiteDashboard(site: Site, raw: SiteKpiRaw, days: number, to
     if (x) { x.views += t.views; x.visitors += t.visitors; x.visits += t.visits; }
   }
   const all = [...byDay.values()];
-  const series = all.filter((d) => d.day >= from);
+  const current = all.filter((d) => d.day >= from);
   const prior = all.filter((d) => d.day < from);
+  const series = all.filter((d) => d.day >= chartFrom(days, today));
   const totals = emptyTotals();
   for (const k of KPI_METRICS) {
-    totals[k].now = series.reduce((a, d) => a + d[k], 0);
-    totals[k].before = prior.reduce((a, d) => a + d[k], 0);
+    totals[k].now = current.reduce((a, d) => a + d[k], 0);
+    // Scaled to the period's length, so Today is set against an average day of the week before.
+    totals[k].before = (prior.reduce((a, d) => a + d[k], 0) * days) / cmp;
   }
   totals.active = { now: Math.round(totals.active.now / days), before: Math.round(totals.active.before / days) };
   return {
@@ -130,7 +165,7 @@ export function emptySiteDashboard(site: Site, days: number, today: string, erro
 export function combineDashboards(sites: SiteDashboard[], days: number, today: string): NetworkDashboard {
   const from = addDays(today, -(days - 1));
   const series: KpiDay[] = [];
-  for (let d = from; d <= today; d = addDays(d, 1)) series.push(emptyDay(d));
+  for (let d = chartFrom(days, today); d <= today; d = addDays(d, 1)) series.push(emptyDay(d));
   const totals = emptyTotals();
   for (const s of sites) {
     s.series.forEach((d, i) => { for (const k of KPI_METRICS) series[i][k] += d[k]; });

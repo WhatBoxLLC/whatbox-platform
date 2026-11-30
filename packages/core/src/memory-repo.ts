@@ -2,6 +2,7 @@
 // snapshotted to localStorage. Each site gets its own MemorySiteRepo instance, mirroring
 // the one-database-per-site layout of production.
 import { pruneNetwork } from './network-risk';
+import { addDays, reportDay, reportDayStart } from './analytics';
 import type { AdminChallenge, AdminSession, ControlRepo, MailKind, MailLogEntry, MemberCredential, MemberQuery, MemberSession, SiteRepo } from './repo';
 import type { Campaign, MailSend, MailSendStatus, MemberStatus, UsageKind, AuditEntry, EventRsvp, SiteEvent,
   AdminUser, Block, Favorite, Pass, ContactOptIn, ContentPage, Like, Member, Message, ModerationItem, Photo,
@@ -116,7 +117,7 @@ export interface MemoryAnalytics {
   signIns?: { day: string; memberId: string; n: number }[];
 }
 const emptyAnalytics = (): MemoryAnalytics => ({ activeDays: [], daily: {}, salts: [], visitors: [], traffic: [], pages: [], refs: [] });
-const dayOf = (iso: string) => iso.slice(0, 10);
+const dayOf = (iso: string) => reportDay(iso);
 function countByDay<T>(rows: T[], day: (r: T) => string | undefined, since: string): { day: string; n: number }[] {
   const m = new Map<string, number>();
   for (const r of rows) { const d = day(r); if (d && d >= since) m.set(d, (m.get(d) ?? 0) + 1); }
@@ -429,7 +430,7 @@ export class MemorySiteRepo implements SiteRepo {
   }
   async kpiDetail(metric: KpiMetric, fromDay: string, toDay: string, limit: number): Promise<KpiDetailRaw> {
     const d = this.d, a = d.analytics!;
-    const lo = fromDay + 'T00:00:00.000Z', hi = new Date(Date.parse(toDay + 'T00:00:00Z') + 86_400_000).toISOString();
+    const lo = reportDayStart(fromDay), hi = reportDayStart(addDays(toDay, 1));
     const inRange = (iso?: string) => !!iso && iso >= lo && iso < hi;
     const inDays = (day: string) => day >= fromDay && day <= toDay;
     const people = (rows: { id: string; day: string; n: number }[]) => {

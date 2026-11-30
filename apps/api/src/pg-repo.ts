@@ -6,7 +6,7 @@ import type {
   Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, KpiDetailRaw, KpiMetric, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
 } from '@whatbox/core';
 import type { Pool } from 'pg';
-import { NETWORK_KEEP_DAYS } from '@whatbox/core';
+import { addDays, NETWORK_KEEP_DAYS, REPORT_TIME_ZONE, reportDayStart } from '@whatbox/core';
 
 const docs = <T>(rows: { doc: T }[]) => rows.map((r) => r.doc);
 const sessionRow = (r: any): MemberSession => ({ ...(r.doc ?? {}), token: r.token, memberId: r.member_id, expiresAt: new Date(r.expires_at).toISOString() });
@@ -503,7 +503,7 @@ export class PgSiteRepo implements SiteRepo {
     await this.db.query('INSERT INTO member_sign_ins (day, member_id, n) VALUES ($1,$2,1) ON CONFLICT (day, member_id) DO UPDATE SET n = member_sign_ins.n + 1', [day, memberId]);
   }
   async kpiDetail(metric: KpiMetric, fromDay: string, toDay: string, limit: number): Promise<KpiDetailRaw> {
-    const lo = fromDay + 'T00:00:00.000Z', hi = new Date(Date.parse(toDay + 'T00:00:00Z') + 86_400_000).toISOString();
+    const lo = reportDayStart(fromDay), hi = reportDayStart(addDays(toDay, 1));
     const q = async (sql: string, args: unknown[]) => (await this.db.query(sql, args)).rows as any[];
     const iso2 = (v: Date | string) => new Date(v).toISOString();
     const people = async (table: 'member_days' | 'member_sign_ins', nExpr: string) => {
@@ -552,7 +552,7 @@ export class PgSiteRepo implements SiteRepo {
   async kpis(since: string, topSince: string, nowIso: string): Promise<SiteKpiRaw> {
     const q = async (sql: string, args: unknown[] = [since]) => (await this.db.query(sql, args)).rows;
     const days = (rows: any[]) => rows.map((r) => ({ day: r.day as string, n: Number(r.n) }));
-    const D = (col: string) => `to_char((${col} AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD')`;
+    const D = (col: string) => `to_char((${col} AT TIME ZONE '${REPORT_TIME_ZONE}')::date, 'YYYY-MM-DD')`;
     const NATIVE = "NOT (doc ? 'imported')";
     const SEEN = "(NOT (doc ? 'imported') OR last_active_at > (doc->'imported'->>'at')::timestamptz)";
     const [head] = await q(
@@ -563,7 +563,7 @@ export class PgSiteRepo implements SiteRepo {
          (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $1::timestamptz - interval '7 days') AS d7,
          (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $1::timestamptz - interval '30 days') AS d30,
          (SELECT count(*) FROM moderation WHERE status='pending') AS waiting`, [nowIso]);
-    const since0 = since + 'T00:00:00Z';
+    const since0 = reportDayStart(since);
     return {
       members: Number(head.members),
       signups: days(await q(`SELECT ${D('created_at')} AS day, count(*) AS n FROM members WHERE ${NATIVE} AND created_at >= $1 GROUP BY 1 ORDER BY 1`, [since0])),

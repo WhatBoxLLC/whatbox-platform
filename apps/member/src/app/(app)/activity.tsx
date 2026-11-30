@@ -98,9 +98,9 @@ export default function Activity() {
                     <Notice tone="warn" title={billing.selfServe ? 'Prototype checkout' : 'Checkout'}>{billing.selfServe ? `No payment is taken. The real build hands off to the site's processor and your statement shows "${site.billingDescriptor}".` : `${ms.tiers[checkout].label} is ${ms.tiers[checkout].priceLabel}. You'll pay on the processor's secure page and your statement shows "${site.billingDescriptor}".`}</Notice>
                     <Btn label={`Continue to ${ms.tiers[checkout].label}`} onPress={async () => { await billing.upgrade(checkout); setCheckout(null); }} />
                   </View>
-                ) : (
+                ) : billing.canPurchase ? (
                   <Btn size="sm" label={list.upgradeLabel || `Upgrade to ${ms.tiers[upTier].label}`} onPress={() => setCheckout(upTier)} />
-                )}
+                ) : null}
               </Card>
             ) : null}
 

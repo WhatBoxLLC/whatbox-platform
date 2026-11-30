@@ -5,6 +5,7 @@
 import type { Metadata } from 'next';
 import { HOME_SLUG, landingStyle, type ContentPage, type PublicSite } from '@whatbox/core';
 import { appUrl, baseUrl, getPages, getSite } from '../lib/site';
+import { AppBadges } from './AppBadges';
 import { ArcadeScene, EveningScene, FriendsScene, MeetupScene } from './scenes';
 
 type Section = { heading: string; cards: { title: string; text: string }[] };
@@ -83,6 +84,7 @@ export default async function Home() {
               <a className="btn primary" href={`${APP_URL}/join`}>Join with email or phone</a>
               <a className="btn secondary" href={`${APP_URL}/join?mode=signin`}>I already have an account</a>
               <small className="muted">Your email or number is never shown to other members.</small>
+              <AppBadges site={site} compact />
             </div>
           </div>
         </div>

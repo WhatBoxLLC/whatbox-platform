@@ -1,0 +1,126 @@
+{
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "base": {
+      "node": "22.12.0",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io"
+      }
+    },
+    "phone-test": {
+      "extends": "base",
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "environment": "preview"
+    },
+    "store": {
+      "extends": "base",
+      "distribution": "store",
+      "autoIncrement": true,
+      "environment": "production"
+    },
+    "afterh-test": {
+      "extends": "phone-test",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
+        "APP_SITE": "afterh",
+        "EXPO_PUBLIC_SITE": "afterh"
+      }
+    },
+    "afterh": {
+      "extends": "store",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
+        "APP_SITE": "afterh",
+        "EXPO_PUBLIC_SITE": "afterh"
+      }
+    },
+    "hfriends-test": {
+      "extends": "phone-test",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
+        "APP_SITE": "hfriends",
+        "EXPO_PUBLIC_SITE": "hfriends"
+      }
+    },
+    "hfriends": {
+      "extends": "store",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
+        "APP_SITE": "hfriends",
+        "EXPO_PUBLIC_SITE": "hfriends"
+      }
+    },
+    "datealittle-test": {
+      "extends": "phone-test",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
+        "APP_SITE": "datealittle",
+        "EXPO_PUBLIC_SITE": "datealittle"
+      }
+    },
+    "datealittle": {
+      "extends": "store",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
+        "APP_SITE": "datealittle",
+        "EXPO_PUBLIC_SITE": "datealittle"
+      }
+    },
+    "player2dating-test": {
+      "extends": "phone-test",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
+        "APP_SITE": "player2dating",
+        "EXPO_PUBLIC_SITE": "player2dating"
+      }
+    },
+    "player2dating": {
+      "extends": "store",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://whatbox-prod-api.politewater-1169e59a.centralus.azurecontainerapps.io",
+        "APP_SITE": "player2dating",
+        "EXPO_PUBLIC_SITE": "player2dating"
+      }
+    }
+  },
+  "submit": {
+    "afterh": {
+      "android": {
+        "track": "internal"
+      },
+      "ios": {
+        "appleTeamId": "35P9HDJ8R6"
+      }
+    },
+    "hfriends": {
+      "android": {
+        "track": "internal"
+      },
+      "ios": {
+        "appleTeamId": "35P9HDJ8R6"
+      }
+    },
+    "datealittle": {
+      "android": {
+        "track": "internal"
+      },
+      "ios": {
+        "appleTeamId": "35P9HDJ8R6"
+      }
+    },
+    "player2dating": {
+      "android": {
+        "track": "internal"
+      },
+      "ios": {
+        "appleTeamId": "35P9HDJ8R6"
+      }
+    }
+  }
+}

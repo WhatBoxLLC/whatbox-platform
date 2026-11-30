@@ -180,3 +180,11 @@ summary{font-weight:700;cursor:pointer}
 .form input[type=checkbox]{width:20px;height:20px}
 .form .error{color:#9A2E3A;margin:0}
 .notice{background:var(--accentSoft);border-radius:12px;padding:16px;margin:24px 0}
+/* Phone app placeholders (AppBadges.tsx) */
+.app-badges{display:grid;gap:8px}
+.app-badges-title{font-weight:700;font-size:15px}
+.app-badges-row{display:flex;flex-wrap:wrap;gap:10px}
+.app-badge{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:6px 14px;border-radius:10px;border:1.5px dashed currentColor;font-weight:700;font-size:15px;line-height:1.15;opacity:.9}
+.app-badge small{display:block;font-weight:500;font-size:11px;letter-spacing:.02em}
+.join .app-badges{border-top:1px solid var(--line);padding-top:14px;color:var(--sub)}
+.join .app-badges .app-badge{color:var(--ink)}

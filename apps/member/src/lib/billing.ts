@@ -23,6 +23,9 @@ export function useBilling() {
 
   return {
     selfServe: IS_PREVIEW,
+    // Store rules: the iOS and Android apps may not send members to an outside checkout. Until store
+    // billing is added, buying happens on the website only and the apps show no purchase buttons.
+    canPurchase: IS_PREVIEW || Platform.OS === 'web',
     async upgrade(tier: Tier): Promise<'done' | 'pending' | 'cancelled'> {
       if (IS_PREVIEW || tier === 'free') { setMe(await api.setTier(tier)); return 'done'; }
       const back = Platform.OS === 'web' ? window.location.origin + '/me?tab=settings&checkout=' : Linking.createURL('/me', { queryParams: { tab: 'settings' } }) + '&checkout=';

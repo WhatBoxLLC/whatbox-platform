@@ -179,7 +179,7 @@ function MembershipCard() {
       setNote({ tone: 'warn', text: e instanceof ApiError ? e.message : 'Checkout did not start. Try again.' });
     } finally { setBusy(null); }
   }
-  const canBuy = (tid: Tier) => billing.selfServe || (ms.paywallEnabled && tid !== 'free' && !(sub && (sub.status === 'active' || sub.status === 'past_due')));
+  const canBuy = (tid: Tier) => billing.selfServe || (billing.canPurchase && ms.paywallEnabled && tid !== 'free' && !(sub && (sub.status === 'active' || sub.status === 'past_due')));
   const lines = (tp: TierPerms) => [
     tp.seePublicPhotos ? 'All public photos' : 'Main photo only',
     tp.requestPrivatePhotos ? 'Request private photos' : null,

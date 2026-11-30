@@ -13,10 +13,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const page = slug === HOME_SLUG ? null : await getPage(slug);
   if (!page) return {};
   const title = page.seoTitle || page.title;
+  const siteName = (await getSite()).name;
   const description = page.seoDescription || page.summary;
   const url = `${await baseUrl()}/${page.slug}`;
   return {
-    title: { absolute: title.length > 50 ? title : `${title} | ${(await getSite()).name}` },
+    title: { absolute: title.length > 50 || title.includes(` | ${siteName}`) ? title : `${title} | ${siteName}` },
     description,
     alternates: { canonical: url },
     ...(page.noindex ? { robots: { index: false, follow: true } } : {}),

@@ -17,8 +17,8 @@ export function AppBadges({ site, compact }: { site: PublicSite; compact?: boole
     <div className={compact ? 'app-badges compact' : 'app-badges'} aria-label={`${site.name} phone apps`}>
       {!compact ? <span className="app-badges-title">Phone apps coming soon</span> : null}
       <div className="app-badges-row">
-        <span className="app-badge"><Phone /><span><small>Coming soon to the</small>App Store</span></span>
-        <span className="app-badge"><Phone /><span><small>Coming soon to</small>Google Play</span></span>
+        <span className="app-badge"><Phone /><span><small>Coming soon</small>App Store</span></span>
+        <span className="app-badge"><Phone /><span><small>Coming soon</small>Google Play</span></span>
       </div>
     </div>
   );

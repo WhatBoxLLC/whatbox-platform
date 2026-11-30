@@ -681,6 +681,36 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
   );
 }
 
+/** Members can't change their display name or birth year once set, so an admin fixes them here. The change is in the audit log. */
+function BasicsForm({ api, siteId, memberId, name, birthYear, onDone }: {
+  api: AdminApi; siteId: string; memberId: string; name: string; birthYear?: number; onDone: (msg: string) => void;
+}) {
+  const [n, setN] = useState(name);
+  const [y, setY] = useState(birthYear ? String(birthYear) : '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Card style={{ gap: 12 }}>
+      <Txt bold>Fix name or birth year</Txt>
+      <Txt sub size={13}>Members can't change these once set. Your change is saved in the audit log.</Txt>
+      <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
+        <View style={{ flex: 2, minWidth: 180 }}><Field label="Display name" value={n} onChangeText={setN} maxLength={24} /></View>
+        <View style={{ flex: 1, minWidth: 120 }}><Field label="Birth year" value={y} onChangeText={(v) => setY(v.replace(/\D/g, '').slice(0, 4))} keyboardType="number-pad" /></View>
+      </View>
+      <ErrorText error={error} />
+      <View style={{ flexDirection: 'row' }}>
+        <Btn size="sm" label="Save" busy={busy} onPress={async () => {
+          setBusy(true); setError(null);
+          try {
+            await api.updateMemberBasics(siteId, memberId, { ...(n.trim() !== name ? { displayName: n } : {}), ...(y && Number(y) !== birthYear ? { birthYear: Number(y) } : {}) });
+            onDone('Saved.');
+          } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); } finally { setBusy(false); }
+        }} />
+      </View>
+    </Card>
+  );
+}
+
 /** The member's profile as other members see it, plus every photo with its review status. Viewing records nothing. */
 function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onChanged }: {
   api: AdminApi; siteId: string; memberId: string | null; onClose: () => void; startSuspend?: boolean; onChanged?: () => void;
@@ -693,12 +723,13 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
   const [suspending, setSuspending] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const [showMessages, setShowMessages] = useState(false);
+  const [editingBasics, setEditingBasics] = useState(false);
   const reload = useCallback(() => {
     if (!memberId) return;
     api.memberProfile(siteId, memberId).then(setData, (e) => setError(e instanceof ApiError ? e.message : 'Could not load the profile.'));
   }, [api, siteId, memberId]);
   useEffect(() => {
-    setData(null); setError(null); setDone(null); setShowMessages(false); setSuspending(!!startSuspend);
+    setData(null); setError(null); setDone(null); setShowMessages(false); setEditingBasics(false); setSuspending(!!startSuspend);
     reload();
   }, [reload, startSuspend]);
   const p = data?.profile;
@@ -747,8 +778,13 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                       ? <Btn size="sm" kind="danger" label="Suspend…" onPress={() => setSuspending(true)} />
                       : <Btn size="sm" kind="secondary" label="Reinstate" onPress={async () => { await api.setMemberStatus(siteId, data.profile.id, 'active'); setDone(`${p.displayName} is active again.`); reload(); onChanged?.(); }} />}
                     <Btn size="sm" kind="secondary" icon="chat" label={showMessages ? 'Hide messages' : 'Review messages'} onPress={() => setShowMessages(!showMessages)} />
+                    <Btn size="sm" kind="secondary" label={editingBasics ? 'Cancel edit' : 'Fix name or birth year'} onPress={() => setEditingBasics(!editingBasics)} />
                   </View>
                 )}
+                {editingBasics ? (
+                  <BasicsForm api={api} siteId={siteId} memberId={data.profile.id} name={p.displayName} birthYear={data.birthYear}
+                    onDone={(msg) => { setEditingBasics(false); setDone(msg); reload(); onChanged?.(); }} />
+                ) : null}
                 {showMessages ? <MessageReview api={api} siteId={siteId} memberId={data.profile.id} name={p.displayName} /> : null}
                 <View style={{ gap: 6 }}>
                   <Txt bold>Reports from members ({data.reports.count})</Txt>

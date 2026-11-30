@@ -111,7 +111,7 @@ export default function Discover() {
           <Card style={{ alignItems: 'center', gap: 8, paddingVertical: 40 }}>
             <Icon name="users" size={30} color={t.sub} />
             <Txt bold>You're out of people who match your preferences</Txt>
-            <Txt sub center>New people join every day, so try again another time. To see more now, mark some preferences as "preferred" instead of hard limits in your profile.</Txt>
+            <Txt sub center>New people join every day, so try again another time. To see more now, turn off some "Only show" switches under Who you want to meet in your profile.</Txt>
             <Btn size="sm" kind="secondary" label="Browse everyone" onPress={() => router.push('/browse')} />
           </Card>
         ) : (

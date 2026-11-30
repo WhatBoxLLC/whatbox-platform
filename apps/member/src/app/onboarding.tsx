@@ -63,8 +63,9 @@ export default function Onboarding() {
           </View>
           {site.couples ? <KindPicker kind={kind} onKind={setKind} /> : null}
           {site.couples && kind === 'couple' ? <H size={20} level={2}>Partner one</H> : null}
-          <Field label={site.couples && kind === 'couple' ? 'Display name for you both' : 'Display name'} value={name} onChangeText={setName} placeholder="A nickname, not your full name" maxLength={24} />
-          <Field label="Birth year" value={year} onChangeText={(v) => setYear(v.replace(/\D/g, '').slice(0, 4))} placeholder="1988" keyboardType="number-pad" hint="You must be 18 or older. Only your age is shown." />
+          <Field label={site.couples && kind === 'couple' ? 'Display name for you both' : 'Display name'} value={name} onChangeText={setName} placeholder="A nickname, not your full name" maxLength={24} hint="This can't be changed later." />
+          <Field label="Birth year" value={year} onChangeText={(v) => setYear(v.replace(/\D/g, '').slice(0, 4))} placeholder="1988" keyboardType="number-pad" hint="You must be 18 or older. Only your age is shown. This can't be changed later." />
+          <Notice tone="warn" icon="flag">Check your display name and birth year before you continue. You can't change them later.</Notice>
           <ChipPicker label={site.couples && kind === 'couple' ? 'Partner one is a' : 'I am a'} options={GENDERS.map((g) => g.label)} value={gender ? label(gender) : undefined} onChange={(v: string) => setGender(GENDERS.find((g) => g.label === v)!.value)} />
           {site.couples ? (
             <>

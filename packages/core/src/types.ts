@@ -864,6 +864,8 @@ export interface AdminMemberProfile {
   network?: { countries: { code: string; name: string; count: number; lastAt: string }[]; hosting?: { org: string; lastAt: string }; torAt?: string };
   /** The profile country, for comparing with the sign-in countries. */
   country?: string;
+  /** Admin only, so an admin can correct it. Members never see each other's birth year. */
+  birthYear?: number;
 }
 
 /** A request to remove content, from the public "Report content" form. */

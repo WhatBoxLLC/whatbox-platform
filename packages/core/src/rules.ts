@@ -68,6 +68,57 @@ const HANDLE_RE = new RegExp(
   String.raw`\b(?:${HANDLE_KEYWORDS})\b(?:\s*(?:id|name|handle|user\s?name|is|me|at))*\s*(?:[:=@-]\s*@?[A-Z0-9_.]{2,30}|@?(?=[A-Z0-9_.]*[0-9_.][A-Z0-9_.]*\b)[A-Z0-9_.]{3,30}[A-Z0-9_])`,
   'gi',
 );
+// ---------- Gamer tags (Player2Dating, and every other site) ----------
+// A gamer tag is contact info: with it, two members can talk on Xbox, PlayStation, Steam or Discord and skip the site.
+// Ordinary talk about games ("I play on Xbox and Steam", "Halo 3", "PS5", "#1 fan", "Xbox: mostly racing") must stay clean.
+const GAME_SERVICES = String.raw`xbox(?:\s?live)?|xbl|psn|playstation(?:\s?network)?|steam|twitch|battle\.?net|epic(?:\s?games)?|riot|ea|origin|ubisoft|uplay|activision|nintendo|switch|roblox|minecraft|kick|youtube|tiktok|twitter|reddit|discord|snap(?:chat)?|insta(?:gram)?`;
+// words that name a tag outright: "my gamertag is NightOwl", "PSN ID: nightowl", "IGN - Owl"
+const TAG_WORDS = String.raw`gamer\s?tag|psn\s?(?:id|name)|steam\s?(?:id|name)|xbox\s?(?:id|name|tag)|battle\s?tag|riot\s?id|epic\s?(?:games\s?)?(?:id|name)|ea\s?id|activision\s?id|ubisoft\s?(?:id|name)|nintendo\s?(?:id|name)|switch\s?(?:id|name)|friend\s?code|in[-\s]?game\s?name|discord\s?(?:id|name|tag|user\s?name)|twitch\s?(?:name|user\s?name)|roblox\s?(?:id|name|user\s?name)`;
+const TAG_TOKEN = String.raw`@?([A-Z0-9][A-Z0-9_.#-]{1,30}[A-Z0-9])`;
+const TAG_WORD_RE = new RegExp(String.raw`\b(?:${TAG_WORDS})\b(?:\s*(?:is|=|:|-|@))*\s*${TAG_TOKEN}`, 'gi');
+// "add me on xbox NightOwl", "find me on twitch as owl_plays"
+const ADD_ME_RE = new RegExp(String.raw`\b(?:add|find|follow|friend|hit|msg|message|dm|catch|join|look)\s+(?:me|us)\s+(?:up\s+)?(?:on|at|over\s+on)\s+(?:${GAME_SERVICES})\b(?:\s*(?:as|at|is|:|-|@))*\s*${TAG_TOKEN}`, 'gi');
+// "xbox: Night_Owl87", "psn owl_99", "steam - Owl.Plays": the name must look like a tag (a digit, _, . or #)
+const SERVICE_TAG_RE = new RegExp(String.raw`\b(?:${GAME_SERVICES})\b\s*(?:[:=@-]\s*)?${TAG_TOKEN}`, 'gi');
+// "IGN: Owl" (in-game name) needs a separator, so "the IGN review" stays clean
+const IGN_RE = new RegExp(String.raw`\bign\s*[:=-]\s*${TAG_TOKEN}`, 'gi');
+// "same name as here", "same tag as on here": points at an account elsewhere under this display name
+const SAME_PLACE = String.raw`as\s+(?:on\s+)?(?:here|this\s+site|my\s+profile|my\s+(?:display\s+|user\s?)?name)\b`;
+const SAME_NAME_RE = new RegExp(String.raw`\bsame\s+(?:user\s?name|name|tag|gamer\s?tag|handle|id)\s+${SAME_PLACE}`, 'gi');
+// "add me on xbox, same name", "my gamertag is the same as here"
+const SAME_SERVICES = String.raw`xbox|xbl|psn|playstation|steam|twitch|discord|battle\.?net|roblox|snap(?:chat)?|insta(?:gram)?|whats\s?app|telegram|kik`;
+const SAME_ON_SERVICE_RE = new RegExp(String.raw`\b(?:${TAG_WORDS}|${SAME_SERVICES})\b[^.!?\n]{0,25}?\bsame\s+(?:(?:user\s?name|name|tag|gamer\s?tag|handle|id)\b|${SAME_PLACE})`, 'gi');
+// Battle.net / Activision / old Discord style "Name#1234", Riot style "Name#NA1"
+const HASH_TAG_RE = /\b[A-Z][A-Z0-9_]{2,15}#(?:\d{4,7}|(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{2,5})\b/gi;
+// Nintendo friend code SW-1234-5678-9012
+const FRIEND_CODE_RE = /\bSW[-\s]?\d{4}[-\s]?\d{4}[-\s]?\d{4}\b/gi;
+// a bare @handle with a digit or _ in it: "@owl_87"
+const AT_HANDLE_RE = /(?<![\w.@])@[A-Z][A-Z0-9_.]{2,29}/gi;
+// gaming invite links: discord.gg/abc, twitch.tv/name
+const GAMING_LINK_RE = /\b[a-z0-9-]+\.(?:gg|tv)\b(?:\/\S*)?/gi;
+
+const NOT_A_TAG = new Set([
+  'and', 'or', 'but', 'if', 'so', 'too', 'also', 'the', 'a', 'an', 'my', 'me', 'you', 'your', 'we', 'us', 'it', 'is', 'are', 'am', 'was',
+  'for', 'with', 'to', 'on', 'at', 'in', 'of', 'mostly', 'sometimes', 'later', 'anytime', 'whenever', 'please', 'sometime', 'tonight',
+  'now', 'then', 'there', 'here', 'too', 'maybe', 'just', 'mainly', 'only', 'pc', 'mobile', 'games', 'game', 'gaming', 'player', 'friends',
+  'one', 'series', 'live', 'deck', 'store', 'sale', 'account', 'library', 'stuff', 'lol', 'haha', 'same', 'yes', 'no', 'nope', 'dm',
+  'xbox', 'playstation', 'steam', 'nintendo', 'switch', 'youtube', 'tiktok', 'twitch', 'discord', 'gamepass', 'game pass', 'plus',
+]);
+const tokenOf = (match: string) => (/@?([A-Z0-9][A-Z0-9_.#-]{1,30}[A-Z0-9])$/i.exec(match)?.[1] ?? '');
+/** Any word that isn't plain filler, after words like "gamertag is". */
+const namedTag = (match: string) => { const t = tokenOf(match); return t.length >= 3 && !NOT_A_TAG.has(t.toLowerCase()); };
+/** Only names that look like tags, after a bare service name like "xbox". */
+function tagLike(match: string): boolean {
+  const t = tokenOf(match);
+  if (t.length < 4 || NOT_A_TAG.has(t.toLowerCase())) return false;
+  if (/^\d+$/.test(t)) return t.length >= 6; // "xbox 360", "ps 5", "steam 2024" are not tags
+  if ((t.match(/[A-Z]/gi) ?? []).length < 2) return false; // "1.20", "100k"
+  // a digit, _ . or #: "owl_87", "Night.Owl". A plain or CamelCase word could be a game ("Xbox: StarCraft"), so it isn't enough here.
+  return /[0-9_.#]/.test(t);
+}
+const atHandle = (m: string) => /[0-9_]/.test(m) || /[a-z][A-Z]/.test(m.slice(2));
+const gamingLink = (m: string) => /^(?:discord|twitch|steam|kick|battle|epic|xbox|psn)/i.test(m) || /\/\S/.test(m);
+
 const SPELLED_DIGITS_RE = /\b(?:(?:zero|one|two|three|four|five|six|seven|eight|nine)[\s,.-]*){7,}/gi;
 
 function looksLikePhone(s: string): boolean {
@@ -103,6 +154,16 @@ export function findContactInfo(text: string): ContactMatch[] {
   scan(PHONE_RE, 'phone', looksLikePhone);
   scan(SPELLED_DIGITS_RE, 'phone');
   scan(HANDLE_RE, 'handle');
+  scan(TAG_WORD_RE, 'handle', namedTag);
+  scan(ADD_ME_RE, 'handle', namedTag);
+  scan(SERVICE_TAG_RE, 'handle', tagLike);
+  scan(IGN_RE, 'handle', namedTag);
+  scan(SAME_NAME_RE, 'handle');
+  scan(SAME_ON_SERVICE_RE, 'handle');
+  scan(HASH_TAG_RE, 'handle');
+  scan(FRIEND_CODE_RE, 'handle');
+  scan(AT_HANDLE_RE, 'handle', atHandle);
+  scan(GAMING_LINK_RE, 'url', gamingLink);
   // merge overlaps
   out.sort((a, b) => a.start - b.start);
   const merged: ContactMatch[] = [];

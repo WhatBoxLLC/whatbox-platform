@@ -1,6 +1,6 @@
 // First-time setup for a real (prod) environment. Safe to re-run and never deletes anything:
 // - adds BOOTSTRAP_ADMIN_EMAIL as a Platform Admin (owner of the WhatBox sites) if not there yet
-// - creates AfterH, HFriends, DateALittle and SwingAndScore with their default settings, real domains only,
+// - creates AfterH, HFriends, DateALittle, SwingAndScore and Player2Dating with their default settings, real domains only,
 //   no members and their starter pages, unless a site with that id already exists (an existing site is left untouched)
 // The site's database already exists: the migrate job runs first and creates one for every built-in site.
 // Runs as the `bootstrap` job, started by the deploy workflow when an admin email is given.

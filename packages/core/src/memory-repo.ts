@@ -2,26 +2,28 @@
 // snapshotted to localStorage. Each site gets its own MemorySiteRepo instance, mirroring
 // the one-database-per-site layout of production.
 import { pruneNetwork } from './network-risk';
+import { addDays, reportDay, reportDayStart } from './analytics';
 import type { AdminChallenge, AdminSession, ControlRepo, MailKind, MailLogEntry, MemberCredential, MemberQuery, MemberSession, SiteRepo } from './repo';
 import type { Campaign, MailSend, MailSendStatus, MemberStatus, UsageKind, AuditEntry, EventRsvp, SiteEvent,
-  AdminUser, Block, Favorite, Pass, ContactOptIn, ContentPage, Like, Member, Message, ModerationItem, Photo,
+  AdminUser, OwnerAccount, Block, Favorite, Pass, ContactOptIn, ContentPage, Like, Member, Message, ModerationItem, Photo,
   PrivateAccess, SiteKpiRaw, TrafficDay, TrafficHit, KpiDetailRaw, KpiMetric, PushToken, Report, Subscription, ReviewStatus, Site, VerificationChallenge, View,
 } from './types';
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
-export interface ControlSnapshot { sites: Site[]; admins: AdminUser[]; sessions: AdminSession[] }
+export interface ControlSnapshot { sites: Site[]; admins: AdminUser[]; sessions: AdminSession[]; accounts?: OwnerAccount[] }
 
 export class MemoryControlRepo implements ControlRepo {
   sites: Site[] = [];
   admins: AdminUser[] = [];
   sessions: AdminSession[] = [];
+  accounts: OwnerAccount[] = [];
 
   constructor(snap?: Partial<ControlSnapshot>) {
     if (snap) Object.assign(this, clone(snap));
   }
   snapshot(): ControlSnapshot {
-    return clone({ sites: this.sites, admins: this.admins, sessions: this.sessions });
+    return clone({ sites: this.sites, admins: this.admins, sessions: this.sessions, accounts: this.accounts });
   }
   async listSites() { return clone(this.sites); }
   async getSite(id: string) { return clone(this.sites.find((s) => s.id === id) ?? null); }
@@ -40,6 +42,10 @@ export class MemoryControlRepo implements ControlRepo {
     this.admins = this.admins.filter((x) => x.id !== id);
     this.sessions = this.sessions.filter((x) => x.adminId !== id);
   }
+  async listAccounts() { return clone([...this.accounts].sort((a, b) => a.name.localeCompare(b.name))); }
+  async getAccount(id: string) { return clone(this.accounts.find((a) => a.id === id) ?? null); }
+  async saveAccount(a: OwnerAccount) { this.accounts = [...this.accounts.filter((x) => x.id !== a.id), clone(a)]; }
+  async deleteAccount(id: string) { this.accounts = this.accounts.filter((x) => x.id !== id); }
   async getAdmin(id: string) { return clone(this.admins.find((a) => a.id === id) ?? null); }
   async getAdminByEmail(email: string) {
     return clone(this.admins.find((a) => a.email.toLowerCase() === email.toLowerCase()) ?? null);
@@ -116,7 +122,7 @@ export interface MemoryAnalytics {
   signIns?: { day: string; memberId: string; n: number }[];
 }
 const emptyAnalytics = (): MemoryAnalytics => ({ activeDays: [], daily: {}, salts: [], visitors: [], traffic: [], pages: [], refs: [] });
-const dayOf = (iso: string) => iso.slice(0, 10);
+const dayOf = (iso: string) => reportDay(iso);
 function countByDay<T>(rows: T[], day: (r: T) => string | undefined, since: string): { day: string; n: number }[] {
   const m = new Map<string, number>();
   for (const r of rows) { const d = day(r); if (d && d >= since) m.set(d, (m.get(d) ?? 0) + 1); }
@@ -429,7 +435,7 @@ export class MemorySiteRepo implements SiteRepo {
   }
   async kpiDetail(metric: KpiMetric, fromDay: string, toDay: string, limit: number): Promise<KpiDetailRaw> {
     const d = this.d, a = d.analytics!;
-    const lo = fromDay + 'T00:00:00.000Z', hi = new Date(Date.parse(toDay + 'T00:00:00Z') + 86_400_000).toISOString();
+    const lo = reportDayStart(fromDay), hi = reportDayStart(addDays(toDay, 1));
     const inRange = (iso?: string) => !!iso && iso >= lo && iso < hi;
     const inDays = (day: string) => day >= fromDay && day <= toDay;
     const people = (rows: { id: string; day: string; n: number }[]) => {

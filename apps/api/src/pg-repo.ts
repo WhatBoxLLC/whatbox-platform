@@ -1,12 +1,12 @@
 // PostgreSQL implementations of the core repositories.
 // PgControlRepo talks to the shared control database; each PgSiteRepo talks to one site's own database.
-import type {
+import type { OwnerAccount,
   Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus,
   AdminChallenge, AdminSession, AdminUser, Block, MemberCredential, EventRsvp, SiteEvent, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
   Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, KpiDetailRaw, KpiMetric, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
 } from '@whatbox/core';
 import type { Pool } from 'pg';
-import { NETWORK_KEEP_DAYS } from '@whatbox/core';
+import { addDays, NETWORK_KEEP_DAYS, REPORT_TIME_ZONE, reportDayStart } from '@whatbox/core';
 
 const docs = <T>(rows: { doc: T }[]) => rows.map((r) => r.doc);
 const sessionRow = (r: any): MemberSession => ({ ...(r.doc ?? {}), token: r.token, memberId: r.member_id, expiresAt: new Date(r.expires_at).toISOString() });
@@ -32,6 +32,12 @@ export class PgControlRepo implements ControlRepo {
     await this.db.query('INSERT INTO admins (id, email, doc) VALUES ($1,$2,$3) ON CONFLICT (id) DO UPDATE SET email=$2, doc=$3', [a.id, a.email, a]);
   }
   async deleteAdmin(id: string) { await this.db.query('DELETE FROM admins WHERE id=$1', [id]); }
+  async listAccounts() { return docs<OwnerAccount>((await this.db.query("SELECT doc FROM owner_accounts ORDER BY doc->>'name'")).rows); }
+  async getAccount(id: string) { return (await this.db.query('SELECT doc FROM owner_accounts WHERE id=$1', [id])).rows[0]?.doc ?? null; }
+  async saveAccount(a: OwnerAccount) {
+    await this.db.query('INSERT INTO owner_accounts (id, doc) VALUES ($1,$2) ON CONFLICT (id) DO UPDATE SET doc=EXCLUDED.doc', [a.id, a]);
+  }
+  async deleteAccount(id: string) { await this.db.query('DELETE FROM owner_accounts WHERE id=$1', [id]); }
   async getAdmin(id: string) { return (await this.db.query('SELECT doc FROM admins WHERE id=$1', [id])).rows[0]?.doc ?? null; }
   async getAdminByEmail(email: string) {
     return (await this.db.query('SELECT doc FROM admins WHERE lower(email)=lower($1)', [email])).rows[0]?.doc ?? null;
@@ -503,7 +509,7 @@ export class PgSiteRepo implements SiteRepo {
     await this.db.query('INSERT INTO member_sign_ins (day, member_id, n) VALUES ($1,$2,1) ON CONFLICT (day, member_id) DO UPDATE SET n = member_sign_ins.n + 1', [day, memberId]);
   }
   async kpiDetail(metric: KpiMetric, fromDay: string, toDay: string, limit: number): Promise<KpiDetailRaw> {
-    const lo = fromDay + 'T00:00:00.000Z', hi = new Date(Date.parse(toDay + 'T00:00:00Z') + 86_400_000).toISOString();
+    const lo = reportDayStart(fromDay), hi = reportDayStart(addDays(toDay, 1));
     const q = async (sql: string, args: unknown[]) => (await this.db.query(sql, args)).rows as any[];
     const iso2 = (v: Date | string) => new Date(v).toISOString();
     const people = async (table: 'member_days' | 'member_sign_ins', nExpr: string) => {
@@ -552,7 +558,7 @@ export class PgSiteRepo implements SiteRepo {
   async kpis(since: string, topSince: string, nowIso: string): Promise<SiteKpiRaw> {
     const q = async (sql: string, args: unknown[] = [since]) => (await this.db.query(sql, args)).rows;
     const days = (rows: any[]) => rows.map((r) => ({ day: r.day as string, n: Number(r.n) }));
-    const D = (col: string) => `to_char((${col} AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD')`;
+    const D = (col: string) => `to_char((${col} AT TIME ZONE '${REPORT_TIME_ZONE}')::date, 'YYYY-MM-DD')`;
     const NATIVE = "NOT (doc ? 'imported')";
     const SEEN = "(NOT (doc ? 'imported') OR last_active_at > (doc->'imported'->>'at')::timestamptz)";
     const [head] = await q(
@@ -563,7 +569,7 @@ export class PgSiteRepo implements SiteRepo {
          (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $1::timestamptz - interval '7 days') AS d7,
          (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $1::timestamptz - interval '30 days') AS d30,
          (SELECT count(*) FROM moderation WHERE status='pending') AS waiting`, [nowIso]);
-    const since0 = since + 'T00:00:00Z';
+    const since0 = reportDayStart(since);
     return {
       members: Number(head.members),
       signups: days(await q(`SELECT ${D('created_at')} AS day, count(*) AS n FROM members WHERE ${NATIVE} AND created_at >= $1 GROUP BY 1 ORDER BY 1`, [since0])),

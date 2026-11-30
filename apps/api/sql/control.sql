@@ -83,3 +83,10 @@ CREATE INDEX IF NOT EXISTS mail_log_msg_idx ON mail_log (message_id) WHERE messa
 ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS created_at timestamptz;
 ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS last_used_at timestamptz;
 CREATE INDEX IF NOT EXISTS admin_sessions_admin_idx ON admin_sessions (admin_id);
+
+-- Owner accounts: the business that owns sites (a customer). WhatBox's own account is built in
+-- (acct_whatbox) and not stored here. Owner logins and sites point at an account by id in their doc.
+CREATE TABLE IF NOT EXISTS owner_accounts (
+  id   text PRIMARY KEY,
+  doc  jsonb NOT NULL
+);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   ApiError, cleanHitPath, createLocalAdminApi, createLocalMemberApi, createMemoryPlatform, DEMO_MEMBER_EMAIL, DEMO_OWNER_EMAIL, isBotAgent,
-  referrerHost, utcDay, validateGoogleTags,
+  referrerHost, reportDay, reportDayStart, validateGoogleTags,
 } from '../src/index';
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
@@ -57,7 +57,7 @@ test('page views: unique visitors and visits without cookies, bots ignored', asy
 test('sign-ups leave imported members out; sign-ins and active members are counted', async () => {
   const mp = await createMemoryPlatform();
   const repo = mp.sites.get('site_hfriends')!;
-  const today = utcDay(new Date());
+  const today = reportDay(new Date());
   const base = repo.d.members[0];
   for (let i = 0; i < 5; i++) {
     repo.d.members.push({ ...base, id: 'm_imp_' + i, createdAt: new Date().toISOString(), lastActiveAt: '2026-01-01T00:00:00.000Z', imported: { sources: ['hfriends'], at: new Date().toISOString() } });
@@ -79,14 +79,14 @@ test('sign-ups leave imported members out; sign-ins and active members are count
 
 test('dashboards respect site access: owners see only their sites', async () => {
   const mp = await createMemoryPlatform();
-  await mp.control.saveAdmin({ id: 'adm_other', email: 'other@example.com', name: 'Other', role: 'owner', siteIds: ['site_datealittle'] });
+  await mp.control.saveAdmin({ id: 'adm_other', email: 'other@example.com', name: 'Other', role: 'owner', accountId: 'acct_whatbox', siteIds: ['site_datealittle'] });
   const other = await adminFor(mp, 'other@example.com');
   await assert.rejects(other.dashboard('site_afterh', 30), (e: ApiError) => e.status === 403);
   const all = await other.dashboardAll(30);
   assert.deepEqual(all.sites.map((s) => s.siteId), ['site_datealittle']);
   assert.equal(all.series.length, 30);
   const platform = await adminFor(mp, 'admin@whatbox.test');
-  assert.equal((await platform.dashboardAll(7)).sites.length, 4);
+  assert.equal((await platform.dashboardAll(7)).sites.length, 5);
   // demo member sign-in shows up only on that site's numbers
   const m = createLocalMemberApi(mp.platform, 'afterh', 'web');
   const st = await m.startVerification('email', DEMO_MEMBER_EMAIL);
@@ -116,7 +116,7 @@ test('Google tags: validated, off by default, reach the public site only when tu
 test('drill-down: the members, messages and pages behind a number, for one site only', async () => {
   const mp = await createMemoryPlatform();
   const site = await mp.platform.resolveSite('hfriends');
-  const today = utcDay(new Date());
+  const today = reportDay(new Date());
   const repo = mp.sites.get('site_hfriends')!;
   const base = repo.d.members[0];
   repo.d.members.push({ ...base, id: 'm_imp_x', displayName: 'Imported Ivy', createdAt: new Date().toISOString(), imported: { sources: ['hfriends'], at: new Date().toISOString() } });
@@ -145,7 +145,44 @@ test('drill-down: the members, messages and pages behind a number, for one site 
   assert.ok(!JSON.stringify(msgs).includes('secret words'));
 
   await assert.rejects(owner.dashboardDetail('site_hfriends', 'signups', '2026-01-01', '2026-12-31'), /120 days/);
-  await mp.control.saveAdmin({ id: 'adm_other', email: 'other@example.com', name: 'Other', role: 'owner', siteIds: ['site_datealittle'] });
+  await mp.control.saveAdmin({ id: 'adm_other', email: 'other@example.com', name: 'Other', role: 'owner', accountId: 'acct_whatbox', siteIds: ['site_datealittle'] });
   const other = await adminFor(mp, 'other@example.com');
   await assert.rejects(other.dashboardDetail('site_hfriends', 'signups', today), (e: ApiError) => e.status === 403);
+});
+
+test('report days run midnight to midnight Central time, through daylight saving changes', () => {
+  assert.equal(reportDay('2026-11-30T05:59:00Z'), '2026-11-29'); // 11:59 PM Central
+  assert.equal(reportDay('2026-11-30T06:00:00Z'), '2026-11-30'); // midnight Central (CST, UTC-6)
+  assert.equal(reportDayStart('2026-11-30'), '2026-11-30T06:00:00.000Z');
+  assert.equal(reportDayStart('2026-07-04'), '2026-07-04T05:00:00.000Z'); // CDT, UTC-5
+  assert.equal(reportDayStart('2026-03-08'), '2026-03-08T06:00:00.000Z'); // the day clocks spring forward
+  assert.equal(reportDayStart('2026-11-01'), '2026-11-01T05:00:00.000Z'); // the day clocks fall back
+});
+
+test('Today: counts the Central-time day so far, set against the 7 days before it', async () => {
+  // 7:30 PM Central on Nov 30 is already Dec 1 in UTC; it must still count as Nov 30.
+  let now = new Date('2026-11-24T18:00:00Z');
+  const mp = await createMemoryPlatform({ clock: { now: () => now } });
+  const site = await mp.platform.resolveSite('afterh');
+  // one view a day for each of the 7 days before (Nov 23 to 29, Central)
+  for (let d = 23; d <= 29; d++) {
+    now = new Date(`2026-11-${d}T18:00:00Z`);
+    await mp.platform.recordPageView(site, { path: '/', referrer: '', ip: `5.5.5.${d}`, userAgent: UA });
+  }
+  now = new Date('2026-12-01T01:30:00Z');
+  for (const ip of ['6.6.6.1', '6.6.6.2', '6.6.6.3']) await mp.platform.recordPageView(site, { path: '/guides', referrer: '', ip, userAgent: UA });
+  const owner = await adminFor(mp, DEMO_OWNER_EMAIL);
+  const d = await owner.dashboard('site_afterh', 1);
+  assert.equal(d.days, 1);
+  assert.equal(d.from, '2026-11-30');
+  assert.equal(d.to, '2026-11-30');
+  assert.equal(d.totals.views.now, 3);
+  assert.equal(d.totals.views.before, 1); // an average day of the week before
+  assert.equal(d.series.length, 8); // the chart shows today and the 7 days before
+  assert.equal(d.series.at(-1)!.day, '2026-11-30');
+  const detail = await owner.dashboardDetail('site_afterh', 'views', d.to);
+  assert.equal(detail.total, 3);
+  const all = await owner.dashboardAll(1);
+  assert.equal(all.series.length, 8);
+  assert.equal(all.totals.views.now, 3);
 });

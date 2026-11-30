@@ -1,5 +1,5 @@
 // Placeholder dashboard history for the demo sites (preview, tests, dev seed). Never run on real sites.
-import { addDays, utcDay } from './analytics';
+import { addDays, reportDay } from './analytics';
 import type { SiteRepo } from './repo';
 import type { Site } from './types';
 import { riskConfidence, riskFlags, riskReasons } from './network-risk';
@@ -14,7 +14,7 @@ const REFS = ['https://www.google.com/', 'https://www.google.com/', 'https://www
 
 export async function seedDemoAnalytics(repo: SiteRepo, site: Site, now: Date, memberIds: string[], days = 75) {
   const r = rng(site.id.length * 131 + site.slug.charCodeAt(1));
-  const today = utcDay(now);
+  const today = reportDay(now);
   const scale = site.settings.mode === 'sensitive' ? 0.6 : 1;
   for (let i = days - 1; i >= 0; i--) {
     const day = addDays(today, -i);

@@ -8,6 +8,7 @@ import { afterhArticles } from './articles/afterh';
 import { hfriendsArticles } from './articles/hfriends';
 import { datealittleArticles } from './articles/datealittle';
 import { swingandscoreArticles } from './articles/swingandscore';
+import { player2datingArticles } from './articles/player2dating';
 
 /** The landing page's editable copy lives in a page with this slug (placement "none", not listed anywhere). */
 export const HOME_SLUG = 'home';
@@ -525,6 +526,75 @@ function swingandscore(site: Site): Draft[] {
   ];
 }
 
+// ---------- Player2Dating: mainstream, for gamers ----------
+// Gamer tags are contact details here, so the public pages say plainly how they are handled.
+
+function player2dating(site: Site): Draft[] {
+  const n = site.name;
+  const list: Draft[] = [
+    {
+      slug: HOME_SLUG, kind: 'page', title: site.tagline, placement: 'none',
+      summary: 'Meet gamers near you who love what you love. Couch co-op, raid nights or a board game café: find someone to play life with.',
+      seoTitle: `${n}: Gamer dating for gamers looking for their player 2`,
+      seoDescription: 'A dating site for gamers. Match on platforms, genres and how you play, with verified members and private photos you control. Free to join.',
+      body: [
+        '- Match on what you play: platforms, genres and play style.',
+        '- Every account is verified by email or phone before it can browse.',
+        '- Your gamer tag stays private until you choose to share it.',
+        '## How it works',
+        'Verify\nConfirm your email or phone with a one-time code. It keeps out bots and most scammers before they reach anyone.',
+        'Build your profile\nAdd where you play, your favorite genres and games, and a photo that shows the real you.',
+        'Find your player 2\nSearch by platform, genre and distance, send a like, and start a conversation when it feels right.',
+        '## Why gamers choose it',
+        'Everyone here plays\nNo explaining your hobby. Gaming is the point, not a red flag.',
+        'Filters that get it\nFind people who play on the same platforms, love the same genres, or play as often as you do.',
+        'Gamer tags kept private\nTags, usernames and invite links stay hidden until you both choose to share, so nobody gets your friends list before you are ready.',
+        'Real people\nVerified sign-ups and a moderation team that reviews scam and spam reports.',
+      ].join('\n\n'),
+    },
+    {
+      slug: 'about', kind: 'page', title: `About ${n}`, placement: 'footer',
+      summary: `${n} is a dating community for gamers.`,
+      seoTitle: `About ${n}`, seoDescription: `Why ${n} exists: a friendly, verified place for gamers to meet someone who gets it.`,
+      body: [
+        `${n} is for people who game, on any platform, at any skill level, and for anyone who wants a partner who does.`,
+        'Competitive or casual, PC or handheld, video games or tabletop: everyone is welcome. What matters is that you are kind, honest and here to meet people.',
+        `${n} is run by WhatBox, LLC, which runs a small network of dating communities for people with something in common.`,
+      ].join('\n\n'),
+    },
+    {
+      slug: 'faq', kind: 'page', title: 'Common questions', placement: 'footer',
+      summary: 'Answers to what people ask most.',
+      seoTitle: `${n} questions: cost, gamer tags, privacy and more`,
+      seoDescription: `Is ${n} free? Can I share my gamer tag? Who can see my profile? Answers to the questions gamers ask most.`,
+      body: [
+        `Is ${n} free?\nYes. Joining, browsing and messaging are free right now.`,
+        'Do I have to be a hardcore gamer?\nNo. Casual players, board gamers and people who just want a partner who games are all welcome.',
+        'Can I put my gamer tag on my profile?\nNo. Gamer tags, usernames, friend codes and stream links are contact details, so they stay off profiles. In messages they stay hidden until you both choose to share.',
+        'Can I search by platform or genre?\nYes. Filter by where people play, the genres they love and how often they play.',
+        'Who can see my profile?\nOnly verified, signed-in members, unless you turn on a public teaser in your settings. It is off by default.',
+        'Why do you need my email or phone?\nTo send a one-time code that proves you are a real person. It is never shown to other members.',
+      ].join('\n\n'),
+    },
+    safetyTips(n, [
+      'Treat your gamer tag like a phone number. Share it only once you trust someone.',
+      'Never share passwords, sign-in codes or account recovery details, and ignore links to "free items" or giveaways.',
+    ]),
+    guidelines(n, `${n} is for gamers who want to meet someone. These guidelines keep it friendly and safe.`, [
+      'Be yourself\nUse your own current photos, your real age and a profile that is about you. One person per profile.',
+      'No gamer tags or links on your profile\nGamer tags, platform IDs, friend codes, voice chat usernames, stream channels and invite links are contact details. Keep them out of your profile and photos. In messages they stay hidden until you both choose to share.',
+      'No promotion\nNo advertising streams, channels, servers, giveaways, boosting or account sales.',
+      'Be a good sport\nNo harassment, hate, threats or trash talk aimed at members. A polite "no thanks" ends the conversation.',
+      'No money or items\nNo asking for or offering money, gift cards, game currency or items.',
+    ]),
+    privacy(n, site.settings.billingDescriptor, ''),
+    terms(n),
+    scamGuide(n),
+    ...player2datingArticles(site),
+  ];
+  return list.map((d) => ({ ...d, body: d.body.replace(/\n\n\n\n/g, '\n\n') }));
+}
+
 // ---------- Any other site: neutral starting text ----------
 
 function generic(site: Site): Draft[] {
@@ -551,7 +621,7 @@ function generic(site: Site): Draft[] {
 /** The starter pages for a site. */
 export function starterPages(site: Site, now: Date): ContentPage[] {
   const at = now.toISOString();
-  const drafts = site.slug === 'afterh' ? afterh(site) : site.slug === 'hfriends' ? hfriends(site) : site.slug === 'datealittle' ? datealittle(site) : site.slug === 'swingandscore' ? swingandscore(site) : generic(site);
+  const drafts = site.slug === 'afterh' ? afterh(site) : site.slug === 'hfriends' ? hfriends(site) : site.slug === 'datealittle' ? datealittle(site) : site.slug === 'swingandscore' ? swingandscore(site) : site.slug === 'player2dating' ? player2dating(site) : generic(site);
   return drafts.map((d) => page(d, at));
 }
 

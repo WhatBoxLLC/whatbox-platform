@@ -3,8 +3,9 @@ import { lookupPostal } from './geo';
 import { DEFAULT_MEMBERSHIP } from './rules';
 import { starterPages } from './starter-content';
 import { ACCESSIBILITY_FIELD, DATEALITTLE_NICHE, DISABILITY_DETAILS_FIELD, DWARFISM_TYPE_FIELD, HFRIENDS_NICHE, STATURE_FIELD, upgradeNicheFields } from './niche';
-import { DEFAULT_LICENSING } from './types';
+import { DEFAULT_LICENSING, WHATBOX_ACCOUNT_ID } from './types';
 import { lifestyleFields } from './couples';
+import { DEMO_GAMES, gamingFields } from './gaming';
 import type {
   AdminUser, ContentPage, Gender, Member, Message, ModerationItem, Photo, PrivateAccess, ProfileFieldDef, Site,
   SiteSettings, Tier, View, Like, SiteEvent, EventRsvp,
@@ -107,7 +108,7 @@ export function seedSites(now: Date): Site[] {
         STATUS_FIELD,
         ...commonFields(2),
       ],
-      ownerIds: ['adm_owner'], createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
+      ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
     {
       id: 'site_hfriends', slug: 'hfriends', name: 'HFriends', domains: ['hfriends.com', 'hfriends.localhost'],
@@ -123,7 +124,7 @@ export function seedSites(now: Date): Site[] {
         DISABILITY_DETAILS_FIELD,
         ...commonFields(2),
       ],
-      ownerIds: ['adm_owner'], createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
+      ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
     {
       id: 'site_datealittle', slug: 'datealittle', name: 'DateALittle', domains: ['datealittle.com', 'datealittle.localhost'],
@@ -140,7 +141,7 @@ export function seedSites(now: Date): Site[] {
         DWARFISM_TYPE_FIELD,
         ...commonFields(2),
       ],
-      ownerIds: ['adm_owner'], createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
+      ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
     {
       // Adult site: web only (the apps refuse it), couples and singles, no public teasers, photos reviewed before they show.
@@ -154,7 +155,24 @@ export function seedSites(now: Date): Site[] {
       },
       settings: settings({ mode: 'adult', publicTeasers: false, couples: true, photoModeration: 'pre', paymentProvider: 'none' }),
       fields: lifestyleFields(1),
-      ownerIds: ['adm_owner'], createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
+      ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
+    },
+    {
+      // Mainstream site for gamers. Gamer tags are contact details here: they are kept out of profiles and hidden in messages.
+      id: 'site_player2dating', slug: 'player2dating', name: 'Player2Dating', domains: ['player2dating.com', 'player2dating.localhost'],
+      tagline: 'Looking for your player 2?',
+      audience: 'Dating for gamers',
+      theme: {
+        ground: '#F5F4FB', surface: '#FFFFFF', ink: '#1A1833', sub: '#4E4A6B', line: '#E2DFF0', accent: '#5B3FD9',
+        accentSoft: '#ECE8FC', second: '#12A99B', alert: '#C2335B', headingFont: 'Chakra Petch', bodyFont: 'Figtree', radius: 12, style: 'arcade',
+        fontsHref: 'https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Figtree:wght@400;500;600;700&display=swap',
+      },
+      settings: settings({ mode: 'standard', publicTeasers: true }),
+      fields: [
+        ...gamingFields(1),
+        ...commonFields(6),
+      ],
+      ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
   ];
 }
@@ -162,7 +180,7 @@ export function seedSites(now: Date): Site[] {
 export function seedAdmins(): AdminUser[] {
   return [
     { id: 'adm_platform', email: DEMO_PLATFORM_EMAIL, name: 'WhatBox Platform Admin', role: 'platform', siteIds: [] },
-    { id: 'adm_owner', email: DEMO_OWNER_EMAIL, name: 'Site Owner', role: 'owner', siteIds: ['site_afterh', 'site_hfriends', 'site_datealittle', 'site_swingandscore'] },
+    { id: 'adm_owner', email: DEMO_OWNER_EMAIL, name: 'Site Owner', role: 'owner', accountId: WHATBOX_ACCOUNT_ID, siteIds: ['site_afterh', 'site_hfriends', 'site_datealittle', 'site_swingandscore', 'site_player2dating'] },
   ];
 }
 
@@ -238,7 +256,8 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
       if (f.key === 'hsv_status') fields[f.key] = pick(r, [['HSV-1'], ['HSV-2'], ['HSV-2'], ['HSV-1', 'HSV-2'], ['HSV-2', 'HPV'], ['HSV-2', 'Other'], ['Herpes (type unsure)'], ['Prefer not to say']]);
       else if (f.type === 'select' && f.options) fields[f.key] = pick(r, f.options);
       else if (f.type === 'height') fields[f.key] = (gender === 'man' ? 170 : 155) + ((i * 37) % 23);
-      else if (f.type === 'multiselect' && f.options) fields[f.key] = some(r, f.options.filter((o) => o !== 'Prefer not to say'), f.key === 'interests' ? 3 + Math.floor(r() * 3) : 1);
+      else if (f.type === 'multiselect' && f.options) fields[f.key] = some(r, f.options.filter((o) => o !== 'Prefer not to say'), f.key === 'interests' || f.key === 'game_genres' ? 3 + Math.floor(r() * 3) : 1);
+      else if (f.key === 'favorite_games') fields[f.key] = pick(r, DEMO_GAMES);
     }
     // DateALittle demo people: height and type that match their stature, so the review checks stay quiet
     if (typeof fields.stature === 'string') {

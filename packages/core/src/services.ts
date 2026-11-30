@@ -4,19 +4,20 @@ import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, unitsForCountry } from './geo';
 import { type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence } from './network-risk';
+import { takedownLookups, takedownSpamHints } from './takedown';
 import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import {
-  buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, utcDay, addDays, validateGoogleTags,
+  buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
 } from './analytics';
-import type { ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoStore, SecurityChange, SignInMethod, SiteProvisioner, SiteRepo } from './repo';
+import type { AiAdmin, ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoCheck, PhotoChecker, PhotoStore, SecurityChange, SignInMethod, SiteProvisioner, SiteRepo } from './repo';
 import {
   ADMIN_SESSION_IDLE_MS, checkPasswordStrength, deviceLabel, MAX_SESSIONS, MEMBER_SESSION_IDLE_MS, PASSWORD_LOCK_AFTER, passwordLockMs,
   Pbkdf2Hasher, REAUTH_WINDOW_MS, SESSION_TOUCH_MS, SHORT_SESSION_MS, type SecurityInfo,
 } from './signin';
 import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
 import { systemClock } from './repo';
-import { DEFAULT_LICENSING, DELETED_RETENTION_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
+import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage,
@@ -25,8 +26,9 @@ import type {
   AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
   ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
-  PhotoKind, PhotoRating, PhotoView, TakedownInput, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
+  PhotoKind, PhotoRating, PhotoView, TakedownInput, TakedownMatch, TakedownRequest, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
   Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, KpiDetail, KpiMetric, EventView, ProfileEvent, RsvpStatus, SiteEvent,
+  AiCallerPatch, AiOverview,
 } from './types';
 
 export interface PlatformDeps {
@@ -35,6 +37,8 @@ export interface PlatformDeps {
   keys?: KeyProvider;
   notifier: Notifier;
   photos?: PhotoStore; // absent in the preview, which keeps data URIs
+  photoChecker?: PhotoChecker; // WhatBox AI; absent where not configured (then photos are reviewed by people only)
+  aiAdmin?: AiAdmin; // Platform Admin's view of WhatBox AI callers and usage
   idTokens?: IdTokenVerifier; // Apple and Google sign-in; absent where not configured
   passwords?: PasswordHasher; // argon2id in the API; PBKDF2 (WebCrypto) when absent
   passkeys?: PasskeyVerifier; // WebAuthn; absent in the preview, which then hides passkeys
@@ -110,6 +114,16 @@ const NAME_MAX = 24;
 const ABOUT_MAX = 2000;
 const MESSAGE_MAX = 2000;
 const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+const RATING_RANK: Record<PhotoRating, number> = { safe: 0, suggestive: 1, explicit: 2 };
+const AI_FLAG_LABEL: Record<string, string> = {
+  phone: 'phone number in photo', email: 'email address in photo', url: 'web address in photo',
+  handle: 'social media handle in photo', qr: 'QR code in photo',
+};
+
+// WhatBox's own sites check photos by default (free); licensed sites opt in and pay per photo.
+export function aiPhotoCheckOn(site: Site): boolean {
+  return site.settings.aiPhotoCheck ?? (site.licensing?.owned ?? false);
+}
 
 /** Where a sign-in comes from: for the device list, "stay signed in" and the network check. */
 export interface SignInMeta { ip?: string; userAgent?: string; platform?: ClientPlatform; remember?: boolean }
@@ -189,16 +203,20 @@ export class Platform {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact) || contact.length > 200) throw new RuleError('bad_contact', 'Enter an email address so we can reply.');
     if (details.length < 10) throw new RuleError('bad_details', 'Tell us a little about what should be removed and why.');
     if (details.length > 2000) throw new RuleError('bad_details', 'Keep it under 2,000 characters.');
+    // Bots: the hidden field filled in, or sent faster than a person can type. They get the same
+    // "thank you" so they learn nothing, and nothing is saved.
+    if (String(input.honeypot ?? '').trim() || (typeof input.elapsedMs === 'number' && input.elapsedMs < 3000)) return { ok: true };
     if (meta.ip) await this.limit(`takedown:${site.id}:${meta.ip}`, 3600, 5, 'Too many requests. Try again in an hour, or contact us through the help link.');
+    const spam = takedownSpamHints({ name, where, details });
     const crypto = this.crypto(site);
     const repo = await this.repo(site);
     const id = randomId('mod_');
     await repo.saveModeration({
       id, kind: 'takedown', refId: id, memberId: '',
       summary: `Removal request${input.aboutMe ? ' from someone pictured' : ''}: ${details.slice(0, 200)}`,
-      reasons: [input.aboutMe ? 'about the requester' : 'reported by someone else', 'public form'],
+      reasons: [input.aboutMe ? 'about the requester' : 'reported by someone else', 'public form', ...(spam.length ? ['looks like spam'] : [])],
       status: 'pending', createdAt: this.iso(),
-      takedown: { name, contactEnc: await crypto.encrypt(contact), contactMasked: maskTarget('email', contact), where, details, aboutMe: !!input.aboutMe },
+      takedown: { name, contactEnc: await crypto.encrypt(contact), contactMasked: maskTarget('email', contact), where, details, aboutMe: !!input.aboutMe, ...(spam.length ? { spam } : {}) },
     });
     this.changed();
     return { ok: true };
@@ -218,7 +236,7 @@ export class Platform {
     const n = await this.deps.control.hit(`hit:${site.id}:${input.ip}`, 3600, this.iso());
     if (n > 600) return { counted: false };
     const repo = await this.repo(site);
-    const at = this.iso(), day = utcDay(at);
+    const at = this.iso(), day = reportDay(at);
     const salt = await repo.trafficSalt(day, randomId() + randomId());
     const visitor = (await hmacHex(new TextEncoder().encode(salt), `${site.id}|${input.ip}|${input.userAgent}`)).slice(0, 32);
     await repo.recordHit({ day, at, path, refHost: referrerHost(input.referrer, site.domains), visitor });
@@ -366,7 +384,7 @@ export class Platform {
       id: randomId('ses_'), createdAt: now, lastUsedAt: now, method: meta.method, device: deviceLabel(meta.platform, meta.userAgent), remember,
     });
     await this.trimSessions(repo, member.id);
-    const day = utcDay(this.now());
+    const day = reportDay(this.now());
     await repo.bumpDaily('sign_ins', day).catch(() => {});
     await repo.noteSignIn(member.id, day).catch(() => {});
     await repo.markActive(member.id, day).catch(() => {});
@@ -455,8 +473,8 @@ export class Platform {
       await repo.saveSession(s).catch(() => {});
     }
     // touch activity at most once a minute, and note each day they use the site
-    const today = utcDay(this.now());
-    const newDay = me.lastActiveAt.slice(0, 10) !== today;
+    const today = reportDay(this.now());
+    const newDay = reportDay(me.lastActiveAt) !== today;
     if (newDay || this.now().getTime() - Date.parse(me.lastActiveAt) > 60_000) {
       me.lastActiveAt = this.iso();
       await repo.saveMember(me);
@@ -757,6 +775,7 @@ export class Platform {
     // Explicit photos are always reviewed before anyone else sees them, whatever the site's setting.
     if (p.rating === 'explicit' && p.status !== 'approved') return false;
     if (p.status === 'pending' && site.settings.photoModeration === 'pre') return false;
+    if (p.status === 'pending' && p.aiFlags?.length) return false; // contact info found: held for a person to look at
     return true;
   }
 
@@ -832,7 +851,7 @@ export class Platform {
     if (patch.displayName !== undefined) {
       const n = patch.displayName.trim();
       if (n.length < 2 || n.length > NAME_MAX) throw new RuleError('bad_name', `Display name must be 2 to ${NAME_MAX} characters.`);
-      if (/\d{3,}|@|https?:/i.test(n)) throw new RuleError('bad_name', 'Display names cannot contain contact details.');
+      if (/\d{3,}|@|#\d|https?:/i.test(n) || findContactInfo(n).length) throw new RuleError('bad_name', 'Display names cannot contain contact details.');
       m.displayName = n;
     }
     if (patch.birthYear !== undefined) {
@@ -889,6 +908,11 @@ export class Platform {
         if (!def) throw new RuleError('bad_field', `Unknown field ${key}.`);
         if (value === undefined || value === null) { delete m.fields[key]; continue; } // a cleared answer
         validateField(def, value);
+        // Short answers (favorite games, details) can't hold contact details or gamer tags: refused, not queued,
+        // so nothing leaks while it waits. About me is longer and goes to the moderation queue instead.
+        if (def.type === 'text' && findContactInfo(value as string).length) {
+          throw new RuleError('contact_in_field', `Please keep contact details, gamer tags and usernames out of ${def.label}. You can share them in messages once you both choose to.`);
+        }
         m.fields[key] = value;
       }
     }
@@ -927,7 +951,7 @@ export class Platform {
       if (p.name !== undefined) {
         const n = String(p.name).trim();
         if (n.length > NAME_MAX) throw new RuleError('bad_name', `Keep names under ${NAME_MAX} characters.`);
-        if (/\d{3,}|@|https?:/i.test(n)) throw new RuleError('bad_name', 'Names cannot contain contact details.');
+        if (/\d{3,}|@|#\d|https?:/i.test(n) || findContactInfo(n).length) throw new RuleError('bad_name', 'Names cannot contain contact details.');
         cur.name = n || undefined;
       }
       if (p.gender !== undefined) {
@@ -971,15 +995,35 @@ export class Platform {
   }
 
   async addPhoto(ctx: MemberCtx, input: { kind: PhotoKind; rating?: PhotoRating; url?: string; tone?: [string, string]; file?: { data: Uint8Array; contentType: string }; consent?: boolean }) {
-    const rating = input.rating ?? 'safe';
+    const marked = input.rating ?? 'safe';
+    let rating = marked;
     const existing = await ctx.repo.listPhotos(ctx.me.id);
     checkPhotoAllowed(ctx.site, input.kind, rating, existing);
     const consent = this.photoConsent(ctx, input.consent);
     const id = randomId('ph_');
     let blobKey: string | undefined;
+    let ai: PhotoCheck | null = null;
+    let aiNote: string | undefined;
     if (input.file) {
       if (!this.deps.photos) throw new RuleError('no_storage', 'Photo storage is not configured.', 500);
       if (input.file.data.byteLength > PHOTO_MAX_BYTES) throw new RuleError('too_big', 'Photos can be up to 10 MB.', 413);
+      // WhatBox AI looks at the photo before it is stored, so a refused photo is never kept.
+      if (this.deps.photoChecker && aiPhotoCheckOn(ctx.site)) {
+        try {
+          ai = await this.deps.photoChecker.check(ctx.site, input.file.data);
+          await this.deps.control.recordUsage(ctx.site.id, 'ai_photo', 1, this.iso()).catch(() => {});
+        } catch {
+          aiNote = 'WhatBox AI check unavailable'; // people still review it
+        }
+        if (ai && RATING_RANK[ai.rating] > RATING_RANK[rating]) {
+          if (ai.rating === 'explicit' && (input.kind !== 'private' || !ctx.site.settings.explicitPhotosAllowed)) {
+            throw new RuleError('ai_explicit', ctx.site.settings.explicitPhotosAllowed
+              ? 'This photo looks explicit, so it can only be added as a private photo.'
+              : `This photo looks explicit, and ${ctx.site.name} does not allow explicit photos. Try a different photo.`);
+          }
+          rating = ai.rating;
+        }
+      }
       blobKey = `${ctx.me.id}/${id}`;
       await this.deps.photos.put(ctx.site, blobKey, input.file.data, input.file.contentType);
       await this.deps.control.recordUsage(ctx.site.id, 'storage_mb', Math.max(1, Math.ceil(input.file.data.byteLength / 1_048_576)), this.iso()).catch(() => {});
@@ -993,15 +1037,21 @@ export class Platform {
         else await ctx.repo.savePhoto({ ...oldMain, kind: 'public', sort: Date.now() });
       }
     }
+    const aiFlags = (ai?.contactKinds ?? []).map((k) => AI_FLAG_LABEL[k] ?? `${k} in photo`);
     const photo: Photo = {
       id, memberId: ctx.me.id, kind: input.kind, rating, status: 'pending',
       url: blobKey ? undefined : input.url, blobKey, tone: input.tone, sort: Date.now(), createdAt: this.iso(),
       ...(consent ? { consent } : {}),
+      ...(ai ? { aiRating: ai.rating } : {}), ...(aiFlags.length ? { aiFlags } : {}),
     };
     await ctx.repo.savePhoto(photo);
+    const reasons = ['new upload', ...aiFlags];
+    if (ai && ai.rating !== marked) reasons.push(`WhatBox AI rated it ${ai.rating}`);
+    if (aiNote) reasons.push(aiNote);
     await ctx.repo.saveModeration({
       id: randomId('mod_'), kind: 'photo', refId: photo.id, memberId: ctx.me.id,
-      summary: `New ${input.kind} photo, marked ${rating}`, reasons: ['new upload'], status: 'pending', createdAt: this.iso(),
+      summary: `New ${input.kind} photo, marked ${marked}${ai ? `; WhatBox AI: ${ai.rating}${aiFlags.length ? ', contact info' : ''}` : ''}`,
+      reasons, status: 'pending', createdAt: this.iso(),
     });
     this.changed();
     return this.myProfile(ctx);
@@ -1013,6 +1063,9 @@ export class Platform {
     if (!p) throw new RuleError('not_found', 'Photo not found.', 404);
     const kind = patch.kind ?? p.kind;
     const rating = patch.rating ?? p.rating;
+    if (p.aiRating && RATING_RANK[rating] < RATING_RANK[p.aiRating]) {
+      throw new RuleError('ai_rating', `WhatBox AI rated this photo ${p.aiRating}, so it can't be marked ${rating}.`);
+    }
     if (kind !== p.kind || rating !== p.rating) {
       const others = photos.filter((x) => x.id !== id);
       checkPhotoAllowed(ctx.site, kind, rating, others);
@@ -1898,16 +1951,40 @@ export class Platform {
     return { ok: true };
   }
 
+  /**
+   * Whether an admin may open a site. WhatBox platform admins reach every site. An owner login reaches a
+   * site only when it is on their list AND belongs to their own owner account, so a site moved to another
+   * account (or a stray id on their list) is never reachable, listed or shown.
+   */
+  private canReach(admin: AdminUser, site: Site) {
+    if (admin.role === 'platform') return true;
+    return !!admin.accountId && admin.siteIds.includes(site.id) && accountOfSite(site) === admin.accountId;
+  }
+
+  /** The owner login's account name, for the admin header. */
+  async adminAccountName(admin: AdminUser): Promise<string | undefined> {
+    if (admin.role === 'platform' || !admin.accountId) return undefined;
+    return (await this.account(admin.accountId))?.name;
+  }
+
   async adminSites(admin: AdminUser) {
     const all = await this.deps.control.listSites();
-    const sites = admin.role === 'platform' ? all : all.filter((s) => admin.siteIds.includes(s.id));
-    return sites.map((s) => ({ id: s.id, slug: s.slug, name: s.name, mode: s.settings.mode, accent: s.theme.accent, domain: s.domains[0] }));
+    const sites = all.filter((s) => this.canReach(admin, s));
+    // Platform admins see every site grouped by owner account (WhatBox's own first). Owners see only theirs.
+    const accounts = admin.role === 'platform' ? await this.allAccounts() : [];
+    const rank = (s: Site) => { const i = accounts.findIndex((a) => a.id === accountOfSite(s)); return i < 0 ? accounts.length : i; };
+    if (accounts.length) sites.sort((a, b) => rank(a) - rank(b));
+    return sites.map((s) => ({
+      id: s.id, slug: s.slug, name: s.name, mode: s.settings.mode, accent: s.theme.accent, domain: s.domains[0],
+      ...(accounts.length ? { account: accounts[rank(s)]?.name ?? 'No owner account yet' } : {}),
+    }));
   }
 
   async adminSite(admin: AdminUser, siteId: string): Promise<Site> {
     if (admin.role !== 'platform' && !admin.siteIds.includes(siteId)) throw new RuleError('forbidden', 'You do not manage this site.', 403);
     const s = await this.deps.control.getSite(siteId);
-    if (!s) throw new RuleError('not_found', 'Site not found.', 404);
+    if (!s) throw new RuleError(admin.role === 'platform' ? 'not_found' : 'forbidden', admin.role === 'platform' ? 'Site not found.' : 'You do not manage this site.', admin.role === 'platform' ? 404 : 403);
+    if (!this.canReach(admin, s)) throw new RuleError('forbidden', 'You do not manage this site.', 403);
     return s;
   }
 
@@ -1928,9 +2005,9 @@ export class Platform {
   async adminDashboardAll(admin: AdminUser, days?: number): Promise<NetworkDashboard> {
     const n = this.dashboardDays(days);
     const all = await this.deps.control.listSites();
-    const mine = admin.role === 'platform' ? all : all.filter((s) => admin.siteIds.includes(s.id));
+    const mine = all.filter((s) => this.canReach(admin, s));
     const sites = await Promise.all(mine.map((s) => this.siteDashboard(s, n)));
-    return combineDashboards(sites, n, utcDay(this.now()));
+    return combineDashboards(sites, n, reportDay(this.now()));
   }
 
   /**
@@ -1999,10 +2076,10 @@ export class Platform {
   }
 
   private async siteDashboard(site: Site, days: number): Promise<SiteDashboard> {
-    const today = utcDay(this.now());
+    const today = reportDay(this.now());
     try {
       const repo = await this.repo(site);
-      const raw = await repo.kpis(addDays(today, -(2 * days - 1)), addDays(today, -(days - 1)), this.iso());
+      const raw = await repo.kpis(addDays(today, -(days + compareDays(days) - 1)), addDays(today, -(days - 1)), this.iso());
       return buildSiteDashboard(site, raw, days, today);
     } catch (e) {
       console.error(`dashboard ${site.slug}`, e);
@@ -2042,11 +2119,49 @@ export class Platform {
       if (i.kind === 'takedown' && i.takedown) {
         v.memberName = i.takedown.name || 'someone using the public form';
         v.takedownContact = await this.crypto(site).decrypt(i.takedown.contactEnc).catch(() => i.takedown!.contactMasked);
-        v.takedown = { ...i.takedown, contactEnc: '' }; // ciphertext stays on the server
+        // Requests from before the spam check get it now, so an old bot request is marked too.
+        const spam = i.takedown.spam ?? takedownSpamHints(i.takedown);
+        v.takedown = { ...i.takedown, contactEnc: '', ...(spam.length ? { spam } : {}) }; // ciphertext stays on the server
+        v.takedownMatches = await this.takedownMatches(site, repo, i.takedown);
       }
       out.push(v);
     }
     return out;
+  }
+
+  /**
+   * The members a removal request points at, with all their photos, so the admin can see the photo
+   * being claimed. Links (profile or photo) are exact; display names match whole names only.
+   */
+  private async takedownMatches(site: Site, repo: SiteRepo, t: TakedownRequest): Promise<TakedownMatch[]> {
+    const look = takedownLookups(t.where, t.details);
+    const found = new Map<string, { m: Member; by: string }>();
+    const linked: string[] = [];
+    for (const pid of look.photoIds) {
+      const p = await repo.getPhoto(pid);
+      if (!p) continue;
+      linked.push(p.id);
+      const m = found.get(p.memberId)?.m ?? await repo.getMember(p.memberId);
+      if (m && !found.has(m.id)) found.set(m.id, { m, by: 'photo link' });
+    }
+    for (const m of await repo.getMembers(look.memberIds)) if (!found.has(m.id)) found.set(m.id, { m, by: 'profile link' });
+    for (const n of look.names) {
+      if (found.size >= 5) break;
+      const want = n.toLowerCase();
+      const { rows } = await repo.listAllMembers(100, 0, n);
+      for (const m of rows) if (m.displayName.toLowerCase() === want && !found.has(m.id)) found.set(m.id, { m, by: 'display name' });
+    }
+    const list = [...found.values()].slice(0, 5);
+    const photos = list.length ? await repo.listPhotosFor(list.map((x) => x.m.id)) : [];
+    return list.map(({ m, by }) => {
+      const mine = photos.filter((p) => p.memberId === m.id)
+        .sort((a, b) => Number(linked.includes(b.id)) - Number(linked.includes(a.id)) || a.sort - b.sort);
+      return {
+        memberId: m.id, memberName: m.displayName || 'Unnamed member', matchedBy: by, status: m.status,
+        photos: mine.map((p) => ({ id: p.id, kind: p.kind, rating: p.rating, status: p.status, url: this.fileUrl(site, p), tone: p.tone })),
+        linkedPhotoIds: linked.filter((id) => mine.some((p) => p.id === id)),
+      };
+    });
   }
 
   async adminDecide(admin: AdminUser, siteId: string, itemId: string, decision: ModerationDecision, text?: string) {
@@ -2056,13 +2171,15 @@ export class Platform {
     if (!item) throw new RuleError('not_found', 'Item not found.', 404);
     if (decision === 'redact' || decision === 'edit') return this.adminFixProfileText(admin, site, repo, item, decision, text);
     if (decision === 'remove_photo') {
-      const photoId = item.kind === 'photo' ? item.refId : item.photoId;
+      // Removal requests name the photo in `text` (it can be any of the matched members' photos) and
+      // stay open, so the admin can remove more than one and then mark the request done.
+      const photoId = item.kind === 'photo' ? item.refId : item.kind === 'takedown' ? text : item.photoId;
       const p = photoId ? await repo.getPhoto(photoId) : null;
       if (!p) throw new RuleError('not_found', 'Photo not found.', 404);
       await repo.savePhoto({ ...p, status: 'rejected' });
       if (p.status !== 'rejected') { try { this.deps.events?.emit(site, p.memberId, { type: 'photo', photoId: p.id, status: 'rejected' }); } catch { /* best effort */ } }
-      await repo.saveModeration({ ...item, status: 'approved', decidedAt: this.iso(), decidedBy: admin.email });
-      await this.audit(admin, 'moderation.remove_photo', site.id, item.memberId, item.kind);
+      if (item.kind !== 'takedown') await repo.saveModeration({ ...item, status: 'approved', decidedAt: this.iso(), decidedBy: admin.email });
+      await this.audit(admin, 'moderation.remove_photo', site.id, item.kind === 'takedown' ? p.memberId : item.memberId, item.kind);
       this.changed();
       return this.adminModeration(admin, siteId, 'pending');
     }
@@ -2672,7 +2789,7 @@ export class Platform {
 
   async adminAudit(admin: AdminUser, siteId?: string) {
     if (siteId) await this.adminSite(admin, siteId);
-    const siteIds = siteId ? [siteId] : admin.role === 'platform' ? undefined : admin.siteIds;
+    const siteIds = siteId ? [siteId] : admin.role === 'platform' ? undefined : (await this.adminSites(admin)).map((x) => x.id);
     return this.deps.control.listAudit({ siteIds, limit: 100 });
   }
 
@@ -2725,6 +2842,23 @@ export class Platform {
     return Math.round(c);
   }
 
+  /** Every owner account: WhatBox's own (built in, free) first, then customers by name. */
+  private async allAccounts(): Promise<OwnerAccount[]> {
+    return [WHATBOX_ACCOUNT, ...(await this.deps.control.listAccounts()).filter((a) => a.id !== WHATBOX_ACCOUNT_ID)];
+  }
+
+  private async account(id: string | undefined): Promise<OwnerAccount | null> {
+    if (!id) return null;
+    if (id === WHATBOX_ACCOUNT_ID) return WHATBOX_ACCOUNT;
+    return this.deps.control.getAccount(id);
+  }
+
+  private async requireAccount(id: string | undefined): Promise<OwnerAccount> {
+    const a = await this.account(id);
+    if (!a) throw new RuleError('bad_account', 'Pick an owner account.', 400);
+    return a;
+  }
+
   async platformOverview(admin: AdminUser, month?: string): Promise<PlatformOverview> {
     this.requirePlatform(admin);
     const now = this.now();
@@ -2742,11 +2876,62 @@ export class Platform {
       const licensing = site.licensing ?? DEFAULT_LICENSING;
       sites.push({
         id: site.id, slug: site.slug, name: site.name, mode: site.settings.mode, status: site.status ?? 'active',
-        domains: site.domains, ownerIds: site.ownerIds, members, usage: u, licensing, estimateCents: Platform.estimateCents(licensing, u),
+        domains: site.domains, ownerIds: site.ownerIds, accountId: accountOfSite(site), members, usage: u, licensing, estimateCents: Platform.estimateCents(licensing, u),
+        aiPhotoCheck: aiPhotoCheckOn(site),
       });
     }
     const owners = (await this.deps.control.listAdmins()).sort((a, b) => a.email.localeCompare(b.email));
-    return { month: m, sites, owners };
+    const accounts: PlatformAccountRow[] = (await this.allAccounts()).map((acc) => {
+      const mine = sites.filter((x) => x.accountId === acc.id);
+      return {
+        ...acc, builtIn: acc.id === WHATBOX_ACCOUNT_ID, siteIds: mine.map((x) => x.id),
+        ownerIds: owners.filter((o) => o.role === 'owner' && o.accountId === acc.id).map((o) => o.id),
+        members: mine.reduce((n, x) => n + x.members, 0), estimateCents: mine.reduce((n, x) => n + x.estimateCents, 0),
+      };
+    });
+    return { month: m, accounts, sites, owners };
+  }
+
+  /** Add or rename a customer account. WhatBox's own account is built in and can't be changed here. */
+  async platformSaveAccount(admin: AdminUser, input: { id?: string; name: string; free?: boolean; notes?: string }): Promise<OwnerAccount> {
+    this.requirePlatform(admin);
+    const name = String(input?.name ?? '').trim();
+    if (!name) throw new RuleError('bad_name', 'Give the owner account a name.');
+    if (input.id === WHATBOX_ACCOUNT_ID) throw new RuleError('built_in', 'The WhatBox account is built in.', 409);
+    const all = await this.allAccounts();
+    if (all.some((a) => a.id !== input.id && a.name.toLowerCase() === name.toLowerCase())) throw new RuleError('name_taken', 'Another owner account already has that name.', 409);
+    let acc: OwnerAccount;
+    if (input.id) {
+      const cur = await this.deps.control.getAccount(input.id);
+      if (!cur) throw new RuleError('not_found', 'Owner account not found.', 404);
+      acc = { ...cur, name, free: input.free ?? cur.free, notes: input.notes !== undefined ? String(input.notes).slice(0, 500) : cur.notes };
+    } else {
+      acc = { id: randomId('acct_'), name, free: !!input.free, createdAt: this.iso(), ...(input.notes ? { notes: String(input.notes).slice(0, 500) } : {}) };
+    }
+    await this.deps.control.saveAccount(acc);
+    // A free account's sites are never billed; turning it off bills them again.
+    for (const site of await this.deps.control.listSites()) {
+      if (accountOfSite(site) !== acc.id) continue;
+      const lic = site.licensing ?? DEFAULT_LICENSING;
+      if (lic.owned !== acc.free) await this.deps.control.saveSite({ ...site, licensing: { ...lic, owned: acc.free } });
+    }
+    await this.audit(admin, input.id ? 'platform.account_update' : 'platform.account_create', undefined, acc.id, `${acc.name}${acc.free ? ' (free)' : ''}`);
+    this.changed();
+    return acc;
+  }
+
+  /** Remove an empty customer account (no sites, no owner logins). */
+  async platformDeleteAccount(admin: AdminUser, accountId: string) {
+    this.requirePlatform(admin);
+    if (accountId === WHATBOX_ACCOUNT_ID) throw new RuleError('built_in', 'The WhatBox account is built in.', 409);
+    const acc = await this.deps.control.getAccount(accountId);
+    if (!acc) throw new RuleError('not_found', 'Owner account not found.', 404);
+    if ((await this.deps.control.listSites()).some((s) => accountOfSite(s) === accountId)) throw new RuleError('account_in_use', 'Move or remove this account\'s sites first.', 409);
+    if ((await this.deps.control.listAdmins()).some((a) => a.accountId === accountId)) throw new RuleError('account_in_use', 'Remove this account\'s owner logins first.', 409);
+    await this.deps.control.deleteAccount(accountId);
+    await this.audit(admin, 'platform.account_delete', undefined, accountId, acc.name);
+    this.changed();
+    return { ok: true };
   }
 
   async platformCreateSite(admin: AdminUser, input: NewSiteInput): Promise<Site> {
@@ -2764,7 +2949,12 @@ export class Platform {
     const tpl = all.find((x) => x.id === input.templateSiteId) ?? all.find((x) => x.settings.mode === mode) ?? all[0];
     if (!tpl) throw new RuleError('no_template', 'Create the first site from the seed.');
     const admins = await this.deps.control.listAdmins();
-    const ownerIds = (input.ownerIds ?? []).filter((oid) => admins.some((a) => a.id === oid && a.role === 'owner'));
+    const picked = (input.ownerIds ?? []).map((oid) => admins.find((a) => a.id === oid && a.role === 'owner')).filter((a): a is AdminUser => !!a);
+    // The site's account: the one picked, else its first owner login's, else WhatBox's own.
+    const account = await this.requireAccount(input.accountId || picked[0]?.accountId || WHATBOX_ACCOUNT_ID);
+    const strays = picked.filter((a) => a.accountId !== account.id);
+    if (strays.length) throw new RuleError('wrong_account', `${strays.map((a) => a.name).join(', ')} belongs to another owner account.`, 409);
+    const ownerIds = picked.map((a) => a.id);
     // Fail early if this site has no encryption key yet (production keys live in Key Vault).
     try { await this.keys.siteKey(id); } catch {
       throw new RuleError('no_key', `Add an encryption key for ${id} to Key Vault (SITE_KEYS_JSON), then try again.`, 409);
@@ -2779,12 +2969,12 @@ export class Platform {
     };
     const site: Site = {
       id, slug, name, domains, tagline: String(input.tagline ?? '').trim() || tpl.tagline, audience: String(input.audience ?? '').trim() || tpl.audience,
-      theme: structuredClone(tpl.theme), settings, fields: structuredClone(tpl.fields), ownerIds, createdAt: this.iso(),
-      status: 'active', licensing: { ...DEFAULT_LICENSING },
+      theme: structuredClone(tpl.theme), settings, fields: structuredClone(tpl.fields), ownerIds, accountId: account.id, createdAt: this.iso(),
+      status: 'active', licensing: { ...DEFAULT_LICENSING, owned: account.free },
     };
     await this.deps.provisioner?.provision(site);
     await this.deps.control.saveSite(site);
-    await this.audit(admin, 'platform.site_create', site.id, slug, `${mode}; ${domains.join(', ')}`);
+    await this.audit(admin, 'platform.site_create', site.id, slug, `${mode}; ${domains.join(', ')}; ${account.name}`);
     for (const oid of ownerIds) {
       const a = admins.find((x) => x.id === oid)!;
       if (!a.siteIds.includes(id)) await this.deps.control.saveAdmin({ ...a, siteIds: [...a.siteIds, id] });
@@ -2793,10 +2983,21 @@ export class Platform {
     return site;
   }
 
-  async platformUpdateSite(admin: AdminUser, siteId: string, patch: { name?: string; domains?: string[]; status?: SiteStatus; licensing?: Partial<SiteLicensing> }): Promise<Site> {
+  async platformUpdateSite(admin: AdminUser, siteId: string, patch: { name?: string; domains?: string[]; status?: SiteStatus; licensing?: Partial<SiteLicensing>; aiPhotoCheck?: boolean; accountId?: string }): Promise<Site> {
     this.requirePlatform(admin);
     const site = await this.deps.control.getSite(siteId);
     if (!site) throw new RuleError('not_found', 'Site not found.', 404);
+    if (patch.accountId !== undefined && patch.accountId !== accountOfSite(site)) {
+      // Move the site to another owner account. Logins of the old account lose it right away.
+      const to = await this.requireAccount(patch.accountId);
+      site.accountId = to.id;
+      site.licensing = { ...(site.licensing ?? DEFAULT_LICENSING), owned: to.free };
+      for (const a of await this.deps.control.listAdmins()) {
+        if (a.role === 'owner' && a.accountId !== to.id && a.siteIds.includes(site.id)) await this.deps.control.saveAdmin({ ...a, siteIds: a.siteIds.filter((x) => x !== site.id) });
+      }
+      const keep = new Set((await this.deps.control.listAdmins()).filter((a) => a.accountId === to.id).map((a) => a.id));
+      site.ownerIds = site.ownerIds.filter((x) => keep.has(x));
+    }
     if (patch.name !== undefined) { const n = String(patch.name).trim(); if (!n) throw new RuleError('bad_name', 'Give the site a name.'); site.name = n; }
     if (patch.domains !== undefined) {
       const d = this.normDomains(patch.domains);
@@ -2818,13 +3019,61 @@ export class Platform {
       }
       site.licensing = { owned: patch.licensing.owned ?? cur.owned, baseMonthlyCents: Math.round(base), ratesCents: rates };
     }
+    if (patch.aiPhotoCheck !== undefined) site.settings = { ...site.settings, aiPhotoCheck: !!patch.aiPhotoCheck };
     await this.deps.control.saveSite(site);
     await this.audit(admin, patch.status ? `platform.site_${patch.status === 'suspended' ? 'suspend' : 'resume'}` : 'platform.site_update', site.id, undefined, describePatch(patch));
     this.changed();
     return site;
   }
 
-  async platformSaveOwner(admin: AdminUser, input: { id?: string; email: string; name: string; siteIds: string[] }): Promise<AdminUser> {
+  // ---------------- WhatBox AI (shared photo checks) ----------------
+
+  async platformAi(admin: AdminUser, month?: string): Promise<AiOverview> {
+    this.requirePlatform(admin);
+    const m = month && /^\d{4}-\d{2}$/.test(month) ? month : this.iso().slice(0, 7);
+    const empty = { month: m, callers: [], totalChecks: 0, totalCents: 0 };
+    const ai = this.deps.aiAdmin;
+    if (!ai) return { available: false, message: 'WhatBox AI is not connected in this environment.', ...empty };
+    try {
+      return { available: true, url: ai.url, ...(await ai.overview(m)) };
+    } catch (e) {
+      return { available: false, url: ai.url, message: `WhatBox AI did not answer (${(e as Error).message}).`, ...empty };
+    }
+  }
+
+  private aiAdmin() {
+    if (!this.deps.aiAdmin) throw new RuleError('ai_off', 'WhatBox AI is not connected in this environment.', 409);
+    return this.deps.aiAdmin;
+  }
+
+  async platformAiAddCaller(admin: AdminUser, input: { name: string; billable: boolean; rateCents?: number }) {
+    this.requirePlatform(admin);
+    const name = String(input?.name ?? '').trim();
+    if (!name) throw new RuleError('bad_name', 'Give the app or site a name.');
+    const out = await this.aiAdmin().addCaller({ name, billable: input.billable !== false, rateCents: input.rateCents });
+    await this.audit(admin, 'ai.caller_add', undefined, out.caller.id, `billable=${out.caller.billable}`);
+    return out;
+  }
+
+  async platformAiUpdateCaller(admin: AdminUser, id: string, patch: AiCallerPatch) {
+    this.requirePlatform(admin);
+    const out = await this.aiAdmin().updateCaller(id, patch ?? {});
+    await this.audit(admin, 'ai.caller_update', undefined, id, describePatch(patch ?? {}));
+    return out;
+  }
+
+  async platformAiReplaceKey(admin: AdminUser, id: string) {
+    this.requirePlatform(admin);
+    const out = await this.aiAdmin().replaceKey(id);
+    await this.audit(admin, 'ai.caller_key', undefined, id);
+    return out;
+  }
+
+  /**
+   * Add or edit an owner login. Every owner login belongs to one owner account and can only be given that
+   * account's sites. With no account given, a new owner gets a new account of their own (named after them).
+   */
+  async platformSaveOwner(admin: AdminUser, input: { id?: string; email: string; name: string; siteIds: string[]; accountId?: string }): Promise<AdminUser> {
     this.requirePlatform(admin);
     const email = String(input.email ?? '').trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new RuleError('bad_email', 'Enter a valid email address.');
@@ -2832,17 +3081,23 @@ export class Platform {
     const sites = await this.deps.control.listSites();
     const siteIds = [...new Set(input.siteIds ?? [])].filter((sid) => sites.some((x) => x.id === sid));
     const byEmail = await this.deps.control.getAdminByEmail(email);
-    let a: AdminUser;
+    const cur = input.id ? await this.deps.control.getAdmin(input.id) : null;
     if (input.id) {
-      const cur = await this.deps.control.getAdmin(input.id);
       if (!cur) throw new RuleError('not_found', 'Owner not found.', 404);
       if (cur.role !== 'owner') throw new RuleError('forbidden', 'Platform admins are managed separately.', 403);
       if (byEmail && byEmail.id !== cur.id) throw new RuleError('email_taken', 'Another admin already uses that email.', 409);
-      a = { ...cur, email, name, siteIds };
-    } else {
-      if (byEmail) throw new RuleError('email_taken', 'Another admin already uses that email.', 409);
-      a = { id: randomId('adm_'), email, name, role: 'owner', siteIds };
+    } else if (byEmail) throw new RuleError('email_taken', 'Another admin already uses that email.', 409);
+    let account = input.accountId || cur?.accountId ? await this.requireAccount(input.accountId || cur?.accountId) : null;
+    const strays = siteIds.map((sid) => sites.find((x) => x.id === sid)!).filter((x) => accountOfSite(x) !== (account?.id ?? null));
+    if (account && strays.length) throw new RuleError('wrong_account', `${strays.map((x) => x.name).join(', ')} belongs to another owner account. Move it to ${account.name} first.`, 409);
+    if (!account && siteIds.length) throw new RuleError('wrong_account', 'Pick the owner account these sites belong to.', 400);
+    if (!account) {
+      account = { id: randomId('acct_'), name: name, free: false, createdAt: this.iso() };
+      if ((await this.allAccounts()).some((x) => x.name.toLowerCase() === account!.name.toLowerCase())) account.name = `${name} (${email})`;
+      await this.deps.control.saveAccount(account);
+      await this.audit(admin, 'platform.account_create', undefined, account.id, account.name);
     }
+    const a: AdminUser = cur ? { ...cur, email, name, siteIds, accountId: account.id } : { id: randomId('adm_'), email, name, role: 'owner', siteIds, accountId: account.id };
     await this.deps.control.saveAdmin(a);
     await this.audit(admin, input.id ? 'platform.owner_update' : 'platform.owner_create', undefined, a.id, `${a.email}: ${siteIds.join(', ') || 'no sites'}`);
     // Keep each site's owner list in step.

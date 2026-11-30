@@ -10,6 +10,7 @@ const SITES = [
   { key: 'hfriends', label: 'HFriends' },
   { key: 'datealittle', label: 'DateALittle' },
   { key: 'swingandscore', label: 'SwingAndScore' },
+  { key: 'player2dating', label: 'Player2Dating' },
 ];
 
 export function PrototypeBar() {

@@ -59,7 +59,7 @@ export class PublicController extends SiteScoped {
   }
   // Public "Report content" form: anyone can ask for content to be removed.
   @Post('site/takedown') async takedown(@Req() r: Request, @Body() b: any) {
-    return this.p.submitTakedown(await this.site(r), { name: b?.name, contact: b?.contact, where: b?.where, details: b?.details, aboutMe: b?.aboutMe === true }, { ip: r.ip });
+    return this.p.submitTakedown(await this.site(r), { name: b?.name, contact: b?.contact, where: b?.where, details: b?.details, aboutMe: b?.aboutMe === true, honeypot: typeof b?.website === 'string' ? b.website : undefined, elapsedMs: typeof b?.elapsedMs === 'number' ? b.elapsedMs : undefined }, { ip: r.ip });
   }
   @Post('auth/start') async start(@Req() r: Request, @Body() b: { channel: 'email' | 'phone'; target: string }) {
     return this.p.startVerification(await this.site(r), b.channel, String(b.target ?? ''), { ip: r.ip });
@@ -247,7 +247,7 @@ export class AdminController {
   @Post('auth/sign-out') signOut(@Headers('authorization') a: string, @Body() b: { everywhere?: boolean }) { return this.p.adminSignOut(bearer(a), !!b?.everywhere); }
   @Get('me') async me(@Headers('authorization') a: string) {
     const ad = await this.admin(a);
-    return { admin: { id: ad.id, email: ad.email, name: ad.name, role: ad.role }, sites: await this.p.adminSites(ad) };
+    return { admin: { id: ad.id, email: ad.email, name: ad.name, role: ad.role, accountName: await this.p.adminAccountName(ad) }, sites: await this.p.adminSites(ad) };
   }
   @Get('sites/:site') async site(@Headers('authorization') a: string, @Param('site') s: string) { return this.p.adminSite(await this.admin(a), s); }
   @Get('audit') async audit(@Headers('authorization') a: string, @Query('site') s?: string) { return this.p.adminAudit(await this.admin(a), s || undefined); }
@@ -258,7 +258,15 @@ export class AdminController {
     return this.p.platformUpdateSite(await this.admin(a), s, b ?? {});
   }
   @Post('platform/owners') async owner(@Headers('authorization') a: string, @Body() b: any) { return this.p.platformSaveOwner(await this.admin(a), b ?? {}); }
+  @Get('platform/ai') async ai(@Headers('authorization') a: string, @Query('month') m?: string) { return this.p.platformAi(await this.admin(a), m); }
+  @Post('platform/ai/callers') async aiAdd(@Headers('authorization') a: string, @Body() b: any) { return this.p.platformAiAddCaller(await this.admin(a), b ?? {}); }
+  @Patch('platform/ai/callers/:id') async aiUpd(@Headers('authorization') a: string, @Param('id') id: string, @Body() b: any) {
+    return this.p.platformAiUpdateCaller(await this.admin(a), id, b ?? {});
+  }
+  @Post('platform/ai/callers/:id/key') async aiKey(@Headers('authorization') a: string, @Param('id') id: string) { return this.p.platformAiReplaceKey(await this.admin(a), id); }
   @Delete('platform/owners/:id') async delOwner(@Headers('authorization') a: string, @Param('id') id: string) { return this.p.platformDeleteOwner(await this.admin(a), id); }
+  @Post('platform/accounts') async saveAcct(@Headers('authorization') a: string, @Body() b: any) { return this.p.platformSaveAccount(await this.admin(a), b ?? {}); }
+  @Delete('platform/accounts/:id') async delAccount(@Headers('authorization') a: string, @Param('id') id: string) { return this.p.platformDeleteAccount(await this.admin(a), id); }
   @Patch('sites/:site') async upd(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: any) {
     return this.p.adminUpdateSite(await this.admin(a), s, b);
   }

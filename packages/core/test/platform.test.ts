@@ -214,7 +214,7 @@ test('owner admin: site switcher only lists managed sites; owners cannot change 
   const st = await admin.start(DEMO_OWNER_EMAIL);
   admin.setToken((await admin.verify(st.challengeId, st.devCode!)).token);
   const me = await admin.me();
-  assert.equal(me.sites.length, 4);
+  assert.equal(me.sites.length, 5);
   await assert.rejects(admin.updateSite('site_afterh', { settings: { mode: 'standard' } }), /Only WhatBox/);
   const site = await admin.updateSite('site_afterh', { settings: { membership: { tiers: { free: { seeWhoViewed: true } } } } });
   assert.equal(site.settings.membership.tiers.free.seeWhoViewed, true);
@@ -463,11 +463,14 @@ test('isolation: ids and admin rights never cross sites', async () => {
   await assert.rejects(h.like(afterhPerson.id, true), (e: ApiError) => e.status === 404);
 
   const pa = await adminSignIn(mp, 'admin@whatbox.test');
-  const pat = await pa.saveOwner({ email: 'pat@example.com', name: 'Pat', siteIds: ['site_hfriends'] });
+  // HFriends belongs to WhatBox's account, so a new owner can't be handed it
+  await assert.rejects(pa.saveOwner({ email: 'pat@example.com', name: 'Pat', siteIds: ['site_hfriends'] }), (e: ApiError) => e.code === 'wrong_account');
+  const pat = await pa.saveOwner({ email: 'pat@example.com', name: 'Pat', siteIds: [] });
+  const patSite = await pa.createSite({ slug: 'patsite', name: 'PatSite', domains: [], mode: 'standard', ownerIds: [pat.id] });
   const patApi = await adminSignIn(mp, pat.email);
   await assert.rejects(patApi.members('site_afterh', {}), (e: ApiError) => e.status === 403);
   await assert.rejects(patApi.setMemberTier('site_afterh', afterhPerson.id, 'vip'), (e: ApiError) => e.status === 403);
-  await assert.rejects(patApi.setMemberTier('site_hfriends', afterhPerson.id, 'vip'), (e: ApiError) => e.status === 404);
+  await assert.rejects(patApi.setMemberTier(patSite.id, afterhPerson.id, 'vip'), (e: ApiError) => e.status === 404);
 });
 
 test('cleanup: cancelled memberships lapse at period end; expired sessions go away', async () => {
@@ -511,6 +514,90 @@ test('genders, multi-select status, exclusive choices and the Other caution', as
   assert.equal(p.gender, 'trans_mtf');
   assert.equal(p.cautions.length, 1);
   assert.match(p.cautions[0], /OTHER/);
+});
+
+// ---------- WhatBox AI photo checks ----------
+
+import { DEMO_PLATFORM_EMAIL, type PhotoCheck, type PhotoChecker, type PhotoStore } from '../src/index';
+
+function aiPlatform(result: PhotoCheck | Error) {
+  const stored: string[] = [];
+  const photos: PhotoStore = {
+    async put(_s, key) { stored.push(key); },
+    async delete() {},
+    readUrl: (_s, key) => 'https://photos.test/' + key,
+  };
+  let calls = 0;
+  const photoChecker: PhotoChecker = { async check() { calls++; if (result instanceof Error) throw result; return result; } };
+  return { stored, photos, photoChecker, calls: () => calls };
+}
+
+async function aiSignIn(result: PhotoCheck | Error) {
+  const t = aiPlatform(result);
+  const mp = await createMemoryPlatform({ photos: t.photos, photoChecker: t.photoChecker });
+  const api = createLocalMemberApi(mp.platform, 'afterh', 'web');
+  const s = await api.startVerification('email', DEMO_MEMBER_EMAIL);
+  const { token } = await api.verify(s.challengeId, s.devCode!);
+  api.setToken(token);
+  const add = async (input: Parameters<import('../src/index').Platform['addPhoto']>[1]) =>
+    mp.platform.addPhoto(await mp.platform.memberCtx(await mp.platform.resolveSite('afterh'), token, 'web'), input);
+  return { ...t, mp, api, add };
+}
+const file = { data: new Uint8Array([1, 2, 3]), contentType: 'image/jpeg' };
+test('WhatBox AI: explicit photos are refused before they are stored', async () => {
+  const t = await aiSignIn({ rating: 'explicit', contactKinds: [] });
+  await assert.rejects(t.add({ kind: 'public', file }), /looks explicit/);
+  await assert.rejects(t.add({ kind: 'private', file }), /does not allow explicit/);
+  assert.equal(t.stored.length, 0);
+  assert.equal(t.calls(), 2);
+});
+
+test('WhatBox AI: suggestive rating sticks; contact info holds the photo for review', async () => {
+  const t = await aiSignIn({ rating: 'suggestive', contactKinds: ['phone', 'qr'] });
+  const me = await t.add({ kind: 'public', rating: 'safe', file });
+  const p = me.photos.find((x) => x.status === 'pending')!;
+  assert.equal(p.rating, 'suggestive');
+  await assert.rejects(t.api.updatePhoto(p.id, { rating: 'safe' }), /WhatBox AI rated this photo suggestive/);
+
+  // Another member can't see it until a moderator approves it, even though AfterH shows photos before review.
+  const other = createLocalMemberApi(t.mp.platform, 'afterh', 'web');
+  const s = await other.startVerification('email', 'viewer@example.com');
+  other.setToken((await other.verify(s.challengeId, s.devCode!)).token);
+  await other.updateMe({ displayName: 'Viewer', birthYear: 1990, gender: 'woman', seeking: ['man'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
+  const alexId = me.member.id;
+  assert.ok(!(await other.profile(alexId)).publicPhotos.some((x) => x.id === p.id));
+
+  const admin = createLocalAdminApi(t.mp.platform);
+  const st = await admin.start(DEMO_PLATFORM_EMAIL);
+  admin.setToken((await admin.verify(st.challengeId, st.devCode!)).token);
+  const item = (await admin.moderation('site_afterh', 'pending')).find((i) => i.refId === p.id)!;
+  assert.ok(item.reasons.includes('phone number in photo') && item.reasons.includes('QR code in photo'));
+  assert.ok(item.reasons.includes('WhatBox AI rated it suggestive'));
+  await admin.decide('site_afterh', item.id, 'approve');
+  assert.ok((await other.profile(alexId)).publicPhotos.some((x) => x.id === p.id));
+
+  // Metered per site, free on WhatBox's own site.
+  const row = (await admin.platform()).sites.find((x) => x.id === 'site_afterh')!;
+  assert.equal(row.usage.ai_photo, 1);
+  assert.equal(row.aiPhotoCheck, true);
+  assert.equal(row.estimateCents, 0);
+  // No WhatBox AI admin in this environment: the panel says so instead of failing.
+  assert.equal((await admin.ai()).available, false);
+});
+
+test('WhatBox AI: an outage never blocks uploads; sites can turn checks off', async () => {
+  const t = await aiSignIn(new Error('down'));
+  await t.add({ kind: 'public', file });
+  assert.equal(t.stored.length, 1);
+  const admin = createLocalAdminApi(t.mp.platform);
+  const st = await admin.start(DEMO_PLATFORM_EMAIL);
+  admin.setToken((await admin.verify(st.challengeId, st.devCode!)).token);
+  const item = (await admin.moderation('site_afterh', 'pending')).find((i) => i.reasons.includes('WhatBox AI check unavailable'));
+  assert.ok(item);
+  await admin.platformUpdateSite('site_afterh', { aiPhotoCheck: false });
+  const before = t.calls();
+  await t.add({ kind: 'public', file });
+  assert.equal(t.calls(), before);
 });
 
 test('worldwide location: city search, postal, device position snapped to a town', async () => {
@@ -832,4 +919,71 @@ test('paywall on: Free can only sort by last active; Paid can sort by distance a
   assert.equal((await api.me()).perms.sortBrowse, false);
   await admin.updateSite('site_afterh', { settings: { membership: { tiers: { free: { sortBrowse: true } } } } });
   assert.ok((await api.search({ sort: 'newest', withinMiles: null })).people.length);
+});
+
+test('owner accounts: WhatBox holds its own free sites; owners only ever reach their own account', async () => {
+  const mp = await createMemoryPlatform();
+  const pa = await adminSignIn(mp, 'admin@whatbox.test');
+  let ov = await pa.platform();
+  const wb = ov.accounts.find((a) => a.builtIn)!;
+  assert.equal(wb.name, 'WhatBox');
+  assert.equal(wb.free, true);
+  assert.deepEqual([...wb.siteIds].sort(), ov.sites.map((x) => x.id).sort(), 'every seed site sits under WhatBox');
+  assert.equal(wb.estimateCents, 0);
+  await assert.rejects(pa.saveAccount({ id: wb.id, name: 'Other' }), (e: ApiError) => e.code === 'built_in');
+  await assert.rejects(pa.deleteAccount(wb.id), (e: ApiError) => e.code === 'built_in');
+
+  // A customer account, its site (billed) and its owner login
+  const acme = await pa.saveAccount({ name: 'Acme Dating' });
+  const site = await pa.createSite({ slug: 'acmelove', name: 'AcmeLove', domains: ['acmelove.example'], mode: 'standard', ownerIds: [], accountId: acme.id });
+  assert.equal(site.accountId, acme.id);
+  assert.equal(site.licensing?.owned, false);
+  await assert.rejects(pa.saveOwner({ email: 'ann@acme.example', name: 'Ann', siteIds: [site.id, 'site_afterh'], accountId: acme.id }), (e: ApiError) => e.code === 'wrong_account');
+  const ann = await pa.saveOwner({ email: 'ann@acme.example', name: 'Ann', siteIds: [site.id], accountId: acme.id });
+  await assert.rejects(pa.createSite({ slug: 'mixed', name: 'Mixed', domains: [], mode: 'standard', ownerIds: [ann.id], accountId: wb.id }), (e: ApiError) => e.code === 'wrong_account');
+
+  ov = await pa.platform();
+  const row = ov.accounts.find((a) => a.id === acme.id)!;
+  assert.deepEqual(row.siteIds, [site.id]);
+  assert.deepEqual(row.ownerIds, [ann.id]);
+  assert.ok(row.estimateCents > 0, 'customer sites are billed');
+  assert.ok(!ov.accounts.find((a) => a.builtIn)!.siteIds.includes(site.id));
+
+  // Ann sees only Acme's site: no WhatBox sites listed, none reachable, no platform tools
+  const annApi = await adminSignIn(mp, ann.email);
+  const me = await annApi.me();
+  assert.deepEqual(me.sites.map((x) => x.id), [site.id]);
+  assert.equal(me.admin.accountName, 'Acme Dating');
+  for (const sid of ['site_afterh', 'site_hfriends', 'site_player2dating', 'site_nope']) {
+    await assert.rejects(annApi.site(sid), (e: ApiError) => e.status === 403);
+    await assert.rejects(annApi.members(sid, {}), (e: ApiError) => e.status === 403);
+  }
+  await assert.rejects(annApi.platform(), (e: ApiError) => e.status === 403);
+  await assert.rejects(annApi.saveAccount({ name: 'Mine' }), (e: ApiError) => e.status === 403);
+  assert.ok(!(await annApi.audit()).some((e) => e.siteId && e.siteId !== site.id));
+
+  // Even a stray id on her list (e.g. written straight into the database) doesn't open another account's site
+  const raw = (await mp.control.getAdmin(ann.id))!;
+  await mp.control.saveAdmin({ ...raw, siteIds: [...raw.siteIds, 'site_afterh'] });
+  await assert.rejects(annApi.site('site_afterh'), (e: ApiError) => e.status === 403);
+  assert.deepEqual((await annApi.me()).sites.map((x) => x.id), [site.id]);
+
+  // Moving the site to WhatBox makes it free and takes it away from Acme's logins at once
+  await pa.platformUpdateSite(site.id, { accountId: wb.id });
+  assert.deepEqual((await annApi.me()).sites, []);
+  await assert.rejects(annApi.site(site.id), (e: ApiError) => e.status === 403);
+  ov = await pa.platform();
+  assert.equal(ov.sites.find((x) => x.id === site.id)!.licensing.owned, true);
+  assert.deepEqual(ov.sites.find((x) => x.id === site.id)!.ownerIds, []);
+
+  // An account can be removed only once it's empty
+  await assert.rejects(pa.deleteAccount(acme.id), (e: ApiError) => e.code === 'account_in_use');
+  await pa.deleteOwner(ann.id);
+  await pa.deleteAccount(acme.id);
+  assert.ok(!(await pa.platform()).accounts.some((a) => a.id === acme.id));
+
+  // A new owner with no account gets one of their own
+  const solo = await pa.saveOwner({ email: 'solo@example.com', name: 'Solo', siteIds: [] });
+  assert.ok(solo.accountId && solo.accountId !== wb.id);
+  assert.equal((await pa.platform()).accounts.find((a) => a.id === solo.accountId)!.name, 'Solo');
 });

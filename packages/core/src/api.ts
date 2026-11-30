@@ -5,17 +5,18 @@ import { RuleError } from './rules';
 import type { AccessRow, Platform, ProfilePatch } from './services';
 import type { RenderedMail } from './mail';
 import type { SecurityInfo, SignInOptions } from './signin';
-import type {
+import type { OwnerAccount,
   ActivityKind, ActivityList, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
   Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard, KpiDetail, KpiMetric,
+  AiCallerPatch, AiCallerRow, AiOverview,
 } from './types';
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status: number) { super(message); }
 }
 
-export interface AdminSiteSummary { id: string; slug: string; name: string; mode: SiteMode; accent: string; domain: string }
+export interface AdminSiteSummary { id: string; slug: string; name: string; mode: SiteMode; accent: string; domain: string; account?: string /* owner account name, platform admins only */ }
 export type SitePatch = Parameters<Platform['adminUpdateSite']>[2];
 
 export interface MemberApi {
@@ -102,7 +103,7 @@ export interface AdminApi {
   verify(challengeId: string, code: string): Promise<{ token: string }>;
   /** everywhere: every device this admin is signed in on. */
   signOut(everywhere?: boolean): Promise<void>;
-  me(): Promise<{ admin: { id: string; email: string; name: string; role: 'platform' | 'owner' }; sites: AdminSiteSummary[] }>;
+  me(): Promise<{ admin: { id: string; email: string; name: string; role: 'platform' | 'owner'; accountName?: string }; sites: AdminSiteSummary[] }>;
   site(siteId: string): Promise<Site>;
   updateSite(siteId: string, patch: SitePatch): Promise<Site>;
   saveField(siteId: string, def: ProfileFieldDef): Promise<Site>;
@@ -150,8 +151,15 @@ export interface AdminApi {
   platform(month?: string): Promise<PlatformOverview>;
   createSite(input: NewSiteInput): Promise<Site>;
   platformUpdateSite(siteId: string, patch: PlatformSitePatch): Promise<Site>;
-  saveOwner(input: { id?: string; email: string; name: string; siteIds: string[] }): Promise<AdminUser>;
+  saveOwner(input: { id?: string; email: string; name: string; siteIds: string[]; accountId?: string }): Promise<AdminUser>;
   deleteOwner(ownerId: string): Promise<{ ok: boolean }>;
+  saveAccount(input: { id?: string; name: string; free?: boolean; notes?: string }): Promise<OwnerAccount>;
+  deleteAccount(accountId: string): Promise<{ ok: boolean }>;
+  // WhatBox AI: shared photo checks for every site and app
+  ai(month?: string): Promise<AiOverview>;
+  aiAddCaller(input: { name: string; billable: boolean; rateCents?: number }): Promise<{ caller: AiCallerRow; key: string }>;
+  aiUpdateCaller(id: string, patch: AiCallerPatch): Promise<{ caller: AiCallerRow }>;
+  aiReplaceKey(id: string): Promise<{ caller: AiCallerRow; key: string }>;
 }
 export type AdminEventRow = SiteEvent & { goingCount: number; interestedCount: number };
 export type PlatformSitePatch = Parameters<Platform['platformUpdateSite']>[2];
@@ -251,7 +259,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     signOut: (everywhere) => wrap(async () => { await platform.adminSignOut(token, everywhere); token = null; }),
     me: () => wrap(async () => {
       const a = await admin();
-      return { admin: { id: a.id, email: a.email, name: a.name, role: a.role }, sites: await platform.adminSites(a) };
+      return { admin: { id: a.id, email: a.email, name: a.name, role: a.role, accountName: await platform.adminAccountName(a) }, sites: await platform.adminSites(a) };
     }),
     site: (s) => wrap(async () => platform.adminSite(await admin(), s)),
     updateSite: (s, p) => wrap(async () => platform.adminUpdateSite(await admin(), s, p)),
@@ -285,6 +293,12 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     platformUpdateSite: (id, patch) => wrap(async () => platform.platformUpdateSite(await admin(), id, patch)),
     saveOwner: (input) => wrap(async () => platform.platformSaveOwner(await admin(), input)),
     deleteOwner: (id) => wrap(async () => platform.platformDeleteOwner(await admin(), id)),
+    saveAccount: (input) => wrap(async () => platform.platformSaveAccount(await admin(), input)),
+    deleteAccount: (id) => wrap(async () => platform.platformDeleteAccount(await admin(), id)),
+    ai: (month) => wrap(async () => platform.platformAi(await admin(), month)),
+    aiAddCaller: (input) => wrap(async () => platform.platformAiAddCaller(await admin(), input)),
+    aiUpdateCaller: (id, patch) => wrap(async () => platform.platformAiUpdateCaller(await admin(), id, patch)),
+    aiReplaceKey: (id) => wrap(async () => platform.platformAiReplaceKey(await admin(), id)),
     pages: (s) => wrap(async () => platform.adminPages(await admin(), s)),
     savePage: (s, p) => wrap(async () => platform.adminSavePage(await admin(), s, p)),
     deletePage: (s, slug) => wrap(async () => platform.adminDeletePage(await admin(), s, slug)),

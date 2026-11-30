@@ -26,8 +26,8 @@ export interface SiteTheme {
 }
 
 /** Public site layouts: discreet (sensitive sites), accessible (larger text, strong focus, plain shapes), warm (rounded, playful),
- * evening (adult sites: a dark night-out hero, no people pictured). */
-export type SiteLandingStyle = 'discreet' | 'accessible' | 'warm' | 'evening';
+ * evening (adult sites: a dark night-out hero, no people pictured), arcade (Player2Dating: a game-night living room, original art only). */
+export type SiteLandingStyle = 'discreet' | 'accessible' | 'warm' | 'evening' | 'arcade';
 
 // Membership tiers. Each site owner edits what each tier can do. Pricing is by tier, never by gender.
 export type Tier = 'free' | 'paid' | 'vip';
@@ -58,6 +58,9 @@ export interface SiteSettings {
   publicTeasers: boolean; // public, crawlable member teasers (never on sensitive sites)
   explicitPhotosAllowed: boolean; // private photos may be marked explicit (web only)
   photoModeration: 'pre' | 'post'; // pre: hidden until approved; post: visible, reviewed after
+  // Check each new photo with WhatBox AI (adult content, contact info, QR codes). Set by WhatBox in
+  // Platform Admin. Unset means on for WhatBox's own sites and off for licensed sites, which pay per photo.
+  aiPhotoCheck?: boolean;
   membership: MembershipSettings;
   billingDescriptor: string;
   messageLimits: {
@@ -154,6 +157,8 @@ export interface Site {
   settings: SiteSettings;
   fields: ProfileFieldDef[];
   ownerIds: string[];
+  /** The owner account (business) this site belongs to. Missing on older records: see accountOfSite. */
+  accountId?: string;
   createdAt: string;
   status?: SiteStatus; // missing means active
   licensing?: SiteLicensing;
@@ -162,24 +167,53 @@ export interface Site {
 }
 
 export type SiteStatus = 'active' | 'suspended';
-export type UsageKind = 'email' | 'sms' | 'storage_mb' | 'push' | 'ai_screen';
+export type UsageKind = 'email' | 'sms' | 'storage_mb' | 'push' | 'ai_screen' | 'ai_photo';
 // WhatBox's own sites are free. Third-party sites pay a base fee plus metered usage.
 export interface SiteLicensing {
   owned: boolean;
   baseMonthlyCents: number;
   ratesCents: Partial<Record<UsageKind, number>>; // per unit, may be fractional (e.g. 0.2 per email)
 }
-export const DEFAULT_LICENSING: SiteLicensing = { owned: false, baseMonthlyCents: 9900, ratesCents: { email: 0.2, sms: 2, storage_mb: 0.05, ai_screen: 0.5 } };
+export const DEFAULT_LICENSING: SiteLicensing = { owned: false, baseMonthlyCents: 9900, ratesCents: { email: 0.2, sms: 2, storage_mb: 0.05, ai_screen: 0.5, ai_photo: 0.5 } };
+
+// An owner account is the business that owns one or more sites (WhatBox LLC, or a customer).
+// Its owner logins can only ever reach sites in this account. WhatBox's own account is built in and free.
+export interface OwnerAccount {
+  id: string;
+  name: string;
+  free: boolean; // true: never billed (WhatBox's own sites)
+  createdAt: string;
+  notes?: string; // Platform Admin only
+}
+export const WHATBOX_ACCOUNT_ID = 'acct_whatbox';
+export const WHATBOX_ACCOUNT: OwnerAccount = { id: WHATBOX_ACCOUNT_ID, name: 'WhatBox', free: true, createdAt: '2026-11-01T00:00:00.000Z' };
+/** Which account a site belongs to. Older records without one: WhatBox's own (free) sites go to WhatBox. */
+export function accountOfSite(site: Pick<Site, 'accountId' | 'licensing'>): string | undefined {
+  return site.accountId ?? (site.licensing?.owned ? WHATBOX_ACCOUNT_ID : undefined);
+}
+export interface PlatformAccountRow extends OwnerAccount {
+  builtIn: boolean; siteIds: string[]; ownerIds: string[]; members: number; estimateCents: number;
+}
 
 export interface PlatformSiteRow {
-  id: string; slug: string; name: string; mode: SiteMode; status: SiteStatus; domains: string[]; ownerIds: string[];
+  id: string; slug: string; name: string; mode: SiteMode; status: SiteStatus; domains: string[]; ownerIds: string[]; accountId?: string;
   members: number; usage: Partial<Record<UsageKind, number>>; licensing: SiteLicensing; estimateCents: number;
+  aiPhotoCheck: boolean; // WhatBox AI checks this site's new photos
 }
 // Who changed what in the admin tools. Ids only: no member names, contact details or message text.
 export interface AuditEntry { id: string; at: string; actorId: string; actorEmail: string; siteId?: string; action: string; target?: string; detail?: string }
 
-export interface PlatformOverview { month: string; sites: PlatformSiteRow[]; owners: AdminUser[] }
-export interface NewSiteInput { slug: string; name: string; domains: string[]; mode: SiteMode; ownerIds: string[]; templateSiteId?: string; tagline?: string; audience?: string }
+// WhatBox AI (shared photo checks). Read from the WhatBox AI service by Platform Admin.
+export interface AiAccountUsage { account: string; checks: number; flaggedAdult: number; flaggedContact: number }
+export interface AiCallerRow {
+  id: string; name: string; keyHint: string; billable: boolean; rateCents: number; perMinute: number; enabled: boolean; createdAt: string;
+  checks: number; flaggedAdult: number; flaggedContact: number; estimateCents: number; accounts: AiAccountUsage[];
+}
+export interface AiOverview { available: boolean; message?: string; url?: string; month: string; callers: AiCallerRow[]; totalChecks: number; totalCents: number }
+export interface AiCallerPatch { name?: string; enabled?: boolean; billable?: boolean; rateCents?: number; perMinute?: number }
+
+export interface PlatformOverview { month: string; accounts: PlatformAccountRow[]; sites: PlatformSiteRow[]; owners: AdminUser[] }
+export interface NewSiteInput { slug: string; name: string; domains: string[]; mode: SiteMode; ownerIds: string[]; accountId?: string; templateSiteId?: string; tagline?: string; audience?: string }
 
 export type AdminRole = 'platform' | 'owner';
 export interface AdminUser {
@@ -188,6 +222,7 @@ export interface AdminUser {
   name: string;
   role: AdminRole;
   siteIds: string[]; // ignored for platform admins (they see all)
+  accountId?: string; // owners: the one account they belong to. They can only reach that account's sites.
 }
 
 // ---------- Per-site records ----------
@@ -309,6 +344,8 @@ export interface Photo {
   status: ReviewStatus;
   url?: string; // data URI in the preview only
   blobKey?: string; // object key in the site's photo store (production)
+  aiRating?: PhotoRating; // what WhatBox AI found; the member can't mark the photo as less explicit
+  aiFlags?: string[]; // e.g. "phone number in photo"; the photo stays hidden until a moderator approves it
   tone?: [string, string]; // seeded placeholder silhouette colors
   sort: number;
   createdAt: string;
@@ -830,13 +867,37 @@ export interface AdminMemberProfile {
 }
 
 /** A request to remove content, from the public "Report content" form. */
-export interface TakedownRequest { name: string; contactEnc: string; contactMasked: string; where: string; details: string; aboutMe: boolean }
-export interface TakedownInput { name?: string; contact: string; where?: string; details: string; aboutMe?: boolean }
+export interface TakedownRequest {
+  name: string; contactEnc: string; contactMasked: string; where: string; details: string; aboutMe: boolean;
+  /** Why it looks like a bot filled the form (random letters...). Still queued; a person decides. */
+  spam?: string[];
+}
+export interface TakedownInput {
+  name?: string; contact: string; where?: string; details: string; aboutMe?: boolean;
+  /** Hidden "website" field people never see. Bots fill it, and those requests are dropped. */
+  honeypot?: string;
+  /** How long the form was open before sending, in ms. Under 3 seconds is a bot. */
+  elapsedMs?: number;
+}
+/** A member a removal request seems to be about, with their photos, so the admin sees what is claimed. */
+export interface TakedownMatch {
+  memberId: string;
+  memberName: string;
+  /** How it was found: "profile link", "photo link" or "display name". */
+  matchedBy: string;
+  status: MemberStatus;
+  /** Every photo, public and private, removed ones included (status 'rejected'). */
+  photos: PhotoView[];
+  /** Photo ids the request linked to directly, shown first and outlined. */
+  linkedPhotoIds: string[];
+}
 
 export interface ModerationView extends ModerationItem {
   memberName: string;
   /** takedown items: the requester's contact address, decrypted for the admin who will reply. */
   takedownContact?: string;
+  /** takedown items: the members (and their photos) the request names or links to. */
+  takedownMatches?: TakedownMatch[];
   photo?: PhotoView;
   messageBody?: string;
   /** Profile items: the member's whole About me as it is now (the summary is cut at 280 characters). */

@@ -7,8 +7,8 @@ const HAIR = { dark: '#2A1C17', brown: '#5A3825', auburn: '#8C3B1F', blond: '#C9
 const INK = '#2A2730';
 
 type Hair = 'short' | 'long' | 'bun' | 'curly' | 'bald' | 'bob';
-type Arm = 'down' | 'wave' | 'cup' | 'glass' | 'sign' | 'hold' | 'cane' | 'reach';
-type Pose = 'stand' | 'chair' | 'wheelchair';
+type Arm = 'down' | 'wave' | 'cup' | 'glass' | 'sign' | 'hold' | 'cane' | 'reach' | 'pad' | 'cheer';
+type Pose = 'stand' | 'chair' | 'wheelchair' | 'couch'; // couch: seated, the scene draws the seat
 
 interface PersonProps {
   x: number; ground: number; dir?: 1 | -1; pose?: Pose;
@@ -16,6 +16,8 @@ interface PersonProps {
   little?: boolean;
   skin: string; hair: Hair; hairColor: string; top: string; pants: string;
   left?: Arm; right?: Arm; beard?: boolean; glasses?: 'clear' | 'dark'; hearingAid?: boolean; skirt?: boolean;
+  /** A big open-mouthed laugh with happy eyes, instead of the usual smile. */
+  laugh?: boolean;
   /** Where a 'hold' or 'reach' hand ends, in scene coordinates. */
   handTo?: [number, number];
   /** Drink color for a 'glass' hand. */
@@ -39,16 +41,20 @@ function HairFront({ cx, cy, r, hair, color, dir }: { cx: number; cy: number; r:
   return <path d={`M${cx - r} ${cy - 1} Q${cx - r} ${cy - r - 3} ${cx} ${cy - r - 2} Q${cx + r} ${cy - r - 3} ${cx + r} ${cy - 1} Q${cx + dir * r * 0.4} ${cy - r * 0.55} ${cx - dir * r * 0.2} ${cy - r * 0.35} Q${cx - dir * r * 0.7} ${cy - r * 0.2} ${cx - r} ${cy - 1} Z`} fill={color} />;
 }
 
-function Face({ cx, cy, r, dir, glasses, beard, hairColor, hearingAid }: { cx: number; cy: number; r: number; dir: number; glasses?: 'clear' | 'dark'; beard?: boolean; hairColor: string; hearingAid?: boolean }) {
+function Face({ cx, cy, r, dir, glasses, beard, hairColor, hearingAid, laugh }: { cx: number; cy: number; r: number; dir: number; glasses?: 'clear' | 'dark'; beard?: boolean; hairColor: string; hearingAid?: boolean; laugh?: boolean }) {
   const ex = cx + dir * 3;
   return (
     <g>
       {beard ? <path d={`M${cx - r + 2} ${cy + 1} Q${cx} ${cy + r + 8} ${cx + r - 2} ${cy + 1} Q${cx} ${cy + r - 2} ${cx - r + 2} ${cy + 1} Z`} fill={hairColor} /> : null}
       {glasses === 'dark'
         ? <g fill={INK}><rect x={ex - 10} y={cy - 5} width={8} height={6} rx={2} /><rect x={ex + 2} y={cy - 5} width={8} height={6} rx={2} /><rect x={ex - 2} y={cy - 4} width={4} height={1.6} /></g>
-        : <g fill={INK}><circle cx={ex - 5} cy={cy - 2} r={1.6} /><circle cx={ex + 5} cy={cy - 2} r={1.6} /></g>}
+        : laugh
+          ? <path d={`M${ex - 7} ${cy - 1}q2 -4 4 0M${ex + 3} ${cy - 1}q2 -4 4 0`} fill="none" stroke={INK} strokeWidth={1.8} strokeLinecap="round" />
+          : <g fill={INK}><circle cx={ex - 5} cy={cy - 2} r={1.6} /><circle cx={ex + 5} cy={cy - 2} r={1.6} /></g>}
       {glasses === 'clear' ? <g fill="none" stroke={INK} strokeWidth={1.3}><circle cx={ex - 5} cy={cy - 2} r={4} /><circle cx={ex + 5} cy={cy - 2} r={4} /><path d={`M${ex - 1} ${cy - 2}h2`} /></g> : null}
-      <path d={`M${ex - 5} ${cy + 4} Q${ex} ${cy + 9} ${ex + 5} ${cy + 4}`} fill="none" stroke={INK} strokeWidth={1.8} strokeLinecap="round" />
+      {laugh
+        ? <path d={`M${ex - 6} ${cy + 3}Q${ex} ${cy + 13} ${ex + 6} ${cy + 3}Z`} fill="#6B2335" stroke={INK} strokeWidth={1.4} strokeLinejoin="round" />
+        : <path d={`M${ex - 5} ${cy + 4} Q${ex} ${cy + 9} ${ex + 5} ${cy + 4}`} fill="none" stroke={INK} strokeWidth={1.8} strokeLinecap="round" />}
       {hearingAid ? <path d={`M${cx - dir * (r - 1)} ${cy - 6} q${-dir * 5} 3 ${-dir * 2} 9`} fill="none" stroke="#6E8FB8" strokeWidth={3.2} strokeLinecap="round" /> : null}
     </g>
   );
@@ -123,6 +129,10 @@ function Person(p: PersonProps) {
       case 'glass': { const ex = sx + side * 4; const ey = sy + A * 0.55; hand = [cx + side * 2 + dir * 14, sy + A * 0.2]; d = `M${sx} ${sy}L${ex} ${ey}L${hand[0]} ${hand[1]}`; extra = <g><path d={`M${hand[0] - 8} ${hand[1] - 18}h16l-8 9z`} fill={p.glassFill ?? '#F2C14E'} stroke="#F6E9F0" strokeWidth={1.6} strokeLinejoin="round" /><path d={`M${hand[0]} ${hand[1] - 9}v9`} stroke="#F6E9F0" strokeWidth={1.6} /></g>; break; }
       case 'sign': { const ex = sx + side * 13; const ey = sy + A * 0.5; hand = [cx + side * 9 + dir * 8, sy - (side > 0 ? 6 : -4)]; d = `M${sx} ${sy}L${ex} ${ey}L${hand[0]} ${hand[1]}`; extra = <path d={`M${hand[0]} ${hand[1]}l${side * 2} -7M${hand[0]} ${hand[1]}l${side * 6} -5`} stroke={p.skin} strokeWidth={3} strokeLinecap="round" />; break; }
       case 'cane': { hand = [sx + side * 14, sy + A * 0.9]; d = `M${sx} ${sy}L${hand[0]} ${hand[1]}`; extra = <path d={`M${hand[0]} ${hand[1]}L${hand[0] + side * 6} ${p.ground}M${hand[0] - side * 6} ${hand[1] - 1}h${side * 8}`} stroke="#7B5A3C" strokeWidth={4} strokeLinecap="round" />; break; }
+      // Both hands meet in front of the lap on a game controller (drawn once, on the right hand).
+      case 'pad': { const ex = sx + side * 6; const ey = sy + A * 0.6; hand = [cx + dir * 14 + side * 7, sy + A * 0.55]; d = `M${sx} ${sy}L${ex} ${ey}L${hand[0]} ${hand[1]}`; if (side === 1) extra = <g><rect x={cx + dir * 14 - 13} y={hand[1] - 6} width={26} height={12} rx={6} fill="#2A2740" /><circle cx={cx + dir * 14 - 6} cy={hand[1]} r={2} fill="#12A99B" /><circle cx={cx + dir * 14 + 6} cy={hand[1]} r={2} fill="#F2C14E" /></g>; break; }
+      // Arm thrown up in celebration, controller in hand.
+      case 'cheer': { const ex = sx + side * 16; const ey = sy - A * 0.15; hand = [sx + side * 10, sy - A * 0.85]; d = `M${sx} ${sy}L${ex} ${ey}L${hand[0]} ${hand[1]}`; extra = <g><rect x={hand[0] - 11} y={hand[1] - 15} width={22} height={11} rx={5.5} fill="#2A2740" /><circle cx={hand[0] - 5} cy={hand[1] - 9.5} r={1.8} fill="#12A99B" /><circle cx={hand[0] + 5} cy={hand[1] - 9.5} r={1.8} fill="#F2C14E" /></g>; break; }
       case 'hold': case 'reach': { hand = p.handTo ?? [sx + side * 20, sy + A * 0.7]; const ex = (sx + hand[0]) / 2 + side * 2; const ey = Math.max(sy, hand[1]) + 6; d = `M${sx} ${sy}Q${ex} ${ey} ${hand[0]} ${hand[1]}`; break; }
     }
     return <g key={key}><path d={d} stroke={p.top} strokeWidth={10} {...limb} strokeLinejoin="round" /><circle cx={hand[0]} cy={hand[1]} r={5} fill={p.skin} />{extra}</g>;
@@ -133,7 +143,7 @@ function Person(p: PersonProps) {
 
   // Head.
   parts.push(<circle key="head" cx={cx} cy={cy} r={r} fill={p.skin} />);
-  parts.push(<Face key="face" cx={cx} cy={cy} r={r} dir={dir} glasses={p.glasses} beard={p.beard} hairColor={p.hairColor} hearingAid={p.hearingAid} />);
+  parts.push(<Face key="face" cx={cx} cy={cy} r={r} dir={dir} glasses={p.glasses} beard={p.beard} hairColor={p.hairColor} hearingAid={p.hearingAid} laugh={p.laugh} />);
   parts.push(<HairFront key="hf" cx={cx} cy={cy} r={r} hair={p.hair} color={p.hairColor} dir={dir} />);
   return <g>{parts}</g>;
 }
@@ -253,6 +263,61 @@ export function EveningScene() {
         {/* A third couple, arriving. */}
         <Person x={410} ground={g} dir={-1} skin={SKIN.b} hair="short" hairColor={HAIR.dark} top="#8E5BB5" pants="#22202B" left="glass" right="hold" handTo={[434, 250]} />
         <Person x={458} ground={g} dir={-1} skin={SKIN.f} hair="long" hairColor={HAIR.brown} top="#D9566E" pants="#2B2233" skirt left="hold" right="down" handTo={[434, 250]} />
+      </g>
+    </svg>
+  );
+}
+
+/** Player2Dating: friends on game night. A couple on the couch celebrating a co-op win (one cheering, one laughing),
+ * a friend dancing in a VR headset, confetti and pixel hearts. The game on the TV is original pixel art and words,
+ * never a real game, character or logo. */
+export function ArcadeScene() {
+  const g = 304;
+  const px = (key: string, x: number, y: number, rows: string[], fill: string, size = 4) => <g key={key} fill={fill}>{rows.flatMap((row, r) => [...row].map((c, i) => c === '#' ? <rect key={`${r}-${i}`} x={x + i * size} y={y + r * size} width={size} height={size} /> : null))}</g>;
+  const heart = ['.##.##.', '#######', '#######', '.#####.', '..###..', '...#...'];
+  const star = ['..#..', '.###.', '#####', '.###.', '.#.#.'];
+  const confetti: [number, number, string, number][] = [[214, 44, '#F2C14E', 20], [246, 70, '#E8668B', -30], [270, 34, '#5EE6D6', 45], [300, 58, '#F2C14E', -10], [186, 84, '#5EE6D6', 60], [236, 22, '#E8668B', 15], [162, 52, '#F2C14E', -40], [284, 92, '#E8668B', 30]];
+  return (
+    <svg className="scene" viewBox="0 0 520 340" role="img" aria-label="Illustration: friends on game night. A couple on the couch celebrate a co-op win, one cheering with a controller in the air and the other laughing, while a friend dances in a VR headset. Confetti and pixel hearts fill the room and the TV says Co-op win.">
+      <defs>
+        <linearGradient id="room" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#221C4A" /><stop offset="1" stopColor="color-mix(in srgb, var(--accent) 55%, #221C4A)" /></linearGradient>
+        <radialGradient id="glow" cx="0.78" cy="0.3" r="0.6"><stop offset="0" stopColor="#5EE6D6" stopOpacity=".4" /><stop offset="1" stopColor="#5EE6D6" stopOpacity="0" /></radialGradient>
+        <clipPath id="room-clip"><rect x="0" y="0" width="520" height="340" rx="28" /></clipPath>
+      </defs>
+      <g clipPath="url(#room-clip)">
+        <rect x="0" y="0" width="520" height="340" fill="url(#room)" />
+        <rect x="0" y="0" width="520" height="340" fill="url(#glow)" />
+        {/* String lights. */}
+        <Lights w={520} y={6} colors={['#F2C14E', '#E8668B', '#5EE6D6']} />
+        {/* TV showing an original co-op win screen. */}
+        <rect x="336" y="44" width="160" height="104" rx="12" fill="#0E0B22" stroke="#3A3170" strokeWidth="5" />
+        <rect x="346" y="54" width="140" height="84" rx="6" fill="#18123D" />
+        {px('h1', 358, 66, heart, '#E8668B')}
+        {px('st', 406, 66, star, '#F2C14E')}
+        {px('h2', 446, 66, heart, '#5EE6D6')}
+        <text x="416" y="120" textAnchor="middle" fill="#F2C14E" fontFamily="ui-monospace, Menlo, monospace" fontSize="15" fontWeight="800" letterSpacing="1.5">CO-OP WIN!</text>
+        <rect x="372" y="148" width="88" height="8" rx="4" fill="#3A3170" />
+        {/* Confetti bursting out of the screen, and pixel hearts floating up. */}
+        {confetti.map(([x, y, c, rot]) => <rect key={`${x}-${y}`} x={x} y={y} width="9" height="4" rx="1.5" fill={c} transform={`rotate(${rot} ${x + 4} ${y + 2})`} />)}
+        {px('f1', 210, 118, heart, '#E8668B', 3)}
+        {px('f2', 128, 96, heart, '#5EE6D6', 2.5)}
+        <rect x="0" y={g} width="520" height="40" fill="#120E2A" opacity=".75" />
+        {/* The couple, drawn larger: couch, then the two of them. */}
+        <g transform="translate(-30 -92) scale(1.3)">
+          <rect x="26" y="200" width="226" height="76" rx="22" fill="#4A3B9E" />
+          <rect x="14" y="240" width="40" height="64" rx="16" fill="#5A4AB5" />
+          <rect x="226" y="240" width="40" height="64" rx="16" fill="#5A4AB5" />
+          <rect x="40" y="262" width="200" height="34" rx="12" fill="#5A4AB5" />
+          <Person x={96} ground={g} dir={1} pose="couch" skin={SKIN.c} hair="long" hairColor={HAIR.dark} top="#E8668B" pants="#2F2A55" left="down" right="cheer" laugh />
+          <Person x={192} ground={g} dir={-1} pose="couch" skin={SKIN.e} hair="short" hairColor={HAIR.brown} top="#12A99B" pants="#2A2740" left="pad" right="pad" beard laugh />
+        </g>
+        {/* A friend dancing in a VR headset. */}
+        <g>
+          <Person x={420} ground={g} dir={-1} skin={SKIN.a} hair="curly" hairColor={HAIR.dark} top="#F2C14E" pants="#2F2A55" left="wave" right="wave" laugh />
+          <rect x="403" y="173" width="28" height="12" rx="5" fill="#2A2740" />
+          <rect x="406" y="175.5" width="22" height="7" rx="3" fill="#5EE6D6" opacity=".85" />
+          <path d="M394 168l-7 -7M392 180h-9M442 168l7 -7M444 180h9" stroke="#F2C14E" strokeWidth="2.5" strokeLinecap="round" />
+        </g>
       </g>
     </svg>
   );

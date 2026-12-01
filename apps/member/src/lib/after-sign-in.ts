@@ -7,8 +7,19 @@ import { storage } from './storage';
 const NOT_NOW = (site: string) => `whatbox.faster-sign-in.later.${site}`;
 const LATER_MS = 30 * 86_400_000;
 
+// A signed-out visitor who opened a group link (from the public group page) goes back to it after
+// signing in or finishing their profile. Kept in memory: the sign-in flow stays in the app.
+let returnTo: string | null = null;
+export function setReturnTo(path: string | null) { returnTo = path && /^\/groups\/[A-Za-z0-9_-]+$/.test(path) ? path : null; }
+/** Where to go once the profile is done: the saved group link, else Discover. */
+export function takeReturnTo(): string {
+  const p = returnTo ?? '/discover';
+  returnTo = null;
+  return p;
+}
+
 export function afterSignIn(me: MyProfile | null) {
-  router.replace(me?.member.profileComplete ? '/discover' : '/onboarding');
+  router.replace((me?.member.profileComplete ? takeReturnTo() : '/onboarding') as never);
 }
 
 export async function afterCodeSignIn(api: MemberApi, me: MyProfile | null) {

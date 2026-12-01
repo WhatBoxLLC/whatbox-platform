@@ -4,7 +4,7 @@
 import { pruneNetwork } from './network-risk';
 import { addDays, reportDay, reportDayStart } from './analytics';
 import type { AdminChallenge, AdminSession, ControlRepo, MailKind, MailLogEntry, MemberCredential, MemberQuery, MemberSession, SiteRepo } from './repo';
-import type { Campaign, MailSend, MailSendStatus, MemberStatus, UsageKind, AuditEntry, EventRsvp, SiteEvent, NewsPost,
+import type { Campaign, MailSend, MailSendStatus, MemberStatus, UsageKind, AuditEntry, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost,
   AdminUser, OwnerAccount, Block, Favorite, Pass, ContactOptIn, ContentPage, Like, Member, Message, ModerationItem, Photo,
   PrivateAccess, SiteKpiRaw, TrafficDay, TrafficHit, KpiDetailRaw, KpiMetric, PushToken, Report, Subscription, ReviewStatus, Site, VerificationChallenge, View,
 } from './types';
@@ -108,6 +108,7 @@ export interface SiteSnapshot {
   moderation: ModerationItem[]; pages: ContentPage[]; challenges: VerificationChallenge[];
   sessions: MemberSession[]; credentials?: MemberCredential[]; push?: PushToken[]; subscriptions?: Subscription[];
   events?: SiteEvent[]; rsvps?: EventRsvp[]; news?: NewsPost[];
+  groups?: Group[]; groupMembers?: GroupMembership[]; groupPosts?: GroupPost[];
   analytics?: MemoryAnalytics;
   campaigns?: Campaign[]; mailSends?: MailSend[];
 }
@@ -140,6 +141,9 @@ export class MemorySiteRepo implements SiteRepo {
     this.d.events ??= [];
     this.d.rsvps ??= [];
     this.d.news ??= [];
+    this.d.groups ??= [];
+    this.d.groupMembers ??= [];
+    this.d.groupPosts ??= [];
     this.d.favorites ??= [];
     this.d.analytics ??= emptyAnalytics();
   }
@@ -170,6 +174,8 @@ export class MemorySiteRepo implements SiteRepo {
     d.passes = d.passes.filter((x) => !pair(x.fromId, x.toId));
     d.favorites = d.favorites.filter((x) => !pair(x.fromId, x.toId));
     d.rsvps = (d.rsvps ?? []).filter((x) => x.memberId !== id);
+    d.groupMembers = (d.groupMembers ?? []).filter((x) => x.memberId !== id);
+    d.groupPosts = (d.groupPosts ?? []).filter((x) => x.memberId !== id);
     d.views = d.views.filter((x) => !pair(x.viewerId, x.viewedId));
     d.blocks = d.blocks.filter((x) => !pair(x.blockerId, x.blockedId));
     d.messages = d.messages.filter((x) => !pair(x.fromId, x.toId));
@@ -349,6 +355,29 @@ export class MemorySiteRepo implements SiteRepo {
   async saveNews(p: NewsPost) { this.upsert(this.d.news!, p, (x) => x.id === p.id); }
   async deleteNews(id: string) { this.d.news = this.d.news!.filter((p) => p.id !== id); }
   async listRsvpsOf(memberId: string) { return clone(this.d.rsvps!.filter((r) => r.memberId === memberId)); }
+
+  async listGroups() { return clone(this.d.groups!); }
+  async getGroup(id: string) { return clone(this.d.groups!.find((g) => g.id === id) ?? null); }
+  async saveGroup(g: Group) { this.upsert(this.d.groups!, g, (x) => x.id === g.id); }
+  async deleteGroup(id: string) {
+    this.d.groups = this.d.groups!.filter((g) => g.id !== id);
+    this.d.groupMembers = this.d.groupMembers!.filter((m) => m.groupId !== id);
+    this.d.groupPosts = this.d.groupPosts!.filter((p) => p.groupId !== id);
+  }
+  async listGroupMembers(groupId: string) { return clone(this.d.groupMembers!.filter((m) => m.groupId === groupId)); }
+  async listGroupMembershipsOf(memberId: string) { return clone(this.d.groupMembers!.filter((m) => m.memberId === memberId)); }
+  async saveGroupMember(m: GroupMembership) { this.upsert(this.d.groupMembers!, m, (x) => x.groupId === m.groupId && x.memberId === m.memberId); }
+  async deleteGroupMember(groupId: string, memberId: string) {
+    this.d.groupMembers = this.d.groupMembers!.filter((x) => !(x.groupId === groupId && x.memberId === memberId));
+  }
+  async listGroupPosts(groupId: string, kind: 'chat' | 'announcement', limit: number) {
+    return clone(this.d.groupPosts!.filter((p) => p.groupId === groupId && p.kind === kind).sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit));
+  }
+  async listGroupPostsSince(groupId: string, kind: 'chat' | 'announcement', sinceIso: string) {
+    return clone(this.d.groupPosts!.filter((p) => p.groupId === groupId && p.kind === kind && p.at >= sinceIso));
+  }
+  async getGroupPost(id: string) { return clone(this.d.groupPosts!.find((p) => p.id === id) ?? null); }
+  async saveGroupPost(p: GroupPost) { this.upsert(this.d.groupPosts!, p, (x) => x.id === p.id); }
 
   async listPages() { return clone(this.d.pages); }
   async getPage(slug: string) { return clone(this.d.pages.find((p) => p.slug === slug) ?? null); }

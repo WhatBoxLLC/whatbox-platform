@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { dateBlock, eventPlace, eventWhen } from '../../../lib/events';
 import { useSession } from '../../../lib/session';
+import { EventsGroupsSwitch } from '../../../ui/EventsGroupsSwitch';
 import { Avatar, Badge, Card, H, Loading, Notice, Segmented, Txt, useTheme, useWide } from '../../../ui/kit';
 
 export default function Events() {
@@ -19,6 +20,7 @@ export default function Events() {
           <H size={30}>Events</H>
           <Txt sub>Gatherings run by {site.name}. Only members can see these.</Txt>
         </View>
+        <EventsGroupsSwitch value="events" />
         <Segmented value={when} onChange={setWhen} options={[{ value: 'upcoming', label: 'Upcoming' }, { value: 'past', label: 'Past' }]} />
         {!list ? <Loading /> : list.length === 0 ? (
           <Notice tone="info" icon="calendar">{when === 'upcoming' ? 'Nothing planned yet. Check back soon.' : 'No past events yet.'}</Notice>
@@ -45,6 +47,7 @@ function EventRow({ e }: { e: EventView }) {
             <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
               {cancelled ? <Badge label="Cancelled" tone="alert" /> : null}
               {e.featured && !cancelled ? <Badge label="Featured" /> : null}
+              {e.groupName ? <Badge label={e.groupName} /> : null}
               {e.myRsvp === 'going' ? <Badge label="You're going" tone="online" /> : e.myRsvp === 'interested' ? <Badge label="Interested" /> : null}
             </View>
             <H size={19} level={2}>{e.title}</H>

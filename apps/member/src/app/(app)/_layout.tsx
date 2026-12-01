@@ -3,6 +3,7 @@ import { Link, Redirect, Slot, usePathname, type Href } from 'expo-router';
 import { useEffect } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { setReturnTo } from '../../lib/after-sign-in';
 import { useSession } from '../../lib/session';
 import { Avatar, fonts, Icon, Logo, useTheme, useWide, type IconName } from '../../ui/kit';
 
@@ -23,8 +24,10 @@ export default function AppLayout() {
   const insets = useSafeAreaInsets();
   useEffect(() => { refreshUnread(); }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!signedIn || !me) return <Redirect href="/join" />;
+  if (!signedIn || !me) { setReturnTo(path); return <Redirect href="/join" />; }
   if (!me.member.profileComplete) return <Redirect href="/onboarding" />;
+  // A required question added after they joined: ask it before anything else.
+  if (me.completion?.missingRequired.some((i) => !i.partner)) return <Redirect href="/finish-profile" />;
   const main = me.photos.find((p) => p.kind === 'main');
 
   const tabLabel = (label: string, on: boolean, size: number) => (
@@ -46,7 +49,7 @@ export default function AppLayout() {
             <Logo />
             <View role="navigation" style={{ flexDirection: 'row', gap: 4, flex: 1 }}>
               {TABS.filter((x) => x.label !== 'Me').map((tab) => {
-                const on = path.startsWith(tab.match);
+                const on = path.startsWith(tab.match) || (tab.match === '/events' && path.startsWith('/groups'));
                 return (
                   <Link key={tab.label} href={tab.href} asChild>
                     <Pressable aria-current={on ? 'page' : undefined} style={{ paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, backgroundColor: on ? t.accentSoft : 'transparent', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -69,7 +72,7 @@ export default function AppLayout() {
       {!wide ? (
         <View role="navigation" style={{ flexDirection: 'row', backgroundColor: t.surface, borderTopWidth: 1, borderColor: t.line, paddingBottom: Math.max(insets.bottom, 10), paddingTop: 8 }}>
           {TABS.map((tab) => {
-            const on = path.startsWith(tab.match);
+            const on = path.startsWith(tab.match) || (tab.match === '/events' && path.startsWith('/groups'));
             return (
               <Link key={tab.label} href={tab.href} asChild>
                 <Pressable aria-current={on ? 'page' : undefined} style={{ flex: 1, alignItems: 'center', gap: 3, minHeight: 48, justifyContent: 'center' }}>

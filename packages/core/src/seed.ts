@@ -6,9 +6,10 @@ import { ACCESSIBILITY_FIELD, DATEALITTLE_NICHE, DISABILITY_DETAILS_FIELD, DWARF
 import { DEFAULT_LICENSING, WHATBOX_ACCOUNT_ID } from './types';
 import { lifestyleFields } from './couples';
 import { DEMO_GAMES, gamingFields } from './gaming';
+import { goalField, MARITAL_KEY, maritalField, upgradeGoalField, upgradeMaritalField } from './goals';
 import type {
   AdminUser, ContentPage, Gender, Member, Message, ModerationItem, Photo, PrivateAccess, ProfileFieldDef, Site,
-  SiteSettings, Tier, View, Like, SiteEvent, EventRsvp, NewsPost,
+  SiteSettings, Tier, View, Like, SiteEvent, NewsPost, EventRsvp, Group, GroupMembership, GroupPost,
 } from './types';
 
 export const DEMO_MEMBER_EMAIL = 'alex@example.com';
@@ -66,8 +67,10 @@ export const STATUS_FIELD: ProfileFieldDef = {
 /** Brings older site field definitions up to date. Returns true if anything changed. */
 export function upgradeSiteFields(site: Site): boolean {
   const niche = upgradeNicheFields(site);
+  const goals = upgradeGoalField(site);
+  const marital = upgradeMaritalField(site);
   const i = site.fields.findIndex((f) => f.key === 'hsv_status' && f.type === 'select');
-  if (i < 0) return niche;
+  if (i < 0) return niche || goals || marital;
   site.fields[i] = { ...STATUS_FIELD, label: site.fields[i].label, order: site.fields[i].order };
   return true;
 }
@@ -79,8 +82,9 @@ export function normalizeFieldValue(def: ProfileFieldDef, v: unknown): unknown {
   return [v];
 }
 
-const commonFields = (start: number): ProfileFieldDef[] => [
-  { key: 'relationship_goal', label: 'Relationship goal', type: 'select', options: ['Long-term', 'Dating', 'Friendship', 'Not sure yet'], filterable: true, showOnProfile: true, section: 'details', order: start },
+const commonFields = (start: number, slug: string): ProfileFieldDef[] => [
+  goalField(slug, start),
+  maritalField(start + 0.25),
   { key: 'height', label: 'Height', type: 'height', showOnProfile: true, section: 'details', order: start + 1 },
   { key: 'kids', label: 'Kids', type: 'select', options: ['None', 'None, open to it', 'Have kids', 'Have kids, want more', 'Prefer not to say'], filterable: true, showOnProfile: true, section: 'details', order: start + 2 },
   { key: 'smoking', label: 'Smoking', type: 'select', options: ['Never', 'Sometimes', 'Regularly'], filterable: true, showOnProfile: true, section: 'details', order: start + 3 },
@@ -103,10 +107,12 @@ export function seedSites(now: Date): Site[] {
       settings: settings({
         mode: 'sensitive', publicTeasers: false,
         billingDescriptor: 'WBX MEMBERSHIP',
+        // Demo and preview only: real sites start with groups off.
+        groups: { enabled: true, freeChat: false, paidShareContact: true },
       }),
       fields: [
         STATUS_FIELD,
-        ...commonFields(2),
+        ...commonFields(2, 'afterh'),
       ],
       ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
@@ -122,7 +128,7 @@ export function seedSites(now: Date): Site[] {
       fields: [
         ACCESSIBILITY_FIELD,
         DISABILITY_DETAILS_FIELD,
-        ...commonFields(2),
+        ...commonFields(2, 'hfriends'),
       ],
       ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
@@ -139,7 +145,7 @@ export function seedSites(now: Date): Site[] {
       fields: [
         STATURE_FIELD,
         DWARFISM_TYPE_FIELD,
-        ...commonFields(2),
+        ...commonFields(2, 'datealittle'),
       ],
       ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
@@ -154,7 +160,7 @@ export function seedSites(now: Date): Site[] {
         fontsHref: 'https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Figtree:wght@400;500;600;700&display=swap',
       },
       settings: settings({ mode: 'adult', publicTeasers: false, couples: true, photoModeration: 'pre', paymentProvider: 'none' }),
-      fields: lifestyleFields(1),
+      fields: [goalField('swingandscore', 0.5), ...lifestyleFields(1)],
       ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
     {
@@ -170,7 +176,7 @@ export function seedSites(now: Date): Site[] {
       settings: settings({ mode: 'standard', publicTeasers: true }),
       fields: [
         ...gamingFields(1),
-        ...commonFields(6),
+        ...commonFields(6, 'player2dating'),
       ],
       ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
@@ -226,6 +232,7 @@ export interface SiteSeed {
   members: Member[]; photos: Photo[]; likes: Like[]; views: View[]; messages: Message[];
   access: PrivateAccess[]; moderation: ModerationItem[]; pages: ContentPage[];
   events: SiteEvent[]; rsvps: EventRsvp[]; news: NewsPost[];
+  groups?: Group[]; groupMembers?: GroupMembership[]; groupPosts?: GroupPost[];
 }
 
 export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { emailHash: string; emailEnc: string } } = {}): SiteSeed {
@@ -253,7 +260,9 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
     const lineIdx = big && i < 9 ? i : Math.floor(r() * LINES.length);
     const fields: Member['fields'] = {};
     for (const f of fieldDefs) {
-      if (f.key === 'hsv_status') fields[f.key] = pick(r, [['HSV-1'], ['HSV-2'], ['HSV-2'], ['HSV-1', 'HSV-2'], ['HSV-2', 'HPV'], ['HSV-2', 'Other'], ['Herpes (type unsure)'], ['Prefer not to say']]);
+      // Marital status came later: chosen without the random stream, so the rest of the demo data stays the same.
+      if (f.key === MARITAL_KEY) fields[f.key] = ['Single', 'Divorced', 'Single', 'Separated', 'Single', 'Widowed'][i % 6];
+      else if (f.key === 'hsv_status') fields[f.key] = pick(r, [['HSV-1'], ['HSV-2'], ['HSV-2'], ['HSV-1', 'HSV-2'], ['HSV-2', 'HPV'], ['HSV-2', 'Other'], ['Herpes (type unsure)'], ['Prefer not to say']]);
       else if (f.type === 'select' && f.options) fields[f.key] = pick(r, f.options);
       else if (f.type === 'height') fields[f.key] = (gender === 'man' ? 170 : 155) + ((i * 37) % 23);
       else if (f.type === 'multiselect' && f.options) fields[f.key] = some(r, f.options.filter((o) => o !== 'Prefer not to say'), f.key === 'interests' || f.key === 'game_genres' ? 3 + Math.floor(r() * 3) : 1);
@@ -296,7 +305,7 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
     if (i % 7 === 5) { m.createdAt = t(60 * 24 * (1 + (i % 9))); m.verifiedAt = m.createdAt; } // a few new members
     if (name === 'Rosa' && big) {
       m.about = "Weekend hiker, weekday baker. I was diagnosed a few years ago and it took a while to feel like myself again. Now I'm ready to meet someone kind, curious and up for a sunrise trail now and then.";
-      m.fields = { ...m.fields, hsv_status: ['HSV-2'], relationship_goal: 'Long-term', height: 168, kids: 'None, open to it', smoking: 'Never', drinking: 'Socially', interests: ['Hiking', 'Baking', 'Dogs', 'Podcasts', 'Camping'] };
+      m.fields = { ...m.fields, hsv_status: ['HSV-2'], relationship_goal: ['Long-term'], height: 168, kids: 'None, open to it', smoking: 'Never', drinking: 'Socially', interests: ['Hiking', 'Baking', 'Dogs', 'Podcasts', 'Camping'] };
       m.ageMin = 34; m.ageMax = 45; m.lastActiveAt = t(3); m.tier = 'paid';
     }
     members.push(m);
@@ -327,7 +336,7 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
   for (const f of fieldDefs) {
     if (f.key === 'hsv_status') demo.fields[f.key] = ['HSV-1'];
     else if (f.key === 'interests') demo.fields[f.key] = ['Hiking', 'Cooking', 'Live music', 'Dogs'];
-    else if (f.key === 'relationship_goal') demo.fields[f.key] = 'Long-term';
+    else if (f.key === 'relationship_goal') demo.fields[f.key] = [f.options?.[0] ?? 'Long-term'];
     else if (f.type === 'height') demo.fields[f.key] = fieldDefs.some((d) => d.key === 'stature') ? 122 : 180;
     else if (f.type === 'select' && f.options) demo.fields[f.key] = f.options[0];
     else if (f.type === 'multiselect' && f.options) demo.fields[f.key] = [f.options[0]];
@@ -399,7 +408,9 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
   if (big) byName('Priya').tier = 'vip';
   for (const msg of messages) msg.senderTier = members.find((m) => m.id === msg.fromId)?.tier ?? 'free';
   const { events, rsvps } = seedEvents(site, now, members);
-  return { members, photos, likes, views, messages, access, moderation, pages: seedPages(site, now), events, rsvps, news: seedNews(site, now) };
+  const groups = seedGroups(site, now, members);
+  events.push(...groups.events);
+  return { members, photos, likes, views, messages, access, moderation, pages: seedPages(site, now), events, rsvps, news: seedNews(site, now), groups: groups.groups, groupMembers: groups.groupMembers, groupPosts: groups.groupPosts };
 }
 
 // Sample events (clearly placeholders) so the Events page has something to show in the demo.
@@ -452,6 +463,46 @@ function seedNews(site: Site, now: Date): NewsPost[] {
       body: 'Meet in public, tell a friend where you are going, and never send money to someone you have not met. Report anyone who asks.' }),
     post('sister', 20, { title: `Meet ${sister.name} (sample)`, body: `Our sister site ${sister.name} is ${sister.what}. Same team, same care.`, link: sister.url, linkLabel: `Visit ${sister.name}` }),
   ];
+}
+// Sample regional groups (AfterH demo): Alex organizes one, one member is waiting to be let in.
+function seedGroups(site: Site, now: Date, members: Member[]) {
+  const out = { groups: [] as Group[], groupMembers: [] as GroupMembership[], groupPosts: [] as GroupPost[], events: [] as SiteEvent[] };
+  if (site.slug !== 'afterh') return out;
+  const at = (minsAgo: number) => new Date(now.getTime() - minsAgo * 60_000).toISOString();
+  const day = (d: number, h = 18) => { const x = new Date(now); x.setUTCDate(x.getUTCDate() + d); x.setUTCHours(h, 0, 0, 0); return x.toISOString(); };
+  const g = (id: string, slug: string, name: string, area: string, city: string, region: string, summary: string, description: string, meets: string): Group => ({
+    id, slug, name, area, city, region, country: 'US', summary, description, meets, questions: ['How did you hear about the group?'],
+    publicPage: true, status: 'active', createdAt: at(60 * 24 * 90), updatedAt: at(60 * 24 * 3),
+  });
+  out.groups.push(
+    g('grp_seed_frontrange', 'front-range-friends', 'Front Range Friends (sample)', 'Denver, Boulder and the Front Range', 'Denver', 'CO',
+      'Brunches, hikes and game nights for singles living with herpes.',
+      'A sample group for the demo. We meet a couple of times a month for brunch, hikes and game nights. Most of us are single; partners and friends are welcome at some events.\n\nNobody can see who is in the group, and an organizer lets each new person in.', 'About twice a month'),
+    g('grp_seed_dfw', 'dfw-friends', 'DFW Friends (sample)', 'Dallas-Fort Worth and North Texas', 'Dallas', 'TX',
+      'The long-running social group for Dallas-Fort Worth.',
+      'A sample listing for the demo. Monthly dinners, bowling and holiday parties across the Metroplex.', 'Monthly'),
+  );
+  const alex = members.find((m) => m.displayName === 'Alex');
+  const active = members.filter((m) => m.profileComplete && m !== alex);
+  if (!alex) return out;
+  const mem = (memberId: string, role: GroupMembership['role'], status: GroupMembership['status'], mins: number, answers: string[] = []): GroupMembership =>
+    ({ groupId: 'grp_seed_frontrange', memberId, role, status, answers, at: at(mins), ...(status === 'approved' ? { decidedAt: at(mins - 30), decidedBy: alex.id } : {}) });
+  out.groupMembers.push(mem(alex.id, 'owner', 'approved', 60 * 24 * 90));
+  active.slice(0, 8).forEach((m, i) => out.groupMembers.push(mem(m.id, i === 0 ? 'moderator' : 'member', 'approved', 60 * 24 * (40 - i))));
+  active.slice(8, 10).forEach((m, i) => out.groupMembers.push(mem(m.id, 'member', 'pending', 60 * (5 + i * 20), [i ? 'Saw the group on the AfterH groups page.' : 'A friend from the last brunch told me about it.'])));
+  out.groupPosts.push({ id: 'gp_seed_ann', groupId: 'grp_seed_frontrange', memberId: alex.id, kind: 'announcement', at: at(60 * 26),
+    body: 'Welcome to our new home on AfterH! Events and announcements are here now, so nobody has to find us through Facebook.\n\nDecember brunch is posted below. Say you are going to get the address.' });
+  const chat = [
+    [active[0], 'Who is up for the hike on Saturday if the weather holds?', 300], [active[1], 'Count me in. Bringing my dog if that is ok!', 280],
+    [alex, 'Dogs welcome. Meet at the trailhead at 9.', 260], [active[2], 'Just joined. Nice to meet everyone here instead of on Facebook.', 45],
+  ] as const;
+  chat.forEach(([m, body, mins], i) => out.groupPosts.push({ id: `gp_seed_chat_${i}`, groupId: 'grp_seed_frontrange', memberId: m.id, kind: 'chat', body, at: at(mins) }));
+  out.events.push({
+    id: 'ev_seed_group_brunch', title: 'December brunch (sample)', summary: 'Our monthly brunch. New faces always welcome.', details: 'Sample group event. Only Front Range Friends members see it.',
+    startsAt: day(10, 17), timezone: 'America/Denver', online: false, venue: 'Cafe on Larimer (sample)', address: '1500 Sample St, Denver, CO', city: 'Denver', region: 'CO', country: 'US',
+    price: 'Pay your own way', featured: false, status: 'published', groupId: 'grp_seed_frontrange', postedBy: alex.id, createdAt: at(60 * 26), updatedAt: at(60 * 26),
+  });
+  return out;
 }
 
 function seedPages(site: Site, now: Date): ContentPage[] {

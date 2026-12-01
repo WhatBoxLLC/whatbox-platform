@@ -143,6 +143,27 @@ CREATE TABLE IF NOT EXISTS news (
   created_at  timestamptz NOT NULL,
   doc         jsonb NOT NULL
 );
+-- Regional groups (members only inside; the public page never lists who is in a group).
+CREATE TABLE IF NOT EXISTS groups (
+  id    text PRIMARY KEY,
+  doc   jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS group_members (
+  group_id   text NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  member_id  text NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  doc        jsonb NOT NULL,
+  PRIMARY KEY (group_id, member_id)
+);
+CREATE INDEX IF NOT EXISTS group_members_member_idx ON group_members (member_id);
+CREATE TABLE IF NOT EXISTS group_posts (
+  id         text PRIMARY KEY,
+  group_id   text NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  member_id  text NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  kind       text NOT NULL,
+  at         timestamptz NOT NULL,
+  doc        jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS group_posts_idx ON group_posts (group_id, kind, at DESC);
 
 CREATE TABLE IF NOT EXISTS pages (
   slug  text PRIMARY KEY,

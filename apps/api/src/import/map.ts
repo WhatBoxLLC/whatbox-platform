@@ -27,18 +27,18 @@ export function skadateStatus(mask: number | undefined): string[] | undefined {
   return out.length ? uniq(out) : undefined;
 }
 
-// ---------- Relationship goal (single) ----------
-// Old sites allowed several; we keep the most committed one they picked.
-const GOAL_RANK = ['Long-term', 'Dating', 'Friendship'];
-const pickGoal = (xs: string[]) => GOAL_RANK.find((g) => xs.includes(g));
+// ---------- Relationship goal ("Here for", multi-select) ----------
+// Old sites allowed several, and so does "Here for" now: keep them all, most committed first.
+const GOAL_RANK = ['Long-term', 'Dating', 'Casual dating', 'Friendship'];
+const pickGoals = (xs: string[]) => { const out = GOAL_RANK.filter((g) => xs.includes(g)); return out.length ? out : undefined; };
 
-export function legacyGoal(answer: string | undefined): string | undefined {
+export function legacyGoal(answer: string | undefined): string[] | undefined {
   if (!answer) return undefined;
-  const map: Record<string, string> = { 'Something serious': 'Long-term', Dates: 'Dating', Sex: 'Dating', Friendship: 'Friendship', Chat: 'Friendship' };
-  return pickGoal(answer.split(':').map((s) => map[s.trim()]).filter(Boolean));
+  const map: Record<string, string> = { 'Something serious': 'Long-term', Dates: 'Dating', Sex: 'Casual dating', Friendship: 'Friendship', Chat: 'Friendship' };
+  return pickGoals(answer.split(':').map((s) => map[s.trim()]).filter(Boolean));
 }
 const SKA_GOAL: Record<number, string> = { 1: 'Dating', 4: 'Dating', 8: 'Friendship', 16: 'Long-term', 32: 'Long-term' };
-export const skadateGoal = (mask: number | undefined) => pickGoal(bits(mask).map((b) => SKA_GOAL[b]).filter(Boolean));
+export const skadateGoal = (mask: number | undefined) => pickGoals(bits(mask).map((b) => SKA_GOAL[b]).filter(Boolean));
 
 // ---------- Kids ----------
 export function legacyKids(have: string | undefined, want: string | undefined): string | undefined {

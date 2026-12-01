@@ -1,12 +1,12 @@
 // Member home extras: profile completion, "Your week" numbers and site news. Shown beside Discover on wide screens
 // and above/below it on phones. Kept small so Discover stays the main thing.
-import type { MyStats, NewsItem, HomeProfileProgress } from '@whatbox/core';
+import type { CompletionItem, MyStats, NewsItem, ProfileCompletion } from '@whatbox/core';
 import { router, type Href } from 'expo-router';
 import { useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { Badge, Btn, Card, H, Icon, relTime, Txt, useTheme, type IconName } from './kit';
 
-export function MyStatsCard({ stats, compact, profile }: { stats: MyStats; compact?: boolean; profile?: HomeProfileProgress }) {
+export function MyStatsCard({ stats, compact, profile }: { stats: MyStats; compact?: boolean; profile?: ProfileCompletion }) {
   const t = useTheme();
   const tiles: { label: string; value: number; icon: IconName; href: Href; a11y: string }[] = [
     { label: 'Profile views', value: stats.views, icon: 'eye', href: '/activity?tab=views', a11y: `${stats.views} profile views this week` },
@@ -64,7 +64,7 @@ export function MyStatsCard({ stats, compact, profile }: { stats: MyStats; compa
 }
 
 /** Shown only while something is missing. Tapping it opens the profile editor. */
-export function ProfileCard({ p, compact }: { p: HomeProfileProgress; compact?: boolean }) {
+export function ProfileCard({ p, compact }: { p: ProfileCompletion; compact?: boolean }) {
   const t = useTheme();
   if (p.percent >= 100) return null;
   const next = p.missing.slice(0, compact ? 1 : 3);
@@ -82,7 +82,7 @@ export function ProfileCard({ p, compact }: { p: HomeProfileProgress; compact?: 
           <View style={{ gap: 4 }}>
             <Txt sub size={13}>Complete profiles get more views and replies. Next:</Txt>
             {next.map((s) => (
-              <View key={s} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <View key={s.key + (s.partner ? '_p' : '')} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Icon name="plus" size={14} color={t.accent} />
                 <Txt size={14} numberOfLines={1} style={{ flexShrink: 1 }}>{nextStep(s)}</Txt>
               </View>
@@ -95,7 +95,9 @@ export function ProfileCard({ p, compact }: { p: HomeProfileProgress; compact?: 
   );
 }
 
-const nextStep = (s: string) => (/^(Add|Write)/.test(s) ? s : `Answer "${s}"`);
+const nextStep = (i: CompletionItem) =>
+  i.key === 'mainPhoto' ? 'Add a main photo' : i.key === 'about' ? 'Write about yourself' : i.key === 'displayName' ? 'Add a display name'
+    : `Answer "${i.label}"${i.partner ? ' for your partner' : ''}`;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function NewsList({ items, more, title = 'Site news', showAll }: { items: NewsItem[]; more?: number; title?: string; showAll?: boolean }) {

@@ -2,7 +2,7 @@
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
   ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
-  type AdminSiteSummary, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
+  type AdminSiteSummary, type AdminGroupRow, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminConversationRow, type AdminMessageRow, type SuspendReason,
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
 } from '@whatbox/core';
@@ -26,7 +26,7 @@ const ADMIN_THEME: SiteTheme = {
   accentSoft: '#E3ECEA', second: '#D98A5F', alert: '#9A4A2E', headingFont: 'Bricolage Grotesque', bodyFont: 'Figtree', radius: 10,
 };
 const TOKEN_KEY = 'whatbox.admin.token';
-type Tab = 'overview' | 'moderation' | 'members' | 'email' | 'news' | 'fields' | 'events' | 'pages' | 'settings';
+type Tab = 'overview' | 'moderation' | 'members' | 'email' | 'news' | 'fields' | 'events' | 'groups' | 'pages' | 'settings';
 const TABS: { key: Tab; label: string; icon: IconName }[] = [
   { key: 'overview', label: 'Dashboard', icon: 'grid' },
   { key: 'moderation', label: 'Moderation', icon: 'shield' },
@@ -35,6 +35,7 @@ const TABS: { key: Tab; label: string; icon: IconName }[] = [
   { key: 'news', label: 'Site news', icon: 'file' },
   { key: 'fields', label: 'Profile fields', icon: 'sliders' },
   { key: 'events', label: 'Events', icon: 'calendar' },
+  { key: 'groups', label: 'Groups', icon: 'users' },
   { key: 'pages', label: 'Public pages', icon: 'file' },
   { key: 'settings', label: 'Site settings', icon: 'settings' },
 ];
@@ -242,6 +243,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
               {tab === 'news' ? <News api={api} site={site} /> : null}
               {tab === 'fields' ? <Fields api={api} site={site} onSite={setSite} /> : null}
               {tab === 'events' ? <Events api={api} site={site} /> : null}
+              {tab === 'groups' ? <Groups api={api} site={site} onSite={setSite} /> : null}
               {tab === 'pages' ? <Pages api={api} site={site} /> : null}
               {tab === 'settings' ? <Settings api={api} site={site} onSite={setSite} role={me.admin.role} /> : null}
             </>
@@ -1234,6 +1236,7 @@ function Fields({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
             <Check label="Show on profile" value={edit.showOnProfile !== false} onChange={(v) => setEdit({ ...edit, showOnProfile: v })} />
             <Check label="Sensitive (never public)" value={!!edit.sensitive} onChange={(v) => setEdit({ ...edit, sensitive: v })} />
           </View>
+          {edit.required ? <Txt sub size={13}>Members who haven't answered it yet are asked for it the next time they open the app.</Txt> : null}
           <ErrorText error={error} />
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
             <Btn label="Save field" disabled={!dirty} onPress={async () => {
@@ -1311,7 +1314,7 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
             <View key={e.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderTopWidth: i ? 1 : 0, borderColor: t.line, flexWrap: 'wrap' }}>
               <View style={{ flex: 1, minWidth: 220, gap: 2 }}>
                 <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <Txt bold>{e.title}</Txt>{statusBadge(e)}{e.featured ? <Badge label="Featured" /> : null}
+                  <Txt bold>{e.title}</Txt>{statusBadge(e)}{e.featured ? <Badge label="Featured" /> : null}{e.groupId ? <Badge label="Group event" /> : null}
                 </View>
                 <Txt sub size={13}>
                   {new Date(e.startsAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: e.timezone })} · {e.online ? 'Online' : [e.city, e.region].filter(Boolean).join(', ')} · {e.goingCount} going, {e.interestedCount} interested
@@ -1356,6 +1359,155 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
         }} /> : null}
         <SaveState dirty={dirty} />
       </View>
+    </Card>
+  );
+}
+
+// ---------------- Regional groups ----------------
+type GroupForm = { id?: string; name: string; slug: string; area: string; city: string; region: string; country: string; summary: string; description: string;
+  meets: string; website: string; questions: string; publicPage: boolean; hidden: boolean };
+const toGroupForm = (g?: AdminGroupRow): GroupForm => ({
+  id: g?.id, name: g?.name ?? '', slug: g?.slug ?? '', area: g?.area ?? '', city: g?.city ?? '', region: g?.region ?? '', country: g?.country || 'US',
+  summary: g?.summary ?? '', description: g?.description ?? '', meets: g?.meets ?? '', website: g?.website ?? '',
+  questions: (g?.questions ?? ['How did you hear about the group?']).join('\n'), publicPage: g?.publicPage ?? true, hidden: g?.status === 'hidden',
+});
+
+function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: Site) => void }) {
+  const t = useTheme();
+  const gs = { enabled: false, freeChat: false, paidShareContact: true, ...site.settings.groups };
+  const [rows, setRows] = useState<AdminGroupRow[] | null>(null);
+  const [f, setF] = useState<GroupForm | null>(null);
+  const [orig, setOrig] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const dirty = !!f && JSON.stringify(f) !== orig;
+  useUnsavedGuard(dirty);
+  const open = (form: GroupForm) => { setError(null); setF(form); setOrig(JSON.stringify(form)); };
+  useEffect(() => { setRows(null); setF(null); api.groups(site.id).then(setRows).catch(() => setRows([])); }, [api, site.id]);
+  const saveSettings = async (patch: Partial<typeof gs>) => {
+    setError(null);
+    try { onSite(await api.updateSite(site.id, { settings: { groups: { ...gs, ...patch } } })); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); }
+  };
+  if (!rows) return <Loading />;
+
+  if (!f) return (
+    <View style={{ gap: 14 }}>
+      <Txt sub>Regional groups are local communities inside {site.name}, run by volunteer organizers. The public site lists each group and its area so people can find it, but never who is in it. Members ask to join and a moderator lets them in.</Txt>
+      <Card style={{ gap: 4 }}>
+        <H size={18} level={2}>Settings</H>
+        <Toggle label="Groups are on" hint="Members see Groups next to Events, and the public site gets a groups directory." value={gs.enabled} onChange={(v) => saveSettings({ enabled: v })} />
+        <Toggle label="Free members can use group chat" hint="Off: group chat is a paid feature once the paywall is on. While the paywall is off everyone can chat." value={gs.freeChat} onChange={(v) => saveSettings({ freeChat: v })} />
+        <Toggle label="Paid and VIP members may share contact details in chat" hint="Free members never can: their post is stopped, two warnings, then chat pauses for 7 days and they show up in Moderation." value={gs.paidShareContact} onChange={(v) => saveSettings({ paidShareContact: v })} />
+        <ErrorText error={error} />
+      </Card>
+      <Btn label="New group" icon="plus" style={{ alignSelf: 'flex-start' }} onPress={() => open(toGroupForm())} />
+      {rows.length ? (
+        <Card pad={0} style={{ overflow: 'hidden' }}>
+          {rows.map((g, i) => (
+            <View key={g.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderTopWidth: i ? 1 : 0, borderColor: t.line, flexWrap: 'wrap' }}>
+              <View style={{ flex: 1, minWidth: 220, gap: 2 }}>
+                <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Txt bold>{g.name}</Txt>
+                  {g.status === 'hidden' ? <Badge label="Hidden" tone="dark" /> : <Badge label="Live" tone="online" />}
+                  {g.publicPage && g.status === 'active' ? <Badge label="Public page" /> : null}
+                  {g.pending ? <Badge label={`${g.pending} waiting`} tone="alert" /> : null}
+                </View>
+                <Txt sub size={13}>{g.area} · {g.members} member{g.members === 1 ? '' : 's'} · {g.moderators.length ? g.moderators.map((m) => `${m.displayName}${m.role === 'owner' ? ' (organizer)' : ''}`).join(', ') : 'No organizer yet'}</Txt>
+              </View>
+              <Btn size="sm" kind="secondary" label="Edit" onPress={() => open(toGroupForm(g))} />
+            </View>
+          ))}
+        </Card>
+      ) : <Notice tone="info" icon="users">No groups yet. Create one, then make a member its organizer.</Notice>}
+    </View>
+  );
+
+  const set = (p: Partial<GroupForm>) => setF({ ...f, ...p });
+  const row = (a: ReactNode, b: ReactNode) => <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}><View style={{ flex: 1, minWidth: 160 }}>{a}</View><View style={{ flex: 1, minWidth: 160 }}>{b}</View></View>;
+  const save = async () => {
+    setError(null); setBusy(true);
+    try {
+      const next = await api.saveGroup(site.id, {
+        id: f.id, name: f.name, slug: f.slug, area: f.area, city: f.city, region: f.region, country: f.country, summary: f.summary, description: f.description,
+        meets: f.meets, website: f.website, questions: f.questions.split('\n'), publicPage: f.publicPage, status: f.hidden ? 'hidden' : 'active',
+      });
+      setRows(next);
+      const saved = next.find((g) => (f.id ? g.id === f.id : g.name === f.name.trim()));
+      if (saved) open(toGroupForm(saved)); else setF(null);
+    } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); } finally { setBusy(false); }
+  };
+  return (
+    <View style={{ gap: 14 }}>
+      <Card style={{ gap: 14 }}>
+        <H size={20} level={2}>{f.id ? 'Edit group' : 'New group'}</H>
+        {row(<Field label="Name" value={f.name} onChangeText={(v) => set({ name: v })} maxLength={80} placeholder="DFW Friends" />,
+          <Field label="Web address" value={f.slug} onChangeText={(v) => set({ slug: v })} placeholder="Made from the name" hint={`/groups/${f.slug || 'dfw-friends'}`} autoCapitalize="none" />)}
+        <Field label="Area served" value={f.area} onChangeText={(v) => set({ area: v })} placeholder="Dallas-Fort Worth and North Texas" maxLength={120} />
+        {row(<Field label="Main city" value={f.city} onChangeText={(v) => set({ city: v })} />, row(<Field label="State or region" value={f.region} onChangeText={(v) => set({ region: v })} />, <Field label="Country code" value={f.country} onChangeText={(v) => set({ country: v.toUpperCase().slice(0, 2) })} placeholder="US" />))}
+        <Field label="One-line summary" value={f.summary} onChangeText={(v) => set({ summary: v })} maxLength={200} />
+        <Field label="About the group" value={f.description} onChangeText={(v) => set({ description: v })} multiline style={{ minHeight: 140, textAlignVertical: 'top' }} hint="Shown on the public page too. Separate paragraphs with a blank line. Never name members." />
+        {row(<Field label="How often it meets (optional)" value={f.meets} onChangeText={(v) => set({ meets: v })} placeholder="About twice a month" />,
+          <Field label="The group's own website (optional)" value={f.website} onChangeText={(v) => set({ website: v })} placeholder="https://dfwfriends.org" autoCapitalize="none" />)}
+        <Field label="Questions people answer when they ask to join (one per line, up to 3)" value={f.questions} onChangeText={(v) => set({ questions: v })} multiline style={{ minHeight: 80, textAlignVertical: 'top' }} />
+        <Toggle label="Public page" hint="Listed in the public groups directory so people can find it in search. Shows the name, area and description only." value={f.publicPage} onChange={(v) => set({ publicPage: v })} />
+        <Toggle label="Hidden" hint="Members can't find or open it. Use this instead of deleting a group that has members." value={f.hidden} onChange={(v) => set({ hidden: v })} />
+        <ErrorText error={error} />
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          <Btn label={f.id ? 'Save' : 'Create group'} busy={busy} onPress={save} />
+          <Btn label="Back" kind="secondary" onPress={() => confirmDiscard(dirty) && setF(null)} />
+          {f.id ? <Btn label="Delete" kind="danger" busy={busy} onPress={async () => {
+            try { setRows(await api.deleteGroup(site.id, f.id!)); setF(null); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not delete.'); }
+          }} /> : null}
+          <SaveState dirty={dirty} />
+        </View>
+      </Card>
+      {f.id ? <GroupPeople api={api} siteId={site.id} groupId={f.id} onChange={() => api.groups(site.id).then(setRows)} /> : null}
+    </View>
+  );
+}
+
+function GroupPeople({ api, siteId, groupId, onChange }: { api: AdminApi; siteId: string; groupId: string; onChange: () => void }) {
+  const t = useTheme();
+  const [people, setPeople] = useState<AdminGroupMember[] | null>(null);
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState<AdminMemberRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { api.groupMembers(siteId, groupId).then(setPeople); }, [api, siteId, groupId]);
+  const setRole = async (memberId: string, role: GroupRole | null) => {
+    setError(null);
+    try { setPeople(await api.setGroupRole(siteId, groupId, memberId, role)); onChange(); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); }
+  };
+  const label = (p: AdminGroupMember) => p.status === 'pending' ? 'Waiting' : p.status === 'declined' ? 'Declined' : p.role === 'owner' ? 'Organizer' : p.role === 'moderator' ? 'Moderator' : 'Member';
+  return (
+    <Card style={{ gap: 12 }}>
+      <H size={18} level={2}>Organizer and moderators</H>
+      <Txt sub size={14}>The organizer and moderators let people in, post events and announcements, and remove chat posts, all from the member app. Give them VIP in Members if you want to thank them.</Txt>
+      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}>
+        <View style={{ flex: 1 }}><Field label="Find a member" value={q} onChangeText={setQ} placeholder="Display name or email" onSubmitEditing={() => api.members(siteId, { search: q }).then((r) => setFound(r.rows))} /></View>
+        <Btn label="Search" kind="secondary" onPress={() => api.members(siteId, { search: q }).then((r) => setFound(r.rows))} />
+      </View>
+      {found ? (found.length ? found.slice(0, 8).map((m) => (
+        <View key={m.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <Txt bold style={{ flex: 1, minWidth: 140 }}>{m.displayName}<Txt sub size={13}>{`  ${m.city}`}</Txt></Txt>
+          <Btn size="sm" kind="secondary" label="Make organizer" onPress={() => setRole(m.id, 'owner')} />
+          <Btn size="sm" kind="secondary" label="Make moderator" onPress={() => setRole(m.id, 'moderator')} />
+        </View>
+      )) : <Txt sub size={14}>No members found.</Txt>) : null}
+      <ErrorText error={error} />
+      {!people ? <Loading /> : people.length === 0 ? <Txt sub>Nobody yet.</Txt> : (
+        <View style={{ borderTopWidth: 1, borderColor: t.line }}>
+          {people.map((p) => (
+            <View key={p.memberId} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, borderBottomWidth: 1, borderColor: t.line, flexWrap: 'wrap' }}>
+              <Txt bold style={{ flex: 1, minWidth: 140 }}>{p.displayName}</Txt>
+              <Badge label={label(p)} tone={p.role === 'member' ? 'dark' : 'accent'} />
+              {p.status === 'approved' && p.role !== 'owner' ? <Btn size="sm" kind="ghost" label="Make organizer" onPress={() => setRole(p.memberId, 'owner')} /> : null}
+              {p.status === 'approved' && p.role === 'member' ? <Btn size="sm" kind="ghost" label="Make moderator" onPress={() => setRole(p.memberId, 'moderator')} /> : null}
+              {p.status === 'approved' && p.role !== 'member' ? <Btn size="sm" kind="ghost" label="Make member" onPress={() => setRole(p.memberId, 'member')} /> : null}
+              <Btn size="sm" kind="ghost" label="Remove" onPress={() => setRole(p.memberId, null)} />
+            </View>
+          ))}
+        </View>
+      )}
     </Card>
   );
 }

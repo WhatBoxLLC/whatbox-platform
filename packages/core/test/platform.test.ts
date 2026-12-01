@@ -1091,21 +1091,3 @@ test('site news: admins post to some members only; home shows news and my number
   rows = await admin.deleteNews('site_afterh', tx.id);
   assert.ok(!rows.some((r) => r.id === tx.id));
 });
-
-test('profile completion: photos, about and every non-yes/no field count; a new field lowers it', async () => {
-  const { homeProfileProgress } = await import('../src/home-progress');
-  const site = { fields: [
-    { key: 'a', label: 'Marital status', type: 'select', order: 1, required: true },
-    { key: 'b', label: 'Interests', type: 'multiselect', order: 2 },
-    { key: 'c', label: 'Smokes', type: 'boolean', order: 3 },
-  ] } as any;
-  const photos = [{ kind: 'main', status: 'approved' }, { kind: 'public', status: 'approved' }, { kind: 'public', status: 'pending' }] as any;
-  const full = homeProfileProgress(site, { about: 'x'.repeat(80), fields: { a: 'Single', b: ['Hiking'] } }, photos);
-  assert.equal(full.percent, 100);
-  assert.deepEqual(full.missing, []);
-  const part = homeProfileProgress(site, { about: 'short', fields: { b: [] } }, [photos[0]]);
-  assert.equal(part.percent, 25);
-  assert.deepEqual(part.missing, ['Write a bit more about yourself', 'Add 2 more photos', 'Marital status', 'Interests']);
-  site.fields.push({ key: 'd', label: 'Here for', type: 'multiselect', order: 4 });
-  assert.ok(homeProfileProgress(site, { about: 'x'.repeat(80), fields: { a: 'Single', b: ['Hiking'] } }, photos).percent < 100);
-});

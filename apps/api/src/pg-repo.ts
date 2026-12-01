@@ -2,7 +2,7 @@
 // PgControlRepo talks to the shared control database; each PgSiteRepo talks to one site's own database.
 import type { OwnerAccount,
   Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus,
-  AdminChallenge, AdminSession, AdminUser, Block, MemberCredential, EventRsvp, SiteEvent, NewsPost, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
+  AdminChallenge, AdminSession, AdminUser, Block, MemberCredential, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
   Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, KpiDetailRaw, KpiMetric, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
 } from '@whatbox/core';
 import type { Pool } from 'pg';
@@ -429,6 +429,33 @@ export class PgSiteRepo implements SiteRepo {
     await this.db.query('INSERT INTO news VALUES ($1,$2,$3) ON CONFLICT (id) DO UPDATE SET doc=$3', [p.id, p.createdAt, p]);
   }
   async deleteNews(id: string) { await this.db.query('DELETE FROM news WHERE id=$1', [id]); }
+  // ---- regional groups
+  async listGroups() { return docs<Group>((await this.db.query('SELECT doc FROM groups')).rows); }
+  async getGroup(id: string) { return (await this.db.query('SELECT doc FROM groups WHERE id=$1', [id])).rows[0]?.doc ?? null; }
+  async saveGroup(g: Group) { await this.db.query('INSERT INTO groups VALUES ($1,$2) ON CONFLICT (id) DO UPDATE SET doc=$2', [g.id, g]); }
+  async deleteGroup(id: string) { await this.db.query('DELETE FROM groups WHERE id=$1', [id]); } // members and posts cascade
+  async listGroupMembers(groupId: string) {
+    return docs<GroupMembership>((await this.db.query('SELECT doc FROM group_members WHERE group_id=$1', [groupId])).rows);
+  }
+  async listGroupMembershipsOf(memberId: string) {
+    return docs<GroupMembership>((await this.db.query('SELECT doc FROM group_members WHERE member_id=$1', [memberId])).rows);
+  }
+  async saveGroupMember(m: GroupMembership) {
+    await this.db.query('INSERT INTO group_members VALUES ($1,$2,$3) ON CONFLICT (group_id, member_id) DO UPDATE SET doc=$3', [m.groupId, m.memberId, m]);
+  }
+  async deleteGroupMember(groupId: string, memberId: string) {
+    await this.db.query('DELETE FROM group_members WHERE group_id=$1 AND member_id=$2', [groupId, memberId]);
+  }
+  async listGroupPosts(groupId: string, kind: 'chat' | 'announcement', limit: number) {
+    return docs<GroupPost>((await this.db.query('SELECT doc FROM group_posts WHERE group_id=$1 AND kind=$2 ORDER BY at DESC LIMIT $3', [groupId, kind, limit])).rows);
+  }
+  async listGroupPostsSince(groupId: string, kind: 'chat' | 'announcement', sinceIso: string) {
+    return docs<GroupPost>((await this.db.query('SELECT doc FROM group_posts WHERE group_id=$1 AND kind=$2 AND at >= $3', [groupId, kind, sinceIso])).rows);
+  }
+  async getGroupPost(id: string) { return (await this.db.query('SELECT doc FROM group_posts WHERE id=$1', [id])).rows[0]?.doc ?? null; }
+  async saveGroupPost(p: GroupPost) {
+    await this.db.query('INSERT INTO group_posts VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO UPDATE SET doc=$6', [p.id, p.groupId, p.memberId, p.kind, p.at, p]);
+  }
 
   // ---- events
   async listEvents() { return docs<SiteEvent>((await this.db.query('SELECT doc FROM events ORDER BY starts_at')).rows); }

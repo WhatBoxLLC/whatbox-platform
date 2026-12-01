@@ -86,6 +86,16 @@ export interface SiteSettings {
   niche?: NicheSettings;
   /** Couple profiles: one account for two people (SwingAndScore). Off unless set. */
   couples?: boolean;
+  /** Regional groups (e.g. AfterH's DFW Friends). Off unless set. */
+  groups?: GroupSettings;
+}
+
+export interface GroupSettings {
+  enabled: boolean;
+  /** Free members may read and post in group chats even when the paywall is on. Off: chat is a Paid/VIP feature. */
+  freeChat: boolean;
+  /** Paid and VIP members may share contact details in group chats. Free members never can. */
+  paidShareContact: boolean;
 }
 
 export interface NicheSettings {
@@ -167,6 +177,7 @@ export interface Site {
   licensing?: SiteLicensing;
   starterPages?: string[]; // starter page slugs already added once (so an admin's deletion sticks)
   policyNotices?: string[]; // policy paragraphs already added to existing Privacy/Terms pages once (see addPolicyNotices)
+  upgrades?: string[]; // one-time field upgrades already applied (e.g. 'goals-v1'), so an admin's later edits stick
 }
 
 export type SiteStatus = 'active' | 'suspended';
@@ -310,6 +321,10 @@ export interface Member {
   hiddenPrefs?: HiddenPrefs;
   /** Opt in to list the site events they're going to (or went to) on their profile. Off by default. */
   showEvents?: boolean;
+  /** Times this member tried to post contact details in a group chat (last 30 days are kept). */
+  groupChatStrikes?: string[];
+  /** Group chat is paused for this member until then. */
+  groupChatPausedUntil?: string;
   /** Niche sites: Browse and Discover also show members outside the niche (e.g. average height). Off by default. */
   showEveryone?: boolean;
   about: string;
@@ -463,6 +478,10 @@ export interface SiteEvent {
   price: string; // free text for now ("Free", "$25 at the door"); paid listings come later
   featured: boolean; // pinned to the top and highlighted
   status: EventStatus;
+  /** A regional group's event: only that group's approved members see it. */
+  groupId?: string;
+  /** The group moderator (member id) who posted it, when not posted in Owner Admin. */
+  postedBy?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -512,13 +531,13 @@ export interface MyStats {
   /** Shown when the paywall is on and this member can't see who viewed or liked them: the level that can. */
   upgrade?: { tier: Tier; label: string; what: string };
 }
-/** Missing items in the order to suggest them (photos and required fields first); fields by their label. */
-export interface HomeProfileProgress { percent: number; missing: string[] }
-export interface MemberHome { news: NewsItem[]; moreNews: number; stats: MyStats; profile: HomeProfileProgress }
+export interface MemberHome { news: NewsItem[]; moreNews: number; stats: MyStats }
 
 export type RsvpStatus = 'going' | 'interested';
 export interface EventRsvp { eventId: string; memberId: string; status: RsvpStatus; at: string }
 export interface EventView extends SiteEvent {
+  /** The group's name, for a group event. */
+  groupName?: string;
   past: boolean;
   goingCount: number;
   interestedCount: number;
@@ -528,6 +547,134 @@ export interface EventView extends SiteEvent {
   /** Members going who chose to show events on their profile. Others are only counted. */
   attendees: { id: string; displayName: string; mainPhoto?: PhotoView }[];
 }
+// ---------------- Regional groups ----------------
+// A regional community inside a site, such as "DFW Friends" on AfterH. Anyone can find a group by
+// region on the public site, but who is in it is never public. Members ask to join and a moderator
+// approves. Events and announcements are free; the group chat is a Paid/VIP feature (see GroupSettings).
+export interface Group {
+  id: string;
+  slug: string; // public page: /groups/{slug}
+  name: string;
+  area: string; // the area served, e.g. "Dallas-Fort Worth and North Texas"
+  city: string;
+  region: string;
+  country: string;
+  summary: string; // one line for cards
+  description: string; // paragraphs, split on blank lines
+  meets?: string; // e.g. "About twice a month"
+  website?: string; // the group's own site, https only
+  questions: string[]; // asked when someone requests to join (up to 3)
+  /** Listed in the public groups directory with its own page. Off: members of the site can still find it. */
+  publicPage: boolean;
+  status: 'active' | 'hidden';
+  createdAt: string;
+  updatedAt: string;
+}
+export type GroupRole = 'member' | 'moderator' | 'owner';
+export type GroupMemberStatus = 'pending' | 'approved' | 'declined';
+export interface GroupMembership {
+  groupId: string;
+  memberId: string;
+  role: GroupRole;
+  status: GroupMemberStatus;
+  answers: string[];
+  at: string; // asked, or added
+  decidedAt?: string;
+  decidedBy?: string; // member id of the moderator, or "admin:{id}"
+}
+export interface GroupPost {
+  id: string;
+  groupId: string;
+  memberId: string;
+  kind: 'chat' | 'announcement';
+  body: string;
+  at: string;
+  removedAt?: string;
+  removedBy?: string;
+}
+export interface GroupSummary {
+  id: string;
+  slug: string;
+  name: string;
+  area: string;
+  city: string;
+  region: string;
+  country: string;
+  summary: string;
+  meets?: string;
+  myStatus: GroupMemberStatus | null;
+  myRole: GroupRole | null;
+  nextEvent?: { id: string; title: string; startsAt: string; timezone?: string };
+}
+export interface GroupChatAccess {
+  allowed: boolean;
+  /** Why not, in a sentence, when not allowed. */
+  reason?: string;
+  /** The tier label to upgrade to, when that would allow it. */
+  upgradeTo?: string;
+  /** This member may include contact details in chat posts. */
+  contactAllowed: boolean;
+  /** Chat is paused for this member until then, after repeated attempts to post contact details. */
+  pausedUntil?: string;
+  /** Contact-detail attempts in the last 30 days (3 pauses chat for 7 days). */
+  strikes: number;
+}
+export interface GroupPostView {
+  id: string;
+  kind: 'chat' | 'announcement';
+  body: string;
+  at: string;
+  mine: boolean;
+  author: { id: string; displayName: string; mainPhoto?: PhotoView; role: GroupRole | null };
+}
+export interface GroupView extends GroupSummary {
+  description: string;
+  website?: string;
+  questions: string[];
+  /** Approved members only: the group's events. */
+  events: EventView[];
+  /** Approved members only. */
+  announcements: GroupPostView[];
+  chat: GroupChatAccess;
+  /** Posts in the chat over the last 7 days, shown to members who can't open the chat. */
+  chatRecent: number;
+  isModerator: boolean;
+  /** Moderators: join requests waiting. */
+  pendingRequests: number;
+  /** When a declined request can be sent again. */
+  retryAfter?: string;
+}
+export interface GroupChat { access: GroupChatAccess; posts: GroupPostView[] }
+export interface GroupJoinRequest {
+  memberId: string;
+  displayName: string;
+  mainPhoto?: PhotoView;
+  age: number;
+  city: string;
+  answers: { question: string; answer: string }[];
+  at: string;
+}
+export interface GroupRosterRow { memberId: string; displayName: string; mainPhoto?: PhotoView; role: GroupRole; since: string }
+/** The public page: never who is in the group. */
+export interface PublicGroup {
+  slug: string;
+  name: string;
+  area: string;
+  city: string;
+  region: string;
+  country: string;
+  summary: string;
+  description: string;
+  meets?: string;
+  website?: string;
+  updatedAt: string;
+}
+export interface AdminGroupRow extends Group {
+  members: number;
+  pending: number;
+  moderators: { memberId: string; displayName: string; role: GroupRole }[];
+}
+
 /** On a profile, when the member chose to show their events. */
 export interface ProfileEvent { id: string; title: string; startsAt: string; city: string; online: boolean; past: boolean }
 
@@ -663,6 +810,8 @@ export interface MyProfile {
   subscription?: { tier: 'paid' | 'vip'; status: SubscriptionStatus; currentPeriodEnd?: string; provider: string };
   photos: PhotoView[];
   limits: { main: number; public: number; private: number };
+  /** How finished the profile is (home page tile), and required questions still unanswered (asked at sign-in). */
+  completion: import('./completion').ProfileCompletion;
 }
 
 export interface ConversationSummary {
@@ -755,6 +904,8 @@ export interface PublicSite {
   nicheIncludeLabel?: string;
   /** Couple profiles are on: sign-up asks single or couple, Browse can filter couples. */
   couples: boolean;
+  /** Regional groups are on. */
+  groups: boolean;
   /** Present only when the owner turned Google tags on. restricted: sensitive site, no ad personalization or Google signals. */
   googleTags?: { ga4Id?: string; adsId?: string; adsJoinLabel?: string; restricted: boolean };
   /** Sign-in options besides the emailed code. Passkeys need server support (not in the preview). */

@@ -112,7 +112,7 @@ export default function Discover() {
           {priority ? <Badge label={`★ ${ms.tiers.vip.label}: your likes go first`} tone="alert" /> : null}
         </View>
 
-        {!side && home ? <MyStatsCard stats={home.stats} profile={home.profile} compact /> : null}
+        {!side && home ? <MyStatsCard stats={home.stats} profile={me?.completion} compact /> : null}
         {toast ? <Notice tone={toast.tone} icon={toast.tone === 'success' ? 'heart' : 'shield'}>{toast.text}</Notice> : null}
         {ms.paywallEnabled && !priority ? (
           <Notice tone="info" icon="star">{`${ms.tiers.vip.label} members' likes go to the top of the list, and anyone can read and answer their messages.`}</Notice>
@@ -182,7 +182,7 @@ export default function Discover() {
       </View>
       {side ? (
         <View style={{ width: 340, paddingTop: 24 + 58, gap: 16 }}>
-          {home ? <><ProfileCard p={home.profile} /><MyStatsCard stats={home.stats} /><NewsList items={home.news} more={home.moreNews} /></> : null}
+          {home ? <>{me?.completion ? <ProfileCard p={me.completion} /> : null}<MyStatsCard stats={home.stats} /><NewsList items={home.news} more={home.moreNews} /></> : null}
         </View>
       ) : null}
       </View>

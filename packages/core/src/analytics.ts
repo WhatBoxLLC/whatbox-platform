@@ -155,7 +155,7 @@ export function buildSiteDashboard(site: Site, raw: SiteKpiRaw, days: number, to
 
 export function emptySiteDashboard(site: Site, days: number, today: string, error: string): SiteDashboard {
   const raw: SiteKpiRaw = {
-    members: 0, signups: [], signupsCompleted: [], imported: { total: 0, returned: 0, days: [] }, active: { day: 0, week: 0, month: 0 },
+    members: 0, signups: [], signupsCompleted: [], imported: { total: 0, returned: 0, days: [] }, active: { day: 0, week: 0, month: 0, period: 0 },
     activeDaily: [], signIns: [], messages: [], photos: [], moderationAdded: [], moderationWaiting: 0, traffic: [], topPages: [], referrers: [],
   };
   return { ...buildSiteDashboard(site, raw, days, today), error };
@@ -175,7 +175,7 @@ export function combineDashboards(sites: SiteDashboard[], days: number, today: s
   return {
     days, from, to: today, series, totals,
     members: sum((s) => s.members),
-    active: { day: sum((s) => s.active.day), week: sum((s) => s.active.week), month: sum((s) => s.active.month) },
+    active: { day: sum((s) => s.active.day), week: sum((s) => s.active.week), month: sum((s) => s.active.month), period: sum((s) => s.active.period) },
     moderationWaiting: sum((s) => s.moderationWaiting),
     sites,
   };

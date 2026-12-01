@@ -603,7 +603,8 @@ export class PgSiteRepo implements SiteRepo {
          (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $1::timestamptz - interval '1 day') AS d1,
          (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $1::timestamptz - interval '7 days') AS d7,
          (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $1::timestamptz - interval '30 days') AS d30,
-         (SELECT count(*) FROM moderation WHERE status='pending') AS waiting`, [nowIso]);
+         (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $2::timestamptz) AS dp,
+         (SELECT count(*) FROM moderation WHERE status='pending') AS waiting`, [nowIso, reportDayStart(topSince)]);
     const since0 = reportDayStart(since);
     return {
       members: Number(head.members),
@@ -613,7 +614,7 @@ export class PgSiteRepo implements SiteRepo {
         total: Number(head.imp), returned: Number(head.imp_back),
         days: days(await q(`SELECT ${D("(doc->'imported'->>'at')::timestamptz")} AS day, count(*) AS n FROM members WHERE doc ? 'imported' GROUP BY 1 ORDER BY 1`, [])),
       },
-      active: { day: Number(head.d1), week: Number(head.d7), month: Number(head.d30) },
+      active: { day: Number(head.d1), week: Number(head.d7), month: Number(head.d30), period: Number(head.dp) },
       activeDaily: days(await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, count(*) AS n FROM member_days WHERE day >= $1 GROUP BY 1 ORDER BY 1`)),
       signIns: days(await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, n FROM daily_counts WHERE metric='sign_ins' AND day >= $1 ORDER BY 1`)),
       messages: days(await q(`SELECT ${D('at')} AS day, count(*) AS n FROM messages WHERE id NOT LIKE 'msg\\_imp\\_%' AND at >= $1 GROUP BY 1 ORDER BY 1`, [since0])),

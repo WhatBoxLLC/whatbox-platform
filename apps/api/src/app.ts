@@ -6,7 +6,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { normalizeImage } from './photos';
 import { safeReturnUrl } from './payments';
-import { type ActivityKind, type Campaign, type MemberStatus, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type Tier } from '@whatbox/core';
+import { type ActivityKind, type Campaign, type MemberStatus, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type Tier, type Group, type GroupRole } from '@whatbox/core';
 import type { Request, Response } from 'express';
 
 export const PLATFORM = 'PLATFORM';
@@ -54,6 +54,8 @@ export class PublicController extends SiteScoped {
   @Get('health') health() { return { ok: true }; }
   @Get('site') async site_(@Req() r: Request) { return this.p.publicSite(await this.site(r)); }
   @Get('site/pages') async pages(@Req() r: Request) { return this.p.publicPages(await this.site(r)); }
+  // The public groups directory: a group's name and area, never who is in it.
+  @Get('site/groups') async groups(@Req() r: Request) { return this.p.publicGroups(await this.site(r)); }
   @Get('site/pages/:slug') async page(@Req() r: Request, @Param('slug') slug: string) {
     return (await this.p.publicPage(await this.site(r), slug)) ?? null;
   }
@@ -108,6 +110,39 @@ export class EventsController extends SiteScoped {
   @Get(':id') async one(@Req() r: Request, @Param('id') id: string) { return this.p.event(await this.ctx(r), id); }
   @Put(':id/rsvp') async rsvp(@Req() r: Request, @Param('id') id: string, @Body() b: { status: 'going' | 'interested' | null }) {
     return this.p.rsvp(await this.ctx(r), id, b?.status ?? null);
+  }
+}
+
+// Regional groups, members only. Moderator actions check the member's role in the group.
+@Controller('v1/groups')
+export class GroupsController extends SiteScoped {
+  constructor(@Inject(PLATFORM) p: Platform) { super(p); }
+  @Get() async list(@Req() r: Request) { return this.p.groups(await this.ctx(r)); }
+  @Get(':id') async one(@Req() r: Request, @Param('id') id: string) { return this.p.group(await this.ctx(r), id); }
+  @Post(':id/join') async join(@Req() r: Request, @Param('id') id: string, @Body() b: { answers?: unknown }) {
+    return this.p.joinGroup(await this.ctx(r), id, Array.isArray(b?.answers) ? b.answers.map((x) => String(x ?? '')) : []);
+  }
+  @Post(':id/leave') async leave(@Req() r: Request, @Param('id') id: string) { return this.p.leaveGroup(await this.ctx(r), id); }
+  @Get(':id/chat') async chat(@Req() r: Request, @Param('id') id: string) { return this.p.groupChat(await this.ctx(r), id); }
+  @Post(':id/chat') async post(@Req() r: Request, @Param('id') id: string, @Body() b: { body?: string }) {
+    return this.p.postGroupChat(await this.ctx(r), id, String(b?.body ?? ''));
+  }
+  @Delete(':id/posts/:post') async removePost(@Req() r: Request, @Param('id') id: string, @Param('post') post: string) {
+    return this.p.removeGroupPost(await this.ctx(r), id, post);
+  }
+  @Post(':id/announcements') async announce(@Req() r: Request, @Param('id') id: string, @Body() b: { body?: string }) {
+    return this.p.postGroupAnnouncement(await this.ctx(r), id, String(b?.body ?? ''));
+  }
+  @Get(':id/requests') async requests(@Req() r: Request, @Param('id') id: string) { return this.p.groupRequests(await this.ctx(r), id); }
+  @Post(':id/requests/:member') async decide(@Req() r: Request, @Param('id') id: string, @Param('member') m: string, @Body() b: { decision?: string }) {
+    return this.p.decideGroupRequest(await this.ctx(r), id, m, b?.decision === 'approve' ? 'approve' : 'decline');
+  }
+  @Get(':id/roster') async roster(@Req() r: Request, @Param('id') id: string) { return this.p.groupRoster(await this.ctx(r), id); }
+  @Delete(':id/roster/:member') async removeMember(@Req() r: Request, @Param('id') id: string, @Param('member') m: string) {
+    return this.p.removeGroupMember(await this.ctx(r), id, m);
+  }
+  @Put(':id/events') async saveEvent(@Req() r: Request, @Param('id') id: string, @Body() b: Partial<SiteEvent>) {
+    return this.p.saveGroupEvent(await this.ctx(r), id, b ?? {});
   }
 }
 
@@ -354,6 +389,19 @@ export class AdminController {
   @Put('sites/:site/events') async saveEvent(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: Partial<SiteEvent>) {
     return this.p.adminSaveEvent(await this.admin(a), s, b);
   }
+  @Get('sites/:site/groups') async groups(@Headers('authorization') a: string, @Param('site') s: string) { return this.p.adminGroups(await this.admin(a), s); }
+  @Put('sites/:site/groups') async saveGroup(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: Partial<Group>) {
+    return this.p.adminSaveGroup(await this.admin(a), s, b ?? {});
+  }
+  @Delete('sites/:site/groups/:id') async delGroup(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminDeleteGroup(await this.admin(a), s, id);
+  }
+  @Get('sites/:site/groups/:id/members') async groupMembers(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminGroupMembers(await this.admin(a), s, id);
+  }
+  @Put('sites/:site/groups/:id/members/:member') async groupRole(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Param('member') m: string, @Body() b: { role?: GroupRole | null }) {
+    return this.p.adminSetGroupRole(await this.admin(a), s, id, m, b?.role ?? null);
+  }
   @Delete('sites/:site/events/:id') async delEvent(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
     return this.p.adminDeleteEvent(await this.admin(a), s, id);
   }
@@ -365,7 +413,7 @@ export class AdminController {
 export function buildModule(platform: Platform) {
   @Global()
   @Module({
-    controllers: [PublicController, EventsController, GeoController, MeController, MembersController, SocialController, WebhookController, AdminController],
+    controllers: [PublicController, EventsController, GroupsController, GeoController, MeController, MembersController, SocialController, WebhookController, AdminController],
     providers: [{ provide: PLATFORM, useValue: platform }],
   })
   class AppModule {}

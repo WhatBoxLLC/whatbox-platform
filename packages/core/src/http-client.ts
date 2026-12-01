@@ -68,6 +68,7 @@ const qs = (o: Record<string, unknown>) =>
 
 export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: ClientPlatform): MemberApi {
   let token: string | null = null;
+  const g = (id: string) => '/v1/groups/' + encodeURIComponent(id);
   const req = makeRequest(baseUrl, () => ({
     'X-Site': siteKey,
     'X-Client-Platform': platform,
@@ -128,6 +129,19 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     events: (which) => req('GET', '/v1/events' + (which === 'past' ? '?when=past' : '')),
     event: (id) => req('GET', '/v1/events/' + encodeURIComponent(id)),
     rsvp: (id, status) => req('PUT', '/v1/events/' + encodeURIComponent(id) + '/rsvp', { status }),
+    groups: () => req('GET', '/v1/groups'),
+    group: (id) => req('GET', g(id)),
+    joinGroup: (id, answers) => req('POST', g(id) + '/join', { answers }),
+    leaveGroup: (id) => req('POST', g(id) + '/leave'),
+    groupChat: (id) => req('GET', g(id) + '/chat'),
+    postGroupChat: (id, body) => req('POST', g(id) + '/chat', { body }),
+    removeGroupPost: (id, postId) => req('DELETE', g(id) + '/posts/' + encodeURIComponent(postId)),
+    postGroupAnnouncement: (id, body) => req('POST', g(id) + '/announcements', { body }),
+    groupRequests: (id) => req('GET', g(id) + '/requests'),
+    decideGroupRequest: (id, memberId, decision) => req('POST', g(id) + '/requests/' + encodeURIComponent(memberId), { decision }),
+    groupRoster: (id) => req('GET', g(id) + '/roster'),
+    removeGroupMember: (id, memberId) => req('DELETE', g(id) + '/roster/' + encodeURIComponent(memberId)),
+    saveGroupEvent: (id, e) => req('PUT', g(id) + '/events', e),
     like: (id, on) => req(on ? 'POST' : 'DELETE', `/v1/members/${id}/like`),
     pass: (id) => req('POST', `/v1/members/${id}/pass`, {}),
     discover: () => req('GET', '/v1/discover'),
@@ -207,5 +221,10 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     events: (id) => req('GET', s(id) + '/events'),
     saveEvent: (id, e) => req('PUT', s(id) + '/events', e),
     deleteEvent: (id, ev) => req('DELETE', s(id) + '/events/' + encodeURIComponent(ev)),
+    groups: (id) => req('GET', s(id) + '/groups'),
+    saveGroup: (id, grp) => req('PUT', s(id) + '/groups', grp),
+    deleteGroup: (id, gid) => req('DELETE', s(id) + '/groups/' + encodeURIComponent(gid)),
+    groupMembers: (id, gid) => req('GET', s(id) + '/groups/' + encodeURIComponent(gid) + '/members'),
+    setGroupRole: (id, gid, memberId, role) => req('PUT', s(id) + '/groups/' + encodeURIComponent(gid) + '/members/' + encodeURIComponent(memberId), { role }),
   };
 }

@@ -1,7 +1,7 @@
 // Storage interfaces. The API implements these on PostgreSQL (one database per site plus
 // a control database); the clickable preview implements them in memory.
 import type { OwnerAccount,
-  AdminUser, AiCallerPatch, AiCallerRow, AiOverview, AuditEntry, Campaign, MailSend, MailSendStatus, MemberStatus, EventRsvp, SiteEvent, Block, Favorite, MemberEvent, Pass, ContactOptIn, ContentPage, Gender, Like, Member, Message, ModerationItem,
+  AdminUser, AiCallerPatch, AiCallerRow, AiOverview, AuditEntry, Campaign, MailSend, MailSendStatus, MemberStatus, EventRsvp, SiteEvent, Group, GroupMembership, GroupPost, Block, Favorite, MemberEvent, Pass, ContactOptIn, ContentPage, Gender, Like, Member, Message, ModerationItem,
   Photo, PhotoRating, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, TrafficHit, KpiDetailRaw, KpiMetric, UsageKind, VerificationChallenge, View,
 } from './types';
 
@@ -170,6 +170,21 @@ export interface SiteRepo {
   setRsvp(r: EventRsvp | { eventId: string; memberId: string; status: null }): Promise<void>;
   listRsvpsFor(eventIds: string[]): Promise<EventRsvp[]>;
   listRsvpsOf(memberId: string): Promise<EventRsvp[]>;
+
+  // regional groups
+  listGroups(): Promise<Group[]>;
+  getGroup(id: string): Promise<Group | null>;
+  saveGroup(g: Group): Promise<void>;
+  deleteGroup(id: string): Promise<void>; // and its memberships and posts
+  listGroupMembers(groupId: string): Promise<GroupMembership[]>;
+  listGroupMembershipsOf(memberId: string): Promise<GroupMembership[]>;
+  saveGroupMember(m: GroupMembership): Promise<void>;
+  deleteGroupMember(groupId: string, memberId: string): Promise<void>;
+  /** Newest first. */
+  listGroupPosts(groupId: string, kind: 'chat' | 'announcement', limit: number): Promise<GroupPost[]>;
+  listGroupPostsSince(groupId: string, kind: 'chat' | 'announcement', sinceIso: string): Promise<GroupPost[]>;
+  getGroupPost(id: string): Promise<GroupPost | null>;
+  saveGroupPost(p: GroupPost): Promise<void>;
 
   // public content
   listPages(): Promise<ContentPage[]>;

@@ -9,12 +9,12 @@ import type { ProfileFieldDef, Site } from './types';
 export const GOAL_KEY = 'relationship_goal';
 export const GOAL_LABEL = 'Here for';
 
-const ROMANTIC = ['Long-term', 'Marriage or life partner', 'Dating', 'Casual dating'];
+const ROMANTIC = ['Long-term', 'Marriage', 'Life partner', 'Dating', 'Casual dating'];
 
 /** The suggested list for each of WhatBox's sites. Any other site starts from DEFAULT_GOALS. */
 export const SITE_GOALS: Record<string, string[]> = {
-  afterh: [...ROMANTIC, 'Friendship', 'Social only (not single)', 'Not sure yet'],
-  hfriends: [...ROMANTIC, 'Friendship', 'Activity partner', 'Not sure yet'],
+  afterh: [...ROMANTIC, 'Friendship', 'Not sure yet'],
+  hfriends: [...ROMANTIC, 'Friendship', 'Not sure yet'],
   datealittle: [...ROMANTIC, 'Friendship', 'Not sure yet'],
   player2dating: [...ROMANTIC, 'Gaming partner', 'Friendship', 'Not sure yet'],
   swingandscore: [
@@ -28,6 +28,29 @@ export const goalOptions = (slug: string): string[] => [...(SITE_GOALS[slug] ?? 
 
 export function goalField(slug: string, order: number): ProfileFieldDef {
   return { key: GOAL_KEY, label: GOAL_LABEL, type: 'multiselect', options: goalOptions(slug), filterable: true, showOnProfile: true, section: 'details', order };
+}
+
+// ---------------- Marital status ----------------
+// Mainstream sites only: on SwingAndScore a couple profile already says it.
+export const MARITAL_KEY = 'marital_status';
+export const MARITAL_OPTIONS = ['Single', 'Divorced', 'Separated', 'Widowed', 'Married'];
+export const MARITAL_SITES = ['afterh', 'hfriends', 'datealittle', 'player2dating'];
+
+export function maritalField(order: number): ProfileFieldDef {
+  return { key: MARITAL_KEY, label: 'Marital status', type: 'select', options: [...MARITAL_OPTIONS], filterable: true, showOnProfile: true, section: 'details', order };
+}
+
+/** Adds Marital status once, right after "Here for", on the mainstream sites. An admin who deletes it later keeps it deleted. */
+export function upgradeMaritalField(site: Site): boolean {
+  const MARK = 'marital-v1';
+  if (site.upgrades?.includes(MARK) || !MARITAL_SITES.includes(site.slug)) return false;
+  if (!site.fields.some((f) => f.key === MARITAL_KEY)) {
+    const goal = site.fields.find((f) => f.key === GOAL_KEY);
+    const at = goal ? goal.order + 0.25 : Math.max(0, ...site.fields.map((f) => f.order)) + 1;
+    site.fields.push(maritalField(at));
+  }
+  site.upgrades = [...(site.upgrades ?? []), MARK];
+  return true;
 }
 
 const UPGRADE = 'goals-v1';

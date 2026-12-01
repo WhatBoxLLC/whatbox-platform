@@ -614,6 +614,8 @@ export interface MyProfile {
   subscription?: { tier: 'paid' | 'vip'; status: SubscriptionStatus; currentPeriodEnd?: string; provider: string };
   photos: PhotoView[];
   limits: { main: number; public: number; private: number };
+  /** How finished the profile is (home page tile), and required questions still unanswered (asked at sign-in). */
+  completion: import('./completion').ProfileCompletion;
 }
 
 export interface ConversationSummary {

@@ -4,6 +4,7 @@ export * from './niche';
 export * from './couples';
 export * from './gaming';
 export * from './goals';
+export * from './completion';
 export * from './crypto';
 export * from './geo';
 export * from './repo';

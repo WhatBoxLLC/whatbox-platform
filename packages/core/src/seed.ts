@@ -6,7 +6,7 @@ import { ACCESSIBILITY_FIELD, DATEALITTLE_NICHE, DISABILITY_DETAILS_FIELD, DWARF
 import { DEFAULT_LICENSING, WHATBOX_ACCOUNT_ID } from './types';
 import { lifestyleFields } from './couples';
 import { DEMO_GAMES, gamingFields } from './gaming';
-import { goalField, upgradeGoalField } from './goals';
+import { goalField, MARITAL_KEY, maritalField, upgradeGoalField, upgradeMaritalField } from './goals';
 import type {
   AdminUser, ContentPage, Gender, Member, Message, ModerationItem, Photo, PrivateAccess, ProfileFieldDef, Site,
   SiteSettings, Tier, View, Like, SiteEvent, EventRsvp,
@@ -68,8 +68,9 @@ export const STATUS_FIELD: ProfileFieldDef = {
 export function upgradeSiteFields(site: Site): boolean {
   const niche = upgradeNicheFields(site);
   const goals = upgradeGoalField(site);
+  const marital = upgradeMaritalField(site);
   const i = site.fields.findIndex((f) => f.key === 'hsv_status' && f.type === 'select');
-  if (i < 0) return niche || goals;
+  if (i < 0) return niche || goals || marital;
   site.fields[i] = { ...STATUS_FIELD, label: site.fields[i].label, order: site.fields[i].order };
   return true;
 }
@@ -83,6 +84,7 @@ export function normalizeFieldValue(def: ProfileFieldDef, v: unknown): unknown {
 
 const commonFields = (start: number, slug: string): ProfileFieldDef[] => [
   goalField(slug, start),
+  maritalField(start + 0.25),
   { key: 'height', label: 'Height', type: 'height', showOnProfile: true, section: 'details', order: start + 1 },
   { key: 'kids', label: 'Kids', type: 'select', options: ['None', 'None, open to it', 'Have kids', 'Have kids, want more', 'Prefer not to say'], filterable: true, showOnProfile: true, section: 'details', order: start + 2 },
   { key: 'smoking', label: 'Smoking', type: 'select', options: ['Never', 'Sometimes', 'Regularly'], filterable: true, showOnProfile: true, section: 'details', order: start + 3 },
@@ -255,7 +257,9 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
     const lineIdx = big && i < 9 ? i : Math.floor(r() * LINES.length);
     const fields: Member['fields'] = {};
     for (const f of fieldDefs) {
-      if (f.key === 'hsv_status') fields[f.key] = pick(r, [['HSV-1'], ['HSV-2'], ['HSV-2'], ['HSV-1', 'HSV-2'], ['HSV-2', 'HPV'], ['HSV-2', 'Other'], ['Herpes (type unsure)'], ['Prefer not to say']]);
+      // Marital status came later: chosen without the random stream, so the rest of the demo data stays the same.
+      if (f.key === MARITAL_KEY) fields[f.key] = ['Single', 'Divorced', 'Single', 'Separated', 'Single', 'Widowed'][i % 6];
+      else if (f.key === 'hsv_status') fields[f.key] = pick(r, [['HSV-1'], ['HSV-2'], ['HSV-2'], ['HSV-1', 'HSV-2'], ['HSV-2', 'HPV'], ['HSV-2', 'Other'], ['Herpes (type unsure)'], ['Prefer not to say']]);
       else if (f.type === 'select' && f.options) fields[f.key] = pick(r, f.options);
       else if (f.type === 'height') fields[f.key] = (gender === 'man' ? 170 : 155) + ((i * 37) % 23);
       else if (f.type === 'multiselect' && f.options) fields[f.key] = some(r, f.options.filter((o) => o !== 'Prefer not to say'), f.key === 'interests' || f.key === 'game_genres' ? 3 + Math.floor(r() * 3) : 1);

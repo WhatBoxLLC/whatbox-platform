@@ -8,6 +8,7 @@ import { takedownLookups, takedownSpamHints } from './takedown';
 import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import { normalizeFieldValue } from './seed';
+import { profileCompletion } from './completion';
 import {
   buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
 } from './analytics';
@@ -908,6 +909,7 @@ export class Platform {
       subscription: await this.currentSub(ctx),
       photos: photos.map((p) => this.photoView(ctx, p, { owner: true })),
       limits: PHOTO_LIMITS,
+      completion: profileCompletion(ctx.site, ctx.me, { hasMainPhoto: photos.some((p) => p.kind === 'main' && p.status !== 'rejected') }),
     };
   }
 

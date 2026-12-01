@@ -2,8 +2,9 @@
 // Numbers come from each site's own database; traffic is WhatBox's own cookieless count of the public pages.
 import { addDays, ApiError, REPORT_TIME_ZONE_LABEL, type AdminApi, type KpiDay, type KpiDetail, type KpiMetric, type NetworkDashboard, type SiteDashboard } from '@whatbox/core';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, View } from 'react-native';
 import Svg, { Line, Path } from 'react-native-svg';
+import { storage } from '../lib/storage';
 import { Avatar, Badge, Btn, Card, ErrorText, H, Icon, Loading, Notice, PhotoTile, Segmented, Txt, useTheme, useWide } from './kit';
 
 type Days = '1' | '7' | '30' | '90';
@@ -22,8 +23,25 @@ const CHARTS: { key: KpiMetric; title: string; unit: [string, string]; hint?: st
   { key: 'moderation', title: 'New moderation items', unit: ['item', 'items'], hint: 'Flags raised each day. Import flags are left out.' },
 ];
 
+// The chosen range (Today, 7 days...) is kept on this device and carries across every admin screen and site
+// until the admin picks another one.
+const PERIOD_KEY = 'whatbox.admin.dashboardDays';
+const isDays = (v: unknown): v is Days => PERIODS.some((p) => p.value === v);
+let rememberedDays: Days | null = (() => {
+  if (Platform.OS !== 'web') return null;
+  try { const v = globalThis.localStorage?.getItem(PERIOD_KEY); return isDays(v) ? v : null; } catch { return null; }
+})();
+
 function usePeriod<T>(load: (days: number) => Promise<T>, deps: unknown[]) {
-  const [days, setDays] = useState<Days>('30');
+  const [days, setDaysState] = useState<Days>(rememberedDays ?? '30');
+  // iOS/Android storage is async: pick up the saved range on first open.
+  useEffect(() => {
+    if (rememberedDays) return;
+    let live = true;
+    storage.get(PERIOD_KEY).then((v) => { if (live && isDays(v) && !rememberedDays) { rememberedDays = v; setDaysState(v); } });
+    return () => { live = false; };
+  }, []);
+  const setDays = (d: Days) => { rememberedDays = d; setDaysState(d); void storage.set(PERIOD_KEY, d); };
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {

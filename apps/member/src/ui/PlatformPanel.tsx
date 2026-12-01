@@ -3,7 +3,7 @@
 // WhatBoxAiPanel is the shared WhatBox AI photo service, its own item in the admin menu.
 // Only platform admins reach these; the API checks again.
 import {
-  ApiError, type AdminApi, type AdminUser, type AiCallerRow, type AiOverview, type PlatformAccountRow, type PlatformOverview, type PlatformSiteRow, type SiteMode, type UsageKind,
+  ApiError, countryName, DEFAULT_HIGH_RISK_COUNTRIES, type AdminApi, type AdminUser, type AiCallerRow, type AiOverview, type PlatformAccountRow, type PlatformOverview, type PlatformSiteRow, type SiteMode, type UsageKind,
 } from '@whatbox/core';
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
@@ -149,6 +149,8 @@ function NewAccount({ api, run }: { api: AdminApi; run: Run }) {
   );
 }
 
+const parseCodes = (v: string) => v.split(/[\s,]+/).map((c) => c.trim().toUpperCase()).filter(Boolean);
+
 function SiteRow({ api, s, ov, run }: { api: AdminApi; s: PlatformSiteRow; ov: PlatformOverview; run: Run }) {
   const owners = ov.owners;
   const t = useTheme();
@@ -161,6 +163,8 @@ function SiteRow({ api, s, ov, run }: { api: AdminApi; s: PlatformSiteRow; ov: P
   const [base, setBase] = useState(String(s.licensing.baseMonthlyCents / 100));
   const [rates, setRates] = useState<Record<string, string>>(Object.fromEntries(USAGE.map((u) => [u.kind, String(s.licensing.ratesCents[u.kind] ?? 0)])));
   const [aiCheck, setAiCheck] = useState(s.aiPhotoCheck);
+  const [highRisk, setHighRisk] = useState(s.highRiskCountries.join(', '));
+  const [highRiskDefault, setHighRiskDefault] = useState(s.highRiskDefault);
   const ownerNames = s.ownerIds.map((id) => owners.find((o) => o.id === id)?.name ?? id).join(', ');
   const suspended = s.status === 'suspended';
   return (
@@ -170,6 +174,7 @@ function SiteRow({ api, s, ov, run }: { api: AdminApi; s: PlatformSiteRow; ov: P
         <Badge label={s.mode} />
         {suspended ? <Badge label="Suspended" tone="alert" /> : null}
         {s.aiPhotoCheck ? <Badge label="Photo AI on" tone="online" /> : null}
+        {s.highRiskCountries.length ? null : <Badge label="Country suspend off" tone="dark" />}
         <View style={{ marginLeft: 'auto' }}><Txt bold>{s.licensing.owned ? 'Free' : money(s.estimateCents)}</Txt></View>
       </View>
       <Txt sub size={14}>{s.domains.join(' · ') || 'No domain yet'} · {s.members.toLocaleString()} members · Owner: {ownerNames || 'none'}</Txt>
@@ -186,6 +191,12 @@ function SiteRow({ api, s, ov, run }: { api: AdminApi; s: PlatformSiteRow; ov: P
           <ChipPicker label="Owner account" options={ov.accounts.map((a) => a.name)} value={target?.name} onChange={(v: string) => setAccountId(ov.accounts.find((a) => a.name === v)?.id ?? '')} />
           {accountId && accountId !== s.accountId ? <Notice tone="warn">{`Moving ${s.name} to ${target?.name}: owner logins of its current account lose access right away.${target?.free ? ' It will no longer be billed.' : ''}`}</Notice> : null}
           <Toggle label="Check new photos with WhatBox AI" hint={owned ? 'Finds explicit photos and phone numbers, emails, handles or QR codes in photos. Free on WhatBox sites.' : 'Finds explicit photos and contact info in photos. Billed per photo at the rate below.'} value={aiCheck} onChange={setAiCheck} />
+          <Toggle label="Use WhatBox's default high-risk country list" hint={`Sign-ins from these countries are suspended at once: ${DEFAULT_HIGH_RISK_COUNTRIES.map(countryName).join(', ')}.`}
+            value={highRiskDefault} onChange={(v: boolean) => { setHighRiskDefault(v); if (v) setHighRisk(DEFAULT_HIGH_RISK_COUNTRIES.join(', ')); }} />
+          {!highRiskDefault ? (
+            <Field label="Suspend sign-ins from these countries" value={highRisk} onChangeText={setHighRisk}
+              hint={`Two-letter codes, comma-separated (NG, GH, TG). Leave empty to turn this off for ${s.name}. ${parseCodes(highRisk).map(countryName).join(', ')}`} />
+          ) : null}
           {!owned ? (
             <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
               <View style={{ width: 150 }}><Field label="Base fee ($/mo)" keyboardType="decimal-pad" value={base} onChangeText={setBase} /></View>
@@ -198,6 +209,7 @@ function SiteRow({ api, s, ov, run }: { api: AdminApi; s: PlatformSiteRow; ov: P
           ) : null}
           <Btn size="sm" label="Save" style={{ alignSelf: 'flex-start' }} onPress={() => run(() => api.platformUpdateSite(s.id, {
             name, domains: domains.split(',').map((d) => d.trim()).filter(Boolean), aiPhotoCheck: aiCheck,
+            highRiskCountries: highRiskDefault ? null : parseCodes(highRisk),
             ...(accountId && accountId !== s.accountId ? { accountId } : {}),
             licensing: { owned, baseMonthlyCents: Math.round(Number(base) * 100) || 0, ratesCents: Object.fromEntries(USAGE.map((u) => [u.kind, Number(rates[u.kind]) || 0])) },
           }), true).then((ok) => ok && setOpen(false))} />

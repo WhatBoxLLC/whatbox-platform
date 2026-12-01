@@ -1,7 +1,7 @@
 // Domain types shared by the API, the member app and the public site.
 // Control-plane records (sites, admins) live in the shared control database.
 // Everything under "Per-site records" lives in that site's own database.
-import type { MemberNetwork, RiskFlag } from './network-risk';
+import type { MemberNetwork, RiskFlag, Suspension } from './network-risk';
 
 export type SiteMode = 'standard' | 'sensitive' | 'adult';
 export type ClientPlatform = 'web' | 'ios' | 'android';
@@ -61,6 +61,9 @@ export interface SiteSettings {
   // Check each new photo with WhatBox AI (adult content, contact info, QR codes). Set by WhatBox in
   // Platform Admin. Unset means on for WhatBox's own sites and off for licensed sites, which pay per photo.
   aiPhotoCheck?: boolean;
+  /** Sign-ins from these countries (ISO codes) suspend the account at once. Unset means
+   *  DEFAULT_HIGH_RISK_COUNTRIES; an empty list turns the rule off. Set by WhatBox in Platform Admin. */
+  highRiskCountries?: string[];
   membership: MembershipSettings;
   billingDescriptor: string;
   messageLimits: {
@@ -199,6 +202,10 @@ export interface PlatformSiteRow {
   id: string; slug: string; name: string; mode: SiteMode; status: SiteStatus; domains: string[]; ownerIds: string[]; accountId?: string;
   members: number; usage: Partial<Record<UsageKind, number>>; licensing: SiteLicensing; estimateCents: number;
   aiPhotoCheck: boolean; // WhatBox AI checks this site's new photos
+  /** Sign-ins from these countries suspend the account (see countryRule). */
+  highRiskCountries: string[];
+  /** true while the site uses the built-in default list. */
+  highRiskDefault: boolean;
 }
 // Who changed what in the admin tools. Ids only: no member names, contact details or message text.
 export interface AuditEntry { id: string; at: string; actorId: string; actorEmail: string; siteId?: string; action: string; target?: string; detail?: string }
@@ -325,7 +332,15 @@ export interface Member {
   /** Countries and network types seen at sign-in, derived from the IP with a local database. The IP is never kept. */
   network?: MemberNetwork;
   /** Risk review state: the open moderation item, and the flags an admin last marked as fine. */
-  risk?: { openItemId?: string; clearedKey?: string; /** accounts that signed up from the same address within weeks (old-site check) */ sharedSignup?: number };
+  risk?: {
+    openItemId?: string; clearedKey?: string; /** accounts that signed up from the same address within weeks (old-site check) */ sharedSignup?: number;
+    /** High-risk countries an admin allowed for this member (reinstated them, or marked a review fine). */
+    allowCountries?: string[];
+    /** A sign-in from a high-risk country that was put up for review instead of suspended (VPN or traveler). */
+    countryReview?: { country: string; text: string; reasons: string[] };
+  };
+  /** Why the account is suspended: the high-risk country rule or an admin. Cleared on reinstate. */
+  suspension?: Suspension;
   createdAt: string;
   lastActiveAt: string;
   /** When contacts were last sent a safety notice about this member (sent once). */
@@ -843,6 +858,8 @@ export interface AdminMemberRow {
   reports: number;
   /** Hints from where they sign in (country mismatch, Tor, VPN or hosting). For review, never automatic. */
   flags: RiskFlag[];
+  /** Why they are suspended, when they are. */
+  suspension?: Suspension;
 }
 
 export interface AdminMemberProfile {
@@ -868,6 +885,10 @@ export interface AdminMemberProfile {
   reports: { count: number; recent: { reason: string; at: string; reporterName: string; about?: 'message' | 'photo' }[] };
   /** Set once their contacts were sent a safety notice. */
   safetyNoticeAt?: string;
+  /** Why they are suspended, when they are (the high-risk country rule or an admin). */
+  suspension?: Suspension;
+  /** High-risk countries an admin allowed for this member. */
+  allowCountries?: string[];
   flags: RiskFlag[];
   /** Where they sign in from, by country and network type (derived; the IP is never kept). */
   network?: { countries: { code: string; name: string; count: number; lastAt: string }[]; hosting?: { org: string; lastAt: string }; torAt?: string };

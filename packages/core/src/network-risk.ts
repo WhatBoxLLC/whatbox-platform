@@ -5,7 +5,8 @@
 // Risk hints from where a member signs in. At each sign-in the API looks the IP up in a local database
 // (no member IP is ever sent to an outside service) and keeps only what it derives: the country and
 // whether the network is Tor or a hosting provider. The IP itself is never stored.
-// Flags are hints for a person to review in Owner Admin. Nothing here blocks or suspends anyone.
+// Flags are hints for a person to review in Owner Admin. The one exception is countryRule() below: a
+// sign-in from a country on the site's high-risk list suspends the account at once (Jeff, Dec 1 2026).
 import { countryName } from './geo';
 import type { Member } from './types';
 
@@ -96,8 +97,11 @@ export function pruneNetwork(n: MemberNetwork | undefined, now: Date): MemberNet
 const name = (code: string) => countryName(code);
 /** Puerto Rico, Guam and the other US territories count as the US. */
 const US_TERRITORIES = new Set(['US', 'PR', 'GU', 'VI', 'AS', 'MP', 'UM']);
-/** Countries most romance scams are run from (FBI and FTC reports). Only counted on top of a mismatch. */
-const SCAM_HUBS = new Set(['NG', 'GH', 'TG', 'BJ', 'CI', 'CM', 'SN']);
+/** Countries most romance scams are run from (FBI and FTC reports): Nigeria, Ghana, Togo, Benin,
+ *  Côte d'Ivoire, Cameroon and Senegal. As a flag, only counted on top of a mismatch. It is also the default
+ *  list for countryRule(); Platform Admin can change the list per site. */
+export const DEFAULT_HIGH_RISK_COUNTRIES = ['NG', 'GH', 'TG', 'BJ', 'CI', 'CM', 'SN'];
+const SCAM_HUBS = new Set(DEFAULT_HIGH_RISK_COUNTRIES);
 const list = (codes: string[]) => codes.length <= 1 ? codes.map(name).join('') : codes.slice(0, -1).map(name).join(', ') + ' and ' + name(codes[codes.length - 1]);
 
 /**
@@ -164,6 +168,58 @@ function networkFlags(m: Pick<Member, 'country' | 'network'>): RiskFlag[] {
   if (n.torAt) out.push({ code: 'tor', review: true, text: 'Signed in over Tor, which hides where they really are.' });
   if (n.hosting) out.push({ code: 'hosting', review: false, text: `Signed in from a hosting or VPN network (${n.hosting.org}). Common for bots, but many honest people use a VPN.` });
   return out;
+}
+
+// ---------------- High-risk countries: suspend at sign-in ----------------
+
+/** Why an account is suspended, shown to admins. by is 'auto' for the country rule, or the admin's email. */
+export interface Suspension {
+  at: string;
+  by: string;
+  /** 'country': the high-risk country rule; otherwise the admin's reason. */
+  reason: 'country' | 'scam' | 'safety' | 'other';
+  country?: string;
+  text: string;
+}
+
+export type CountryRuleResult =
+  | { action: 'suspend'; country: string; text: string }
+  | { action: 'review'; country: string; text: string; reasons: string[] };
+
+/** Days an account must exist, with an earlier sign-in from its home country, to count as a possible traveler. */
+export const TRAVELER_MIN_DAYS = 14;
+
+/**
+ * What to do with a sign-in from a high-risk country. Runs before the sign-in is added to the record.
+ * - Not on the list, a relay (no country), or Tor (the exit node's country is random): nothing.
+ * - Countries an admin already allowed for this member (they reinstated them, or marked it fine): nothing.
+ * - Through a VPN or hosting network: review, not suspend. The network's country may not be where they are.
+ * - An established member (account TRAVELER_MIN_DAYS+ old) whose profile country is not on the list and who
+ *   signed in from that home country in the last 180 days: possibly traveling, so review, not suspend.
+ * - Everyone else, new sign-ups included: suspend.
+ */
+export function countryRule(
+  m: Pick<Member, 'country' | 'network' | 'createdAt'> & { risk?: { allowCountries?: string[] } },
+  info: NetworkInfo, highRisk: string[], now: Date,
+): CountryRuleResult | null {
+  const c = (info.country ?? '').toUpperCase();
+  if (!c || info.tor || info.relay || !highRisk.includes(c)) return null;
+  if (m.risk?.allowCountries?.includes(c)) return null;
+  const where = name(c);
+  if (info.hosting) {
+    return { action: 'review', country: c, reasons: ['high-risk country', 'VPN or hosting'],
+      text: `Signed in through ${info.org ?? 'a hosting or VPN network'} located in ${where}, a high-risk country for romance scams. Not suspended automatically because it is a VPN or hosting network.` };
+  }
+  const home = (m.country ?? '').toUpperCase();
+  const prev = pruneNetwork(m.network, now);
+  const ageDays = (now.getTime() - Date.parse(m.createdAt)) / DAY_MS;
+  const homeNorm = US_TERRITORIES.has(home) ? 'US' : home;
+  const signedInAtHome = !!home && !!prev?.countries.some((x) => (US_TERRITORIES.has(x.code) ? 'US' : x.code) === homeNorm);
+  if (home && !highRisk.includes(home) && signedInAtHome && ageDays >= TRAVELER_MIN_DAYS) {
+    return { action: 'review', country: c, reasons: ['high-risk country', 'possible traveler'],
+      text: `Signed in from ${where}, a high-risk country for romance scams. Not suspended automatically because they have signed in from ${name(home)} before, so they may be traveling. It could also be a taken-over account.` };
+  }
+  return { action: 'suspend', country: c, text: `Suspended automatically: signed in from ${where}, a high-risk country for romance scams.` };
 }
 
 // ---------------- Writing hints (profile text) ----------------

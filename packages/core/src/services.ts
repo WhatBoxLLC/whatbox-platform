@@ -3,7 +3,7 @@
 import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, placeLabel, unitsForCountry } from './geo';
-import { type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence } from './network-risk';
+import { countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
 import { takedownLookups, takedownSpamHints } from './takedown';
 import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
@@ -121,6 +121,25 @@ const AI_FLAG_LABEL: Record<string, string> = {
 };
 
 // WhatBox's own sites check photos by default (free); licensed sites opt in and pay per photo.
+/** Countries whose sign-ins suspend the account on this site. */
+export function highRiskCountries(site: Site): string[] {
+  return site.settings.highRiskCountries ?? DEFAULT_HIGH_RISK_COUNTRIES;
+}
+
+/** The risk review key: the flags' key plus a pending high-risk-country review, so "Looks fine" quiets both. */
+function riskReviewKey(m: Member): string {
+  const cr = m.risk?.countryReview;
+  return [riskKey(m), cr ? `cr:${cr.country}` : ''].filter(Boolean).join('#');
+}
+
+/** "Looks fine" on a possible-scammer item: quiets these flags, and allows a reviewed high-risk country from now on. */
+function riskCleared(m: Member): Member['risk'] {
+  const cr = m.risk?.countryReview;
+  const allow = cr ? [...new Set([...(m.risk?.allowCountries ?? []), cr.country])] : m.risk?.allowCountries;
+  const risk = { ...m.risk, openItemId: undefined, countryReview: undefined, ...(allow ? { allowCountries: allow } : {}) };
+  return { ...risk, clearedKey: riskKey({ ...m, risk }) };
+}
+
 export function aiPhotoCheckOn(site: Site): boolean {
   return site.settings.aiPhotoCheck ?? (site.licensing?.owned ?? false);
 }
@@ -326,21 +345,50 @@ export class Platform {
     try {
       const info = await this.deps.ipIntel.lookup(ip);
       if (!info || (!info.country && !info.hosting && !info.tor)) return;
+      const rule = countryRule(member, info, highRiskCountries(site), this.now());
       member.network = noteSignIn(member.network, info, this.now());
+      if (rule?.action === 'suspend') {
+        await this.autoSuspend(site, repo, member, rule.country, rule.text);
+        return;
+      }
+      if (rule?.action === 'review' && member.risk?.countryReview?.country !== rule.country) {
+        member.risk = { ...member.risk, countryReview: { country: rule.country, text: rule.text, reasons: rule.reasons } };
+      }
       await this.checkRisk(site, repo, member);
       await repo.saveMember(member);
     } catch (e) { console.error('[network]', site.id, (e as Error).message); }
   }
 
+  /** The high-risk country rule: suspends at sign-in, signs every device out, and records why for the admins.
+   *  Changes `member` in place, so the sign-in that called it is refused. */
+  private async autoSuspend(site: Site, repo: SiteRepo, member: Member, country: string, text: string) {
+    member.status = 'suspended';
+    member.suspension = { at: this.iso(), by: 'auto', reason: 'country', country, text };
+    // a pending possible-scammer item is settled by this; nothing is left for a person to do
+    if (member.risk?.openItemId) {
+      const open = await repo.getModeration(member.risk.openItemId);
+      if (open?.status === 'pending') await repo.saveModeration({ ...open, status: 'rejected', decidedAt: this.iso(), decidedBy: 'Automatic: high-risk country' });
+      member.risk = { ...member.risk, openItemId: undefined };
+    }
+    await repo.saveMember(member);
+    await repo.deleteSessionsOf(member.id);
+    try {
+      await this.deps.control.audit({ id: randomId('aud_'), at: this.iso(), actorId: 'system', actorEmail: 'Automatic rule', siteId: site.id, action: 'member.auto_suspend', target: member.id, detail: `signed in from ${countryName(country)} (${country})` });
+    } catch (e) { console.error('[audit] write failed', (e as Error).message); }
+    this.changed();
+  }
+
   /** Puts a member in the moderation queue when their review flags are new. Saves the item, not the member. */
   private async checkRisk(site: Site, repo: SiteRepo, member: Member) {
-    const key = riskKey(member);
+    const key = riskReviewKey(member);
     if (!key || key === member.risk?.clearedKey) return;
+    const cr = member.risk?.countryReview;
     const all = riskFlags(member), flags = all.filter((f) => f.review);
     const open = member.risk?.openItemId ? await repo.getModeration(member.risk.openItemId) : null;
-    const reasons = riskReasons(all);
-    const summary = flags.map((f) => f.text).join(' ');
-    const confidence = riskConfidence(all) ?? 'low';
+    const reasons = [...new Set([...(cr?.reasons ?? []), ...riskReasons(all)])];
+    const summary = [cr?.text, ...flags.map((f) => f.text)].filter(Boolean).join(' ');
+    // a high-risk country sign-in that wasn't suspended (VPN or traveler) goes to the top of the queue
+    const confidence = cr ? 'high' : riskConfidence(all) ?? 'low';
     if (open && open.status === 'pending') {
       if (open.summary !== summary || open.confidence !== confidence) await repo.saveModeration({ ...open, summary, reasons, confidence });
       return;
@@ -1044,8 +1092,12 @@ export class Platform {
       }
     }
     const aiFlags = (ai?.contactKinds ?? []).map((k) => AI_FLAG_LABEL[k] ?? `${k} in photo`);
+    // Passed WhatBox AI: checked (not an outage), no contact info, and not adult content (suggestive is fine
+    // only on adult sites; explicit always waits for a person). These go live without the queue.
+    const passed = !!ai && !aiFlags.length && rating !== 'explicit'
+      && (rating === 'safe' || (rating === 'suggestive' && ctx.site.settings.mode === 'adult'));
     const photo: Photo = {
-      id, memberId: ctx.me.id, kind: input.kind, rating, status: 'pending',
+      id, memberId: ctx.me.id, kind: input.kind, rating, status: passed ? 'approved' : 'pending',
       url: blobKey ? undefined : input.url, blobKey, tone: input.tone, sort: Date.now(), createdAt: this.iso(),
       ...(consent ? { consent } : {}),
       ...(ai ? { aiRating: ai.rating } : {}), ...(aiFlags.length ? { aiFlags } : {}),
@@ -1054,10 +1106,13 @@ export class Platform {
     const reasons = ['new upload', ...aiFlags];
     if (ai && ai.rating !== marked) reasons.push(`WhatBox AI rated it ${ai.rating}`);
     if (aiNote) reasons.push(aiNote);
+    if (passed) reasons.push('passed WhatBox AI');
+    // Passed photos are recorded as already approved, so admins can still find and remove them later.
     await ctx.repo.saveModeration({
       id: randomId('mod_'), kind: 'photo', refId: photo.id, memberId: ctx.me.id,
       summary: `New ${input.kind} photo, marked ${marked}${ai ? `; WhatBox AI: ${ai.rating}${aiFlags.length ? ', contact info' : ''}` : ''}`,
-      reasons, status: 'pending', createdAt: this.iso(),
+      reasons, status: passed ? 'approved' : 'pending', createdAt: this.iso(),
+      ...(passed ? { decidedAt: this.iso(), decidedBy: 'WhatBox AI' } : {}),
     });
     this.changed();
     return this.myProfile(ctx);
@@ -2208,10 +2263,10 @@ export class Platform {
     } else if (item.kind === 'member' && decision === 'reject') {
       // "Suspend account": the admin's call, never automatic
       const m = await repo.getMember(item.memberId);
-      if (m) await repo.saveMember({ ...m, status: 'suspended' });
+      if (m) await repo.saveMember({ ...m, status: 'suspended', suspension: this.adminSuspension(admin, 'other', 'Suspended from the moderation queue (account review).') });
     } else if (item.kind === 'report' && decision === 'approve') {
       const m = await repo.getMember(item.memberId);
-      if (m) await repo.saveMember({ ...m, status: 'suspended' });
+      if (m) await repo.saveMember({ ...m, status: 'suspended', suspension: this.adminSuspension(admin, 'safety', 'Suspended from the moderation queue (member report).') });
     } else if (item.kind === 'profile' && decision === 'reject') {
       const m = await repo.getMember(item.memberId);
       if (m) await repo.saveMember({ ...m, about: '' });
@@ -2219,8 +2274,8 @@ export class Platform {
       // approve = looks fine: these flags stay quiet until something new shows up. reject = suspend.
       const m = await repo.getMember(item.memberId);
       if (m) {
-        const risk = { ...m.risk, openItemId: undefined, ...(decision === 'approve' ? { clearedKey: riskKey(m) } : {}) };
-        await repo.saveMember({ ...m, risk, ...(decision === 'reject' ? { status: 'suspended' as const } : {}) });
+        const risk = decision === 'approve' ? riskCleared(m) : { ...m.risk, openItemId: undefined };
+        await repo.saveMember({ ...m, risk, ...(decision === 'reject' ? { status: 'suspended' as const, suspension: this.adminSuspension(admin, 'scam', 'Suspended from the moderation queue (possible scammer).') } : {}) });
       }
     }
     await repo.saveModeration({ ...item, status, decidedAt: this.iso(), decidedBy: admin.email });
@@ -2255,8 +2310,8 @@ export class Platform {
       for (const item of items) {
         const m = await repo.getMember(item.memberId);
         if (m) {
-          const risk = { ...m.risk, openItemId: undefined, ...(decision === 'approve' ? { clearedKey: riskKey(m) } : {}) };
-          await repo.saveMember({ ...m, risk, ...(decision === 'reject' && m.status === 'active' ? { status: 'suspended' as const } : {}) });
+          const risk = decision === 'approve' ? riskCleared(m) : { ...m.risk, openItemId: undefined };
+          await repo.saveMember({ ...m, risk, ...(decision === 'reject' && m.status === 'active' ? { status: 'suspended' as const, suspension: this.adminSuspension(admin, 'scam', `Suspended with the ${confidence}-confidence possible-scammer group.`) } : {}) });
         }
         await repo.saveModeration({ ...item, status: decision === 'approve' ? 'approved' : 'rejected', decidedAt: this.iso(), decidedBy: `${admin.email} (bulk)` });
         done++;
@@ -2360,6 +2415,8 @@ export class Platform {
         .map((def) => ({ key: def.key, label: def.label, value: this.fieldText(ctx, def, m.fields[def.key]), hidden: def.showOnProfile === false })),
       reports: { count: await repo.countReports(m.id), recent },
       ...(m.safetyNoticeAt ? { safetyNoticeAt: m.safetyNoticeAt } : {}),
+      ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
+      ...(m.risk?.allowCountries?.length ? { allowCountries: m.risk.allowCountries } : {}),
     };
   }
 
@@ -2416,6 +2473,7 @@ export class Platform {
         id: m.id, displayName: m.displayName || '(unfinished signup)', age: ageFromBirthYear(m.birthYear, this.now()),
         city: m.city, status: m.status, ...this.deletionInfo(m), tier: this.tierOf(m), createdAt: m.createdAt, lastActiveAt: m.lastActiveAt,
         photoCount: photos.filter((p) => p.memberId === m.id).length, reports: await repo.countReports(m.id), flags: riskFlags(m),
+        ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
       });
     }
     return { total, page, rows: out };
@@ -2436,6 +2494,16 @@ export class Platform {
     let saved: Member = status === 'deleted'
       ? { ...m, status, deletedAt: m.deletedAt ?? this.iso(), deletedReason: m.deletedReason ?? 'admin' }
       : { ...m, status, deletedAt: undefined, deletedReason: undefined };
+    if (status === 'suspended' && m.status !== 'suspended') {
+      const label = { scam: 'possible scammer', safety: 'safety', other: 'other' }[opts.reason ?? 'other'] ?? 'other';
+      saved.suspension = this.adminSuspension(admin, opts.reason ?? 'other', `Suspended by an admin (${label}).`);
+    }
+    if (status === 'active' && m.status === 'suspended') {
+      // Reinstating someone the country rule suspended means they're genuine: that country is allowed for them from now on.
+      const c = m.suspension?.reason === 'country' ? m.suspension.country : undefined;
+      saved.suspension = undefined;
+      if (c) saved.risk = { ...m.risk, allowCountries: [...new Set([...(m.risk?.allowCountries ?? []), c])] };
+    }
     if (status === 'suspended' && opts.notifyContacts && !m.safetyNoticeAt) {
       const msgs = (await repo.listMessagesInvolving(m.id)).filter((x) => !x.held);
       const ids = [...new Set(msgs.map((x) => (x.fromId === m.id ? x.toId : x.fromId)))];
@@ -2452,7 +2520,7 @@ export class Platform {
     }
     await repo.saveMember(saved);
     if (status !== 'active') await repo.deleteSessionsOf(m.id);
-    await this.audit(admin, 'member.status', site.id, memberId, [status, opts.reason, opts.notifyContacts ? `notice sent to ${notified}, ${noEmail} without email` : ''].filter(Boolean).join(', '));
+    await this.audit(admin, 'member.status', site.id, memberId, [status, opts.reason, m.suspension?.reason === 'country' && status === 'active' ? `allowed ${m.suspension.country}` : '', opts.notifyContacts ? `notice sent to ${notified}, ${noEmail} without email` : ''].filter(Boolean).join(', '));
     this.changed();
     return { ok: true, notified, noEmail };
   }
@@ -2787,6 +2855,10 @@ export class Platform {
 
   // ---------------- Audit log ----------------
 
+  private adminSuspension(admin: AdminUser, reason: Suspension['reason'], text: string): Suspension {
+    return { at: this.iso(), by: admin.email, reason, text };
+  }
+
   private async audit(admin: AdminUser, action: string, siteId?: string, target?: string, detail?: string) {
     try {
       await this.deps.control.audit({ id: randomId('aud_'), at: this.iso(), actorId: admin.id, actorEmail: admin.email, siteId, action, target, detail: detail?.slice(0, 300) });
@@ -2884,6 +2956,7 @@ export class Platform {
         id: site.id, slug: site.slug, name: site.name, mode: site.settings.mode, status: site.status ?? 'active',
         domains: site.domains, ownerIds: site.ownerIds, accountId: accountOfSite(site), members, usage: u, licensing, estimateCents: Platform.estimateCents(licensing, u),
         aiPhotoCheck: aiPhotoCheckOn(site),
+        highRiskCountries: highRiskCountries(site), highRiskDefault: site.settings.highRiskCountries === undefined,
       });
     }
     const owners = (await this.deps.control.listAdmins()).sort((a, b) => a.email.localeCompare(b.email));
@@ -2989,7 +3062,7 @@ export class Platform {
     return site;
   }
 
-  async platformUpdateSite(admin: AdminUser, siteId: string, patch: { name?: string; domains?: string[]; status?: SiteStatus; licensing?: Partial<SiteLicensing>; aiPhotoCheck?: boolean; accountId?: string }): Promise<Site> {
+  async platformUpdateSite(admin: AdminUser, siteId: string, patch: { name?: string; domains?: string[]; status?: SiteStatus; licensing?: Partial<SiteLicensing>; aiPhotoCheck?: boolean; accountId?: string; highRiskCountries?: string[] | null }): Promise<Site> {
     this.requirePlatform(admin);
     const site = await this.deps.control.getSite(siteId);
     if (!site) throw new RuleError('not_found', 'Site not found.', 404);
@@ -3026,6 +3099,19 @@ export class Platform {
       site.licensing = { owned: patch.licensing.owned ?? cur.owned, baseMonthlyCents: Math.round(base), ratesCents: rates };
     }
     if (patch.aiPhotoCheck !== undefined) site.settings = { ...site.settings, aiPhotoCheck: !!patch.aiPhotoCheck };
+    if (patch.highRiskCountries !== undefined) {
+      // null: back to the default list. [] turns the rule off for this site.
+      if (patch.highRiskCountries === null) {
+        const { highRiskCountries: _drop, ...rest } = site.settings;
+        site.settings = rest;
+      } else {
+        if (!Array.isArray(patch.highRiskCountries)) throw new RuleError('bad_countries', 'Give a list of country codes.');
+        const codes = [...new Set(patch.highRiskCountries.map((c) => String(c).trim().toUpperCase()).filter(Boolean))];
+        const bad = codes.filter((c) => !/^[A-Z]{2}$/.test(c) || countryName(c) === c || ['ZZ', 'EU', 'EZ', 'UN', 'UK', 'QO'].includes(c));
+        if (bad.length) throw new RuleError('bad_countries', `Not a country code: ${bad.join(', ')}. Use two-letter codes like NG, GH, TG.`);
+        site.settings = { ...site.settings, highRiskCountries: codes.sort() };
+      }
+    }
     await this.deps.control.saveSite(site);
     await this.audit(admin, patch.status ? `platform.site_${patch.status === 'suspended' ? 'suspend' : 'resume'}` : 'platform.site_update', site.id, undefined, describePatch(patch));
     this.changed();

@@ -1,0 +1,87 @@
+name: Apply moderation rules
+
+# Run by hand from the Actions tab. One-time clean-up of what is already on a site with today's rules:
+#   - active members who signed in from a high-risk country (Platform Admin's list for the site), whose
+#     old-site records put them there (waiting "scam-hub country" items), or whose profile says that
+#     country, are suspended; possible travelers and VPN users go to the queue instead
+#   - photos waiting for review that pass WhatBox AI are approved; never-checked ones are checked now
+# dry-run changes nothing and reports what would happen (counts only). Uses the import job's container.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment
+        type: choice
+        options: [dev, prod]
+        default: dev
+      site:
+        description: Site
+        type: choice
+        options: [afterh, hfriends, datealittle]
+        default: afterh
+      mode:
+        description: What to do
+        type: choice
+        options: [dry-run, apply]
+        default: dry-run
+      profile_country:
+        description: Also suspend members whose profile country is on the high-risk list
+        type: boolean
+        default: true
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: import-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: ${{ inputs.environment }}
+    env:
+      ENV: ${{ inputs.environment }}
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+      SITE: ${{ inputs.site }}
+      MODE: ${{ inputs.mode }}
+      PROFILE_COUNTRY: ${{ inputs.profile_country }}
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Storage account
+        run: |
+          acct=$(az resource list -g "$RG" --resource-type Microsoft.Storage/storageAccounts --query "[0].name" -o tsv)
+          key=$(az storage account keys list -g "$RG" -n "$acct" --query "[0].value" -o tsv)
+          echo "::add-mask::$key"
+          echo "AZURE_STORAGE_ACCOUNT=$acct" >> "$GITHUB_ENV"
+          echo "AZURE_STORAGE_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: Run the clean-up job
+        run: |
+          set -o pipefail
+          az extension add --name containerapp --upgrade --only-show-errors
+          job="whatbox-$ENV-import"
+          report="reports/rules-$SITE-${{ github.run_id }}.json"
+          args=(apply-rules --site "$SITE" --profile-country "$PROFILE_COUNTRY" --report-blob "$report")
+          [ "$MODE" = dry-run ] && args+=(--dry-run)
+          printf '%s\n' "${args[@]}" | jq -R . | jq -sc '{args: .}' > "$RUNNER_TEMP/next.json"
+          az storage blob upload --auth-mode key -c imports -n jobs/next.json -f "$RUNNER_TEMP/next.json" --overwrite -o none
+          exec=$(az containerapp job start -g "$RG" -n "$job" --query name -o tsv)
+          for i in $(seq 1 360); do
+            status=$(az containerapp job execution show -g "$RG" -n "$job" --job-execution-name "$exec" --query properties.status -o tsv)
+            echo "job: $status"
+            [ "$status" = "Succeeded" ] && break
+            [ "$status" = "Failed" ] && { echo "The job failed. Its log is in the container app job's execution history."; exit 1; }
+            sleep 10
+          done
+          [ "$status" = "Succeeded" ] || exit 1
+          az storage blob download --auth-mode key -c imports -n "$report" -f "$RUNNER_TEMP/report.json" -o none
+          echo "Report (counts only):"; cat "$RUNNER_TEMP/report.json"
+          { echo "### $MODE: $SITE on $ENV"; echo '```json'; cat "$RUNNER_TEMP/report.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

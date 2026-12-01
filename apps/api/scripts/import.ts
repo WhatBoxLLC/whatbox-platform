@@ -14,6 +14,10 @@
 //   risk-check  one-time clean-up: queues members whose old-site sign-in countries don't fit the
 //     country on their profile ("Sign-in location" in Moderation). Changes nothing else.
 //     npm run import -w @whatbox/api -- risk-check --site afterh --bundle <dir> [--bundle <dir>] [--dry-run]
+//   apply-rules  one-time clean-up with today's rules (Dec 2026): suspends active members who signed in
+//     from a high-risk country (or whose old-site records or profile country say so), and approves waiting
+//     photos that pass WhatBox AI (unchecked ones are checked now). No bundle needed. Try --dry-run first.
+//     npm run import -w @whatbox/api -- apply-rules --site afterh [--dry-run] [--profile-country false]
 //   Extracts look sign-in IPs up in DB-IP Lite (downloaded then; --no-ip-check skips it) and keep only
 //   the derived countries in the bundle, never the IPs.
 //
@@ -27,7 +31,7 @@ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { config } from '../src/config';
-import { closePools, keyProvider, pool } from '../src/db';
+import { closePools, createPlatform, keyProvider, pool } from '../src/db';
 import { WorldGeo } from '../src/geo';
 import { PgControlRepo, PgSiteRepo, siteDbName } from '../src/pg-repo';
 import { createPhotoStore } from '../src/photos';
@@ -94,7 +98,7 @@ async function argsFromBlob(): Promise<string[]> {
   const blob = importsContainer().getBlockBlobClient('jobs/next.json');
   const task = JSON.parse((await blob.downloadToBuffer()).toString('utf8')) as { args: string[] };
   await blob.delete(); // single use
-  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check", ...]}');
+  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules", ...]}');
   return task.args.map(String);
 }
 
@@ -161,8 +165,15 @@ async function argsFromBlob(): Promise<string[]> {
       else await output(await loadBundles(bundles, { site, repo, crypto, geo: new WorldGeo(), photos, now: new Date(), dryRun, deadSignups }));
     } else if (cmd === 'remove') {
       await output(await removeImported(repo, site, photos, dryRun));
+    } else if (cmd === 'apply-rules') {
+      const { platform } = createPlatform();
+      const fetchPhoto = async (url: string) => {
+        const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+        return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+      };
+      await output(await platform.applyRulesToExisting(site, { dryRun, profileCountry: a['profile-country']?.[0] !== 'false', fetchPhoto }));
     } else {
-      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check (see the top of scripts/import.ts)');
+      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules (see the top of scripts/import.ts)');
     }
   } finally {
     if (tmp) await rm(tmp, { recursive: true, force: true }); // the downloaded bundle holds member data

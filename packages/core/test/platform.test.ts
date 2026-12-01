@@ -585,6 +585,41 @@ test('WhatBox AI: suggestive rating sticks; contact info holds the photo for rev
   assert.equal((await admin.ai()).available, false);
 });
 
+test('WhatBox AI: a photo that passes goes live without the queue; suggestive waits on non-adult sites', async () => {
+  const t = await aiSignIn({ rating: 'safe', contactKinds: [] });
+  const me = await t.add({ kind: 'public', file });
+  const p = me.photos[me.photos.length - 1];
+  assert.equal(p.status, 'approved');
+  const admin = createLocalAdminApi(t.mp.platform);
+  const st = await admin.start(DEMO_PLATFORM_EMAIL);
+  admin.setToken((await admin.verify(st.challengeId, st.devCode!)).token);
+  assert.ok(!(await admin.moderation('site_afterh', 'pending')).some((i) => i.refId === p.id), 'not in the queue');
+  const done = (await admin.moderation('site_afterh', 'approved')).find((i) => i.refId === p.id)!;
+  assert.equal(done.decidedBy, 'WhatBox AI');
+  assert.ok(done.reasons.includes('passed WhatBox AI'));
+
+  const s = await aiSignIn({ rating: 'suggestive', contactKinds: [] });
+  const me2 = await s.add({ kind: 'public', file });
+  assert.equal(me2.photos[me2.photos.length - 1].status, 'pending');
+});
+
+test('clean-up: waiting photos never checked are sent to WhatBox AI and approved if they pass', async () => {
+  const t = await aiSignIn(new Error('down'));
+  const me = await t.add({ kind: 'public', file });
+  const p = me.photos[me.photos.length - 1];
+  assert.equal(p.status, 'pending');
+  const site = await t.mp.platform.resolveSite('afterh');
+  const dry = await t.mp.platform.applyRulesToExisting(site, { dryRun: true, fetchPhoto: async () => file.data });
+  assert.ok((dry.photos['not checked by WhatBox AI yet (will be checked now)'] ?? 0) >= 1);
+  // WhatBox AI is back: safe
+  (t.photoChecker as { check: unknown }).check = async () => ({ rating: 'safe', contactKinds: [] });
+  const r = await t.mp.platform.applyRulesToExisting(site, { dryRun: false, fetchPhoto: async () => file.data });
+  assert.ok((r.photos['passed WhatBox AI: approved'] ?? 0) >= 1);
+  const repo = t.mp.sites.get('site_afterh')!;
+  assert.equal((await repo.getPhoto(p.id))!.status, 'approved');
+  assert.equal((await repo.getPhoto(p.id))!.aiRating, 'safe');
+});
+
 test('WhatBox AI: an outage never blocks uploads; sites can turn checks off', async () => {
   const t = await aiSignIn(new Error('down'));
   await t.add({ kind: 'public', file });
@@ -594,6 +629,7 @@ test('WhatBox AI: an outage never blocks uploads; sites can turn checks off', as
   admin.setToken((await admin.verify(st.challengeId, st.devCode!)).token);
   const item = (await admin.moderation('site_afterh', 'pending')).find((i) => i.reasons.includes('WhatBox AI check unavailable'));
   assert.ok(item);
+  assert.equal((await t.mp.sites.get('site_afterh')!.getPhoto(item.refId))?.status, 'pending', 'no AI answer: a person still reviews it');
   await admin.platformUpdateSite('site_afterh', { aiPhotoCheck: false });
   const before = t.calls();
   await t.add({ kind: 'public', file });

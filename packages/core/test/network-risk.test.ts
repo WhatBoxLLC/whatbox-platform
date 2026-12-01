@@ -315,3 +315,45 @@ test('countryRule: imported history alone never suspends anyone', () => {
   // profile says Nigeria: no traveler exception
   assert.equal(countryRule({ ...legacy, country: 'NG' }, { country: 'NG' }, DEFAULT_HIGH_RISK_COUNTRIES, now)?.action, 'suspend');
 });
+
+test('clean-up: today\'s rules on members already here (dry run first, admin decisions respected)', async () => {
+  const { mp, site, repo } = await setup();
+  const base = (await repo.listAllMembers(500, 0)).rows.filter((m) => m.status === 'active' && m.profileComplete);
+  const [a, b, c, d, e] = base;
+  const old = new Date(Date.now() - 60 * 86_400_000).toISOString();
+  const at = new Date().toISOString();
+  // a: signed in here from Nigeria only
+  await repo.saveMember({ ...a, country: 'US', network: { countries: [{ code: 'NG', count: 2, lastAt: at }] } });
+  // b: old-site records put them in Ghana (waiting item)
+  await repo.saveMember({ ...b, country: 'US', network: undefined, risk: { openItemId: 'mod_b' } });
+  await repo.saveModeration({ id: 'mod_b', kind: 'risk', refId: b.id, memberId: b.id, summary: 'From the old site\'s records: Signs in from Ghana, but their profile says United States.', reasons: ['country mismatch', 'scam-hub country', 'old site'], confidence: 'medium', status: 'pending', createdAt: at });
+  // c: profile says Togo
+  await repo.saveMember({ ...c, country: 'TG', network: undefined });
+  // d: established US member seen at home, then Ghana: traveler, queued
+  await repo.saveMember({ ...d, country: 'US', createdAt: old, network: { countries: [{ code: 'GH', count: 1, lastAt: at }, { code: 'US', count: 9, lastAt: old }] } });
+  // e: Nigeria, but an admin already allowed it
+  await repo.saveMember({ ...e, country: 'US', network: { countries: [{ code: 'NG', count: 1, lastAt: at }] }, risk: { allowCountries: ['NG'] } });
+
+  const dry = await mp.platform.applyRulesToExisting(site, { dryRun: true, profileCountry: true });
+  assert.equal(dry.members['suspended: signed in here from a high-risk country'], 1);
+  assert.equal(dry.members['suspended: old site records show sign-ins from a high-risk country'], 1);
+  assert.equal(dry.members['suspended: profile country is a high-risk country'], 1);
+  assert.equal(dry.members['possible traveler (queued, not suspended)'], 1);
+  assert.deepEqual(dry.suspendedFrom, { NG: 1, GH: 1, TG: 1 });
+  assert.equal((await repo.getMember(a.id))!.status, 'active', 'a dry run changes nothing');
+
+  const noProfile = await mp.platform.applyRulesToExisting(site, { dryRun: true, profileCountry: false });
+  assert.equal(noProfile.members['suspended: profile country is a high-risk country'], undefined);
+
+  await mp.platform.applyRulesToExisting(site, { dryRun: false, profileCountry: true });
+  for (const x of [a, b, c]) assert.equal((await repo.getMember(x.id))!.suspension?.reason, 'country');
+  assert.equal((await repo.getMember(d.id))!.status, 'active');
+  assert.equal((await repo.getMember(e.id))!.status, 'active');
+  assert.equal((await repo.getModeration('mod_b'))!.status, 'rejected', 'the waiting item is settled');
+  const q = (await repo.listModeration('pending', { kind: 'risk' })).filter((i) => i.memberId === d.id);
+  assert.equal(q.length, 1);
+  assert.equal(q[0].confidence, 'high');
+  // safe to repeat
+  const again = await mp.platform.applyRulesToExisting(site, { dryRun: false, profileCountry: true });
+  assert.deepEqual(again.suspendedFrom, {});
+});

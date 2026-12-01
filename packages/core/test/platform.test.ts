@@ -603,6 +603,23 @@ test('WhatBox AI: a photo that passes goes live without the queue; suggestive wa
   assert.equal(me2.photos[me2.photos.length - 1].status, 'pending');
 });
 
+test('clean-up: waiting photos never checked are sent to WhatBox AI and approved if they pass', async () => {
+  const t = await aiSignIn(new Error('down'));
+  const me = await t.add({ kind: 'public', file });
+  const p = me.photos[me.photos.length - 1];
+  assert.equal(p.status, 'pending');
+  const site = await t.mp.platform.resolveSite('afterh');
+  const dry = await t.mp.platform.applyRulesToExisting(site, { dryRun: true, fetchPhoto: async () => file.data });
+  assert.ok((dry.photos['not checked by WhatBox AI yet (will be checked now)'] ?? 0) >= 1);
+  // WhatBox AI is back: safe
+  (t.photoChecker as { check: unknown }).check = async () => ({ rating: 'safe', contactKinds: [] });
+  const r = await t.mp.platform.applyRulesToExisting(site, { dryRun: false, fetchPhoto: async () => file.data });
+  assert.ok((r.photos['passed WhatBox AI: approved'] ?? 0) >= 1);
+  const repo = t.mp.sites.get('site_afterh')!;
+  assert.equal((await repo.getPhoto(p.id))!.status, 'approved');
+  assert.equal((await repo.getPhoto(p.id))!.aiRating, 'safe');
+});
+
 test('WhatBox AI: an outage never blocks uploads; sites can turn checks off', async () => {
   const t = await aiSignIn(new Error('down'));
   await t.add({ kind: 'public', file });

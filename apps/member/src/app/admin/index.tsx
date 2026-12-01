@@ -12,7 +12,7 @@ import { Image, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } 
 import Svg, { Circle } from 'react-native-svg';
 import { adminApi, IS_PREVIEW } from '../../lib/backend';
 import { storage } from '../../lib/storage';
-import { PlatformPanel } from '../../ui/PlatformPanel';
+import { PlatformPanel, WhatBoxAiPanel } from '../../ui/PlatformPanel';
 import { AuditList } from '../../ui/AuditList';
 import { NetworkDashboardView, SiteDashboardView, type OpenConversation } from '../../ui/Dashboard';
 import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
@@ -124,8 +124,10 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
   const [tab, setTab] = useState<Tab>('overview');
   const isPlatform = me.admin.role === 'platform';
   const [platformView, setPlatformView] = useState(isPlatform);
+  // Platform admins only: All sites and owners, or the shared WhatBox AI photo service.
+  const [platformPage, setPlatformPage] = useState<'all' | 'ai'>('all');
   const pickSite = (id: string) => { if (id === siteId && !platformView) return; if (!confirmLeave()) return; setSiteId(id); setPlatformView(false); };
-  const showPlatform = () => { if (!platformView && confirmLeave()) setPlatformView(true); };
+  const showPlatform = (page: 'all' | 'ai' = 'all') => { if (platformView && platformPage === page) return; if (!confirmLeave()) return; setPlatformPage(page); setPlatformView(true); };
   const [dashMember, setDashMember] = useState<string | null>(null);
   const [netMember, setNetMember] = useState<{ siteId: string; memberId: string } | null>(null);
   // A conversation opened from the dashboard's Messages sent list. It steps aside while a profile is open on top.
@@ -146,10 +148,17 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
     <View style={{ gap: 18 }}>
       <WhatBoxMark />
       {isPlatform ? (
-        <Pressable onPress={showPlatform} aria-current={platformView ? 'page' : undefined} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, minHeight: 42, borderRadius: 10, backgroundColor: platformView ? t.accentSoft : 'transparent' }}>
-          <Icon name="grid" size={18} color={platformView ? t.accent : t.sub} />
-          <Txt bold={platformView} size={15} color={platformView ? t.accent : t.ink}>All sites and owners</Txt>
-        </Pressable>
+        <View style={{ gap: 2 }}>
+          {([['all', 'All sites and owners', 'grid'], ['ai', 'WhatBox AI', 'image']] as const).map(([page, label, icon]) => {
+            const on = platformView && platformPage === page;
+            return (
+              <Pressable key={page} onPress={() => showPlatform(page)} aria-current={on ? 'page' : undefined} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, minHeight: 42, borderRadius: 10, backgroundColor: on ? t.accentSoft : 'transparent' }}>
+                <Icon name={icon} size={18} color={on ? t.accent : t.sub} />
+                <Txt bold={on} size={15} color={on ? t.accent : t.ink}>{label}</Txt>
+              </Pressable>
+            );
+          })}
+        </View>
       ) : null}
       <View style={{ gap: 6 }}>
         {me.sites.map((s, i) => (
@@ -191,7 +200,8 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
       ) : (
         <View style={{ backgroundColor: t.surface, borderBottomWidth: 1, borderColor: t.line, padding: 12, gap: 10 }}>
           <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
-            {isPlatform ? <Chip label="All sites" selected={platformView} onPress={showPlatform} /> : null}
+            {isPlatform ? <Chip label="All sites" selected={platformView && platformPage === 'all'} onPress={() => showPlatform('all')} /> : null}
+            {isPlatform ? <Chip label="WhatBox AI" selected={platformView && platformPage === 'ai'} onPress={() => showPlatform('ai')} /> : null}
             {me.sites.map((s) => <SitePill key={s.id} s={s} on={!platformView && s.id === siteId} onPress={() => pickSite(s.id)} />)}
           </ScrollView>
           {!platformView ? <ScrollView horizontal contentContainerStyle={{ gap: 6 }}>{TABS.map((tb) => <Chip key={tb.key} label={tb.label + (tb.key === 'moderation' && stats?.openModeration ? ` · ${stats.openModeration}` : '')} selected={tb.key === tab} onPress={() => pickTab(tb.key)} />)}</ScrollView> : null}
@@ -199,7 +209,12 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
       )}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: wide ? 32 : 16, paddingBottom: 64 }}>
         <View style={{ maxWidth: 1040, width: '100%', gap: 20 }}>
-          {platformView ? (
+          {platformView && platformPage === 'ai' ? (
+            <>
+              <H size={28}>WhatBox AI</H>
+              <WhatBoxAiPanel api={api} siteNames={Object.fromEntries(me.sites.map((s) => [s.id, s.name]))} />
+            </>
+          ) : platformView ? (
             <>
               <H size={28}>WhatBox platform</H>
               <NetworkDashboardView api={api} title="All sites at a glance" onPickSite={(id) => { pickSite(id); setTab('overview'); }}

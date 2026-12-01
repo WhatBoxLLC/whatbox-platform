@@ -1,6 +1,7 @@
 // WhatBox Platform Admin: every owner account (WhatBox's own first, then customers) with its sites,
-// usage, monthly estimate and owner logins; adding sites and accounts, domains, suspend, licensing, and the
-// shared WhatBox AI photo service. Only platform admins reach this; the API checks again.
+// usage, monthly estimate and owner logins; adding sites and accounts, domains, suspend and licensing.
+// WhatBoxAiPanel is the shared WhatBox AI photo service, its own item in the admin menu.
+// Only platform admins reach these; the API checks again.
 import {
   ApiError, type AdminApi, type AdminUser, type AiCallerRow, type AiOverview, type PlatformAccountRow, type PlatformOverview, type PlatformSiteRow, type SiteMode, type UsageKind,
 } from '@whatbox/core';
@@ -66,9 +67,6 @@ export function PlatformPanel({ api, onSitesChanged }: { api: AdminApi; onSitesC
         </Card>
       ) : null}
       <NewAccount api={api} run={run} />
-
-      <H size={20} level={2}>WhatBox AI</H>
-      <AiSection api={api} month={ov.month} siteNames={Object.fromEntries(ov.sites.map((s) => [s.id, s.name]))} />
 
       <Txt sub size={13}>{`WhatBox staff with full access to every account: ${ov.owners.filter((o) => o.role === 'platform').map((s) => s.email).join(', ')}. Owners sign in with a code sent to their email.`}</Txt>
 
@@ -288,6 +286,21 @@ function OwnerForm({ api, ov, account, owner, run, done }: { api: AdminApi; ov: 
 
 // The shared photo check service: the dating sites, WhatBox's other apps, and any outside site or app
 // that pays to use it. Keys are shown once, when made; WhatBox AI only keeps a fingerprint of them.
+export function WhatBoxAiPanel({ api, siteNames }: { api: AdminApi; siteNames: Record<string, string> }) {
+  const now = new Date().toISOString().slice(0, 7);
+  const [month, setMonth] = useState(now);
+  return (
+    <View style={{ gap: 20 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <Btn size="sm" kind="secondary" label="‹ Earlier" onPress={() => setMonth(shiftMonth(month, -1))} />
+        <Txt bold size={16}>{monthName(month)}</Txt>
+        {month < now ? <Btn size="sm" kind="secondary" label="Later ›" onPress={() => setMonth(shiftMonth(month, 1))} /> : null}
+      </View>
+      <AiSection api={api} month={month} siteNames={siteNames} />
+    </View>
+  );
+}
+
 function AiSection({ api, month, siteNames }: { api: AdminApi; month: string; siteNames: Record<string, string> }) {
   const t = useTheme();
   const [ai, setAi] = useState<AiOverview | null>(null);

@@ -8,7 +8,7 @@ import { lifestyleFields } from './couples';
 import { DEMO_GAMES, gamingFields } from './gaming';
 import type {
   AdminUser, ContentPage, Gender, Member, Message, ModerationItem, Photo, PrivateAccess, ProfileFieldDef, Site,
-  SiteSettings, Tier, View, Like, SiteEvent, EventRsvp,
+  SiteSettings, Tier, View, Like, SiteEvent, EventRsvp, Group, GroupMembership, GroupPost,
 } from './types';
 
 export const DEMO_MEMBER_EMAIL = 'alex@example.com';
@@ -103,6 +103,8 @@ export function seedSites(now: Date): Site[] {
       settings: settings({
         mode: 'sensitive', publicTeasers: false,
         billingDescriptor: 'WBX MEMBERSHIP',
+        // Demo and preview only: real sites start with groups off.
+        groups: { enabled: true, freeChat: false, paidShareContact: true },
       }),
       fields: [
         STATUS_FIELD,
@@ -226,6 +228,7 @@ export interface SiteSeed {
   members: Member[]; photos: Photo[]; likes: Like[]; views: View[]; messages: Message[];
   access: PrivateAccess[]; moderation: ModerationItem[]; pages: ContentPage[];
   events: SiteEvent[]; rsvps: EventRsvp[];
+  groups?: Group[]; groupMembers?: GroupMembership[]; groupPosts?: GroupPost[];
 }
 
 export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { emailHash: string; emailEnc: string } } = {}): SiteSeed {
@@ -399,7 +402,9 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
   if (big) byName('Priya').tier = 'vip';
   for (const msg of messages) msg.senderTier = members.find((m) => m.id === msg.fromId)?.tier ?? 'free';
   const { events, rsvps } = seedEvents(site, now, members);
-  return { members, photos, likes, views, messages, access, moderation, pages: seedPages(site, now), events, rsvps };
+  const groups = seedGroups(site, now, members);
+  events.push(...groups.events);
+  return { members, photos, likes, views, messages, access, moderation, pages: seedPages(site, now), events, rsvps, groups: groups.groups, groupMembers: groups.groupMembers, groupPosts: groups.groupPosts };
 }
 
 // Sample events (clearly placeholders) so the Events page has something to show in the demo.
@@ -430,6 +435,47 @@ function seedEvents(site: Site, now: Date, members: Member[]): { events: SiteEve
     });
   });
   return { events, rsvps };
+}
+
+// Sample regional groups (AfterH demo): Alex organizes one, one member is waiting to be let in.
+function seedGroups(site: Site, now: Date, members: Member[]) {
+  const out = { groups: [] as Group[], groupMembers: [] as GroupMembership[], groupPosts: [] as GroupPost[], events: [] as SiteEvent[] };
+  if (site.slug !== 'afterh') return out;
+  const at = (minsAgo: number) => new Date(now.getTime() - minsAgo * 60_000).toISOString();
+  const day = (d: number, h = 18) => { const x = new Date(now); x.setUTCDate(x.getUTCDate() + d); x.setUTCHours(h, 0, 0, 0); return x.toISOString(); };
+  const g = (id: string, slug: string, name: string, area: string, city: string, region: string, summary: string, description: string, meets: string): Group => ({
+    id, slug, name, area, city, region, country: 'US', summary, description, meets, questions: ['How did you hear about the group?'],
+    publicPage: true, status: 'active', createdAt: at(60 * 24 * 90), updatedAt: at(60 * 24 * 3),
+  });
+  out.groups.push(
+    g('grp_seed_frontrange', 'front-range-friends', 'Front Range Friends (sample)', 'Denver, Boulder and the Front Range', 'Denver', 'CO',
+      'Brunches, hikes and game nights for singles living with herpes.',
+      'A sample group for the demo. We meet a couple of times a month for brunch, hikes and game nights. Most of us are single; partners and friends are welcome at some events.\n\nNobody can see who is in the group, and an organizer lets each new person in.', 'About twice a month'),
+    g('grp_seed_dfw', 'dfw-friends', 'DFW Friends (sample)', 'Dallas-Fort Worth and North Texas', 'Dallas', 'TX',
+      'The long-running social group for Dallas-Fort Worth.',
+      'A sample listing for the demo. Monthly dinners, bowling and holiday parties across the Metroplex.', 'Monthly'),
+  );
+  const alex = members.find((m) => m.displayName === 'Alex');
+  const active = members.filter((m) => m.profileComplete && m !== alex);
+  if (!alex) return out;
+  const mem = (memberId: string, role: GroupMembership['role'], status: GroupMembership['status'], mins: number, answers: string[] = []): GroupMembership =>
+    ({ groupId: 'grp_seed_frontrange', memberId, role, status, answers, at: at(mins), ...(status === 'approved' ? { decidedAt: at(mins - 30), decidedBy: alex.id } : {}) });
+  out.groupMembers.push(mem(alex.id, 'owner', 'approved', 60 * 24 * 90));
+  active.slice(0, 8).forEach((m, i) => out.groupMembers.push(mem(m.id, i === 0 ? 'moderator' : 'member', 'approved', 60 * 24 * (40 - i))));
+  active.slice(8, 10).forEach((m, i) => out.groupMembers.push(mem(m.id, 'member', 'pending', 60 * (5 + i * 20), [i ? 'Saw the group on the AfterH groups page.' : 'A friend from the last brunch told me about it.'])));
+  out.groupPosts.push({ id: 'gp_seed_ann', groupId: 'grp_seed_frontrange', memberId: alex.id, kind: 'announcement', at: at(60 * 26),
+    body: 'Welcome to our new home on AfterH! Events and announcements are here now, so nobody has to find us through Facebook.\n\nDecember brunch is posted below. Say you are going to get the address.' });
+  const chat = [
+    [active[0], 'Who is up for the hike on Saturday if the weather holds?', 300], [active[1], 'Count me in. Bringing my dog if that is ok!', 280],
+    [alex, 'Dogs welcome. Meet at the trailhead at 9.', 260], [active[2], 'Just joined. Nice to meet everyone here instead of on Facebook.', 45],
+  ] as const;
+  chat.forEach(([m, body, mins], i) => out.groupPosts.push({ id: `gp_seed_chat_${i}`, groupId: 'grp_seed_frontrange', memberId: m.id, kind: 'chat', body, at: at(mins) }));
+  out.events.push({
+    id: 'ev_seed_group_brunch', title: 'December brunch (sample)', summary: 'Our monthly brunch. New faces always welcome.', details: 'Sample group event. Only Front Range Friends members see it.',
+    startsAt: day(10, 17), timezone: 'America/Denver', online: false, venue: 'Cafe on Larimer (sample)', address: '1500 Sample St, Denver, CO', city: 'Denver', region: 'CO', country: 'US',
+    price: 'Pay your own way', featured: false, status: 'published', groupId: 'grp_seed_frontrange', postedBy: alex.id, createdAt: at(60 * 26), updatedAt: at(60 * 26),
+  });
+  return out;
 }
 
 function seedPages(site: Site, now: Date): ContentPage[] {

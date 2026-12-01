@@ -26,30 +26,31 @@ test('groups: off by default, then join with approval; events and the public pag
   const joe = await member('joe.groups@example.com', 'Joe');
   const outsider = await member('out.groups@example.com', 'Outsider');
 
+  await admin.updateSite(SITE, { settings: { groups: { enabled: false, freeChat: false, paidShareContact: true } } });
   await assert.rejects(joe.api.groups(), /not available/);
   assert.equal((await joe.api.site()).groups, false);
   await admin.updateSite(SITE, { settings: { groups: { enabled: true, freeChat: false, paidShareContact: true } } });
   assert.equal((await joe.api.site()).groups, true);
 
-  await assert.rejects(admin.saveGroup(SITE, { name: 'DFW Friends', city: 'Dallas' }), /country/);
-  await assert.rejects(admin.saveGroup(SITE, { name: 'DFW Friends', city: 'Dallas', country: 'US', website: 'http://x.org' }), /https/);
+  await assert.rejects(admin.saveGroup(SITE, { name: 'North Texas Friends', city: 'Dallas' }), /country/);
+  await assert.rejects(admin.saveGroup(SITE, { name: 'North Texas Friends', city: 'Dallas', country: 'US', website: 'http://x.org' }), /https/);
   let rows = await admin.saveGroup(SITE, {
-    name: 'DFW Friends', area: 'Dallas-Fort Worth', city: 'Dallas', region: 'TX', country: 'us', summary: 'Social group for DFW',
+    name: 'North Texas Friends', area: 'Dallas-Fort Worth', city: 'Dallas', region: 'TX', country: 'us', summary: 'Social group for DFW',
     website: 'https://dfwfriends.org', questions: ['How did you hear about us?'],
   });
-  const g = rows[0];
-  assert.equal(g.slug, 'dfw-friends');
+  const g = rows.find((x) => x.name === 'North Texas Friends')!;
+  assert.equal(g.slug, 'north-texas-friends');
   assert.equal(g.country, 'US');
   rows = await admin.setGroupRole(SITE, g.id, mod.id, 'owner').then(() => admin.groups(SITE));
-  assert.equal(rows[0].moderators[0].memberId, mod.id);
+  assert.equal(rows.find((x) => x.id === g.id)!.moderators[0].memberId, mod.id);
 
   // Public directory: the group, never its people
-  const pub = await mp.platform.publicGroups(await admin.site(SITE));
-  assert.equal(pub[0].name, 'DFW Friends');
-  assert.equal(pub[0].website, 'https://dfwfriends.org');
-  assert.deepEqual(Object.keys(pub[0]).filter((k) => /member|moderator|owner|pending/i.test(k)), []);
+  const pub = (await mp.platform.publicGroups(await admin.site(SITE))).find((x) => x.name === 'North Texas Friends')!;
+  assert.equal(pub.website, 'https://dfwfriends.org');
+  assert.deepEqual(Object.keys(pub).filter((k) => /member|moderator|owner|pending/i.test(k)), []);
+  assert.equal((await joe.api.group('north-texas-friends')).id, g.id, 'public links use the slug');
   const list = await joe.api.groups();
-  assert.equal(list[0].myStatus, null);
+  assert.ok(list.every((x) => x.myStatus === null));
 
   await assert.rejects(joe.api.joinGroup(g.id, []), /Answer each question/);
   await assert.rejects(joe.api.joinGroup(g.id, ['text me 214-555-0199']), /contact details/);
@@ -63,7 +64,7 @@ test('groups: off by default, then join with approval; events and the public pag
   await assert.rejects(mod.api.saveGroupEvent(g.id, { title: 'Bowling night', startsAt: soon, city: 'Dallas', details: 'Call 214-555-0199' }), /contact details/);
   const gv = await mod.api.saveGroupEvent(g.id, { title: 'Bowling night', startsAt: soon, city: 'Dallas', address: '1 Main St' });
   const ev = gv.events[0];
-  assert.equal(ev.groupName, 'DFW Friends');
+  assert.equal(ev.groupName, 'North Texas Friends');
   assert.ok(!(await joe.api.events()).some((e) => e.id === ev.id), 'pending members do not see group events');
   await assert.rejects(outsider.api.event(ev.id), /not found/);
   await assert.rejects(outsider.api.rsvp(ev.id, 'going'), /not found/);
@@ -97,7 +98,7 @@ test('groups: off by default, then join with approval; events and the public pag
   // Hidden groups disappear for members and from the public directory
   await admin.saveGroup(SITE, { ...g, status: 'hidden' });
   await assert.rejects(joe.api.group(g.id), /not found/);
-  assert.equal((await mp.platform.publicGroups(await admin.site(SITE))).length, 0);
+  assert.ok(!(await mp.platform.publicGroups(await admin.site(SITE))).some((x) => x.slug === 'north-texas-friends'));
 });
 
 test('group chat: paid feature when the paywall is on; free members get two warnings, then a 7-day pause', async () => {
@@ -106,7 +107,7 @@ test('group chat: paid feature when the paywall is on; free members get two warn
   const free = await member('free.chat@example.com', 'Free');
   const paid = await member('paid.chat@example.com', 'Paid');
   await admin.updateSite(SITE, { settings: { groups: { enabled: true, freeChat: false, paidShareContact: true }, membership: { paywallEnabled: true } } });
-  const g = (await admin.saveGroup(SITE, { name: 'Houston Friends', city: 'Houston', region: 'TX', country: 'US' }))[0];
+  const g = (await admin.saveGroup(SITE, { name: 'Houston Friends', city: 'Houston', region: 'TX', country: 'US' })).find((x) => x.name === 'Houston Friends')!;
   await admin.setGroupRole(SITE, g.id, mod.id, 'moderator');
   await admin.setGroupRole(SITE, g.id, free.id, 'member');
   await admin.setGroupRole(SITE, g.id, paid.id, 'member');
@@ -154,7 +155,7 @@ test('group chat is open to everyone while the paywall is off, but contact detai
   const { admin, member } = await setup();
   const free = await member('free2.chat@example.com', 'Free');
   await admin.updateSite(SITE, { settings: { groups: { enabled: true, freeChat: false, paidShareContact: true }, membership: { paywallEnabled: false } } });
-  const g = (await admin.saveGroup(SITE, { name: 'Austin Friends', city: 'Austin', region: 'TX', country: 'US' }))[0];
+  const g = (await admin.saveGroup(SITE, { name: 'Austin Friends', city: 'Austin', region: 'TX', country: 'US' })).find((x) => x.name === 'Austin Friends')!;
   await admin.setGroupRole(SITE, g.id, free.id, 'member');
   await admin.setMemberTier(SITE, free.id, 'free');
   const chat = await free.api.postGroupChat(g.id, 'Hi everyone');

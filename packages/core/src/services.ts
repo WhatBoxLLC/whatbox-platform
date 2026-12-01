@@ -1493,7 +1493,9 @@ export class Platform {
 
   private async activeGroup(ctx: MemberCtx, id: string): Promise<Group> {
     this.requireGroups(ctx);
-    const g = await ctx.repo.getGroup(String(id ?? ''));
+    const key = String(id ?? '');
+    // Links from the public page use the group's web address (slug) instead of its id.
+    const g = (await ctx.repo.getGroup(key)) ?? (await ctx.repo.listGroups()).find((x) => x.slug === key) ?? null;
     if (!g || g.status !== 'active') throw new RuleError('not_found', 'Group not found.', 404);
     return g;
   }

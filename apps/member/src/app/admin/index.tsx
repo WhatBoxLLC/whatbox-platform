@@ -1,7 +1,7 @@
 // Owner Admin: one login, a site switcher, and per-site moderation, members, fields, pages and settings.
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
-  ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminEventRow, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
+  ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminConversationRow, type AdminMessageRow, type SuspendReason,
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
@@ -26,12 +26,13 @@ const ADMIN_THEME: SiteTheme = {
   accentSoft: '#E3ECEA', second: '#D98A5F', alert: '#9A4A2E', headingFont: 'Bricolage Grotesque', bodyFont: 'Figtree', radius: 10,
 };
 const TOKEN_KEY = 'whatbox.admin.token';
-type Tab = 'overview' | 'moderation' | 'members' | 'email' | 'fields' | 'events' | 'pages' | 'settings';
+type Tab = 'overview' | 'moderation' | 'members' | 'email' | 'news' | 'fields' | 'events' | 'pages' | 'settings';
 const TABS: { key: Tab; label: string; icon: IconName }[] = [
   { key: 'overview', label: 'Dashboard', icon: 'grid' },
   { key: 'moderation', label: 'Moderation', icon: 'shield' },
   { key: 'members', label: 'Members', icon: 'users' },
   { key: 'email', label: 'Email members', icon: 'send' },
+  { key: 'news', label: 'Site news', icon: 'file' },
   { key: 'fields', label: 'Profile fields', icon: 'sliders' },
   { key: 'events', label: 'Events', icon: 'calendar' },
   { key: 'pages', label: 'Public pages', icon: 'file' },
@@ -238,6 +239,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
               {tab === 'moderation' ? <Moderation api={api} siteId={siteId} niche={!!site.settings.niche} onChange={reloadStats} /> : null}
               {tab === 'members' ? <Members api={api} siteId={siteId} /> : null}
               {tab === 'email' ? <EmailMembers api={api} site={site} go={pickTab} /> : null}
+              {tab === 'news' ? <News api={api} site={site} /> : null}
               {tab === 'fields' ? <Fields api={api} site={site} onSite={setSite} /> : null}
               {tab === 'events' ? <Events api={api} site={site} /> : null}
               {tab === 'pages' ? <Pages api={api} site={site} /> : null}
@@ -1351,6 +1353,133 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
         {f.id && f.status === 'published' ? <Btn label="Cancel event" kind="danger" busy={busy} onPress={() => save('cancelled')} /> : null}
         {f.id && f.status !== 'published' ? <Btn label="Delete" kind="danger" busy={busy} onPress={async () => {
           try { setRows(await api.deleteEvent(site.id, f.id!)); setF(null); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not delete.'); }
+        }} /> : null}
+        <SaveState dirty={dirty} />
+      </View>
+    </Card>
+  );
+}
+
+type NewsForm = { id?: string; title: string; body: string; link: string; linkLabel: string; pinned: boolean; status: AdminNewsRow['status'];
+  startDate: string; endDate: string; genders: Gender[]; regions: string; countries: string; postal: string; miles: string; ageMin: string; ageMax: string; tiers: Tier[] };
+
+function toNewsForm(p?: AdminNewsRow): NewsForm {
+  const tz = localZone();
+  const day = (iso?: string) => (iso ? isoToZoned(iso, tz).date : '');
+  const a = p?.audience ?? {};
+  return { id: p?.id, title: p?.title ?? '', body: p?.body ?? '', link: p?.link ?? '', linkLabel: p?.linkLabel ?? '', pinned: p?.pinned ?? false, status: p?.status ?? 'draft',
+    startDate: day(p?.startsAt), endDate: day(p?.endsAt), genders: a.genders ?? [], regions: (a.regions ?? []).join(', '), countries: (a.countries ?? []).join(', '),
+    postal: a.near?.postal ?? '', miles: a.near ? String(a.near.miles) : '50', ageMin: a.ageMin ? String(a.ageMin) : '', ageMax: a.ageMax ? String(a.ageMax) : '', tiers: a.tiers ?? [] };
+}
+
+function News({ api, site }: { api: AdminApi; site: Site }) {
+  const t = useTheme();
+  const [rows, setRows] = useState<AdminNewsRow[] | null>(null);
+  const [f, setF] = useState<NewsForm | null>(null);
+  const [orig, setOrig] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const dirty = !!f && JSON.stringify(f) !== orig;
+  useUnsavedGuard(dirty);
+  const open = (form: NewsForm) => { setError(null); setF(form); setOrig(JSON.stringify(form)); };
+  useEffect(() => { setRows(null); setF(null); api.news(site.id).then(setRows); }, [api, site.id]);
+  if (!rows) return <Loading />;
+  const tierLabel = (x: Tier) => site.settings.membership.tiers[x].label;
+
+  const save = async (status?: AdminNewsRow['status']) => {
+    if (!f) return;
+    setError(null);
+    const tz = localZone();
+    const startsAt = f.startDate ? zonedToIso(f.startDate, '00:00', tz) : undefined;
+    const endsAt = f.endDate ? zonedToIso(f.endDate, '23:59', tz) : undefined;
+    if (startsAt === null || endsAt === null) { setError('Enter dates as YYYY-MM-DD, or leave them empty.'); return; }
+    setBusy(true);
+    try {
+      setRows(await api.saveNews(site.id, {
+        id: f.id, title: f.title, body: f.body, link: f.link, linkLabel: f.linkLabel, pinned: f.pinned, status: status ?? f.status, startsAt, endsAt,
+        audience: {
+          genders: f.genders, regions: f.regions.split(',').map((x) => x.trim()).filter(Boolean), countries: f.countries.split(',').map((x) => x.trim()).filter(Boolean),
+          near: f.postal.trim() ? { postal: f.postal.trim(), miles: Number(f.miles) || 50 } as any : undefined,
+          ageMin: f.ageMin ? Number(f.ageMin) : undefined, ageMax: f.ageMax ? Number(f.ageMax) : undefined, tiers: f.tiers,
+        },
+      }));
+      setF(null);
+    } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); } finally { setBusy(false); }
+  };
+  const now = new Date().toISOString();
+  const statusBadge = (p: AdminNewsRow) => p.status === 'draft' ? <Badge label="Draft" tone="dark" /> : p.live ? <Badge label="Showing" tone="online" />
+    : p.startsAt && p.startsAt > now ? <Badge label="Scheduled" /> : <Badge label="Ended" tone="dark" />;
+
+  if (!f) return (
+    <View style={{ gap: 14 }}>
+      <Txt sub>News posts show on the member home page of {site.name}, never on the public site. Use them for site news, a heads-up about an event, or a word about a sister site. Aim a post at some members only (for example women in Texas), or leave Who sees it empty for everyone. Members never see who a post was aimed at.</Txt>
+      <Btn label="New post" icon="plus" style={{ alignSelf: 'flex-start' }} onPress={() => open(toNewsForm())} />
+      {rows.length ? (
+        <Card pad={0} style={{ overflow: 'hidden' }}>
+          {rows.map((p, i) => (
+            <View key={p.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderTopWidth: i ? 1 : 0, borderColor: t.line, flexWrap: 'wrap' }}>
+              <View style={{ flex: 1, minWidth: 220, gap: 2 }}>
+                <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Txt bold>{p.title}</Txt>{statusBadge(p)}{p.pinned ? <Badge label="Pinned" /> : null}
+                </View>
+                <Txt sub size={13}>
+                  {`For: ${p.audienceLabel}`}
+                  {p.startsAt ? ` · from ${new Date(p.startsAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}` : p.publishedAt ? ` · posted ${new Date(p.publishedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}` : ''}
+                  {p.endsAt ? ` · until ${new Date(p.endsAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}` : ''}
+                </Txt>
+              </View>
+              <Btn size="sm" kind="secondary" label="Edit" onPress={() => open(toNewsForm(p))} />
+            </View>
+          ))}
+        </Card>
+      ) : <Notice tone="info" icon="file">No news yet.</Notice>}
+    </View>
+  );
+
+  const set = (p: Partial<NewsForm>) => setF({ ...f, ...p });
+  const row = (a: ReactNode, b: ReactNode) => <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}><View style={{ flex: 1, minWidth: 160 }}>{a}</View><View style={{ flex: 1, minWidth: 160 }}>{b}</View></View>;
+  const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  return (
+    <Card style={{ gap: 14 }}>
+      <H size={20} level={2}>{f.id ? 'Edit news post' : 'New news post'}</H>
+      <Field label="Title" value={f.title} onChangeText={(v) => set({ title: v })} maxLength={120} />
+      <Field label="Text" value={f.body} onChangeText={(v) => set({ body: v })} multiline style={{ minHeight: 130, textAlignVertical: 'top' }} hint="Keep it short. Separate paragraphs with a blank line. The home page shows the first two lines with Read more." />
+      {row(<Field label="Link (optional)" value={f.link} onChangeText={(v) => set({ link: v })} placeholder="https://" autoCapitalize="none" hint="A page here, an event, or a sister site." />,
+        <Field label="Button text" value={f.linkLabel} onChangeText={(v) => set({ linkLabel: v })} placeholder="Learn more" maxLength={40} />)}
+      {row(<Field label="Show from (optional)" value={f.startDate} onChangeText={(v) => set({ startDate: v })} placeholder="YYYY-MM-DD" hint="Empty: as soon as it's published." />,
+        <Field label="Show until (optional)" value={f.endDate} onChangeText={(v) => set({ endDate: v })} placeholder="YYYY-MM-DD" hint="Empty: until you unpublish it." />)}
+      <Toggle label="Pinned" hint="Stays at the top of the news list." value={f.pinned} onChange={(v) => set({ pinned: v })} />
+
+      <View style={{ gap: 12, borderTopWidth: 1, borderColor: t.line, paddingTop: 14 }}>
+        <Txt bold>Who sees it</Txt>
+        <Txt sub size={13}>Leave everything empty for every member. Anything you set must all match.</Txt>
+        <View style={{ gap: 8 }}>
+          <Txt bold size={14}>Gender (any of)</Txt>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {GENDERS.map((g) => <Chip key={g.value} label={g.plural} selected={f.genders.includes(g.value)} onPress={() => set({ genders: toggle(f.genders, g.value) })} />)}
+          </View>
+        </View>
+        {row(<Field label="States or regions" value={f.regions} onChangeText={(v) => set({ regions: v })} placeholder="TX, OK" hint="As on profiles: TX, CO, ON. Comma between." autoCapitalize="characters" />,
+          <Field label="Countries" value={f.countries} onChangeText={(v) => set({ countries: v })} placeholder="US, CA" hint="Two-letter codes. Comma between." autoCapitalize="characters" />)}
+        {row(<Field label="Near a US ZIP code" value={f.postal} onChangeText={(v) => set({ postal: v.replace(/\D/g, '').slice(0, 5) })} placeholder="75201" keyboardType="number-pad" />,
+          <Field label="Within (miles)" value={f.miles} onChangeText={(v) => set({ miles: v.replace(/\D/g, '').slice(0, 4) })} keyboardType="number-pad" />)}
+        {row(<Field label="Age from" value={f.ageMin} onChangeText={(v) => set({ ageMin: v.replace(/\D/g, '').slice(0, 3) })} keyboardType="number-pad" />,
+          <Field label="Age to" value={f.ageMax} onChangeText={(v) => set({ ageMax: v.replace(/\D/g, '').slice(0, 3) })} keyboardType="number-pad" />)}
+        <View style={{ gap: 8 }}>
+          <Txt bold size={14}>Membership level (any of)</Txt>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {TIERS.map((x) => <Chip key={x} label={tierLabel(x)} selected={f.tiers.includes(x)} onPress={() => set({ tiers: toggle(f.tiers, x) })} />)}
+          </View>
+        </View>
+      </View>
+
+      <ErrorText error={error} />
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        {f.status === 'published' ? <Btn label="Save" busy={busy} onPress={() => save()} /> : <Btn label="Publish" busy={busy} onPress={() => save('published')} />}
+        {f.status === 'draft' ? <Btn label="Save draft" kind="secondary" busy={busy} onPress={() => save('draft')} /> : <Btn label="Unpublish" kind="secondary" busy={busy} onPress={() => save('draft')} />}
+        <Btn label="Back" kind="secondary" onPress={() => confirmDiscard(dirty) && setF(null)} />
+        {f.id ? <Btn label="Delete" kind="danger" busy={busy} onPress={async () => {
+          try { setRows(await api.deleteNews(site.id, f.id!)); setF(null); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not delete.'); }
         }} /> : null}
         <SaveState dirty={dirty} />
       </View>

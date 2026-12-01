@@ -1,7 +1,7 @@
 // Storage interfaces. The API implements these on PostgreSQL (one database per site plus
 // a control database); the clickable preview implements them in memory.
 import type { OwnerAccount,
-  AdminUser, AiCallerPatch, AiCallerRow, AiOverview, AuditEntry, Campaign, MailSend, MailSendStatus, MemberStatus, EventRsvp, SiteEvent, Block, Favorite, MemberEvent, Pass, ContactOptIn, ContentPage, Gender, Like, Member, Message, ModerationItem,
+  AdminUser, AiCallerPatch, AiCallerRow, AiOverview, AuditEntry, Campaign, MailSend, MailSendStatus, MemberStatus, EventRsvp, SiteEvent, NewsPost, Block, Favorite, MemberEvent, Pass, ContactOptIn, ContentPage, Gender, Like, Member, Message, ModerationItem,
   Photo, PhotoRating, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, TrafficHit, KpiDetailRaw, KpiMetric, UsageKind, VerificationChallenge, View,
 } from './types';
 
@@ -170,6 +170,12 @@ export interface SiteRepo {
   setRsvp(r: EventRsvp | { eventId: string; memberId: string; status: null }): Promise<void>;
   listRsvpsFor(eventIds: string[]): Promise<EventRsvp[]>;
   listRsvpsOf(memberId: string): Promise<EventRsvp[]>;
+
+  // site news (member home page)
+  listNews(): Promise<NewsPost[]>;
+  getNews(id: string): Promise<NewsPost | null>;
+  saveNews(p: NewsPost): Promise<void>;
+  deleteNews(id: string): Promise<void>;
 
   // public content
   listPages(): Promise<ContentPage[]>;

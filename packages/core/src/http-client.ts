@@ -128,6 +128,8 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     events: (which) => req('GET', '/v1/events' + (which === 'past' ? '?when=past' : '')),
     event: (id) => req('GET', '/v1/events/' + encodeURIComponent(id)),
     rsvp: (id, status) => req('PUT', '/v1/events/' + encodeURIComponent(id) + '/rsvp', { status }),
+    home: () => req('GET', '/v1/home'),
+    news: () => req('GET', '/v1/news'),
     like: (id, on) => req(on ? 'POST' : 'DELETE', `/v1/members/${id}/like`),
     pass: (id) => req('POST', `/v1/members/${id}/pass`, {}),
     discover: () => req('GET', '/v1/discover'),
@@ -207,5 +209,8 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     events: (id) => req('GET', s(id) + '/events'),
     saveEvent: (id, e) => req('PUT', s(id) + '/events', e),
     deleteEvent: (id, ev) => req('DELETE', s(id) + '/events/' + encodeURIComponent(ev)),
+    news: (id) => req('GET', s(id) + '/news'),
+    saveNews: (id, p) => req('PUT', s(id) + '/news', p),
+    deleteNews: (id, n) => req('DELETE', s(id) + '/news/' + encodeURIComponent(n)),
   };
 }

@@ -1049,3 +1049,63 @@ test('display name and birth year are locked once set; an admin can still fix th
   await assert.rejects(mp.platform.adminUpdateMemberBasics(owner, site.id, me.member.id, { displayName: 'call 5551234567' }), /contact details/);
   assert.ok((await mp.platform.adminAudit(owner, site.id)).some((e) => e.action === 'member.basics'));
 });
+
+test('site news: admins post to some members only; home shows news and my numbers', async () => {
+  const mp = await createMemoryPlatform();
+  const admin = createLocalAdminApi(mp.platform);
+  const st = await admin.start(DEMO_OWNER_EMAIL);
+  admin.setToken((await admin.verify(st.challengeId, st.devCode!)).token);
+  await assert.rejects(admin.saveNews('site_afterh', { title: 'Hi', link: 'http://x.com' }), /title|https/);
+  await assert.rejects(admin.saveNews('site_afterh', { title: 'Hello', audience: { near: { postal: '00000', miles: 10 } as any } }), /ZIP/);
+  let rows = await admin.saveNews('site_afterh', { title: 'Texas women only', body: 'Dinner.', status: 'published', audience: { genders: ['woman'], regions: ['tx'] } });
+  const tx = rows.find((r) => r.title === 'Texas women only')!;
+  assert.equal(tx.audienceLabel, 'Women · TX');
+  assert.equal(tx.live, true);
+  rows = await admin.saveNews('site_afterh', { title: 'Near Denver', status: 'published', audience: { near: { postal: '80202', miles: 25 } as any } });
+  assert.match(rows.find((r) => r.title === 'Near Denver')!.audienceLabel, /within 25 mi of Denver/);
+  await admin.saveNews('site_afterh', { title: 'Still a draft', status: 'draft' });
+  await admin.saveNews('site_afterh', { title: 'Next month', status: 'published', startsAt: new Date(Date.now() + 30 * 86400_000).toISOString() });
+
+  const a = createLocalMemberApi(mp.platform, 'afterh', 'web'); // Alex: a man in Denver, CO
+  const s = await a.startVerification('email', DEMO_MEMBER_EMAIL);
+  a.setToken((await a.verify(s.challengeId, s.devCode!)).token);
+  const titles = (await a.news()).map((n) => n.title);
+  assert.ok(titles.includes('Near Denver'));
+  assert.ok(!titles.includes('Texas women only'), 'aimed at others');
+  assert.ok(!titles.includes('Still a draft') && !titles.includes('Next month'), 'drafts and scheduled posts wait');
+  assert.ok(!titles.some((t) => /Women's dinner/.test(t)), 'sample post for women in CO is hidden from a man');
+  assert.equal((await a.news())[0].pinned, true, 'pinned first');
+  const home = await a.home();
+  assert.ok(home.news.length <= 3);
+  assert.equal(home.news.length + home.moreNews, titles.length);
+  assert.equal((home.news[0] as any).audience, undefined, 'members never see who a post is aimed at');
+  const likes = await a.activity('likes');
+  const views = await a.activity('views');
+  assert.equal(home.stats.likesTotal, likes.total);
+  assert.equal(home.stats.viewsTotal, views.total);
+  assert.equal(home.stats.upgrade, undefined, 'no upgrade prompt while the paywall is off');
+  await admin.updateSite('site_afterh', { settings: { membership: { paywallEnabled: true } } });
+  const paid = await a.home();
+  if (paid.stats.viewsTotal) assert.match(paid.stats.upgrade?.what ?? '', /viewed/);
+
+  rows = await admin.deleteNews('site_afterh', tx.id);
+  assert.ok(!rows.some((r) => r.id === tx.id));
+});
+
+test('profile completion: photos, about and every non-yes/no field count; a new field lowers it', async () => {
+  const { homeProfileProgress } = await import('../src/home-progress');
+  const site = { fields: [
+    { key: 'a', label: 'Marital status', type: 'select', order: 1, required: true },
+    { key: 'b', label: 'Interests', type: 'multiselect', order: 2 },
+    { key: 'c', label: 'Smokes', type: 'boolean', order: 3 },
+  ] } as any;
+  const photos = [{ kind: 'main', status: 'approved' }, { kind: 'public', status: 'approved' }, { kind: 'public', status: 'pending' }] as any;
+  const full = homeProfileProgress(site, { about: 'x'.repeat(80), fields: { a: 'Single', b: ['Hiking'] } }, photos);
+  assert.equal(full.percent, 100);
+  assert.deepEqual(full.missing, []);
+  const part = homeProfileProgress(site, { about: 'short', fields: { b: [] } }, [photos[0]]);
+  assert.equal(part.percent, 25);
+  assert.deepEqual(part.missing, ['Write a bit more about yourself', 'Add 2 more photos', 'Marital status', 'Interests']);
+  site.fields.push({ key: 'd', label: 'Here for', type: 'multiselect', order: 4 });
+  assert.ok(homeProfileProgress(site, { about: 'x'.repeat(80), fields: { a: 'Single', b: ['Hiking'] } }, photos).percent < 100);
+});

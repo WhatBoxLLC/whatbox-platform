@@ -2,7 +2,7 @@
 // what you asked for, then serious profiles. Quick filters and one-tap like back or pass.
 import { agesLabel, type ActivityList, type ActivityPerson, type Tier } from '@whatbox/core';
 import { TONES } from '@whatbox/core';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { useBilling } from '../../lib/billing';
@@ -23,7 +23,9 @@ export default function Activity() {
   const { api, me, site } = useSession();
   const billing = useBilling();
   const t = useTheme();
+  const { tab } = useLocalSearchParams<{ tab?: string }>();
   const [kind, setKind] = useState<Kind>('likes');
+  useEffect(() => { if (tab === 'likes' || tab === 'views' || tab === 'mine' || tab === 'favorites') setKind(tab); }, [tab]);
   const [quick, setQuick] = useState<Quick>('all');
   const [lists, setLists] = useState<Partial<Record<Kind, ActivityList>>>({});
   const [done, setDone] = useState<Record<string, 'liked' | 'passed'>>({});

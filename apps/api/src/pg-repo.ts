@@ -2,7 +2,7 @@
 // PgControlRepo talks to the shared control database; each PgSiteRepo talks to one site's own database.
 import type { OwnerAccount,
   Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus,
-  AdminChallenge, AdminSession, AdminUser, Block, MemberCredential, EventRsvp, SiteEvent, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
+  AdminChallenge, AdminSession, AdminUser, Block, MemberCredential, EventRsvp, SiteEvent, NewsPost, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
   Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, KpiDetailRaw, KpiMetric, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
 } from '@whatbox/core';
 import type { Pool } from 'pg';
@@ -421,6 +421,14 @@ export class PgSiteRepo implements SiteRepo {
     const r = await this.db.query(`SELECT coalesce(doc->>'confidence', '') c, count(*)::int n FROM moderation WHERE status='pending' AND doc->>'kind'=$1 GROUP BY 1`, [kind]);
     return Object.fromEntries(r.rows.map((x: any) => [x.c as string, x.n as number]));
   }
+
+  // ---- site news
+  async listNews() { return docs<NewsPost>((await this.db.query('SELECT doc FROM news ORDER BY created_at DESC')).rows); }
+  async getNews(id: string) { return (await this.db.query('SELECT doc FROM news WHERE id=$1', [id])).rows[0]?.doc ?? null; }
+  async saveNews(p: NewsPost) {
+    await this.db.query('INSERT INTO news VALUES ($1,$2,$3) ON CONFLICT (id) DO UPDATE SET doc=$3', [p.id, p.createdAt, p]);
+  }
+  async deleteNews(id: string) { await this.db.query('DELETE FROM news WHERE id=$1', [id]); }
 
   // ---- events
   async listEvents() { return docs<SiteEvent>((await this.db.query('SELECT doc FROM events ORDER BY starts_at')).rows); }

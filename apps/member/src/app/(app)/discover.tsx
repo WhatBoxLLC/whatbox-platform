@@ -1,12 +1,13 @@
 // Discover: one blended stack (active, new and good-fit people together), reviewed one at a time.
 // Phones swipe; the web uses the X and heart buttons or the arrow keys.
-import { agesLabel, type DiscoverCard } from '@whatbox/core';
+import { agesLabel, type DiscoverCard, type MemberHome } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, PanResponder, Platform, Pressable, ScrollView, View } from 'react-native';
 import { awayLabel } from '../../lib/distance';
 import { useSession } from '../../lib/session';
-import { Badge, Btn, Card, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, type IconName } from '../../ui/kit';
+import { MyStatsCard, NewsList, ProfileCard } from '../../ui/HomeExtras';
+import { Badge, Btn, Card, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide, type IconName } from '../../ui/kit';
 
 const SWIPE_AT = 110;
 
@@ -19,8 +20,16 @@ export default function Discover() {
   const pos = useRef(new Animated.ValueXY()).current;
   const busy = useRef(false);
 
+  const [home, setHome] = useState<MemberHome | null>(null);
+  const side = useWide(1000); // news and numbers beside the stack; on phones they go above and below it
+
   const load = useCallback(async () => { setDeck(await api.discover()); setPhoto(0); }, [api]);
   useEffect(() => { load(); }, [load]);
+  // Never let the home extras hold up or break Discover.
+  const loadHome = useCallback(() => { api.home().then(setHome, () => setHome(null)); }, [api]);
+  useEffect(() => { loadHome(); }, [loadHome, me?.member.tier, me?.paywallEnabled]);
+  const { onEvent } = useSession();
+  useEffect(() => onEvent((ev) => { if (ev.type === 'like' || ev.type === 'message') loadHome(); }), [onEvent, loadHome]);
 
   const top = deck?.[0];
   const ms = site.membership;
@@ -93,7 +102,8 @@ export default function Discover() {
 
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
-      <View style={{ maxWidth: 520, width: '100%', alignSelf: 'center', paddingHorizontal: 20, paddingTop: 24, gap: 14 }}>
+      <View style={side ? { flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-start', gap: 28, paddingHorizontal: 20, maxWidth: 1200, width: '100%', alignSelf: 'center' } : undefined}>
+      <View style={{ maxWidth: 520, width: '100%', alignSelf: side ? 'flex-start' : 'center', paddingHorizontal: side ? 0 : 20, paddingTop: 24, gap: 14, ...(side ? { flexShrink: 1 } : {}) }}>
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 }}>
           <View style={{ flexShrink: 1 }}>
             <H size={30}>Discover</H>
@@ -102,6 +112,7 @@ export default function Discover() {
           {priority ? <Badge label={`★ ${ms.tiers.vip.label}: your likes go first`} tone="alert" /> : null}
         </View>
 
+        {!side && home ? <MyStatsCard stats={home.stats} profile={home.profile} compact /> : null}
         {toast ? <Notice tone={toast.tone} icon={toast.tone === 'success' ? 'heart' : 'shield'}>{toast.text}</Notice> : null}
         {ms.paywallEnabled && !priority ? (
           <Notice tone="info" icon="star">{`${ms.tiers.vip.label} members' likes go to the top of the list, and anyone can read and answer their messages.`}</Notice>
@@ -167,6 +178,13 @@ export default function Discover() {
             {Platform.OS === 'web' ? <Txt sub center size={13}>Keyboard: ← pass · → like. Tap the photo for more.</Txt> : <Txt sub center size={13}>Swipe right to like, left to pass. Tap the photo for more.</Txt>}
           </>
         )}
+        {!side && home ? <View style={{ marginTop: 10 }}><NewsList items={home.news} more={home.moreNews} /></View> : null}
+      </View>
+      {side ? (
+        <View style={{ width: 340, paddingTop: 24 + 58, gap: 16 }}>
+          {home ? <><ProfileCard p={home.profile} /><MyStatsCard stats={home.stats} /><NewsList items={home.news} more={home.moreNews} /></> : null}
+        </View>
+      ) : null}
       </View>
     </ScrollView>
   );

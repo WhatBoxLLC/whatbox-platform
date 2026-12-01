@@ -14,6 +14,7 @@ import { adminApi, IS_PREVIEW } from '../../lib/backend';
 import { storage } from '../../lib/storage';
 import { PlatformPanel, WhatBoxAiPanel } from '../../ui/PlatformPanel';
 import { AuditList } from '../../ui/AuditList';
+import { NewsList } from '../../ui/HomeExtras';
 import { NetworkDashboardView, SiteDashboardView, type OpenConversation } from '../../ui/Dashboard';
 import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
 import {
@@ -1527,6 +1528,7 @@ function toNewsForm(p?: AdminNewsRow): NewsForm {
 function News({ api, site }: { api: AdminApi; site: Site }) {
   const t = useTheme();
   const [rows, setRows] = useState<AdminNewsRow[] | null>(null);
+  const [viewing, setViewing] = useState<string | null>(null);
   const [f, setF] = useState<NewsForm | null>(null);
   const [orig, setOrig] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -1569,7 +1571,8 @@ function News({ api, site }: { api: AdminApi; site: Site }) {
       {rows.length ? (
         <Card pad={0} style={{ overflow: 'hidden' }}>
           {rows.map((p, i) => (
-            <View key={p.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderTopWidth: i ? 1 : 0, borderColor: t.line, flexWrap: 'wrap' }}>
+            <View key={p.id} style={{ borderTopWidth: i ? 1 : 0, borderColor: t.line }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, flexWrap: 'wrap' }}>
               <View style={{ flex: 1, minWidth: 220, gap: 2 }}>
                 <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                   <Txt bold>{p.title}</Txt>{statusBadge(p)}{p.pinned ? <Badge label="Pinned" /> : null}
@@ -1580,7 +1583,22 @@ function News({ api, site }: { api: AdminApi; site: Site }) {
                   {p.endsAt ? ` · until ${new Date(p.endsAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}` : ''}
                 </Txt>
               </View>
-              <Btn size="sm" kind="secondary" label="Edit" onPress={() => open(toNewsForm(p))} />
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Btn size="sm" kind="secondary" icon={viewing === p.id ? 'x' : 'eye'} label={viewing === p.id ? 'Close' : 'View'} accessibilityLabel={`${viewing === p.id ? 'Close' : 'View'} ${p.title}`}
+                  onPress={() => setViewing(viewing === p.id ? null : p.id)} />
+                <Btn size="sm" kind="secondary" label="Edit" accessibilityLabel={`Edit ${p.title}`} onPress={() => open(toNewsForm(p))} />
+              </View>
+            </View>
+            {viewing === p.id ? (
+              <View style={{ paddingHorizontal: 14, paddingBottom: 16, gap: 8 }}>
+                <Txt sub size={13}>How members see it:</Txt>
+                <View style={{ maxWidth: 520 }}>
+                  <NewsList title="Site news" showAll items={[{ id: p.id, title: p.title, body: p.body, link: p.link, linkLabel: p.linkLabel, pinned: p.pinned, at: p.startsAt ?? p.publishedAt ?? p.createdAt, isNew: false }]} />
+                </View>
+                {p.link ? <Txt sub size={13}>{`Button goes to ${p.link}`}</Txt> : null}
+                <Txt sub size={13}>{`Last changed ${new Date(p.updatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`}</Txt>
+              </View>
+            ) : null}
             </View>
           ))}
         </Card>

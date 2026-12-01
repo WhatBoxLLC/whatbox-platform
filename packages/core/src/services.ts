@@ -7,6 +7,7 @@ import { countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, ris
 import { takedownLookups, takedownSpamHints } from './takedown';
 import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
+import { normalizeFieldValue } from './seed';
 import {
   buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
 } from './analytics';
@@ -970,10 +971,12 @@ export class Platform {
     }
     const nicheCheck = patch.about !== undefined || patch.fields !== undefined || patch.gender !== undefined;
     if (patch.fields) {
-      for (const [key, value] of Object.entries(patch.fields)) {
+      for (const [key, raw] of Object.entries(patch.fields)) {
         const def = ctx.site.fields.find((f) => f.key === key);
         if (!def) throw new RuleError('bad_field', `Unknown field ${key}.`);
-        if (value === undefined || value === null) { delete m.fields[key]; continue; } // a cleared answer
+        if (raw === undefined || raw === null) { delete m.fields[key]; continue; } // a cleared answer
+        // A field that became multi-select (e.g. "Here for") may come back as the older single answer.
+        const value = normalizeFieldValue(def, raw) as typeof raw;
         validateField(def, value);
         // Short answers (favorite games, details) can't hold contact details or gamer tags: refused, not queued,
         // so nothing leaks while it waits. About me is longer and goes to the moderation queue instead.

@@ -20,9 +20,10 @@ test('AfterH status from both old systems', () => {
 });
 
 test('profile answers', () => {
-  assert.equal(legacyGoal('Dates:Something serious'), 'Long-term');
-  assert.equal(legacyGoal('Chat'), 'Friendship');
-  assert.equal(skadateGoal(1 | 8), 'Dating');
+  assert.deepEqual(legacyGoal('Dates:Something serious'), ['Long-term', 'Dating']);
+  assert.deepEqual(legacyGoal('Chat:Friendship'), ['Friendship']);
+  assert.deepEqual(legacyGoal('Sex'), ['Casual dating']);
+  assert.deepEqual(skadateGoal(1 | 8), ['Dating', 'Friendship']);
   assert.equal(legacyHeight(`5' 6" - 168cm`), 168);
   assert.equal(legacyHeight(`3' 0" - 91 cm`), 91); // DateALittle writes a space
   assert.equal(skadateHeight(31), 168); // 5'6"

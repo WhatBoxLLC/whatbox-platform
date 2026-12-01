@@ -10,6 +10,7 @@ import type { OwnerAccount,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
   Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard, KpiDetail, KpiMetric,
   AiCallerPatch, AiCallerRow, AiOverview,
+  AdminGroupRow, Group, GroupChat, GroupJoinRequest, GroupMembership, GroupRole, GroupRosterRow, GroupSummary, GroupView,
 } from './types';
 
 export class ApiError extends Error {
@@ -76,6 +77,21 @@ export interface MemberApi {
   events(which?: 'upcoming' | 'past'): Promise<EventView[]>;
   event(id: string): Promise<EventView>;
   rsvp(id: string, status: RsvpStatus | null): Promise<EventView>;
+  // Regional groups (when the site has them on)
+  groups(): Promise<GroupSummary[]>;
+  group(id: string): Promise<GroupView>;
+  joinGroup(id: string, answers: string[]): Promise<GroupView>;
+  leaveGroup(id: string): Promise<GroupView>;
+  groupChat(id: string): Promise<GroupChat>;
+  postGroupChat(id: string, body: string): Promise<GroupChat>;
+  removeGroupPost(id: string, postId: string): Promise<{ ok: boolean }>;
+  // group moderators
+  postGroupAnnouncement(id: string, body: string): Promise<GroupView>;
+  groupRequests(id: string): Promise<GroupJoinRequest[]>;
+  decideGroupRequest(id: string, memberId: string, decision: 'approve' | 'decline'): Promise<GroupJoinRequest[]>;
+  groupRoster(id: string): Promise<GroupRosterRow[]>;
+  removeGroupMember(id: string, memberId: string): Promise<GroupRosterRow[]>;
+  saveGroupEvent(id: string, e: Partial<SiteEvent>): Promise<GroupView>;
   like(id: string, on: boolean): Promise<{ liked: boolean; mutual: boolean; vip: boolean }>;
   pass(id: string): Promise<{ ok: boolean }>;
   discover(): Promise<DiscoverCard[]>;
@@ -146,6 +162,11 @@ export interface AdminApi {
   events(siteId: string): Promise<AdminEventRow[]>;
   saveEvent(siteId: string, e: Partial<SiteEvent>): Promise<AdminEventRow[]>;
   deleteEvent(siteId: string, id: string): Promise<AdminEventRow[]>;
+  groups(siteId: string): Promise<AdminGroupRow[]>;
+  saveGroup(siteId: string, g: Partial<Group>): Promise<AdminGroupRow[]>;
+  deleteGroup(siteId: string, id: string): Promise<AdminGroupRow[]>;
+  groupMembers(siteId: string, groupId: string): Promise<AdminGroupMember[]>;
+  setGroupRole(siteId: string, groupId: string, memberId: string, role: GroupRole | null): Promise<AdminGroupMember[]>;
 
   audit(siteId?: string): Promise<AuditEntry[]>;
 
@@ -164,6 +185,7 @@ export interface AdminApi {
   aiReplaceKey(id: string): Promise<{ caller: AiCallerRow; key: string }>;
 }
 export type AdminEventRow = SiteEvent & { goingCount: number; interestedCount: number };
+export type AdminGroupMember = GroupRosterRow & { status: GroupMembership['status'] };
 export type PlatformSitePatch = Parameters<Platform['platformUpdateSite']>[2];
 
 async function wrap<T>(fn: () => Promise<T>): Promise<T> {
@@ -222,6 +244,19 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     events: (which) => wrap(async () => platform.events(await ctx(), which)),
     event: (id) => wrap(async () => platform.event(await ctx(), id)),
     rsvp: (id, status) => wrap(async () => platform.rsvp(await ctx(), id, status)),
+    groups: () => wrap(async () => platform.groups(await ctx())),
+    group: (id) => wrap(async () => platform.group(await ctx(), id)),
+    joinGroup: (id, answers) => wrap(async () => platform.joinGroup(await ctx(), id, answers)),
+    leaveGroup: (id) => wrap(async () => platform.leaveGroup(await ctx(), id)),
+    groupChat: (id) => wrap(async () => platform.groupChat(await ctx(), id)),
+    postGroupChat: (id, body) => wrap(async () => platform.postGroupChat(await ctx(), id, body)),
+    removeGroupPost: (id, postId) => wrap(async () => platform.removeGroupPost(await ctx(), id, postId)),
+    postGroupAnnouncement: (id, body) => wrap(async () => platform.postGroupAnnouncement(await ctx(), id, body)),
+    groupRequests: (id) => wrap(async () => platform.groupRequests(await ctx(), id)),
+    decideGroupRequest: (id, memberId, decision) => wrap(async () => platform.decideGroupRequest(await ctx(), id, memberId, decision)),
+    groupRoster: (id) => wrap(async () => platform.groupRoster(await ctx(), id)),
+    removeGroupMember: (id, memberId) => wrap(async () => platform.removeGroupMember(await ctx(), id, memberId)),
+    saveGroupEvent: (id, e) => wrap(async () => platform.saveGroupEvent(await ctx(), id, e)),
     like: (id, on) => wrap(async () => platform.like(await ctx(), id, on)),
     pass: (id) => wrap(async () => platform.pass(await ctx(), id)),
     discover: () => wrap(async () => platform.discover(await ctx())),
@@ -308,5 +343,10 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     events: (s) => wrap(async () => platform.adminEvents(await admin(), s)),
     saveEvent: (s, e) => wrap(async () => platform.adminSaveEvent(await admin(), s, e)),
     deleteEvent: (s, id) => wrap(async () => platform.adminDeleteEvent(await admin(), s, id)),
+    groups: (s) => wrap(async () => platform.adminGroups(await admin(), s)),
+    saveGroup: (s, g) => wrap(async () => platform.adminSaveGroup(await admin(), s, g)),
+    deleteGroup: (s, id) => wrap(async () => platform.adminDeleteGroup(await admin(), s, id)),
+    groupMembers: (s, g) => wrap(async () => platform.adminGroupMembers(await admin(), s, g)),
+    setGroupRole: (s, g, m, role) => wrap(async () => platform.adminSetGroupRole(await admin(), s, g, m, role)),
   };
 }

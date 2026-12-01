@@ -22,7 +22,7 @@ import { systemClock } from './repo';
 import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
-  ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage,
+  ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals,
 } from './rules';
 import type {
   AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
@@ -31,6 +31,7 @@ import type {
   PhotoKind, PhotoRating, PhotoView, TakedownInput, TakedownMatch, TakedownRequest, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
   Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, KpiDetail, KpiMetric, EventView, ProfileEvent, RsvpStatus, SiteEvent,
   AiCallerPatch, AiOverview,
+  AdminGroupRow, Group, GroupChat, GroupChatAccess, GroupJoinRequest, GroupMembership, GroupPost, GroupPostView, GroupRole, GroupRosterRow, GroupSettings, GroupSummary, GroupView, PublicGroup,
 } from './types';
 
 export interface PlatformDeps {
@@ -220,6 +221,7 @@ export class Platform {
       units: site.settings.units,
       nicheIncludeLabel: site.settings.niche?.includeLabel,
       couples: couplesOn(site),
+      groups: this.groupsOn(site),
       googleTags: publicGoogleTags(site),
       signIn: { password: true, passkeys: !!this.deps.passkeys },
     };
@@ -1404,8 +1406,17 @@ export class Platform {
 
   private eventEnd(e: SiteEvent) { return e.endsAt ?? new Date(new Date(e.startsAt).getTime() + 4 * 3600_000).toISOString(); }
 
+  private async canSeeEvent(ctx: MemberCtx, e: SiteEvent) {
+    return !e.groupId || (await this.approvedGroupIds(ctx)).has(e.groupId);
+  }
+
   private async eventViews(ctx: MemberCtx, events: SiteEvent[]): Promise<EventView[]> {
     const rsvps = await ctx.repo.listRsvpsFor(events.map((e) => e.id));
+    const groupNames = new Map<string, string>();
+    for (const gid of new Set(events.map((e) => e.groupId).filter((x): x is string => !!x))) {
+      const g = await ctx.repo.getGroup(gid);
+      if (g) groupNames.set(gid, g.name);
+    }
     const blocked = await this.blockedIds(ctx);
     const goingIds = [...new Set(rsvps.filter((r) => r.status === 'going' && r.memberId !== ctx.me.id && !blocked.has(r.memberId)).map((r) => r.memberId))];
     const shown = (await ctx.repo.getMembers(goingIds)).filter((m) => m.showEvents && m.status === 'active' && m.profileComplete);
@@ -1417,6 +1428,7 @@ export class Platform {
       const addressHidden = !!e.address && myRsvp !== 'going';
       return {
         ...e,
+        ...(e.groupId && groupNames.has(e.groupId) ? { groupName: groupNames.get(e.groupId) } : {}),
         address: addressHidden ? undefined : e.address,
         addressHidden,
         past: this.eventEnd(e) < now,
@@ -1433,7 +1445,8 @@ export class Platform {
   async events(ctx: MemberCtx, which: 'upcoming' | 'past' = 'upcoming'): Promise<EventView[]> {
     this.requireComplete(ctx);
     const now = this.iso();
-    let list = (await ctx.repo.listEvents()).filter((e) => e.status !== 'draft');
+    const mine = await this.approvedGroupIds(ctx);
+    let list = (await ctx.repo.listEvents()).filter((e) => e.status !== 'draft' && (!e.groupId || mine.has(e.groupId)));
     if (which === 'upcoming') {
       list = list.filter((e) => this.eventEnd(e) >= now)
         .sort((a, b) => Number(b.featured && b.status === 'published') - Number(a.featured && a.status === 'published') || a.startsAt.localeCompare(b.startsAt));
@@ -1446,14 +1459,14 @@ export class Platform {
   async event(ctx: MemberCtx, id: string): Promise<EventView> {
     this.requireComplete(ctx);
     const e = await ctx.repo.getEvent(id);
-    if (!e || e.status === 'draft') throw new RuleError('not_found', 'Event not found.', 404);
+    if (!e || e.status === 'draft' || !(await this.canSeeEvent(ctx, e))) throw new RuleError('not_found', 'Event not found.', 404);
     return (await this.eventViews(ctx, [e]))[0];
   }
 
   async rsvp(ctx: MemberCtx, id: string, status: RsvpStatus | null): Promise<EventView> {
     this.requireComplete(ctx);
     const e = await ctx.repo.getEvent(id);
-    if (!e || e.status === 'draft') throw new RuleError('not_found', 'Event not found.', 404);
+    if (!e || e.status === 'draft' || !(await this.canSeeEvent(ctx, e))) throw new RuleError('not_found', 'Event not found.', 404);
     if (status !== null && status !== 'going' && status !== 'interested') throw new RuleError('bad_rsvp', 'Choose going or interested.');
     if (status && e.status === 'cancelled') throw new RuleError('cancelled', 'This event was cancelled.');
     if (status && this.eventEnd(e) < this.iso()) throw new RuleError('past', 'This event has already happened.');
@@ -1462,11 +1475,331 @@ export class Platform {
     return this.event(ctx, id);
   }
 
+  // ---------------- Regional groups ----------------
+  // A regional community inside a site (AfterH's DFW Friends). The public page shows the group, never
+  // its members. Inside: events and announcements are free; the chat is a Paid/VIP feature unless the
+  // site opens it to everyone. Free members can never post contact details in chat: each try is blocked
+  // before it posts, the first two are warnings, the third pauses their group chat for 7 days.
+
+  private groupsOn(site: Site) { return !!site.settings.groups?.enabled; }
+  private groupSettings(site: Site): GroupSettings {
+    return { enabled: false, freeChat: false, paidShareContact: true, ...site.settings.groups };
+  }
+
+  private requireGroups(ctx: MemberCtx) {
+    this.requireComplete(ctx);
+    if (!this.groupsOn(ctx.site)) throw new RuleError('not_found', 'Groups are not available on this site.', 404);
+  }
+
+  private async approvedGroupIds(ctx: MemberCtx): Promise<Set<string>> {
+    if (!this.groupsOn(ctx.site)) return new Set();
+    return new Set((await ctx.repo.listGroupMembershipsOf(ctx.me.id)).filter((m) => m.status === 'approved').map((m) => m.groupId));
+  }
+
+  private async activeGroup(ctx: MemberCtx, id: string): Promise<Group> {
+    this.requireGroups(ctx);
+    const key = String(id ?? '');
+    // Links from the public page use the group's web address (slug) instead of its id.
+    const g = (await ctx.repo.getGroup(key)) ?? (await ctx.repo.listGroups()).find((x) => x.slug === key) ?? null;
+    if (!g || g.status !== 'active') throw new RuleError('not_found', 'Group not found.', 404);
+    return g;
+  }
+
+  private async myMembership(ctx: MemberCtx, groupId: string): Promise<GroupMembership | null> {
+    return (await ctx.repo.listGroupMembershipsOf(ctx.me.id)).find((m) => m.groupId === groupId) ?? null;
+  }
+
+  private isGroupMod(m: GroupMembership | null | undefined) {
+    return !!m && m.status === 'approved' && (m.role === 'moderator' || m.role === 'owner');
+  }
+
+  private async requireGroupMod(ctx: MemberCtx, groupId: string): Promise<{ g: Group; mem: GroupMembership }> {
+    const g = await this.activeGroup(ctx, groupId);
+    const mem = await this.myMembership(ctx, groupId);
+    if (!this.isGroupMod(mem)) throw new RuleError('forbidden', 'Only the group’s moderators can do that.', 403);
+    return { g, mem: mem! };
+  }
+
+  private recentChatStrikes(m: Member): string[] {
+    const since = new Date(this.now().getTime() - 30 * 86_400_000).toISOString();
+    return (m.groupChatStrikes ?? []).filter((s) => s >= since);
+  }
+
+  private groupChatAccess(ctx: MemberCtx, mem: GroupMembership | null): GroupChatAccess {
+    const gs = this.groupSettings(ctx.site);
+    const ms = ctx.site.settings.membership;
+    const paying = this.tierOf(ctx.me) !== 'free';
+    const contactAllowed = paying && gs.paidShareContact;
+    const strikes = this.recentChatStrikes(ctx.me).length;
+    const base = { contactAllowed, strikes };
+    if (!mem || mem.status !== 'approved') return { ...base, allowed: false, reason: 'Join the group to see its chat.' };
+    const paused = ctx.me.groupChatPausedUntil && ctx.me.groupChatPausedUntil > this.iso() ? ctx.me.groupChatPausedUntil : undefined;
+    if (paused) return { ...base, allowed: false, pausedUntil: paused, reason: 'Your group chat is paused after repeated attempts to share contact details.' };
+    // While the paywall is off everyone has full access, chat included.
+    if (paying || this.isGroupMod(mem) || gs.freeChat || !ms.paywallEnabled) return { ...base, allowed: true };
+    const label = ms.tiers.paid.label;
+    return { ...base, allowed: false, upgradeTo: label, reason: `Group chat is part of ${label}.` };
+  }
+
+  private async groupPostViews(ctx: MemberCtx, groupId: string, posts: GroupPost[]): Promise<GroupPostView[]> {
+    const live = posts.filter((p) => !p.removedAt);
+    if (!live.length) return [];
+    const blocked = await this.blockedIds(ctx);
+    const ids = [...new Set(live.map((p) => p.memberId))].filter((id) => !blocked.has(id));
+    const members = (await ctx.repo.getMembers(ids)).filter((m) => m.status === 'active' || m.id === ctx.me.id);
+    const cards = new Map((await this.cards(ctx, members)).map((c) => [c.id, c]));
+    const roles = new Map((await ctx.repo.listGroupMembers(groupId)).filter((m) => m.status === 'approved').map((m) => [m.memberId, m.role]));
+    return live.filter((p) => cards.has(p.memberId)).map((p) => {
+      const c = cards.get(p.memberId)!;
+      return {
+        id: p.id, kind: p.kind, body: p.body, at: p.at, mine: p.memberId === ctx.me.id,
+        author: { id: c.id, displayName: c.displayName, mainPhoto: c.mainPhoto, role: roles.get(c.id) ?? null },
+      };
+    });
+  }
+
+  private nearRank(ctx: MemberCtx, g: Group) {
+    const country = ctx.me.country || 'US';
+    if (g.country === country && g.region && g.region === ctx.me.region) return 0;
+    return g.country === country ? 1 : 2;
+  }
+
+  /** Every active group: mine first, then the ones in my state or region, then my country. */
+  async groups(ctx: MemberCtx): Promise<GroupSummary[]> {
+    this.requireGroups(ctx);
+    const groups = (await ctx.repo.listGroups()).filter((g) => g.status === 'active');
+    const mine = new Map((await ctx.repo.listGroupMembershipsOf(ctx.me.id)).map((m) => [m.groupId, m]));
+    const now = this.iso();
+    const events = (await ctx.repo.listEvents())
+      .filter((e) => e.groupId && e.status === 'published' && this.eventEnd(e) >= now && mine.get(e.groupId)?.status === 'approved')
+      .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+    const rank = (g: Group) => { const s = mine.get(g.id)?.status; return s === 'approved' ? 0 : s === 'pending' ? 1 : 2; };
+    return groups
+      .sort((a, b) => rank(a) - rank(b) || this.nearRank(ctx, a) - this.nearRank(ctx, b) || a.name.localeCompare(b.name))
+      .map((g) => this.groupSummary(g, mine.get(g.id) ?? null, events.find((e) => e.groupId === g.id)));
+  }
+
+  private groupSummary(g: Group, mem: GroupMembership | null, next?: SiteEvent): GroupSummary {
+    return {
+      id: g.id, slug: g.slug, name: g.name, area: g.area, city: g.city, region: g.region, country: g.country, summary: g.summary,
+      ...(g.meets ? { meets: g.meets } : {}),
+      myStatus: mem?.status ?? null, myRole: mem?.status === 'approved' ? mem.role : null,
+      ...(next ? { nextEvent: { id: next.id, title: next.title, startsAt: next.startsAt, ...(next.timezone ? { timezone: next.timezone } : {}) } } : {}),
+    };
+  }
+
+  async group(ctx: MemberCtx, id: string): Promise<GroupView> {
+    const g = await this.activeGroup(ctx, id);
+    const mem = await this.myMembership(ctx, g.id);
+    const approved = mem?.status === 'approved';
+    const isModerator = this.isGroupMod(mem);
+    const now = this.iso();
+    let events: EventView[] = [];
+    let announcements: GroupPostView[] = [];
+    let chatRecent = 0;
+    if (approved) {
+      const list = (await ctx.repo.listEvents())
+        .filter((e) => e.groupId === g.id && e.status !== 'draft' && this.eventEnd(e) >= now)
+        .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+      events = await this.eventViews(ctx, list);
+      announcements = await this.groupPostViews(ctx, g.id, await ctx.repo.listGroupPosts(g.id, 'announcement', 10));
+      const weekAgo = new Date(this.now().getTime() - 7 * 86_400_000).toISOString();
+      chatRecent = (await ctx.repo.listGroupPostsSince(g.id, 'chat', weekAgo)).filter((p) => !p.removedAt).length;
+    }
+    const pendingRequests = isModerator ? (await ctx.repo.listGroupMembers(g.id)).filter((m) => m.status === 'pending').length : 0;
+    const retryAfter = mem?.status === 'declined' && mem.decidedAt ? new Date(Date.parse(mem.decidedAt) + 30 * 86_400_000).toISOString() : undefined;
+    return {
+      ...this.groupSummary(g, mem, events.find((e) => e.status === 'published')),
+      description: g.description, ...(g.website ? { website: g.website } : {}), questions: g.questions,
+      events, announcements, chat: this.groupChatAccess(ctx, mem), chatRecent, isModerator, pendingRequests,
+      ...(retryAfter && retryAfter > now ? { retryAfter } : {}),
+    };
+  }
+
+  /** Ask to join. A moderator approves. A declined request can be sent again after 30 days. */
+  async joinGroup(ctx: MemberCtx, id: string, answers: string[] = []): Promise<GroupView> {
+    const g = await this.activeGroup(ctx, id);
+    const mem = await this.myMembership(ctx, g.id);
+    if (mem?.status === 'approved' || mem?.status === 'pending') return this.group(ctx, g.id);
+    if (mem?.status === 'declined' && mem.decidedAt && Date.parse(mem.decidedAt) + 30 * 86_400_000 > this.now().getTime()) {
+      throw new RuleError('declined', 'The moderators declined your request. You can ask again 30 days after that.');
+    }
+    const clean = g.questions.map((_, i) => String(answers?.[i] ?? '').trim().slice(0, 500));
+    if (clean.some((a) => !a)) throw new RuleError('answers', 'Answer each question so the moderators know a little about you.');
+    if (clean.some((a) => findContactInfo(a).length)) throw new RuleError('contact', 'Leave contact details out of your answers.');
+    await ctx.repo.saveGroupMember({ groupId: g.id, memberId: ctx.me.id, role: 'member', status: 'pending', answers: clean, at: this.iso() });
+    this.changed();
+    return this.group(ctx, g.id);
+  }
+
+  /** Leave a group, or take back a request. Owners hand the group over in Owner Admin first. */
+  async leaveGroup(ctx: MemberCtx, id: string): Promise<GroupView> {
+    const g = await this.activeGroup(ctx, id);
+    const mem = await this.myMembership(ctx, g.id);
+    if (mem?.role === 'owner' && mem.status === 'approved') throw new RuleError('owner', 'Ask the site admin to hand the group to someone else before you leave.');
+    if (mem && mem.status !== 'declined') await ctx.repo.deleteGroupMember(g.id, ctx.me.id);
+    this.changed();
+    return this.group(ctx, g.id);
+  }
+
+  async groupChat(ctx: MemberCtx, id: string): Promise<GroupChat> {
+    const g = await this.activeGroup(ctx, id);
+    const access = this.groupChatAccess(ctx, await this.myMembership(ctx, g.id));
+    if (!access.allowed) return { access, posts: [] };
+    const posts = (await ctx.repo.listGroupPosts(g.id, 'chat', 100)).reverse();
+    return { access, posts: await this.groupPostViews(ctx, g.id, posts) };
+  }
+
+  async postGroupChat(ctx: MemberCtx, id: string, raw: string): Promise<GroupChat> {
+    const g = await this.activeGroup(ctx, id);
+    const mem = await this.myMembership(ctx, g.id);
+    const access = this.groupChatAccess(ctx, mem);
+    if (!access.allowed) throw new RuleError(access.upgradeTo ? 'upgrade_required' : 'chat_closed', access.reason ?? 'You can’t post here.', access.upgradeTo ? 402 : 403);
+    const body = String(raw ?? '').trim();
+    if (!body) throw new RuleError('empty', 'Write something first.');
+    if (body.length > 1000) throw new RuleError('too_long', 'Chat posts can be up to 1,000 characters.');
+    const minuteAgo = new Date(this.now().getTime() - 60_000).toISOString();
+    const lastMinute = (await ctx.repo.listGroupPostsSince(g.id, 'chat', minuteAgo)).filter((p) => p.memberId === ctx.me.id);
+    if (lastMinute.length >= ctx.site.settings.messageLimits.messagesPerMinute) throw new RuleError('throttled', 'You are posting too quickly. Please wait a minute.', 429);
+    if (!access.contactAllowed && findContactInfo(body).length) throw await this.groupChatStrike(ctx, g, body);
+    const scam = findScamSignals(body);
+    if (scam.length) {
+      await flagMember(ctx.repo, ctx.me.id, { code: 'group_chat_scam', reason: `Group chat post in ${g.name} looked like a scam`, signals: scam.map((s) => `Group chat: ${s}`) }, this.iso());
+      throw new RuleError('held', 'This post wasn’t sent because it looks like a common scam. A moderator will take a look.');
+    }
+    await ctx.repo.saveGroupPost({ id: randomId('gp_'), groupId: g.id, memberId: ctx.me.id, kind: 'chat', body, at: this.iso() });
+    for (const f of textFlags(ctx.site, body, `Group chat in ${g.name}`)) await flagMember(ctx.repo, ctx.me.id, f, this.iso());
+    this.changed();
+    return this.groupChat(ctx, g.id);
+  }
+
+  /** The post is never saved. Two warnings, then group chat pauses for 7 days and the member goes up for review. */
+  private async groupChatStrike(ctx: MemberCtx, g: Group, body: string): Promise<RuleError> {
+    const now = this.iso();
+    const strikes = [...this.recentChatStrikes(ctx.me), now];
+    if (strikes.length >= 3) {
+      const until = new Date(this.now().getTime() + 7 * 86_400_000).toISOString();
+      ctx.me = { ...ctx.me, groupChatStrikes: [], groupChatPausedUntil: until };
+      await ctx.repo.saveMember(ctx.me);
+      const kinds = [...new Set(findContactInfo(body).map((m) => m.kind))];
+      await flagMember(ctx.repo, ctx.me.id, {
+        code: 'group_chat_contact', reason: 'Kept trying to post contact details in group chat (chat paused 7 days)',
+        signals: [`${g.name}: ${kinds.join(', ')} (${now.slice(0, 10)})`],
+      }, now);
+      this.changed();
+      return new RuleError('chat_paused', 'Your post wasn’t sent. Group chat is paused for 7 days because of repeated attempts to share contact details.', 403);
+    }
+    ctx.me = { ...ctx.me, groupChatStrikes: strikes };
+    await ctx.repo.saveMember(ctx.me);
+    this.changed();
+    const upgrade = this.tierOf(ctx.me) === 'free' ? ` With ${ctx.site.settings.membership.tiers.paid.label} you can share contact details in private messages.` : '';
+    return new RuleError('contact_blocked', strikes.length === 1
+      ? `Your post wasn’t sent: contact details can’t be shared in group chat. This is warning 1 of 2.${upgrade}`
+      : 'Your post wasn’t sent: contact details can’t be shared in group chat. This is your last warning: one more and your group chat pauses for 7 days.', 422);
+  }
+
+  /** The author or a moderator takes a post down. */
+  async removeGroupPost(ctx: MemberCtx, id: string, postId: string): Promise<{ ok: boolean }> {
+    const g = await this.activeGroup(ctx, id);
+    const p = await ctx.repo.getGroupPost(String(postId ?? ''));
+    if (!p || p.groupId !== g.id || p.removedAt) throw new RuleError('not_found', 'Post not found.', 404);
+    if (p.memberId !== ctx.me.id && !this.isGroupMod(await this.myMembership(ctx, g.id))) throw new RuleError('forbidden', 'Only the author or a moderator can remove this.', 403);
+    await ctx.repo.saveGroupPost({ ...p, removedAt: this.iso(), removedBy: ctx.me.id });
+    this.changed();
+    return { ok: true };
+  }
+
+  async postGroupAnnouncement(ctx: MemberCtx, id: string, raw: string): Promise<GroupView> {
+    const { g } = await this.requireGroupMod(ctx, id);
+    const body = String(raw ?? '').trim();
+    if (body.length < 3) throw new RuleError('empty', 'Write the announcement first.');
+    if (body.length > 2000) throw new RuleError('too_long', 'Announcements can be up to 2,000 characters.');
+    if (findContactInfo(body).length) throw new RuleError('contact', 'Leave contact details out of announcements. Members can reach you through the site.');
+    await ctx.repo.saveGroupPost({ id: randomId('gp_'), groupId: g.id, memberId: ctx.me.id, kind: 'announcement', body, at: this.iso() });
+    this.changed();
+    return this.group(ctx, g.id);
+  }
+
+  async groupRequests(ctx: MemberCtx, id: string): Promise<GroupJoinRequest[]> {
+    const { g } = await this.requireGroupMod(ctx, id);
+    const pending = (await ctx.repo.listGroupMembers(g.id)).filter((m) => m.status === 'pending').sort((a, b) => a.at.localeCompare(b.at));
+    const members = (await ctx.repo.getMembers(pending.map((p) => p.memberId))).filter((m) => m.status === 'active');
+    const cards = new Map((await this.cards(ctx, members)).map((c) => [c.id, c]));
+    return pending.filter((p) => cards.has(p.memberId)).map((p) => {
+      const c = cards.get(p.memberId)!;
+      return {
+        memberId: c.id, displayName: c.displayName, mainPhoto: c.mainPhoto, age: c.age, city: c.city, at: p.at,
+        answers: g.questions.map((q, i) => ({ question: q, answer: p.answers[i] ?? '' })),
+      };
+    });
+  }
+
+  async decideGroupRequest(ctx: MemberCtx, id: string, memberId: string, decision: 'approve' | 'decline'): Promise<GroupJoinRequest[]> {
+    const { g } = await this.requireGroupMod(ctx, id);
+    if (decision !== 'approve' && decision !== 'decline') throw new RuleError('bad_decision', 'Approve or decline.');
+    const m = (await ctx.repo.listGroupMembers(g.id)).find((x) => x.memberId === memberId && x.status === 'pending');
+    if (!m) throw new RuleError('not_found', 'That request was already handled.', 404);
+    await ctx.repo.saveGroupMember({ ...m, status: decision === 'approve' ? 'approved' : 'declined', decidedAt: this.iso(), decidedBy: ctx.me.id });
+    this.changed();
+    return this.groupRequests(ctx, g.id);
+  }
+
+  async groupRoster(ctx: MemberCtx, id: string): Promise<GroupRosterRow[]> {
+    const { g } = await this.requireGroupMod(ctx, id);
+    const rows = (await ctx.repo.listGroupMembers(g.id)).filter((m) => m.status === 'approved');
+    const members = (await ctx.repo.getMembers(rows.map((r) => r.memberId))).filter((m) => m.status === 'active');
+    const cards = new Map((await this.cards(ctx, members)).map((c) => [c.id, c]));
+    const order: Record<GroupRole, number> = { owner: 0, moderator: 1, member: 2 };
+    return rows.filter((r) => cards.has(r.memberId))
+      .map((r) => ({ memberId: r.memberId, displayName: cards.get(r.memberId)!.displayName, mainPhoto: cards.get(r.memberId)!.mainPhoto, role: r.role, since: r.decidedAt ?? r.at }))
+      .sort((a, b) => order[a.role] - order[b.role] || a.displayName.localeCompare(b.displayName));
+  }
+
+  /** Moderators remove ordinary members. Moderators themselves are changed in Owner Admin. */
+  async removeGroupMember(ctx: MemberCtx, id: string, memberId: string): Promise<GroupRosterRow[]> {
+    const { g } = await this.requireGroupMod(ctx, id);
+    const m = (await ctx.repo.listGroupMembers(g.id)).find((x) => x.memberId === memberId);
+    if (!m) throw new RuleError('not_found', 'Not in this group.', 404);
+    if (m.role !== 'member') throw new RuleError('forbidden', 'Moderators are changed by the site admin.', 403);
+    await ctx.repo.deleteGroupMember(g.id, memberId);
+    this.changed();
+    return this.groupRoster(ctx, g.id);
+  }
+
+  /** Moderators post (or cancel) their group's events. Only the group's members see them. */
+  async saveGroupEvent(ctx: MemberCtx, id: string, input: Partial<SiteEvent>): Promise<GroupView> {
+    const { g } = await this.requireGroupMod(ctx, id);
+    const prev = input.id ? await ctx.repo.getEvent(input.id) : null;
+    if (input.id && (!prev || prev.groupId !== g.id)) throw new RuleError('not_found', 'Event not found.', 404);
+    const status = input.status === 'cancelled' ? 'cancelled' : 'published';
+    for (const k of ['title', 'summary', 'details', 'venue'] as const) {
+      if (typeof input[k] === 'string' && findContactInfo(input[k] as string).length) throw new RuleError('contact', 'Leave contact details out of the event. Members can message you on the site.');
+    }
+    const e = this.buildEvent({ ...input, status, featured: false }, prev);
+    await ctx.repo.saveEvent({ ...e, groupId: g.id, postedBy: prev?.postedBy ?? ctx.me.id });
+    this.changed();
+    return this.group(ctx, g.id);
+  }
+
+  // Public site: groups by region, never who is in them.
+  async publicGroups(site: Site): Promise<PublicGroup[]> {
+    if (!this.groupsOn(site)) return [];
+    const r = await this.repo(site);
+    return (await r.listGroups()).filter((g) => g.status === 'active' && g.publicPage)
+      .sort((a, b) => a.country.localeCompare(b.country) || a.region.localeCompare(b.region) || a.name.localeCompare(b.name))
+      .map((g) => ({
+        slug: g.slug, name: g.name, area: g.area, city: g.city, region: g.region, country: g.country, summary: g.summary,
+        description: g.description, ...(g.meets ? { meets: g.meets } : {}), ...(g.website ? { website: g.website } : {}), updatedAt: g.updatedAt,
+      }));
+  }
+
   private async profileEvents(ctx: MemberCtx, memberId: string): Promise<ProfileEvent[]> {
     const going = (await ctx.repo.listRsvpsOf(memberId)).filter((r) => r.status === 'going');
     if (!going.length) return [];
     const now = this.iso();
-    const evs = (await ctx.repo.listEvents()).filter((e) => e.status === 'published' && going.some((r) => r.eventId === e.id));
+    // A group's events show only to members of that group, so a profile never reveals a group to outsiders.
+    const groups = await this.approvedGroupIds(ctx);
+    const evs = (await ctx.repo.listEvents()).filter((e) => e.status === 'published' && going.some((r) => r.eventId === e.id) && (!e.groupId || groups.has(e.groupId)));
     return evs
       .map((e) => ({ id: e.id, title: e.title, startsAt: e.startsAt, city: e.city, online: e.online, past: this.eventEnd(e) < now }))
       .sort((a, b) => Number(a.past) - Number(b.past) || (a.past ? b.startsAt.localeCompare(a.startsAt) : a.startsAt.localeCompare(b.startsAt)))
@@ -3466,6 +3799,21 @@ export class Platform {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     const prev = input.id ? await repo.getEvent(input.id) : null;
+    const e = this.buildEvent(input, prev);
+    // Owner Admin can post an event for a group, or move it back to the whole site ('' clears it).
+    if (typeof input.groupId === 'string') {
+      if (!input.groupId) delete e.groupId;
+      else if (await repo.getGroup(input.groupId)) e.groupId = input.groupId;
+      else throw new RuleError('not_found', 'Group not found.', 404);
+    }
+    await repo.saveEvent(e);
+    await this.audit(admin, prev ? (prev.status !== e.status ? `event.${e.status}` : 'event.save') : 'event.create', site.id, e.id, e.title);
+    this.changed();
+    return this.adminEvents(admin, siteId);
+  }
+
+  /** Checks an event form (Owner Admin, or a group moderator) and builds the event. */
+  private buildEvent(input: Partial<SiteEvent>, prev: SiteEvent | null): SiteEvent {
     const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
     const title = str(input.title, 120);
     if (title.length < 3) throw new RuleError('bad_title', 'Give the event a title.');
@@ -3493,12 +3841,10 @@ export class Platform {
       venue: str(input.venue, 120) || undefined, address: str(input.address, 200) || undefined,
       city, region: str(input.region, 60), country: str(input.country, 2).toUpperCase(),
       link: link || undefined, price: str(input.price, 60) || 'Free', featured: !!input.featured, status,
+      ...(prev?.groupId ? { groupId: prev.groupId } : {}), ...(prev?.postedBy ? { postedBy: prev.postedBy } : {}),
       createdAt: prev?.createdAt ?? now, updatedAt: now,
     };
-    await repo.saveEvent(e);
-    await this.audit(admin, prev ? (prev.status !== e.status ? `event.${e.status}` : 'event.save') : 'event.create', site.id, e.id, e.title);
-    this.changed();
-    return this.adminEvents(admin, siteId);
+    return e;
   }
 
   async adminDeleteEvent(admin: AdminUser, siteId: string, id: string) {
@@ -3513,6 +3859,114 @@ export class Platform {
     this.changed();
     return this.adminEvents(admin, siteId);
   }
+  // ---------------- Regional groups (Owner Admin) ----------------
+
+  async adminGroups(admin: AdminUser, siteId: string): Promise<AdminGroupRow[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const groups = (await repo.listGroups()).sort((a, b) => a.name.localeCompare(b.name));
+    const out: AdminGroupRow[] = [];
+    for (const g of groups) {
+      const rows = await repo.listGroupMembers(g.id);
+      const mods = rows.filter((r) => r.status === 'approved' && r.role !== 'member');
+      const names = new Map((await repo.getMembers(mods.map((m) => m.memberId))).map((m) => [m.id, m.displayName]));
+      out.push({
+        ...g,
+        members: rows.filter((r) => r.status === 'approved').length,
+        pending: rows.filter((r) => r.status === 'pending').length,
+        moderators: mods.map((m) => ({ memberId: m.memberId, displayName: names.get(m.memberId) ?? '(gone)', role: m.role }))
+          .sort((a, b) => (a.role === 'owner' ? -1 : 0) - (b.role === 'owner' ? -1 : 0) || a.displayName.localeCompare(b.displayName)),
+      });
+    }
+    return out;
+  }
+
+  async adminSaveGroup(admin: AdminUser, siteId: string, input: Partial<Group>): Promise<AdminGroupRow[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const prev = input.id ? await repo.getGroup(input.id) : null;
+    if (input.id && !prev) throw new RuleError('not_found', 'Group not found.', 404);
+    const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+    const name = str(input.name, 80);
+    if (name.length < 3) throw new RuleError('bad_name', 'Give the group a name.');
+    const slug = (str(input.slug, 60) || name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    if (slug.length < 2) throw new RuleError('bad_slug', 'The web address needs letters or numbers.');
+    const all = await repo.listGroups();
+    if (all.some((g) => g.slug === slug && g.id !== prev?.id)) throw new RuleError('slug_taken', 'Another group already uses that web address.');
+    const city = str(input.city, 80);
+    const country = str(input.country, 2).toUpperCase();
+    if (!city || !/^[A-Z]{2}$/.test(country)) throw new RuleError('no_place', 'Add the main city and the two-letter country code.');
+    const website = str(input.website, 300);
+    if (website && !/^https:\/\/[^\s]+$/i.test(website)) throw new RuleError('bad_link', 'The website must start with https://');
+    const questions = (Array.isArray(input.questions) ? input.questions : []).map((q) => str(q, 200)).filter(Boolean).slice(0, 3);
+    const now = this.iso();
+    const g: Group = {
+      id: prev?.id ?? randomId('grp_'), slug, name,
+      area: str(input.area, 120) || city, city, region: str(input.region, 60), country,
+      summary: str(input.summary, 200), description: str(input.description, 5000),
+      ...(str(input.meets, 80) ? { meets: str(input.meets, 80) } : {}),
+      ...(website ? { website } : {}),
+      questions, publicPage: input.publicPage !== false, status: input.status === 'hidden' ? 'hidden' : 'active',
+      createdAt: prev?.createdAt ?? now, updatedAt: now,
+    };
+    await repo.saveGroup(g);
+    await this.audit(admin, prev ? 'group.save' : 'group.create', site.id, g.id, g.name);
+    this.changed();
+    return this.adminGroups(admin, siteId);
+  }
+
+  async adminDeleteGroup(admin: AdminUser, siteId: string, id: string): Promise<AdminGroupRow[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const g = await repo.getGroup(id);
+    if (!g) throw new RuleError('not_found', 'Group not found.', 404);
+    const members = (await repo.listGroupMembers(id)).filter((m) => m.status === 'approved' && m.role === 'member');
+    if (members.length) throw new RuleError('has_members', 'This group has members. Hide it instead, so nothing is lost.');
+    for (const e of (await repo.listEvents()).filter((e) => e.groupId === id)) await repo.deleteEvent(e.id);
+    await repo.deleteGroup(id);
+    await this.audit(admin, 'group.delete', site.id, id, g.name);
+    this.changed();
+    return this.adminGroups(admin, siteId);
+  }
+
+  /** Everyone in or waiting for a group, with their role. */
+  async adminGroupMembers(admin: AdminUser, siteId: string, groupId: string): Promise<(GroupRosterRow & { status: GroupMembership['status'] })[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const rows = await repo.listGroupMembers(groupId);
+    const names = new Map((await repo.getMembers(rows.map((r) => r.memberId))).map((m) => [m.id, m.displayName]));
+    const order: Record<GroupRole, number> = { owner: 0, moderator: 1, member: 2 };
+    return rows.filter((r) => names.has(r.memberId))
+      .map((r) => ({ memberId: r.memberId, displayName: names.get(r.memberId)!, role: r.role, status: r.status, since: r.decidedAt ?? r.at }))
+      .sort((a, b) => order[a.role] - order[b.role] || a.status.localeCompare(b.status) || a.displayName.localeCompare(b.displayName));
+  }
+
+  /** Make a member the group's owner or a moderator (adding them to the group), back to a member, or out (null). */
+  async adminSetGroupRole(admin: AdminUser, siteId: string, groupId: string, memberId: string, role: GroupRole | null) {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const g = await repo.getGroup(groupId);
+    if (!g) throw new RuleError('not_found', 'Group not found.', 404);
+    const m = await repo.getMember(memberId);
+    if (!m || m.status !== 'active') throw new RuleError('not_found', 'Member not found.', 404);
+    if (role !== null && role !== 'member' && role !== 'moderator' && role !== 'owner') throw new RuleError('bad_role', 'Unknown role.');
+    const rows = await repo.listGroupMembers(groupId);
+    const cur = rows.find((r) => r.memberId === memberId);
+    const now = this.iso();
+    if (role === null) await repo.deleteGroupMember(groupId, memberId);
+    else {
+      // One owner per group: the old owner stays on as a moderator.
+      if (role === 'owner') for (const o of rows.filter((r) => r.role === 'owner' && r.memberId !== memberId)) await repo.saveGroupMember({ ...o, role: 'moderator' });
+      await repo.saveGroupMember({
+        groupId, memberId, role, status: 'approved', answers: cur?.answers ?? [], at: cur?.at ?? now,
+        decidedAt: cur?.status === 'approved' ? cur.decidedAt : now, decidedBy: cur?.status === 'approved' ? cur.decidedBy : `admin:${admin.id}`,
+      });
+    }
+    await this.audit(admin, 'group.role', site.id, groupId, `${m.displayName}: ${role ?? 'removed'}`);
+    this.changed();
+    return this.adminGroupMembers(admin, siteId, groupId);
+  }
+
 
   async adminPages(admin: AdminUser, siteId: string) {
     const site = await this.adminSite(admin, siteId);

@@ -2,6 +2,7 @@ import { ApiError, GENDERS, type CoupleMix, type Gender, type Member } from '@wh
 import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
+import { takeReturnTo } from '../lib/after-sign-in';
 import { IS_PREVIEW } from '../lib/backend';
 import { useSession } from '../lib/session';
 import { AuthFrame } from '../ui/AuthFrame';
@@ -121,7 +122,7 @@ export default function Onboarding() {
           </View>
           <PhotoManager only={['main', 'public']} />
           <Notice>New photos are reviewed by the {site.name} team. You can add private photos from your profile later.</Notice>
-          <Btn label={me.photos.length ? 'Start discovering' : 'Skip for now'} size="lg" onPress={() => router.replace('/discover')} />
+          <Btn label={me.photos.length ? 'Start discovering' : 'Skip for now'} size="lg" onPress={() => router.replace(takeReturnTo() as never)} />
         </View>
       ) : null}
     </AuthFrame>

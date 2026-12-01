@@ -1,5 +1,5 @@
 // Server-side helpers: which site is this request for, and fetch its public data from the API.
-import type { ContentPage, PublicSite } from '@whatbox/core';
+import type { ContentPage, PublicGroup, PublicSite } from '@whatbox/core';
 import { headers } from 'next/headers';
 import { cache } from 'react';
 
@@ -30,6 +30,8 @@ async function get<T>(key: string, path: string): Promise<T> {
 
 export const getSite = cache(async () => get<PublicSite>(await siteKey(), '/v1/site'));
 export const getPages = cache(async () => get<ContentPage[]>(await siteKey(), '/v1/site/pages'));
+/** The public groups directory (empty when the site has groups off). Never lists who is in a group. */
+export const getGroups = cache(async () => get<PublicGroup[]>(await siteKey(), '/v1/site/groups').catch(() => [] as PublicGroup[]));
 export async function getPage(slug: string) {
   const res = await fetch(API + '/v1/site/pages/' + encodeURIComponent(slug), { headers: { 'X-Site': await siteKey() }, next: { revalidate: 60 } });
   if (!res.ok) return null;

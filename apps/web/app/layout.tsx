@@ -78,6 +78,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             {topics.length ? (
               <nav aria-label="Resources" className="footer-topics">
                 <a href="/guides"><strong>Resources</strong></a>
+                {site.groups ? <a href="/groups">Local groups</a> : null}
                 {topics.map((c) => <a key={c.slug} href={`/guides/${c.slug}`}>{c.name}</a>)}
               </nav>
             ) : null}

@@ -186,3 +186,24 @@ test('Today: counts the Central-time day so far, set against the 7 days before i
   assert.equal(all.series.length, 8);
   assert.equal(all.totals.views.now, 3);
 });
+
+test('active members follow the chosen range: today, 7, 30 or 90 days', async () => {
+  const mp = await createMemoryPlatform();
+  const repo = mp.sites.get('site_hfriends')!;
+  const base = repo.d.members[0];
+  const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  repo.d.members = [
+    { ...base, id: 'm_now', lastActiveAt: new Date().toISOString() },
+    { ...base, id: 'm_3d', lastActiveAt: ago(3) },
+    { ...base, id: 'm_20d', lastActiveAt: ago(20) },
+    { ...base, id: 'm_60d', lastActiveAt: ago(60) },
+    { ...base, id: 'm_200d', lastActiveAt: ago(200) },
+  ];
+  const owner = await adminFor(mp, DEMO_OWNER_EMAIL);
+  const got = async (days: number) => (await owner.dashboard('site_hfriends', days)).active.period;
+  assert.equal(await got(1), 1);
+  assert.equal(await got(7), 2);
+  assert.equal(await got(30), 3);
+  assert.equal(await got(90), 4);
+  assert.equal((await owner.dashboardAll(90)).active.period >= 4, true);
+});

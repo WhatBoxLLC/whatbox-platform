@@ -960,7 +960,7 @@ export interface SiteKpiRaw {
   signups: DayCount[]; // new accounts made on this platform (imported members are left out)
   signupsCompleted: DayCount[]; // of those, the ones who finished their profile, by the day they joined
   imported: { total: number; returned: number; days: DayCount[] }; // by import day; returned = signed in since
-  active: { day: number; week: number; month: number }; // members seen in the last 1 / 7 / 30 days
+  active: { day: number; week: number; month: number; period: number }; // members seen in the last 1 / 7 / 30 days, and since the first day shown
   activeDaily: DayCount[];
   signIns: DayCount[];
   messages: DayCount[];
@@ -986,7 +986,7 @@ export interface SiteDashboard {
   series: KpiDay[];
   totals: Record<KpiMetric, { now: number; before: number }>; // this period vs the one before it
   members: number;
-  active: { day: number; week: number; month: number };
+  active: { day: number; week: number; month: number; period: number }; // period: since the first day of the chosen range
   signupsCompleted: number;
   imported: { total: number; returned: number; days: DayCount[] };
   moderationWaiting: number;
@@ -1036,7 +1036,7 @@ export interface NetworkDashboard {
   series: KpiDay[];
   totals: Record<KpiMetric, { now: number; before: number }>;
   members: number;
-  active: { day: number; week: number; month: number };
+  active: { day: number; week: number; month: number; period: number }; // period: since the first day of the chosen range
   moderationWaiting: number;
   sites: SiteDashboard[];
 }

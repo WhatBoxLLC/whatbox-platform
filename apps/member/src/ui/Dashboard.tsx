@@ -74,7 +74,7 @@ export function SiteDashboardView({ api, siteId, onModeration, onOpenMember, onO
       {error ? <ErrorText error={error} /> : !data ? <Loading /> : (
         <>
           {data.error ? <Notice tone="error" title="Some numbers are missing">{data.error}</Notice> : null}
-          <Tiles d={data} onModeration={onModeration} onOpen={(m) => open(m, m === 'active' ? addDays(data.to, -29) : undefined, m === 'active' ? data.to : undefined)} />
+          <Tiles d={data} onModeration={onModeration} onOpen={(m) => open(m)} />
           {data.imported.total ? <ImportNote d={data} /> : null}
           <ChartGrid series={data.series} totals={data.totals} today={data.days === 1} onDay={(m, day) => open(m, day)} onAll={(m) => open(m)} />
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
@@ -109,7 +109,7 @@ export function NetworkDashboardView({ api, title = 'All sites', onPickSite, onO
       {error ? <ErrorText error={error} /> : !data ? <Loading /> : (
         <>
           <Tiles d={data} onModeration={() => setWaiting(true)} moderationMore="See by site ›"
-            onOpen={(m) => open(m, m === 'active' ? addDays(data.to, -29) : undefined, m === 'active' ? data.to : undefined)} />
+            onOpen={(m) => open(m)} />
           <SiteTable sites={data.sites} onPickSite={onPickSite} />
           <ChartGrid series={data.series} totals={data.totals} today={data.days === 1} onDay={(m, day) => open(m, day)} onAll={(m) => open(m)} />
           <TrafficNote />
@@ -166,6 +166,15 @@ function Tile({ label, value, sub, onPress, more = 'See who ›' }: { label: str
     : <View style={{ flexGrow: 1, flexBasis: 160 }}>{card}</View>;
 }
 
+// The Active members tile follows the chosen range; the line under it gives the next window for context.
+const activeLabel = (days: number) => (days === 1 ? 'Active members today' : `Active members, last ${days} days`);
+function activeContext(d: SiteDashboard | NetworkDashboard) {
+  if (d.days === 1) return `${num(d.active.week)} in the last 7 days`;
+  if (d.days === 7) return `${num(d.active.day)} in the last 24 hours`;
+  if (d.days === 30) return `${num(d.active.week)} in the last 7 days`;
+  return `${num(d.active.month)} in the last 30 days`;
+}
+
 function Tiles({ d, onModeration, onOpen, moderationMore = 'Open the queue ›' }: { d: SiteDashboard | NetworkDashboard; onModeration?: () => void; onOpen?: (m: KpiMetric) => void; moderationMore?: string }) {
   const go = (m: KpiMetric) => (onOpen ? () => onOpen(m) : undefined);
   const t = useTheme();
@@ -173,7 +182,7 @@ function Tiles({ d, onModeration, onOpen, moderationMore = 'Open the queue ›' 
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
       <Tile label="Unique visitors" value={num(d.totals.visitors.now)} sub={<Delta {...d.totals.visitors} today={d.days === 1} />} onPress={go('visitors')} more="Pages and sources ›" />
       <Tile label="New sign-ups" value={num(d.totals.signups.now)} sub={<Delta {...d.totals.signups} today={d.days === 1} />} onPress={go('signups')} />
-      <Tile label="Active members, last 30 days" value={num(d.active.month)} sub={<Txt sub size={13}>{`${num(d.active.day)} today · ${num(d.active.week)} this week`}</Txt>} onPress={go('active')} />
+      <Tile label={activeLabel(d.days)} value={num(d.active.period)} sub={<Txt sub size={13}>{activeContext(d)}</Txt>} onPress={go('active')} />
       <Tile label="Messages sent" value={num(d.totals.messages.now)} sub={<Delta {...d.totals.messages} today={d.days === 1} />} onPress={go('messages')} more="Who wrote to whom ›" />
       <Pressable onPress={onModeration} disabled={!onModeration} style={{ flexGrow: 1, flexBasis: 160 }} accessibilityRole={onModeration ? 'button' : undefined}>
         <Card style={{ gap: 4, flexGrow: 1, borderColor: d.moderationWaiting ? '#F0D3A6' : t.line }} pad={16}>
@@ -316,7 +325,7 @@ function SiteTable({ sites, onPickSite }: { sites: SiteDashboard[]; onPickSite?:
   const cols: { label: string; get: (s: SiteDashboard) => string }[] = [
     { label: 'Visitors', get: (s) => num(s.totals.visitors.now) },
     { label: 'Sign-ups', get: (s) => num(s.totals.signups.now) },
-    { label: 'Active 30d', get: (s) => num(s.active.month) },
+    { label: 'Active', get: (s) => num(s.active.period) },
     { label: 'Messages', get: (s) => num(s.totals.messages.now) },
     { label: 'Review', get: (s) => num(s.moderationWaiting) },
   ];

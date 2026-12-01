@@ -556,6 +556,7 @@ export class MemorySiteRepo implements SiteRepo {
         day: seen.filter((m) => m.lastActiveAt >= ago(1)).length,
         week: seen.filter((m) => m.lastActiveAt >= ago(7)).length,
         month: seen.filter((m) => m.lastActiveAt >= ago(30)).length,
+        period: seen.filter((m) => m.lastActiveAt >= reportDayStart(topSince)).length,
       },
       activeDaily: countByDay(a.activeDays, (k) => k.slice(0, 10), since),
       signIns: Object.entries(a.daily).filter(([k]) => k.startsWith('sign_ins|') && k.slice(9) >= since)

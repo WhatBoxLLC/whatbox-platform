@@ -1232,6 +1232,7 @@ function Fields({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
             <Check label="Show on profile" value={edit.showOnProfile !== false} onChange={(v) => setEdit({ ...edit, showOnProfile: v })} />
             <Check label="Sensitive (never public)" value={!!edit.sensitive} onChange={(v) => setEdit({ ...edit, sensitive: v })} />
           </View>
+          {edit.required ? <Txt sub size={13}>Members who haven't answered it yet are asked for it the next time they open the app.</Txt> : null}
           <ErrorText error={error} />
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
             <Btn label="Save field" disabled={!dirty} onPress={async () => {

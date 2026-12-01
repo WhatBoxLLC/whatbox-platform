@@ -25,6 +25,8 @@ export default function AppLayout() {
 
   if (!signedIn || !me) return <Redirect href="/join" />;
   if (!me.member.profileComplete) return <Redirect href="/onboarding" />;
+  // A required question added after they joined: ask it before anything else.
+  if (me.completion?.missingRequired.some((i) => !i.partner)) return <Redirect href="/finish-profile" />;
   const main = me.photos.find((p) => p.kind === 'main');
 
   const tabLabel = (label: string, on: boolean, size: number) => (

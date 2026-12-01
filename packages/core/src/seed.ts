@@ -6,6 +6,7 @@ import { ACCESSIBILITY_FIELD, DATEALITTLE_NICHE, DISABILITY_DETAILS_FIELD, DWARF
 import { DEFAULT_LICENSING, WHATBOX_ACCOUNT_ID } from './types';
 import { lifestyleFields } from './couples';
 import { DEMO_GAMES, gamingFields } from './gaming';
+import { goalField, MARITAL_KEY, maritalField, upgradeGoalField, upgradeMaritalField } from './goals';
 import type {
   AdminUser, ContentPage, Gender, Member, Message, ModerationItem, Photo, PrivateAccess, ProfileFieldDef, Site,
   SiteSettings, Tier, View, Like, SiteEvent, EventRsvp,
@@ -66,8 +67,10 @@ export const STATUS_FIELD: ProfileFieldDef = {
 /** Brings older site field definitions up to date. Returns true if anything changed. */
 export function upgradeSiteFields(site: Site): boolean {
   const niche = upgradeNicheFields(site);
+  const goals = upgradeGoalField(site);
+  const marital = upgradeMaritalField(site);
   const i = site.fields.findIndex((f) => f.key === 'hsv_status' && f.type === 'select');
-  if (i < 0) return niche;
+  if (i < 0) return niche || goals || marital;
   site.fields[i] = { ...STATUS_FIELD, label: site.fields[i].label, order: site.fields[i].order };
   return true;
 }
@@ -79,8 +82,9 @@ export function normalizeFieldValue(def: ProfileFieldDef, v: unknown): unknown {
   return [v];
 }
 
-const commonFields = (start: number): ProfileFieldDef[] => [
-  { key: 'relationship_goal', label: 'Relationship goal', type: 'select', options: ['Long-term', 'Dating', 'Friendship', 'Not sure yet'], filterable: true, showOnProfile: true, section: 'details', order: start },
+const commonFields = (start: number, slug: string): ProfileFieldDef[] => [
+  goalField(slug, start),
+  maritalField(start + 0.25),
   { key: 'height', label: 'Height', type: 'height', showOnProfile: true, section: 'details', order: start + 1 },
   { key: 'kids', label: 'Kids', type: 'select', options: ['None', 'None, open to it', 'Have kids', 'Have kids, want more', 'Prefer not to say'], filterable: true, showOnProfile: true, section: 'details', order: start + 2 },
   { key: 'smoking', label: 'Smoking', type: 'select', options: ['Never', 'Sometimes', 'Regularly'], filterable: true, showOnProfile: true, section: 'details', order: start + 3 },
@@ -106,7 +110,7 @@ export function seedSites(now: Date): Site[] {
       }),
       fields: [
         STATUS_FIELD,
-        ...commonFields(2),
+        ...commonFields(2, 'afterh'),
       ],
       ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
@@ -122,7 +126,7 @@ export function seedSites(now: Date): Site[] {
       fields: [
         ACCESSIBILITY_FIELD,
         DISABILITY_DETAILS_FIELD,
-        ...commonFields(2),
+        ...commonFields(2, 'hfriends'),
       ],
       ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
@@ -139,7 +143,7 @@ export function seedSites(now: Date): Site[] {
       fields: [
         STATURE_FIELD,
         DWARFISM_TYPE_FIELD,
-        ...commonFields(2),
+        ...commonFields(2, 'datealittle'),
       ],
       ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
@@ -154,7 +158,7 @@ export function seedSites(now: Date): Site[] {
         fontsHref: 'https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Figtree:wght@400;500;600;700&display=swap',
       },
       settings: settings({ mode: 'adult', publicTeasers: false, couples: true, photoModeration: 'pre', paymentProvider: 'none' }),
-      fields: lifestyleFields(1),
+      fields: [goalField('swingandscore', 0.5), ...lifestyleFields(1)],
       ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
     {
@@ -170,7 +174,7 @@ export function seedSites(now: Date): Site[] {
       settings: settings({ mode: 'standard', publicTeasers: true }),
       fields: [
         ...gamingFields(1),
-        ...commonFields(6),
+        ...commonFields(6, 'player2dating'),
       ],
       ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
     },
@@ -253,7 +257,9 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
     const lineIdx = big && i < 9 ? i : Math.floor(r() * LINES.length);
     const fields: Member['fields'] = {};
     for (const f of fieldDefs) {
-      if (f.key === 'hsv_status') fields[f.key] = pick(r, [['HSV-1'], ['HSV-2'], ['HSV-2'], ['HSV-1', 'HSV-2'], ['HSV-2', 'HPV'], ['HSV-2', 'Other'], ['Herpes (type unsure)'], ['Prefer not to say']]);
+      // Marital status came later: chosen without the random stream, so the rest of the demo data stays the same.
+      if (f.key === MARITAL_KEY) fields[f.key] = ['Single', 'Divorced', 'Single', 'Separated', 'Single', 'Widowed'][i % 6];
+      else if (f.key === 'hsv_status') fields[f.key] = pick(r, [['HSV-1'], ['HSV-2'], ['HSV-2'], ['HSV-1', 'HSV-2'], ['HSV-2', 'HPV'], ['HSV-2', 'Other'], ['Herpes (type unsure)'], ['Prefer not to say']]);
       else if (f.type === 'select' && f.options) fields[f.key] = pick(r, f.options);
       else if (f.type === 'height') fields[f.key] = (gender === 'man' ? 170 : 155) + ((i * 37) % 23);
       else if (f.type === 'multiselect' && f.options) fields[f.key] = some(r, f.options.filter((o) => o !== 'Prefer not to say'), f.key === 'interests' || f.key === 'game_genres' ? 3 + Math.floor(r() * 3) : 1);
@@ -296,7 +302,7 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
     if (i % 7 === 5) { m.createdAt = t(60 * 24 * (1 + (i % 9))); m.verifiedAt = m.createdAt; } // a few new members
     if (name === 'Rosa' && big) {
       m.about = "Weekend hiker, weekday baker. I was diagnosed a few years ago and it took a while to feel like myself again. Now I'm ready to meet someone kind, curious and up for a sunrise trail now and then.";
-      m.fields = { ...m.fields, hsv_status: ['HSV-2'], relationship_goal: 'Long-term', height: 168, kids: 'None, open to it', smoking: 'Never', drinking: 'Socially', interests: ['Hiking', 'Baking', 'Dogs', 'Podcasts', 'Camping'] };
+      m.fields = { ...m.fields, hsv_status: ['HSV-2'], relationship_goal: ['Long-term'], height: 168, kids: 'None, open to it', smoking: 'Never', drinking: 'Socially', interests: ['Hiking', 'Baking', 'Dogs', 'Podcasts', 'Camping'] };
       m.ageMin = 34; m.ageMax = 45; m.lastActiveAt = t(3); m.tier = 'paid';
     }
     members.push(m);
@@ -327,7 +333,7 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
   for (const f of fieldDefs) {
     if (f.key === 'hsv_status') demo.fields[f.key] = ['HSV-1'];
     else if (f.key === 'interests') demo.fields[f.key] = ['Hiking', 'Cooking', 'Live music', 'Dogs'];
-    else if (f.key === 'relationship_goal') demo.fields[f.key] = 'Long-term';
+    else if (f.key === 'relationship_goal') demo.fields[f.key] = [f.options?.[0] ?? 'Long-term'];
     else if (f.type === 'height') demo.fields[f.key] = fieldDefs.some((d) => d.key === 'stature') ? 122 : 180;
     else if (f.type === 'select' && f.options) demo.fields[f.key] = f.options[0];
     else if (f.type === 'multiselect' && f.options) demo.fields[f.key] = [f.options[0]];

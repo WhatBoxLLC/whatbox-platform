@@ -167,6 +167,7 @@ export interface Site {
   licensing?: SiteLicensing;
   starterPages?: string[]; // starter page slugs already added once (so an admin's deletion sticks)
   policyNotices?: string[]; // policy paragraphs already added to existing Privacy/Terms pages once (see addPolicyNotices)
+  upgrades?: string[]; // one-time field upgrades already applied (e.g. 'goals-v1'), so an admin's later edits stick
 }
 
 export type SiteStatus = 'active' | 'suspended';
@@ -613,6 +614,8 @@ export interface MyProfile {
   subscription?: { tier: 'paid' | 'vip'; status: SubscriptionStatus; currentPeriodEnd?: string; provider: string };
   photos: PhotoView[];
   limits: { main: number; public: number; private: number };
+  /** How finished the profile is (home page tile), and required questions still unanswered (asked at sign-in). */
+  completion: import('./completion').ProfileCompletion;
 }
 
 export interface ConversationSummary {

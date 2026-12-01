@@ -49,11 +49,18 @@ for (const site of seedSites(now)) {
 
 test('AfterH says plainly there is no cure', () => {
   const pages = starterPages(seedSites(now).find((s) => s.slug === 'afterh')!, now);
-  for (const slug of ['is-there-a-cure-for-herpes', 'herpes-vaccine-and-cure-research', 'herpes-facts']) {
+  for (const slug of ['is-there-a-cure-for-herpes', 'herpes-vaccine-and-cure-research', 'herpes-facts', 'herpes-cure-scams', 'herpes-dating-guide', 'hsv-1-vs-hsv-2']) {
     const p = pages.find((x) => x.slug === slug)!;
     assert.match(p.body, /no cure/i, slug);
     assert.equal(p.notice, 'medical', slug);
   }
+});
+
+test('AfterH has about 50 guides, and every health guide is sourced', () => {
+  const guides = starterPages(seedSites(now).find((s) => s.slug === 'afterh')!, now).filter((p) => p.placement === 'guides');
+  assert.ok(guides.length >= 50, `${guides.length} guides`);
+  assert.equal(new Set(guides.map((g) => g.seoTitle)).size, guides.length, 'duplicate SEO titles');
+  for (const g of guides) if (g.notice === 'medical') assert.ok((g.sources ?? []).length >= 1, `${g.slug} needs sources`);
 });
 
 test('AfterH search landing pages: unique, linked, honest about the cure, FAQ markup', () => {

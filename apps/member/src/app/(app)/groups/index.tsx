@@ -52,10 +52,10 @@ function GroupRow({ g }: { g: GroupSummary }) {
             <H size={19} level={3}>{g.name}</H>
             <Txt sub size={14}>{g.area}{g.meets ? ` · ${g.meets}` : ''}</Txt>
           </View>
-          {g.myRole === 'owner' || g.myRole === 'moderator' ? <Badge label="Moderator" /> : g.myStatus === 'approved' ? <Badge label="Member" tone="online" /> : g.myStatus === 'pending' ? <Badge label="Request sent" /> : null}
+          {g.myRole === 'owner' ? <Badge label="Organizer" /> : g.myRole === 'moderator' ? <Badge label="Moderator" /> : g.myStatus === 'approved' ? <Badge label="Member" tone="online" /> : g.myStatus === 'pending' ? <Badge label="Request sent" /> : null}
         </View>
         {g.summary ? <Txt size={15}>{g.summary}</Txt> : null}
-        {g.nextEvent ? <Txt sub size={14}>Next: {g.nextEvent.title}, {eventWhen({ startsAt: g.nextEvent.startsAt }, { short: true })}</Txt> : null}
+        {g.nextEvent ? <Txt sub size={14}>Next: {g.nextEvent.title}, {eventWhen(g.nextEvent, { short: true })}</Txt> : null}
       </Card>
     </Pressable>
   );

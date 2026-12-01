@@ -555,7 +555,7 @@ export interface GroupSummary {
   meets?: string;
   myStatus: GroupMemberStatus | null;
   myRole: GroupRole | null;
-  nextEvent?: { id: string; title: string; startsAt: string };
+  nextEvent?: { id: string; title: string; startsAt: string; timezone?: string };
 }
 export interface GroupChatAccess {
   allowed: boolean;

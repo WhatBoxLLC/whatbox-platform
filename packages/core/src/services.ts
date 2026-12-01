@@ -1579,7 +1579,7 @@ export class Platform {
       id: g.id, slug: g.slug, name: g.name, area: g.area, city: g.city, region: g.region, country: g.country, summary: g.summary,
       ...(g.meets ? { meets: g.meets } : {}),
       myStatus: mem?.status ?? null, myRole: mem?.status === 'approved' ? mem.role : null,
-      ...(next ? { nextEvent: { id: next.id, title: next.title, startsAt: next.startsAt } } : {}),
+      ...(next ? { nextEvent: { id: next.id, title: next.title, startsAt: next.startsAt, ...(next.timezone ? { timezone: next.timezone } : {}) } } : {}),
     };
   }
 
@@ -1687,7 +1687,7 @@ export class Platform {
     ctx.me = { ...ctx.me, groupChatStrikes: strikes };
     await ctx.repo.saveMember(ctx.me);
     this.changed();
-    const upgrade = this.tierOf(ctx.me) === 'free' ? ` ${ctx.site.settings.membership.tiers.paid.label} members can swap details in private messages.` : '';
+    const upgrade = this.tierOf(ctx.me) === 'free' ? ` With ${ctx.site.settings.membership.tiers.paid.label} you can share contact details in private messages.` : '';
     return new RuleError('contact_blocked', strikes.length === 1
       ? `Your post wasn’t sent: contact details can’t be shared in group chat. This is warning 1 of 2.${upgrade}`
       : 'Your post wasn’t sent: contact details can’t be shared in group chat. This is your last warning: one more and your group chat pauses for 7 days.', 422);

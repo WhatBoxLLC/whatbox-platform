@@ -145,6 +145,7 @@ describe('HTTP API', () => {
 
   it('never logs photo text', () => {
     assert.ok(logs.length > 0);
-    assert.ok(!logs.some((l) => /555|WhatsApp|instagram/i.test(l)));
+    // Match the photo text itself, not a bare "555", which random check ids (chk_<hex>) sometimes contain.
+    assert.ok(!logs.some((l) => /555[ -]123|Call me|WhatsApp|instagram/i.test(l)));
   });
 });

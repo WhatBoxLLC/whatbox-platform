@@ -8,7 +8,7 @@ import type { SecurityInfo, SignInOptions } from './signin';
 import type { OwnerAccount,
   ActivityKind, ActivityList, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
-  Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard, KpiDetail, KpiMetric,
+  Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, MemberHome, NewsItem, NewsPost, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard, KpiDetail, KpiMetric,
   AiCallerPatch, AiCallerRow, AiOverview,
   AdminGroupRow, Group, GroupChat, GroupJoinRequest, GroupMembership, GroupRole, GroupRosterRow, GroupSummary, GroupView,
 } from './types';
@@ -77,6 +77,10 @@ export interface MemberApi {
   events(which?: 'upcoming' | 'past'): Promise<EventView[]>;
   event(id: string): Promise<EventView>;
   rsvp(id: string, status: RsvpStatus | null): Promise<EventView>;
+  /** The home page: site news aimed at me and my own numbers. */
+  home(): Promise<MemberHome>;
+  /** Every news post aimed at me, pinned first then newest. */
+  news(): Promise<NewsItem[]>;
   // Regional groups (when the site has them on)
   groups(): Promise<GroupSummary[]>;
   group(id: string): Promise<GroupView>;
@@ -162,6 +166,9 @@ export interface AdminApi {
   events(siteId: string): Promise<AdminEventRow[]>;
   saveEvent(siteId: string, e: Partial<SiteEvent>): Promise<AdminEventRow[]>;
   deleteEvent(siteId: string, id: string): Promise<AdminEventRow[]>;
+  news(siteId: string): Promise<AdminNewsRow[]>;
+  saveNews(siteId: string, p: Partial<NewsPost>): Promise<AdminNewsRow[]>;
+  deleteNews(siteId: string, id: string): Promise<AdminNewsRow[]>;
   groups(siteId: string): Promise<AdminGroupRow[]>;
   saveGroup(siteId: string, g: Partial<Group>): Promise<AdminGroupRow[]>;
   deleteGroup(siteId: string, id: string): Promise<AdminGroupRow[]>;
@@ -185,6 +192,7 @@ export interface AdminApi {
   aiReplaceKey(id: string): Promise<{ caller: AiCallerRow; key: string }>;
 }
 export type AdminEventRow = SiteEvent & { goingCount: number; interestedCount: number };
+export type AdminNewsRow = NewsPost & { audienceLabel: string; live: boolean };
 export type AdminGroupMember = GroupRosterRow & { status: GroupMembership['status'] };
 export type PlatformSitePatch = Parameters<Platform['platformUpdateSite']>[2];
 
@@ -244,6 +252,8 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     events: (which) => wrap(async () => platform.events(await ctx(), which)),
     event: (id) => wrap(async () => platform.event(await ctx(), id)),
     rsvp: (id, status) => wrap(async () => platform.rsvp(await ctx(), id, status)),
+    home: () => wrap(async () => platform.home(await ctx())),
+    news: () => wrap(async () => platform.news(await ctx())),
     groups: () => wrap(async () => platform.groups(await ctx())),
     group: (id) => wrap(async () => platform.group(await ctx(), id)),
     joinGroup: (id, answers) => wrap(async () => platform.joinGroup(await ctx(), id, answers)),
@@ -343,6 +353,9 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     events: (s) => wrap(async () => platform.adminEvents(await admin(), s)),
     saveEvent: (s, e) => wrap(async () => platform.adminSaveEvent(await admin(), s, e)),
     deleteEvent: (s, id) => wrap(async () => platform.adminDeleteEvent(await admin(), s, id)),
+    news: (s) => wrap(async () => platform.adminNews(await admin(), s)),
+    saveNews: (s, p) => wrap(async () => platform.adminSaveNews(await admin(), s, p)),
+    deleteNews: (s, id) => wrap(async () => platform.adminDeleteNews(await admin(), s, id)),
     groups: (s) => wrap(async () => platform.adminGroups(await admin(), s)),
     saveGroup: (s, g) => wrap(async () => platform.adminSaveGroup(await admin(), s, g)),
     deleteGroup: (s, id) => wrap(async () => platform.adminDeleteGroup(await admin(), s, id)),

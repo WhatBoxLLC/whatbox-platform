@@ -137,6 +137,12 @@ CREATE TABLE IF NOT EXISTS event_rsvps (
 );
 CREATE INDEX IF NOT EXISTS rsvps_member_idx ON event_rsvps (member_id);
 
+-- Site news on the member home page (members only; each post can be aimed at some members).
+CREATE TABLE IF NOT EXISTS news (
+  id          text PRIMARY KEY,
+  created_at  timestamptz NOT NULL,
+  doc         jsonb NOT NULL
+);
 -- Regional groups (members only inside; the public page never lists who is in a group).
 CREATE TABLE IF NOT EXISTS groups (
   id    text PRIMARY KEY,

@@ -485,6 +485,54 @@ export interface SiteEvent {
   createdAt: string;
   updatedAt: string;
 }
+// ---------------- Site news ----------------
+// Short posts on the member home page: site news, a reminder, or a word about a sister site.
+// Members only, never on the public site. Each post can be aimed at some members only.
+export type NewsStatus = 'draft' | 'published';
+/** Who sees a post. Every part left empty means everyone; parts that are set must all match. */
+export interface NewsAudience {
+  genders?: Gender[];
+  countries?: string[]; // ISO codes
+  regions?: string[]; // states or regions as members' profiles hold them, e.g. TX, CO
+  /** Within this many miles of a US ZIP code (its centre is looked up when the post is saved). */
+  near?: { postal: string; miles: number; lat: number; lng: number; label: string };
+  ageMin?: number;
+  ageMax?: number;
+  tiers?: Tier[];
+}
+export interface NewsPost {
+  id: string;
+  title: string;
+  body: string; // paragraphs, split on blank lines
+  link?: string; // https only: a page on this site, a sister site, an event
+  linkLabel?: string; // the button text, e.g. "Visit DateALittle"
+  pinned: boolean; // stays at the top of the list
+  status: NewsStatus;
+  /** Shows from this time (empty: as soon as it is published) until endsAt (empty: until unpublished). */
+  startsAt?: string;
+  endsAt?: string;
+  audience: NewsAudience;
+  createdAt: string;
+  updatedAt: string;
+  publishedAt?: string; // first published; the date members see
+}
+/** What a member sees: no audience details, so nobody learns how they were picked. */
+export type NewsItem = Pick<NewsPost, 'id' | 'title' | 'body' | 'link' | 'linkLabel' | 'pinned'> & { at: string; isNew: boolean };
+
+/** The member's own numbers for the home page. Counts only; who it was is on Activity, by tier. */
+export interface MyStats {
+  days: number; // the "recent" window, e.g. 7
+  views: number; // different people who looked at my profile in the window
+  likes: number; // likes received in the window
+  messages: number; // messages received in the window
+  viewsTotal: number;
+  likesTotal: number;
+  matches: number; // mutual likes, all time
+  /** Shown when the paywall is on and this member can't see who viewed or liked them: the level that can. */
+  upgrade?: { tier: Tier; label: string; what: string };
+}
+export interface MemberHome { news: NewsItem[]; moreNews: number; stats: MyStats }
+
 export type RsvpStatus = 'going' | 'interested';
 export interface EventRsvp { eventId: string; memberId: string; status: RsvpStatus; at: string }
 export interface EventView extends SiteEvent {

@@ -22,7 +22,7 @@ import { PgControlRepo, PgSiteRepo, siteDbName } from '../src/pg-repo';
   for (const site of seedSites(now)) {
     await control.saveSite(site);
     const db = pool(siteDbName(site.slug));
-    await db.query('TRUNCATE members, photos, private_access, likes, passes, favorites, views, blocks, messages, contact_optins, reports, moderation, pages, events, event_rsvps, challenges, sessions, subscriptions, webhook_events, member_days, member_sign_ins, daily_counts, traffic_salts, traffic_visitors, traffic_daily, traffic_pages, traffic_referrers CASCADE');
+    await db.query('TRUNCATE members, photos, private_access, likes, passes, favorites, views, blocks, messages, contact_optins, reports, moderation, pages, news, events, event_rsvps, challenges, sessions, subscriptions, webhook_events, member_days, member_sign_ins, daily_counts, traffic_salts, traffic_visitors, traffic_daily, traffic_pages, traffic_referrers CASCADE');
     const repo = new PgSiteRepo(db);
     const crypto = new SiteCrypto(keys, site.id);
     const s = seedSite(site, now, { demoMemberHash: { emailHash: await crypto.lookupHash(DEMO_MEMBER_EMAIL), emailEnc: await crypto.encrypt(DEMO_MEMBER_EMAIL) } });
@@ -36,6 +36,7 @@ import { PgControlRepo, PgSiteRepo, siteDbName } from '../src/pg-repo';
     for (const p of s.pages) await repo.savePage(p);
     for (const e of s.events) await repo.saveEvent(e);
     for (const r of s.rsvps) await repo.setRsvp(r);
+    for (const n of s.news) await repo.saveNews(n);
     await seedDemoAnalytics(repo, site, now, s.members.map((m) => m.id));
     console.log(`seeded ${site.slug}: ${s.members.length} members`);
   }

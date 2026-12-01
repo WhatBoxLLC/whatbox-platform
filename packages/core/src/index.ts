@@ -9,6 +9,7 @@ export * from './crypto';
 export * from './geo';
 export * from './repo';
 export * from './events';
+export * from './news';
 export * from './memory-repo';
 export * from './services';
 export * from './api';

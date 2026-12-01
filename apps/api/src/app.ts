@@ -6,7 +6,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { normalizeImage } from './photos';
 import { safeReturnUrl } from './payments';
-import { type ActivityKind, type Campaign, type MemberStatus, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type Tier, type Group, type GroupRole } from '@whatbox/core';
+import { type ActivityKind, type Campaign, type MemberStatus, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type NewsPost, type Tier, type Group, type GroupRole } from '@whatbox/core';
 import type { Request, Response } from 'express';
 
 export const PLATFORM = 'PLATFORM';
@@ -251,6 +251,8 @@ export class MembersController extends SiteScoped {
 export class SocialController extends SiteScoped {
   constructor(@Inject(PLATFORM) p: Platform) { super(p); }
   @Get('discover') async discover(@Req() r: Request) { return this.p.discover(await this.ctx(r)); }
+  @Get('home') async home(@Req() r: Request) { return this.p.home(await this.ctx(r)); }
+  @Get('news') async news(@Req() r: Request) { return this.p.news(await this.ctx(r)); }
   @Get('activity/:kind') async activity(@Req() r: Request, @Param('kind') kind: ActivityKind) {
     return this.p.activity(await this.ctx(r), kind);
   }
@@ -388,6 +390,13 @@ export class AdminController {
   @Get('sites/:site/events') async events(@Headers('authorization') a: string, @Param('site') s: string) { return this.p.adminEvents(await this.admin(a), s); }
   @Put('sites/:site/events') async saveEvent(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: Partial<SiteEvent>) {
     return this.p.adminSaveEvent(await this.admin(a), s, b);
+  }
+  @Get('sites/:site/news') async news(@Headers('authorization') a: string, @Param('site') s: string) { return this.p.adminNews(await this.admin(a), s); }
+  @Put('sites/:site/news') async saveNews(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: Partial<NewsPost>) {
+    return this.p.adminSaveNews(await this.admin(a), s, b);
+  }
+  @Delete('sites/:site/news/:id') async delNews(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminDeleteNews(await this.admin(a), s, id);
   }
   @Get('sites/:site/groups') async groups(@Headers('authorization') a: string, @Param('site') s: string) { return this.p.adminGroups(await this.admin(a), s); }
   @Put('sites/:site/groups') async saveGroup(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: Partial<Group>) {

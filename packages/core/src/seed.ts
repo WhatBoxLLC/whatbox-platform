@@ -9,7 +9,7 @@ import { DEMO_GAMES, gamingFields } from './gaming';
 import { goalField, MARITAL_KEY, maritalField, upgradeGoalField, upgradeMaritalField } from './goals';
 import type {
   AdminUser, ContentPage, Gender, Member, Message, ModerationItem, Photo, PrivateAccess, ProfileFieldDef, Site,
-  SiteSettings, Tier, View, Like, SiteEvent, EventRsvp, Group, GroupMembership, GroupPost,
+  SiteSettings, Tier, View, Like, SiteEvent, NewsPost, EventRsvp, Group, GroupMembership, GroupPost,
 } from './types';
 
 export const DEMO_MEMBER_EMAIL = 'alex@example.com';
@@ -231,7 +231,7 @@ function some<T>(r: () => number, list: T[], n: number): T[] {
 export interface SiteSeed {
   members: Member[]; photos: Photo[]; likes: Like[]; views: View[]; messages: Message[];
   access: PrivateAccess[]; moderation: ModerationItem[]; pages: ContentPage[];
-  events: SiteEvent[]; rsvps: EventRsvp[];
+  events: SiteEvent[]; rsvps: EventRsvp[]; news: NewsPost[];
   groups?: Group[]; groupMembers?: GroupMembership[]; groupPosts?: GroupPost[];
 }
 
@@ -410,7 +410,7 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
   const { events, rsvps } = seedEvents(site, now, members);
   const groups = seedGroups(site, now, members);
   events.push(...groups.events);
-  return { members, photos, likes, views, messages, access, moderation, pages: seedPages(site, now), events, rsvps, groups: groups.groups, groupMembers: groups.groupMembers, groupPosts: groups.groupPosts };
+  return { members, photos, likes, views, messages, access, moderation, pages: seedPages(site, now), events, rsvps, news: seedNews(site, now), groups: groups.groups, groupMembers: groups.groupMembers, groupPosts: groups.groupPosts };
 }
 
 // Sample events (clearly placeholders) so the Events page has something to show in the demo.
@@ -443,6 +443,27 @@ function seedEvents(site: Site, now: Date, members: Member[]): { events: SiteEve
   return { events, rsvps };
 }
 
+// Sample news (clearly placeholders): one for everyone, one pinned, one aimed at women only,
+// and a word about a sister site, so the home page and News admin have something to show.
+function seedNews(site: Site, now: Date): NewsPost[] {
+  const ago = (d: number) => new Date(now.getTime() - d * 86400_000).toISOString();
+  const post = (id: string, d: number, p: Partial<NewsPost>): NewsPost => ({
+    id: `news_seed_${id}`, title: '', body: '', pinned: false, status: 'published', audience: {},
+    createdAt: ago(d), updatedAt: ago(d), publishedAt: ago(d), ...p,
+  });
+  const sister = site.slug === 'datealittle'
+    ? { name: 'HFriends', url: 'https://hfriends.com', what: 'dating for people with disabilities' }
+    : { name: 'DateALittle', url: 'https://datealittle.com', what: 'dating for little people and those who love them' };
+  return [
+    post('welcome', 2, { title: `Welcome to the new ${site.name} (sample)`, pinned: true,
+      body: `We rebuilt ${site.name} from the ground up: faster sign-in, better photos, and Discover to meet people one at a time.\n\nTell us what you think from the Me tab.` }),
+    post('women', 4, { title: "Women's dinner in Denver (sample)", audience: { genders: ['woman', 'trans_mtf'], regions: ['CO'] },
+      body: 'A relaxed dinner for women members in Colorado. Only women in Colorado see this post.', link: 'https://example.com/dinner', linkLabel: 'Save a seat' }),
+    post('safety', 9, { title: 'Staying safe when you meet (sample)',
+      body: 'Meet in public, tell a friend where you are going, and never send money to someone you have not met. Report anyone who asks.' }),
+    post('sister', 20, { title: `Meet ${sister.name} (sample)`, body: `Our sister site ${sister.name} is ${sister.what}. Same team, same care.`, link: sister.url, linkLabel: `Visit ${sister.name}` }),
+  ];
+}
 // Sample regional groups (AfterH demo): Alex organizes one, one member is waiting to be let in.
 function seedGroups(site: Site, now: Date, members: Member[]) {
   const out = { groups: [] as Group[], groupMembers: [] as GroupMembership[], groupPosts: [] as GroupPost[], events: [] as SiteEvent[] };

@@ -4,6 +4,7 @@ import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, placeLabel, unitsForCountry } from './geo';
 import { countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
+import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShowsTo } from './news';
 import { takedownLookups, takedownSpamHints } from './takedown';
 import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
@@ -29,7 +30,7 @@ import type {
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
   ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
   PhotoKind, PhotoRating, PhotoView, TakedownInput, TakedownMatch, TakedownRequest, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
-  Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, KpiDetail, KpiMetric, EventView, ProfileEvent, RsvpStatus, SiteEvent,
+  Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, KpiDetail, KpiMetric, EventView, ProfileEvent, RsvpStatus, SiteEvent, MemberHome, MyStats, NewsItem, NewsPost,
   AiCallerPatch, AiOverview,
   AdminGroupRow, Group, GroupChat, GroupChatAccess, GroupJoinRequest, GroupMembership, GroupPost, GroupPostView, GroupRole, GroupRosterRow, GroupSettings, GroupSummary, GroupView, PublicGroup,
 } from './types';
@@ -1475,6 +1476,62 @@ export class Platform {
     return this.event(ctx, id);
   }
 
+  // ---------------- Member home: site news and my numbers ----------------
+
+  /** Published, in date, and aimed at this member: pinned first, then newest. */
+  private async newsFor(ctx: MemberCtx): Promise<NewsItem[]> {
+    const now = this.now();
+    const newSince = new Date(now.getTime() - NEWS_NEW_DAYS * 86400_000).toISOString();
+    return (await ctx.repo.listNews())
+      .filter((p) => newsShowsTo(p, ctx.me, now))
+      .map((p) => {
+        const at = [p.startsAt, p.publishedAt, p.createdAt].filter(Boolean).sort().reverse()[0]!;
+        return { id: p.id, title: p.title, body: p.body, link: p.link, linkLabel: p.linkLabel, pinned: p.pinned, at, isNew: at >= newSince };
+      })
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at.localeCompare(a.at));
+  }
+
+  async home(ctx: MemberCtx): Promise<MemberHome> {
+    this.requireComplete(ctx);
+    const news = await this.newsFor(ctx);
+    return { news: news.slice(0, HOME_NEWS_LIMIT), moreNews: Math.max(0, news.length - HOME_NEWS_LIMIT), stats: await this.myStats(ctx) };
+  }
+
+  async news(ctx: MemberCtx): Promise<NewsItem[]> {
+    this.requireComplete(ctx);
+    return this.newsFor(ctx);
+  }
+
+  /** Counts only, for everyone. They match the totals on Activity (active, unblocked members). */
+  private async myStats(ctx: MemberCtx): Promise<MyStats> {
+    const DAYS = 7;
+    const since = new Date(this.now().getTime() - DAYS * 86400_000).toISOString();
+    const blocked = await this.blockedIds(ctx);
+    const [views, likesIn, likesOut, msgs] = await Promise.all([
+      ctx.repo.listViewsOf(ctx.me.id), ctx.repo.listLikesTo(ctx.me.id), ctx.repo.listLikesFrom(ctx.me.id), ctx.repo.listMessagesInvolving(ctx.me.id),
+    ]);
+    const ids = [...new Set([...views.map((v) => v.viewerId), ...likesIn.map((l) => l.fromId)])];
+    const active = new Set((await ctx.repo.getMembers(ids)).filter((m) => m.status === 'active' && !blocked.has(m.id)).map((m) => m.id));
+    const v = views.filter((x) => active.has(x.viewerId));
+    const l = likesIn.filter((x) => active.has(x.fromId));
+    const iLike = new Set(likesOut.map((x) => x.toId));
+    const stats: MyStats = {
+      days: DAYS,
+      views: v.filter((x) => x.at >= since).length,
+      likes: l.filter((x) => x.at >= since).length,
+      messages: msgs.filter((m) => m.toId === ctx.me.id && !m.held && !blocked.has(m.fromId) && m.at >= since).length,
+      viewsTotal: v.length, likesTotal: l.length,
+      matches: l.filter((x) => iLike.has(x.fromId)).length,
+    };
+    const ms = ctx.site.settings.membership;
+    const perms = this.perms(ctx);
+    if (ms.paywallEnabled && (stats.viewsTotal || stats.likesTotal)) {
+      const what = !perms.seeWhoViewed && stats.viewsTotal ? 'see who viewed you' : perms.seeLikesFrom.length < 3 && stats.likesTotal ? 'see everyone who liked you' : '';
+      const tier = what ? tierFor(ms, (p) => (what.includes('viewed') ? p.seeWhoViewed : p.seeLikesFrom.length === 3)) : null;
+      if (tier) stats.upgrade = { tier, label: ms.tiers[tier].label, what };
+    }
+    return stats;
+  }
   // ---------------- Regional groups ----------------
   // A regional community inside a site (AfterH's DFW Friends). The public page shows the group, never
   // its members. Inside: events and announcements are free; the chat is a Paid/VIP feature unless the
@@ -3967,6 +4024,61 @@ export class Platform {
     return this.adminGroupMembers(admin, siteId, groupId);
   }
 
+
+  async adminNews(admin: AdminUser, siteId: string): Promise<(NewsPost & { audienceLabel: string; live: boolean })[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const now = this.iso();
+    const labels = Object.fromEntries(Object.entries(site.settings.membership.tiers).map(([k, v]) => [k, v.label]));
+    return (await repo.listNews())
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt.localeCompare(a.createdAt))
+      .map((p) => ({ ...p, audienceLabel: audienceLabel(p.audience, labels), live: p.status === 'published' && (!p.startsAt || p.startsAt <= now) && (!p.endsAt || p.endsAt > now) }));
+  }
+
+  async adminSaveNews(admin: AdminUser, siteId: string, input: Partial<NewsPost>) {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const prev = input.id ? await repo.getNews(input.id) : null;
+    if (input.id && !prev) throw new RuleError('not_found', 'That news post is gone.', 404);
+    const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+    const title = str(input.title, 120);
+    if (title.length < 3) throw new RuleError('bad_title', 'Give the post a title.');
+    const body = str(input.body, 3000);
+    const link = str(input.link, 300);
+    if (link && !/^https:\/\/[^\s]+$/i.test(link)) throw new RuleError('bad_link', 'Links must start with https://');
+    const when = (v: unknown, what: string) => {
+      if (!v) return undefined;
+      const d = new Date(String(v));
+      if (isNaN(d.getTime())) throw new RuleError('bad_date', `The ${what} date isn't a date.`);
+      return d.toISOString();
+    };
+    const startsAt = when(input.startsAt, 'start');
+    const endsAt = when(input.endsAt, 'end');
+    if (startsAt && endsAt && endsAt <= startsAt) throw new RuleError('bad_end', 'The end has to be after the start.');
+    const status = input.status === 'published' ? 'published' : 'draft';
+    const now = this.iso();
+    const p: NewsPost = {
+      id: prev?.id ?? randomId('news_'),
+      title, body, link: link || undefined, linkLabel: link ? str(input.linkLabel, 40) || undefined : undefined,
+      pinned: !!input.pinned, status, startsAt, endsAt, audience: cleanAudience(input.audience),
+      createdAt: prev?.createdAt ?? now, updatedAt: now,
+      publishedAt: prev?.publishedAt ?? (status === 'published' ? now : undefined),
+    };
+    await repo.saveNews(p);
+    await this.audit(admin, prev ? (prev.status !== p.status ? `news.${p.status === 'published' ? 'publish' : 'unpublish'}` : 'news.save') : 'news.create', site.id, p.id, p.title);
+    this.changed();
+    return this.adminNews(admin, siteId);
+  }
+
+  async adminDeleteNews(admin: AdminUser, siteId: string, id: string) {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const p = await repo.getNews(id);
+    await repo.deleteNews(id);
+    await this.audit(admin, 'news.delete', site.id, id, p?.title);
+    this.changed();
+    return this.adminNews(admin, siteId);
+  }
 
   async adminPages(admin: AdminUser, siteId: string) {
     const site = await this.adminSite(admin, siteId);

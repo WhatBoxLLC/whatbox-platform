@@ -21,6 +21,11 @@
 //   score-photos  one-time (Dec 2026): professional-photo score and picture fingerprint for photos uploaded
 //     before the fake-profile checks, then queues members who now look fake. Try --dry-run first (counts + cost).
 //     npm run import -w @whatbox/api -- score-photos --site afterh [--dry-run]
+//   setup-groups  turns regional groups on for a site and creates the groups in scripts/groups/<site>.json
+//     (skips any that already exist, so Owner Admin edits are kept). --emails lists a Platform Admin's email
+//     (who the change is recorded as) and the organizer's member email(s); the first active member found
+//     becomes organizer of each group that has none. Try --dry-run first.
+//     npm run import -w @whatbox/api -- setup-groups --site afterh --emails a@x.com,b@y.com [--dry-run]
 //   Extracts look sign-in IPs up in DB-IP Lite (downloaded then; --no-ip-check skips it) and keep only
 //   the derived countries in the bundle, never the IPs.
 //
@@ -28,9 +33,9 @@
 // "imports" container, and --report-blob <name> writes the counts back there for the workflow summary.
 //
 // Output is counts only. Member details never go to the console or logs.
-import { SiteCrypto } from '@whatbox/core';
+import { SiteCrypto, type Group } from '@whatbox/core';
 import { BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob';
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { config } from '../src/config';
@@ -102,8 +107,43 @@ async function argsFromBlob(): Promise<string[]> {
   const blob = importsContainer().getBlockBlobClient('jobs/next.json');
   const task = JSON.parse((await blob.downloadToBuffer()).toString('utf8')) as { args: string[] };
   await blob.delete(); // single use
-  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules', 'score-photos'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules" | "score-photos", ...]}');
+  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules', 'setup-groups', 'score-photos'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules" | "setup-groups" | "score-photos", ...]}');
   return task.args.map(String);
+}
+
+/** Turns groups on and creates the site's starter groups. Reports names and counts only, never member details. */
+async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['findSite']>>>, control: PgControlRepo, repo: PgSiteRepo, emails: string[], dryRun: boolean) {
+  const spec = JSON.parse(await readFile(join(__dirname, 'groups', `${site.slug}.json`), 'utf8')) as { groups: Partial<Group>[] };
+  const admin = (await control.listAdmins()).find((x) => x.role === 'platform' && emails.includes(x.email.toLowerCase()));
+  if (!admin) throw new Error('None of --emails belongs to a Platform Admin.');
+  const crypto = new SiteCrypto(keyProvider(), site.id);
+  let organizer: string | undefined;
+  for (const e of emails) {
+    const m = await repo.findMemberByHash('email', await crypto.lookupHash(e));
+    if (m && m.status === 'active') { organizer = m.id; break; }
+  }
+  const { platform } = createPlatform();
+  const report: { site: string; dryRun: boolean; groupsWereOn: boolean; organizerFound: boolean; groups: Record<string, string> } = {
+    site: site.slug, dryRun, groupsWereOn: !!site.settings.groups?.enabled, organizerFound: !!organizer, groups: {},
+  };
+  if (!report.groupsWereOn && !dryRun) {
+    const cur = site.settings.groups;
+    await platform.adminUpdateSite(admin, site.id, { settings: { groups: { enabled: true, freeChat: cur?.freeChat ?? false, paidShareContact: cur?.paidShareContact ?? true } } });
+  }
+  let rows = await platform.adminGroups(admin, site.id);
+  for (const g of spec.groups) {
+    let row = rows.find((r) => r.slug === g.slug);
+    const notes: string[] = [];
+    if (row) notes.push('already there, left as is');
+    else if (dryRun) notes.push('would create');
+    else { rows = await platform.adminSaveGroup(admin, site.id, g); row = rows.find((r) => r.slug === g.slug); notes.push('created'); }
+    if (row?.moderators.some((m) => m.role === 'owner')) notes.push('has an organizer');
+    else if (!organizer) notes.push('no organizer (member email not found)');
+    else if (dryRun || !row) notes.push('would set organizer');
+    else { await platform.adminSetGroupRole(admin, site.id, row.id, organizer, 'owner'); notes.push('organizer set'); }
+    report.groups[g.name ?? g.slug ?? '?'] = notes.join('; ');
+  }
+  return report;
 }
 
 (async () => {
@@ -176,6 +216,8 @@ async function argsFromBlob(): Promise<string[]> {
         return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
       };
       await output(await platform.applyRulesToExisting(site, { dryRun, profileCountry: a['profile-country']?.[0] !== 'false', fetchPhoto }));
+    } else if (cmd === 'setup-groups') {
+      await output(await setupGroups(site, control, repo, one(a, 'emails').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean), dryRun));
     } else if (cmd === 'score-photos') {
       const { platform } = createPlatform();
       const fetchPhoto = async (url: string) => {
@@ -184,7 +226,7 @@ async function argsFromBlob(): Promise<string[]> {
       };
       await output(await platform.scorePhotosOnSite(site, { dryRun, fetchPhoto, fingerprintOf: (d) => fingerprint(Buffer.from(d)) }));
     } else {
-      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules | score-photos (see the top of scripts/import.ts)');
+      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules | setup-groups | score-photos (see the top of scripts/import.ts)');
     }
   } finally {
     if (tmp) await rm(tmp, { recursive: true, force: true }); // the downloaded bundle holds member data

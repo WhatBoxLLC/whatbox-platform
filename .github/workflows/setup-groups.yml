@@ -1,0 +1,91 @@
+name: Set up groups
+
+# Run by hand from the Actions tab. Turns regional groups on for a site and creates the starter groups in
+# apps/api/scripts/groups/<site>.json. Groups that already exist are left as they are, so edits made in
+# Owner Admin are kept. The first active member found among the emails becomes organizer of each group
+# that has none. dry-run changes nothing. Uses the import job's container (needs a deploy that includes
+# the groups file). Output is group names and counts only.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment
+        type: choice
+        options: [dev, prod]
+        default: dev
+      site:
+        description: Site
+        type: choice
+        options: [afterh]
+        default: afterh
+      mode:
+        description: What to do
+        type: choice
+        options: [dry-run, apply]
+        default: dry-run
+      emails:
+        description: "Comma-separated: a Platform Admin's email (recorded as who made the change) and the organizer's member email(s)"
+        type: string
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: import-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  groups:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ inputs.environment }}
+    env:
+      ENV: ${{ inputs.environment }}
+      RG: ${{ vars.AZURE_RESOURCE_GROUP }}
+      SITE: ${{ inputs.site }}
+      MODE: ${{ inputs.mode }}
+      EMAILS: ${{ inputs.emails }}
+    steps:
+      - name: Hide the emails in logs
+        run: |
+          IFS=',' read -ra list <<<"$EMAILS"
+          for e in "${list[@]}"; do e="$(echo "$e" | xargs)"; [ -n "$e" ] && echo "::add-mask::$e"; done
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Storage account
+        run: |
+          acct=$(az resource list -g "$RG" --resource-type Microsoft.Storage/storageAccounts --query "[0].name" -o tsv)
+          key=$(az storage account keys list -g "$RG" -n "$acct" --query "[0].value" -o tsv)
+          echo "::add-mask::$key"
+          echo "AZURE_STORAGE_ACCOUNT=$acct" >> "$GITHUB_ENV"
+          echo "AZURE_STORAGE_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: Run the set-up job
+        run: |
+          set -o pipefail
+          az extension add --name containerapp --upgrade --only-show-errors
+          job="whatbox-$ENV-import"
+          report="reports/groups-$SITE-${{ github.run_id }}.json"
+          args=(setup-groups --site "$SITE" --emails "$EMAILS" --report-blob "$report")
+          [ "$MODE" = dry-run ] && args+=(--dry-run)
+          printf '%s\n' "${args[@]}" | jq -R . | jq -sc '{args: .}' > "$RUNNER_TEMP/next.json"
+          az storage blob upload --auth-mode key -c imports -n jobs/next.json -f "$RUNNER_TEMP/next.json" --overwrite -o none
+          exec=$(az containerapp job start -g "$RG" -n "$job" --query name -o tsv)
+          for i in $(seq 1 360); do
+            status=$(az containerapp job execution show -g "$RG" -n "$job" --job-execution-name "$exec" --query properties.status -o tsv)
+            echo "job: $status"
+            [ "$status" = "Succeeded" ] && break
+            [ "$status" = "Failed" ] && { echo "The job failed. Its log is in the container app job's execution history."; exit 1; }
+            sleep 10
+          done
+          [ "$status" = "Succeeded" ] || exit 1
+          az storage blob download --auth-mode key -c imports -n "$report" -f "$RUNNER_TEMP/report.json" -o none
+          echo "Report:"; cat "$RUNNER_TEMP/report.json"
+          { echo "### $MODE: $SITE on $ENV"; echo '```json'; cat "$RUNNER_TEMP/report.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

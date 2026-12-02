@@ -43,8 +43,10 @@ resource vision 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
   properties: { customSubDomainName: '${name}-vision-${suffix}', publicNetworkAccess: 'Enabled' }
 }
 
-@description('Azure OpenAI vision model for the professional-photo score. Off = that check is skipped.')
-param proPhotoCheck bool = true
+@description('Azure OpenAI vision model for the professional-photo score. Off = that check is skipped (WhatBox AI answers pro.checked=false and everything else works).')
+// Off for now (Dec 2 2026): creating the Azure OpenAI account in prod never reached a finished state
+// ("provisioning state is not terminal") and blocked every deploy. Turn back on once the account is sorted out.
+param proPhotoCheck bool = false
 param openaiModel string = 'gpt-4.1-mini'
 param openaiModelVersion string = '2025-04-14'
 

@@ -1,9 +1,9 @@
 // Owner Admin: one login, a site switcher, and per-site moderation, members, fields, pages and settings.
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
-  ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
-  type AdminSiteSummary, type AdminGroupRow, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
-  type AdminConversationRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, ID_PROVIDERS, type IdVerificationSettings,
+  ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
+  type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
+  type AdminConversationRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
   ONLINE_MINUTES_DEFAULT, ONLINE_MINUTES_OPTIONS, type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
 } from '@whatbox/core';
 import { router } from 'expo-router';
@@ -665,23 +665,62 @@ function TeachTab({ api, siteId }: { api: AdminApi; siteId: string }) {
   );
 }
 
+const DELETED_BADGE: Record<NonNullable<AdminMemberRow['deletedReason']>, string> = {
+  member: 'Deleted by member', admin: 'Deleted by admin', bounced: 'Removed: email bounced', inactive: "Removed: didn't come back",
+};
+
+/** "3 days ago" for recent dates; old-site join dates read better as a month and year. */
+function joinedLabel(iso: string) {
+  const days = (Date.now() - Date.parse(iso)) / 86_400_000;
+  if (!Number.isFinite(days)) return 'unknown';
+  if (Date.parse(iso) < Date.UTC(1996, 0, 1)) return 'date unknown';
+  return days > 60 ? new Date(iso).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : relTime(iso);
+}
+
+/** Imported members and the 6-month come-back window that starts with the relaunch email. */
+function ComebackCard({ c, onShow }: { c: ImportedComeback; onShow: () => void }) {
+  const t = useTheme();
+  const daysLeft = c.deadline ? Math.ceil((Date.parse(c.deadline) - Date.now()) / 86_400_000) : null;
+  const fmt = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+  return (
+    <Card style={{ gap: 6 }}>
+      <Txt bold>Members from the old site</Txt>
+      <Txt size={14}>
+        {c.cameBack.toLocaleString()} came back · {c.waiting.toLocaleString()} not back yet{c.removed ? ` · ${c.removed.toLocaleString()} taken off for not coming back` : ''}
+      </Txt>
+      {daysLeft === null
+        ? <Txt sub size={13}>The {Math.round(IMPORTED_COMEBACK_DAYS / 30)}-month countdown starts when the relaunch email starts going out. Until then nobody is taken off.</Txt>
+        : daysLeft > 0
+          ? <Txt size={13} color={daysLeft <= 30 ? t.alert : t.sub}>
+              {daysLeft.toLocaleString()} day{daysLeft === 1 ? '' : 's'} left. Anyone not back by {fmt(c.deadline!)} comes off the site (the relaunch email started {fmt(c.startedAt!)}).
+            </Txt>
+          : <Txt sub size={13}>The come-back window ended {fmt(c.deadline!)}. Members who weren't back were taken off the site.</Txt>}
+      <Txt sub size={13}>Taken off means hidden and never emailed. Signing in within the following 6 months brings them back; after that they're erased for good. Restore keeps someone for good.</Txt>
+      {c.waiting ? <Btn size="sm" kind="secondary" label="Show who's not back yet" style={{ alignSelf: 'flex-start' }} onPress={onShow} /> : null}
+    </Card>
+  );
+}
+
 function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
   const t = useTheme();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<{ total: number; rows: AdminMemberRow[] } | null>(null);
+  const [data, setData] = useState<{ total: number; rows: AdminMemberRow[]; comeback?: ImportedComeback } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [suspendFirst, setSuspendFirst] = useState(false);
-  const [status, setStatus] = useState<MemberStatus | undefined>(undefined);
+  const [status, setStatus] = useState<AdminMemberFilter | undefined>(undefined);
   const load = useCallback(() => api.members(siteId, { search, page, status }).then(setData), [api, siteId, search, page, status]);
   useEffect(() => { load(); }, [load]);
-  const filters: [MemberStatus | undefined, string][] = [[undefined, 'All'], ['active', 'Active'], ['suspended', 'Suspended'], ['deleted', 'Deleted']];
+  const filters: [AdminMemberFilter | undefined, string][] = [[undefined, 'All'], ['active', 'Active'], ['suspended', 'Suspended'], ['deleted', 'Deleted'],
+    ...(data?.comeback ? [['notback', 'Imported, not back yet'] as [AdminMemberFilter, string]] : [])];
   return (
     <View style={{ gap: 14 }}>
+      {data?.comeback ? <ComebackCard c={data.comeback} onShow={() => { setStatus('notback'); setPage(1); }} /> : null}
       <Field label="Search by name or city" value={search} onChangeText={(v) => { setSearch(v); setPage(1); }} />
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
         {filters.map(([k, label]) => <Chip key={label} label={label} selected={status === k} onPress={() => { setStatus(k); setPage(1); }} />)}
       </View>
+      {status === 'notback' ? <Txt sub size={13}>Members brought over from the old site who haven't signed in on the new site yet. Signing in once keeps them.</Txt> : null}
       {status === 'deleted' ? <Txt sub size={13}>Deleted accounts are hidden from every member and never emailed. They are erased for good 6 months after deletion. A member who signs in again before then gets their account back.</Txt> : null}
       {!data ? <Loading /> : (
         <Card pad={0} style={{ overflow: 'hidden' }}>
@@ -692,13 +731,14 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
                   <Txt bold color={t.accent}>{m.displayName || 'No name yet'}{m.age ? `, ${m.age}` : ''}</Txt>
                   {m.tier !== 'free' ? <Badge label={m.tier === 'vip' ? '★ VIP' : 'Paid'} tone={m.tier === 'vip' ? 'alert' : 'accent'} /> : null}
                   {m.status === 'suspended' ? <Badge label={m.suspension?.by === 'auto' ? 'Suspended automatically' : 'Suspended'} tone="alert" /> : null}
-                  {m.status === 'deleted' ? <Badge label={m.deletedReason === 'bounced' ? 'Removed: email bounced' : m.deletedReason === 'admin' ? 'Deleted by admin' : 'Deleted by member'} tone="dark" /> : null}
+                  {m.status === 'deleted' ? <Badge label={DELETED_BADGE[m.deletedReason ?? 'member']} tone="dark" /> : null}
                   {m.emailBounced && m.status !== 'deleted' ? <Badge label="Email bounced" tone="alert" /> : null}
                   {m.optedOut ? <Badge label="No emails" tone="dark" /> : null}
                   {m.reports ? <Badge label={`${m.reports} report${m.reports > 1 ? 's' : ''}`} tone="alert" /> : null}
                   {m.flags.map((f) => <Badge key={f.code} label={RISK_BADGE[f.code]} tone={f.review ? 'alert' : 'dark'} />)}
                 </View>
-                <Txt sub size={13}>{m.city || 'No city yet'} · {m.photoCount} photos · joined {relTime(m.createdAt)} · active {relTime(m.lastActiveAt)}{m.purgeAt ? ` · erased for good on ${new Date(m.purgeAt).toLocaleDateString()}` : ''}</Txt>
+                <Txt sub size={13}>{m.city || 'No city yet'} · {m.photoCount} photos · joined {joinedLabel(m.createdAt)}{m.imported ? ' (old site)' : ''} · active {joinedLabel(m.lastActiveAt)}{m.purgeAt ? ` · erased for good on ${new Date(m.purgeAt).toLocaleDateString()}` : ''}</Txt>
+                {m.removeAt ? <Txt size={13} color={t.sub}>Hasn't signed in since the import. Comes off the site on {new Date(m.removeAt).toLocaleDateString()} unless they do.</Txt> : null}
                 {m.status === 'suspended' && m.suspension ? <Txt size={13} color={t.alert}>{m.suspension.text}</Txt>
                   : m.flags[0] ? <Txt size={13} color={t.alert}>{m.flags[0].text}</Txt> : null}
               </Pressable>
@@ -842,7 +882,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                       {p.tier !== 'free' ? <Badge label={p.tier === 'vip' ? 'VIP' : 'Paid'} /> : null}
                     </View>
                     <Txt sub size={14}>{p.gender}{p.seeking ? ` · looking for ${p.seeking.join(', ')}` : ''}{p.ageMin ? ` · ages ${p.ageMin} to ${p.ageMax}` : ''}</Txt>
-                    <Txt sub size={14}>Joined {relTime(data.createdAt)} · active {relTime(data.lastActiveAt)}</Txt>
+                    <Txt sub size={14}>Joined {joinedLabel(data.createdAt)}{data.imported ? " on the old site" : ""} · active {joinedLabel(data.lastActiveAt)}</Txt>
                   </View>
                 </View>
                 {done ? <Notice tone="success" icon="check">{done}</Notice> : null}
@@ -897,6 +937,15 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                   </View>
                 ) : null}
                 {data.idCheck ? <AdminIdCheck api={api} siteId={siteId} memberId={data.profile.id} c={data.idCheck} onDone={(msg) => { setDone(msg); reload(); onChanged?.(); }} /> : null}
+                {data.reach ? (
+                  <View style={{ gap: 4 }}>
+                    <Txt bold>Reach-out style{data.reach.style ? `: ${data.reach.style.label}` : ''}</Txt>
+                    <Txt sub size={14}>
+                      Last {Math.min(90, data.reach.stats.days)} days: reached out to {data.reach.stats.outreach} {data.reach.stats.outreach === 1 ? 'person' : 'people'}, reached by {data.reach.stats.incoming}, answered {data.reach.stats.answered} of them, {data.reach.stats.likesSent} likes and {data.reach.stats.passes} passes.
+                      {' '}{!data.reach.enabled ? 'Off on this site, so members see nothing.' : data.reach.style ? 'Other members see the label only, never the numbers.' : 'Not enough activity, or nothing stands out, so members see nothing.'}
+                    </Txt>
+                  </View>
+                ) : null}
                 {data.network?.countries.length ? (
                   <Txt sub size={14}>
                     Signs in from: {data.network.countries.map((c) => `${c.name} (${c.count === 1 ? 'once' : `${c.count} times`}, last ${relTime(c.lastAt)})`).join(', ')}
@@ -1431,11 +1480,11 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
 
 // ---------------- Regional groups ----------------
 type GroupForm = { id?: string; name: string; slug: string; area: string; city: string; region: string; country: string; summary: string; description: string;
-  meets: string; website: string; questions: string; publicPage: boolean; hidden: boolean };
+  meets: string; website: string; questions: string; publicPage: boolean; hidden: boolean; color: string };
 const toGroupForm = (g?: AdminGroupRow): GroupForm => ({
   id: g?.id, name: g?.name ?? '', slug: g?.slug ?? '', area: g?.area ?? '', city: g?.city ?? '', region: g?.region ?? '', country: g?.country || 'US',
   summary: g?.summary ?? '', description: g?.description ?? '', meets: g?.meets ?? '', website: g?.website ?? '',
-  questions: (g?.questions ?? ['How did you hear about the group?']).join('\n'), publicPage: g?.publicPage ?? true, hidden: g?.status === 'hidden',
+  questions: (g?.questions ?? ['How did you hear about the group?']).join('\n'), publicPage: g?.publicPage ?? true, hidden: g?.status === 'hidden', color: g?.color ?? '',
 });
 
 function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: Site) => void }) {
@@ -1495,7 +1544,7 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
     try {
       const next = await api.saveGroup(site.id, {
         id: f.id, name: f.name, slug: f.slug, area: f.area, city: f.city, region: f.region, country: f.country, summary: f.summary, description: f.description,
-        meets: f.meets, website: f.website, questions: f.questions.split('\n'), publicPage: f.publicPage, status: f.hidden ? 'hidden' : 'active',
+        meets: f.meets, website: f.website, questions: f.questions.split('\n'), publicPage: f.publicPage, status: f.hidden ? 'hidden' : 'active', color: f.color,
       });
       setRows(next);
       const saved = next.find((g) => (f.id ? g.id === f.id : g.name === f.name.trim()));
@@ -1515,6 +1564,17 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         {row(<Field label="How often it meets (optional)" value={f.meets} onChangeText={(v) => set({ meets: v })} placeholder="About twice a month" />,
           <Field label="The group's own website (optional)" value={f.website} onChangeText={(v) => set({ website: v })} placeholder="https://dfwfriends.org" autoCapitalize="none" />)}
         <Field label="Questions people answer when they ask to join (one per line, up to 3)" value={f.questions} onChangeText={(v) => set({ questions: v })} multiline style={{ minHeight: 80, textAlignVertical: 'top' }} />
+        <View style={{ gap: 8 }}>
+          <Txt bold size={15}>Color</Txt>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+            {[{ value: '', label: 'Site color' }, ...GROUP_COLORS.filter((c) => c.value.toLowerCase() !== site.theme.accent.toLowerCase() || f.color === c.value)].map((c) => (
+              <Pressable key={c.label} accessibilityRole="radio" accessibilityState={{ checked: f.color === c.value }} accessibilityLabel={c.label} onPress={() => set({ color: c.value })} style={{ alignItems: 'center', gap: 4, minWidth: 56 }}>
+                <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c.value || site.theme.accent, borderWidth: f.color === c.value ? 3 : 1, borderColor: f.color === c.value ? t.ink : t.line }} />
+                <Txt size={12} sub={f.color !== c.value} bold={f.color === c.value}>{c.label}</Txt>
+              </Pressable>
+            ))}
+          </View>
+        </View>
         <Toggle label="Public page" hint="Listed in the public groups directory so people can find it in search. Shows the name, area and description only." value={f.publicPage} onChange={(v) => set({ publicPage: v })} />
         <Toggle label="Hidden" hint="Members can't find or open it. Use this instead of deleting a group that has members." value={f.hidden} onChange={(v) => set({ hidden: v })} />
         <ErrorText error={error} />
@@ -1528,6 +1588,7 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         </View>
       </Card>
       {f.id ? <GroupPeople api={api} siteId={site.id} groupId={f.id} onChange={() => api.groups(site.id).then(setRows)} /> : null}
+      {f.id ? <GroupPosts api={api} siteId={site.id} groupId={f.id} /> : null}
     </View>
   );
 }
@@ -1546,7 +1607,7 @@ function GroupPeople({ api, siteId, groupId, onChange }: { api: AdminApi; siteId
   const label = (p: AdminGroupMember) => p.status === 'pending' ? 'Waiting' : p.status === 'declined' ? 'Declined' : p.role === 'owner' ? 'Organizer' : p.role === 'moderator' ? 'Moderator' : 'Member';
   return (
     <Card style={{ gap: 12 }}>
-      <H size={18} level={2}>Organizer and moderators</H>
+      <H size={18} level={2}>People, join requests and roles</H>
       <Txt sub size={14}>{`The organizer and moderators let people in, post events and announcements, and remove chat posts, all from the member app. The organizer can name more moderators. Moderators with no moderation for ${GROUP_MOD_NUDGE_DAYS} days get a reminder, and after ${GROUP_MOD_STEP_DOWN_DAYS} days they go back to being members (the organizer never does). Give them VIP in Members if you want to thank them.`}</Txt>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}>
         <View style={{ flex: 1 }}><Field label="Find a member" value={q} onChangeText={setQ} placeholder="Display name or email" onSubmitEditing={() => api.members(siteId, { search: q }).then((r) => setFound(r.rows))} /></View>
@@ -1566,10 +1627,47 @@ function GroupPeople({ api, siteId, groupId, onChange }: { api: AdminApi; siteId
             <View key={p.memberId} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, borderBottomWidth: 1, borderColor: t.line, flexWrap: 'wrap' }}>
               <Txt bold style={{ flex: 1, minWidth: 140 }}>{p.displayName}</Txt>
               <Badge label={label(p)} tone={p.role === 'member' ? 'dark' : 'accent'} />
+              {p.status === 'pending' ? <Btn size="sm" label="Let in" onPress={() => setRole(p.memberId, 'member')} /> : null}
               {p.status === 'approved' && p.role !== 'owner' ? <Btn size="sm" kind="ghost" label="Make organizer" onPress={() => setRole(p.memberId, 'owner')} /> : null}
               {p.status === 'approved' && p.role === 'member' ? <Btn size="sm" kind="ghost" label="Make moderator" onPress={() => setRole(p.memberId, 'moderator')} /> : null}
               {p.status === 'approved' && p.role !== 'member' ? <Btn size="sm" kind="ghost" label="Make member" onPress={() => setRole(p.memberId, 'member')} /> : null}
-              <Btn size="sm" kind="ghost" label="Remove" onPress={() => setRole(p.memberId, null)} />
+              <Btn size="sm" kind="ghost" label={p.status === 'pending' ? 'Decline' : 'Remove'} onPress={() => setRole(p.memberId, null)} />
+            </View>
+          ))}
+        </View>
+      )}
+    </Card>
+  );
+}
+
+/** Owner Admin: recent chat posts and announcements in a group, to take down. Site admins outrank organizers and moderators. */
+function GroupPosts({ api, siteId, groupId }: { api: AdminApi; siteId: string; groupId: string }) {
+  const t = useTheme();
+  const [posts, setPosts] = useState<AdminGroupPost[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { api.groupPosts(siteId, groupId).then(setPosts).catch((e) => setError(e instanceof ApiError ? e.message : 'Could not load.')); }, [api, siteId, groupId]);
+  return (
+    <Card style={{ gap: 12 }}>
+      <H size={18} level={2}>Chat and announcements</H>
+      <Txt sub size={14}>The latest posts in this group. Remove anything that breaks the rules, including posts by the organizer.</Txt>
+      <ErrorText error={error} />
+      {!posts ? <Loading /> : posts.length === 0 ? <Txt sub>No posts yet.</Txt> : (
+        <View style={{ borderTopWidth: 1, borderColor: t.line }}>
+          {posts.map((p) => (
+            <View key={p.id} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingVertical: 10, borderBottomWidth: 1, borderColor: t.line }}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Txt bold size={14}>{p.displayName}</Txt>
+                  {p.kind === 'announcement' ? <Badge label="Announcement" /> : null}
+                  {p.role === 'owner' ? <Badge label="Organizer" tone="accent" /> : p.role === 'moderator' ? <Badge label="Moderator" tone="accent" /> : null}
+                  <Txt sub size={12}>{relTime(p.at)}</Txt>
+                </View>
+                <Txt size={15}>{p.body}</Txt>
+              </View>
+              <Btn size="sm" kind="ghost" label="Remove" onPress={async () => {
+                setError(null);
+                try { setPosts(await api.removeGroupPost(siteId, groupId, p.id)); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not remove.'); }
+              }} />
             </View>
           ))}
         </View>
@@ -1914,6 +2012,7 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
         </>
       ))}
       <IdVerificationSection site={site} save={save} />
+      <ReachStyleSection site={site} save={save} />
       <GoogleTagsSection site={site} save={save} />
       {section('Site mode', (
         <ChipPicker options={['standard', 'sensitive', 'adult']} value={site.settings.mode} onChange={(v: any) => save({ settings: { mode: v } })} />
@@ -1943,6 +2042,23 @@ function IdVerificationSection({ site, save }: { site: Site; save: (p: Parameter
   );
 }
 const onlineLabel = (m: number) => (m < 60 ? `${m} minutes` : m === 60 ? '1 hour' : `${m / 60} hours`);
+function ReachStyleSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
+  const s = { ...DEFAULT_REACH_STYLE, ...site.settings.reachStyle };
+  const [form, setForm] = useState({ manyOut: String(s.manyOut), popularIn: String(s.popularIn) });
+  const dirty = form.manyOut !== String(s.manyOut) || form.popularIn !== String(s.popularIn);
+  return (
+    <Card style={{ gap: 10 }}>
+      <H size={18} level={2}>Reach-out style</H>
+      <Txt sub size={14}>A friendly label on each profile from the last 90 days of likes, passes and messages on this site, so someone being liked or messaged gets a feel for the person: {Object.values(REACH_STYLES).map((x) => x.label).join(', ')}. Members never see numbers, and never see their own label. It shows only after someone has reached out to or been reached by {REACH_MIN_PEOPLE} different people, and only when something stands out.</Txt>
+      <Toggle label="Show reach-out style on profiles" hint={s.enabled ? 'On. Other members see the label under the name.' : 'Off. Admins still see it on the member page.'} value={s.enabled} onChange={(v) => save({ settings: { reachStyle: { ...s, enabled: v } } })} />
+      <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <View style={{ flex: 1, minWidth: 180 }}><Field label="Reaches out to a lot of people" value={form.manyOut} onChangeText={(v) => setForm({ ...form, manyOut: v.replace(/\D/g, '') })} keyboardType="number-pad" hint="Different people per 30 days, for Casts a wide net" /></View>
+        <View style={{ flex: 1, minWidth: 180 }}><Field label="Gets a lot of attention" value={form.popularIn} onChangeText={(v) => setForm({ ...form, popularIn: v.replace(/\D/g, '') })} keyboardType="number-pad" hint="Different people per 30 days, for Popular" /></View>
+        <SaveBar dirty={dirty} values={form} onSave={() => save({ settings: { reachStyle: { ...s, manyOut: Number(form.manyOut) || s.manyOut, popularIn: Number(form.popularIn) || s.popularIn } } })} />
+      </View>
+    </Card>
+  );
+}
 const joinLabels = (xs: string[]) => xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
 
 function GoogleTagsSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {

@@ -13,6 +13,7 @@ import { autoSuspendKey, autoSuspendReasons, excerpt, LIMITING_FLAGS, memberFlag
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import { normalizeFieldValue } from './seed';
 import { profileCompletion } from './completion';
+import { reachSettings, reachStats, reachStyleOf, reachStyleView, REACH_WINDOW_DAYS, validateReachSettings, type ReachStats } from './reach-style';
 import { idCheckView, idRef, idSettings, idTriesLeft, isIdVerified, parseIdRef, type IdCheck, type IdResult, type IdVerifier, type IdVerificationSettings } from './id-check';
 import {
   buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
@@ -24,13 +25,13 @@ import {
 } from './signin';
 import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
 import { systemClock } from './repo';
-import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
+import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, IMPORTED_COMEBACK_DAYS, GROUP_COLORS, type GroupPagePatch, type AdminGroupPost, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
   onlineWindowMs, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals,
 } from './rules';
 import type {
-  AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
+  AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
   ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
   PhotoKind, PhotoRating, PhotoView, TakedownInput, TakedownMatch, TakedownRequest, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
@@ -211,6 +212,8 @@ function normalizeTarget(channel: 'email' | 'phone', raw: string): string {
 export class Platform {
   private keys: KeyProvider;
   private clock: Clock;
+  /** Reach-out stats per site member, recomputed at most every 30 minutes. */
+  private reachCache = new Map<string, { at: number; stats: ReachStats }>();
 
   constructor(private deps: PlatformDeps) {
     this.keys = deps.keys ?? new DevKeyProvider('dev-only-master-key');
@@ -1516,7 +1519,34 @@ export class Platform {
       favoritedByMe: !preview && (await ctx.repo.listFavoritesFrom(ctx.me.id)).some((f) => f.toId === m.id),
       canMessage: !lock,
       messageLockReason: lock,
+      ...(!preview && m.id !== ctx.me.id && reachSettings(ctx.site).enabled ? this.reachStyleField(ctx.site, await this.reachStatsFor(ctx.site, ctx.repo, m)) : {}),
     };
+  }
+
+  /** Admins always see the counts, and the style it would show even while the site has it off. */
+  private async adminReach(site: Site, repo: SiteRepo, m: Member): Promise<NonNullable<AdminMemberProfile['reach']>> {
+    const stats = await this.reachStatsFor(site, repo, m);
+    const style = reachStyleView(reachStyleOf(stats, reachSettings(site)));
+    return { ...(style ? { style } : {}), stats, enabled: reachSettings(site).enabled };
+  }
+
+  private reachStyleField(site: Site, stats: ReachStats) {
+    const style = reachStyleView(reachStyleOf(stats, reachSettings(site)));
+    return style ? { reachStyle: style } : {};
+  }
+
+  private async reachStatsFor(site: Site, repo: SiteRepo, m: Member): Promise<ReachStats> {
+    const key = `${site.id}:${m.id}`, nowMs = this.now().getTime();
+    const hit = this.reachCache.get(key);
+    if (hit && nowMs - hit.at < 30 * 60_000) return hit.stats;
+    const since = new Date(nowMs - REACH_WINDOW_DAYS * 86_400_000).toISOString();
+    const [likesFrom, likesTo, passes, messages] = await Promise.all([
+      repo.listLikesFrom(m.id), repo.listLikesTo(m.id), repo.listPassesFrom(m.id, since), repo.listMessagesInvolving(m.id),
+    ]);
+    const stats = reachStats({ memberId: m.id, createdAt: m.createdAt, now: this.now(), likesFrom, likesTo, passes, messages });
+    if (this.reachCache.size > 5000) this.reachCache.clear();
+    this.reachCache.set(key, { at: nowMs, stats });
+    return stats;
   }
 
   // ---------------- Events ----------------
@@ -1716,7 +1746,7 @@ export class Platform {
 
   private async requireGroupMod(ctx: MemberCtx, groupId: string): Promise<{ g: Group; mem: GroupMembership }> {
     const g = await this.activeGroup(ctx, groupId);
-    const mem = await this.myMembership(ctx, groupId);
+    const mem = await this.myMembership(ctx, g.id);
     if (!this.isGroupMod(mem)) throw new RuleError('forbidden', 'Only the group’s moderators can do that.', 403);
     return { g, mem: mem! };
   }
@@ -1810,6 +1840,7 @@ export class Platform {
     return {
       id: g.id, slug: g.slug, name: g.name, area: g.area, city: g.city, region: g.region, country: g.country, summary: g.summary,
       ...(g.meets ? { meets: g.meets } : {}),
+      ...(g.color ? { color: g.color } : {}),
       myStatus: mem?.status ?? null, myRole: mem?.status === 'approved' ? mem.role : null,
       ...(next ? { nextEvent: { id: next.id, title: next.title, startsAt: next.startsAt, ...(next.timezone ? { timezone: next.timezone } : {}) } } : {}),
     };
@@ -1932,7 +1963,12 @@ export class Platform {
     const g = await this.activeGroup(ctx, id);
     const p = await ctx.repo.getGroupPost(String(postId ?? ''));
     if (!p || p.groupId !== g.id || p.removedAt) throw new RuleError('not_found', 'Post not found.', 404);
-    if (p.memberId !== ctx.me.id && !this.isGroupMod(await this.myMembership(ctx, g.id))) throw new RuleError('forbidden', 'Only the author or a moderator can remove this.', 403);
+    const myMem = await this.myMembership(ctx, g.id);
+    if (p.memberId !== ctx.me.id && !this.isGroupMod(myMem)) throw new RuleError('forbidden', 'Only the author or a moderator can remove this.', 403);
+    if (p.memberId !== ctx.me.id && myMem?.role !== 'owner') {
+      const authorRole = (await ctx.repo.listGroupMembers(g.id)).find((m) => m.memberId === p.memberId && m.status === 'approved')?.role;
+      if (authorRole === 'owner') throw new RuleError('forbidden', 'Only the organizer or the site admin can remove the organizer’s posts.', 403);
+    }
     await ctx.repo.saveGroupPost({ ...p, removedAt: this.iso(), removedBy: ctx.me.id });
     if (p.memberId !== ctx.me.id) await this.touchMod(ctx, g.id);
     this.changed();
@@ -2001,6 +2037,47 @@ export class Platform {
     await this.touchMod(ctx, g.id);
     this.changed();
     return this.groupRoster(ctx, g.id);
+  }
+
+  /** The organizer and moderators edit the group's page. Only the organizer renames it; its web address stays the same. */
+  async updateGroupPage(ctx: MemberCtx, id: string, patch: GroupPagePatch): Promise<GroupView> {
+    const { g, mem } = await this.requireGroupMod(ctx, id);
+    const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : undefined);
+    if (mem.role !== 'owner') {
+      // Moderators edit the words; the name, look, link and join questions are the organizer's.
+      const changes = (k: 'website' | 'color') => patch[k] !== undefined && (str(patch[k], 300) || undefined) !== g[k];
+      if (changes('website') || changes('color') || (Array.isArray(patch.questions) && JSON.stringify(patch.questions.map((q) => String(q).trim()).filter(Boolean)) !== JSON.stringify(g.questions)))
+        throw new RuleError('forbidden', 'Only the organizer can change the color, website or join questions.', 403);
+    }
+    const next: Group = { ...g };
+    const name = str(patch.name, 80);
+    if (name !== undefined && name !== g.name) {
+      if (mem.role !== 'owner') throw new RuleError('forbidden', 'Only the organizer can rename the group.', 403);
+      if (name.length < 3) throw new RuleError('bad_name', 'Give the group a name.');
+      next.name = name;
+    }
+    const summary = str(patch.summary, 200); if (summary !== undefined) next.summary = summary;
+    const description = str(patch.description, 5000); if (description !== undefined) next.description = description;
+    const meets = str(patch.meets, 80);
+    if (meets !== undefined) { if (meets) next.meets = meets; else delete next.meets; }
+    const website = str(patch.website, 300);
+    if (website !== undefined) {
+      if (website && !/^https:\/\/[^\s]+$/i.test(website)) throw new RuleError('bad_link', 'The website must start with https://');
+      if (website) next.website = website; else delete next.website;
+    }
+    if (Array.isArray(patch.questions)) next.questions = patch.questions.map((q) => str(q, 200) ?? '').filter(Boolean).slice(0, 3);
+    if (patch.color !== undefined) {
+      if (patch.color && !GROUP_COLORS.some((c) => c.value === patch.color)) throw new RuleError('bad_color', 'Pick one of the colors shown.');
+      if (patch.color) next.color = patch.color; else delete next.color;
+    }
+    for (const text of [next.name, next.summary, next.description, next.meets ?? '', ...next.questions]) {
+      if (findContactInfo(text).length) throw new RuleError('contact', 'Leave phone numbers, emails and social handles out of the group page. Members can message you on the site, and the website link is for your group\'s own site.');
+    }
+    next.updatedAt = this.iso();
+    await ctx.repo.saveGroup(next);
+    await this.touchMod(ctx, g.id);
+    this.changed();
+    return this.group(ctx, g.id);
   }
 
   /** The organizer makes an approved member a moderator, or a moderator a member again. */
@@ -3516,6 +3593,7 @@ export class Platform {
       ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
       ...(m.risk?.allowCountries?.length ? { allowCountries: m.risk.allowCountries } : {}),
       ...(m.idCheck && idSettings(site).enabled ? { idCheck: await this.adminIdCheckView(site, repo, m, m.idCheck) } : {}),
+      reach: await this.adminReach(site, repo, m),
     };
   }
 
@@ -3592,23 +3670,30 @@ export class Platform {
     };
   }
 
-  async adminMembers(admin: AdminUser, siteId: string, opts: { search?: string; page?: number; status?: MemberStatus }) {
+  async adminMembers(admin: AdminUser, siteId: string, opts: { search?: string; page?: number; status?: AdminMemberFilter }) {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     const page = Math.max(1, opts.page ?? 1);
-    const status = opts.status && ['active', 'suspended', 'deleted'].includes(opts.status) ? opts.status : undefined;
-    const { total, rows } = await repo.listAllMembers(25, (page - 1) * 25, opts.search, status);
+    const notBack = opts.status === 'notback';
+    const status = !notBack && opts.status && ['active', 'suspended', 'deleted'].includes(opts.status) ? opts.status as MemberStatus : undefined;
+    const { total, rows } = await repo.listAllMembers(25, (page - 1) * 25, opts.search, status, { notBack });
     const photos = await repo.listPhotosFor(rows.map((r) => r.id));
+    const counts = await repo.importedComeback();
+    const window = await this.comebackWindow(repo);
+    const comeback: ImportedComeback | undefined = counts.waiting + counts.cameBack + counts.removed ? { ...window, ...counts } : undefined;
     const out: AdminMemberRow[] = [];
     for (const m of rows) {
+      const waiting = m.status === 'active' && !!m.imported && m.lastActiveAt <= m.imported.at && !m.keepImported;
       out.push({
+        ...(m.imported ? { imported: true } : {}),
+        ...(waiting && window.deadline ? { removeAt: window.deadline } : {}),
         id: m.id, displayName: m.displayName || '(unfinished signup)', age: ageFromBirthYear(m.birthYear, this.now()),
         city: m.city, status: m.status, ...this.deletionInfo(m), tier: this.tierOf(m), createdAt: m.createdAt, lastActiveAt: m.lastActiveAt,
         photoCount: photos.filter((p) => p.memberId === m.id).length, reports: await repo.countReports(m.id), flags: riskFlags(m),
         ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
       });
     }
-    return { total, page, rows: out };
+    return { total, page, rows: out, ...(comeback ? { comeback } : {}) };
   }
 
   /**
@@ -3625,7 +3710,8 @@ export class Platform {
     if (status !== 'active' && status !== 'suspended' && status !== 'deleted') throw new RuleError('bad_status', 'Unknown status.');
     let saved: Member = status === 'deleted'
       ? { ...m, status, deletedAt: m.deletedAt ?? this.iso(), deletedReason: m.deletedReason ?? 'admin' }
-      : { ...m, status, deletedAt: undefined, deletedReason: undefined };
+      // restoring someone taken off for not coming back keeps them on the site from now on
+      : { ...m, status, deletedAt: undefined, deletedReason: undefined, ...(m.deletedReason === 'inactive' ? { keepImported: true } : {}) };
     if (status === 'suspended' && m.status !== 'suspended') {
       const label = { scam: 'possible scammer', safety: 'safety', other: 'other' }[opts.reason ?? 'other'] ?? 'other';
       saved.suspension = this.adminSuspension(admin, opts.reason ?? 'other', `Suspended by an admin (${label}).`);
@@ -3737,6 +3823,53 @@ export class Platform {
    * now (adult + contact + sexual text); a hit hides the photo and queues it for a person, the same as a new upload.
    * recheck: also re-check photos WhatBox AI already passed (to apply the newer text rules). A dry run only counts.
    */
+  /**
+   * Join dates of imported members (Dec 2026). They should be the date they joined the OLD site, never the import
+   * day, so they don't count or show as new sign-ups. Reports how the dates look (counts and years only) and, unless
+   * dryRun, repairs any that look new or were never known: the earliest old-site date we have for them (photo dates,
+   * their last visit on the old site). Saving also brings the database's join-date column in line with the profile.
+   */
+  async fixImportedJoinDates(site: Site, opts: { dryRun: boolean }): Promise<{ site: string; dryRun: boolean; members: Record<string, number>; joinYears: Record<string, number> }> {
+    const repo = await this.repo(site);
+    const members: Record<string, number> = {}, joinYears: Record<string, number> = {};
+    const bump = (o: Record<string, number>, k: string, n = 1) => { o[k] = (o[k] ?? 0) + n; };
+    const all: Member[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset);
+      all.push(...rows.filter((m) => !!m.imported));
+      if (rows.length < 500) break;
+    }
+    bump(members, 'imported members', all.length);
+    const DAY = 86_400_000;
+    // re-read just before saving, so a member using the site right now keeps everything else as it is
+    const save = async (id: string, createdAt?: string) => { const cur = await repo.getMember(id); if (cur) await repo.saveMember(createdAt ? { ...cur, createdAt } : cur); };
+    for (let i = 0; i < all.length; i += 200) {
+      const chunk = all.slice(i, i + 200);
+      const photos = await repo.listPhotosFor(chunk.map((m) => m.id));
+      for (const m of chunk) {
+        const firstImport = Date.parse(m.imported!.at);
+        const joined = Date.parse(m.createdAt);
+        const unknown = !Number.isFinite(joined) || joined < Date.UTC(1996, 0, 1); // 1970 means the old site had no date
+        const looksNew = Number.isFinite(joined) && joined >= firstImport - 2 * DAY;
+        if (!unknown && !looksNew) {
+          bump(members, 'join date is from the old site');
+          bump(joinYears, new Date(joined).getUTCFullYear().toString());
+          if (!opts.dryRun) await save(m.id); // brings the join-date column the lists sort by in line
+          continue;
+        }
+        bump(members, unknown ? 'join date missing (shows 1970)' : 'join date looks new (import day or later)');
+        const old = [m.lastActiveAt, ...photos.filter((p) => p.memberId === m.id).map((p) => p.createdAt)]
+          .map((x) => Date.parse(x)).filter((t) => Number.isFinite(t) && t >= Date.UTC(1996, 0, 1) && t < firstImport - 2 * DAY);
+        if (!old.length) { bump(members, 'no old-site date to use (left as is)'); if (!opts.dryRun) await save(m.id); continue; }
+        const at = new Date(Math.min(...old)).toISOString();
+        bump(joinYears, at.slice(0, 4));
+        bump(members, opts.dryRun ? 'would get their old-site date' : 'given their old-site date');
+        if (!opts.dryRun) await save(m.id, at);
+      }
+    }
+    return { site: site.slug, dryRun: opts.dryRun, members, joinYears: Object.fromEntries(Object.entries(joinYears).sort()) };
+  }
+
   async checkContentOnSite(site: Site, opts: {
     dryRun: boolean; recheck?: boolean; maxPhotos?: number;
     fetchPhoto: (url: string) => Promise<Uint8Array | null>;
@@ -4276,7 +4409,7 @@ export class Platform {
   async cleanup() {
     const now = this.iso();
     await this.deps.control.cleanup(now);
-    let lapsed = 0, purged = 0, steppedDown = 0;
+    let lapsed = 0, purged = 0, steppedDown = 0, retired = 0;
     for (const site of await this.deps.control.listSites()) {
       try {
         const repo = await this.repo(site);
@@ -4285,11 +4418,38 @@ export class Platform {
         lapsed += r.lapsedMemberIds.length;
         const cutoff = new Date(this.now().getTime() - DELETED_RETENTION_DAYS * 86_400_000).toISOString();
         for (const id of await repo.listDeletedBefore(cutoff)) { await this.eraseMember(site, repo, id); purged++; }
+        retired += await this.retireImportedNotBack(repo);
         steppedDown += await this.stepDownQuietModerators(site, repo);
       } catch (e) { console.error('[cleanup]', site.id, (e as Error).message); }
     }
-    if (lapsed || purged || steppedDown) this.changed();
-    return { lapsed, purged, steppedDown };
+    if (lapsed || purged || steppedDown || retired) this.changed();
+    return { lapsed, purged, steppedDown, retired };
+  }
+
+  /**
+   * The come-back window for imported members starts when the site's first email to members (the relaunch email)
+   * starts going out, and lasts IMPORTED_COMEBACK_DAYS. No email yet: no countdown, nobody is taken off.
+   */
+  private async comebackWindow(repo: SiteRepo): Promise<{ startedAt?: string; deadline?: string }> {
+    const startedAt = (await repo.listCampaigns()).map((c) => c.startedAt).filter((x): x is string => !!x).sort()[0];
+    if (!startedAt) return {};
+    return { startedAt, deadline: new Date(Date.parse(startedAt) + IMPORTED_COMEBACK_DAYS * 86_400_000).toISOString() };
+  }
+
+  /**
+   * Past the deadline, imported members who never signed in come off the site: a soft delete (reason 'inactive'),
+   * so they're hidden and never emailed, erased for good DELETED_RETENTION_DAYS later, and signing in brings them back.
+   */
+  private async retireImportedNotBack(repo: SiteRepo, batch = 500): Promise<number> {
+    const { deadline } = await this.comebackWindow(repo);
+    if (!deadline || this.iso() < deadline) return 0;
+    const { rows } = await repo.listAllMembers(batch, 0, undefined, undefined, { notBack: true });
+    const at = this.iso();
+    for (const m of rows) {
+      await repo.saveMember({ ...m, status: 'deleted', deletedAt: at, deletedReason: 'inactive' });
+      await repo.deleteSessionsOf(m.id);
+    }
+    return rows.length;
   }
 
   // ---------------- Platform Admin (WhatBox staff only) ----------------
@@ -4666,8 +4826,9 @@ export class Platform {
       site.theme = { ...site.theme, ...patch.theme };
     }
     if (patch.settings) {
-      const { membership, mode, googleTags, idVerification, ...rest } = patch.settings;
+      const { membership, mode, googleTags, idVerification, reachStyle, ...rest } = patch.settings;
       if (googleTags) site.settings.googleTags = validateGoogleTags(googleTags, site.settings.googleTags);
+      if (reachStyle) site.settings.reachStyle = validateReachSettings(reachStyle, site.settings.reachStyle);
       if (idVerification) site.settings.idVerification = validateIdSettings(idVerification, site.settings.idVerification);
       if (mode && mode !== site.settings.mode && admin.role !== 'platform') {
         throw new RuleError('forbidden', 'Only WhatBox can change a site mode.', 403);
@@ -4844,6 +5005,7 @@ export class Platform {
       ...(str(input.meets, 80) ? { meets: str(input.meets, 80) } : {}),
       ...(website ? { website } : {}),
       questions, publicPage: input.publicPage !== false, status: input.status === 'hidden' ? 'hidden' : 'active',
+      ...(() => { const c = input.color !== undefined ? input.color : prev?.color; return c && GROUP_COLORS.some((x) => x.value === c) ? { color: c } : {}; })(),
       createdAt: prev?.createdAt ?? now, updatedAt: now,
     };
     await repo.saveGroup(g);
@@ -4876,6 +5038,29 @@ export class Platform {
     return rows.filter((r) => names.has(r.memberId))
       .map((r) => ({ memberId: r.memberId, displayName: names.get(r.memberId)!, role: r.role, status: r.status, since: r.decidedAt ?? r.at }))
       .sort((a, b) => order[a.role] - order[b.role] || a.status.localeCompare(b.status) || a.displayName.localeCompare(b.displayName));
+  }
+
+  /** Recent chat posts and announcements, for site admins to review and take down. */
+  async adminGroupPosts(admin: AdminUser, siteId: string, groupId: string): Promise<AdminGroupPost[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    if (!(await repo.getGroup(groupId))) throw new RuleError('not_found', 'Group not found.', 404);
+    const posts = [...await repo.listGroupPosts(groupId, 'announcement', 20), ...await repo.listGroupPosts(groupId, 'chat', 100)]
+      .filter((p) => !p.removedAt).sort((a, b) => b.at.localeCompare(a.at));
+    const names = new Map((await repo.getMembers([...new Set(posts.map((p) => p.memberId))])).map((m) => [m.id, m.displayName]));
+    const roles = new Map((await repo.listGroupMembers(groupId)).filter((m) => m.status === 'approved').map((m) => [m.memberId, m.role]));
+    return posts.map((p) => ({ id: p.id, kind: p.kind, body: p.body, at: p.at, memberId: p.memberId, displayName: names.get(p.memberId) ?? '(gone)', role: roles.get(p.memberId) ?? null }));
+  }
+
+  async adminRemoveGroupPost(admin: AdminUser, siteId: string, groupId: string, postId: string): Promise<AdminGroupPost[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const p = await repo.getGroupPost(postId);
+    if (!p || p.groupId !== groupId) throw new RuleError('not_found', 'Post not found.', 404);
+    if (!p.removedAt) await repo.saveGroupPost({ ...p, removedAt: this.iso(), removedBy: `admin:${admin.id}` });
+    await this.audit(admin, 'group.post.remove', site.id, groupId, p.kind);
+    this.changed();
+    return this.adminGroupPosts(admin, siteId, groupId);
   }
 
   /** Make a member the group's owner or a moderator (adding them to the group), back to a member, or out (null). */

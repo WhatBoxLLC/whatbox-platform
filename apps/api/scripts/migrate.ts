@@ -3,7 +3,7 @@
 // Also brings each site's public look up to date and adds starter public pages (landing copy, footer
 // pages, guides) that a site doesn't have yet. It never touches members, and never overwrites a page an
 // admin edited or brings back one an admin deleted.
-import { accountOfSite, addPolicyNotices, addStarterPages, seedSites, WHATBOX_ACCOUNT_ID, WHATBOX_MAILING_ADDRESS, type AdminUser, upgradeSiteFields, upgradeSiteTheme, type Site } from '@whatbox/core';
+import { accountOfSite, addPolicyNotices, DEFAULT_REACH_STYLE, addStarterPages, seedSites, WHATBOX_ACCOUNT_ID, WHATBOX_MAILING_ADDRESS, type AdminUser, upgradeSiteFields, upgradeSiteTheme, type Site } from '@whatbox/core';
 import { Client } from 'pg';
 import { config, dbUrl } from '../src/config';
 import { closePools, pool } from '../src/db-pool';
@@ -31,6 +31,8 @@ import { applySql, ensureDb } from '../src/provision';
     if (!doc.accountId && accountOfSite(doc) === WHATBOX_ACCOUNT_ID) { doc.accountId = WHATBOX_ACCOUNT_ID; console.log(`${doc.slug}: put in the WhatBox owner account`); }
     // WhatBox's own sites print WhatBox LLC's address in announcement emails unless an admin set another.
     if (doc.licensing?.owned && !doc.settings.mailingAddress) { doc.settings.mailingAddress = WHATBOX_MAILING_ADDRESS; console.log(`${doc.slug}: set email postal address`); }
+    // Reach-out style (Dec 2026): Jeff turned it on for the three launch sites. Once set, admins' on/off sticks.
+    if (['afterh', 'hfriends', 'datealittle'].includes(doc.slug) && !doc.settings.reachStyle) { doc.settings.reachStyle = { ...DEFAULT_REACH_STYLE, enabled: true }; console.log(`${doc.slug}: reach-out style on`); }
     const wrote = await addStarterPages(doc, new PgSiteRepo(pool(siteDbName(doc.slug))), new Date());
     if (wrote.length) console.log(`${doc.slug}: added pages ${wrote.join(', ')}`);
     const notices = await addPolicyNotices(doc, new PgSiteRepo(pool(siteDbName(doc.slug))), new Date());

@@ -7,11 +7,11 @@ import type { LessonPattern } from './teach';
 import type { RenderedMail } from './mail';
 import type { SecurityInfo, SignInOptions } from './signin';
 import type { OwnerAccount,
-  ActivityKind, ActivityList, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
+  ActivityKind, ActivityList, AdminConversationRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
   Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, MemberHome, NewsItem, NewsPost, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard, KpiDetail, KpiMetric,
   AiCallerPatch, AiCallerRow, AiOverview,
-  AdminGroupRow, Group, GroupChat, GroupJoinRequest, GroupMembership, GroupRole, GroupRosterRow, GroupSummary, GroupView,
+  AdminGroupRow, Group, GroupChat, GroupPagePatch, AdminGroupPost, GroupJoinRequest, GroupMembership, GroupRole, GroupRosterRow, GroupSummary, GroupView,
 } from './types';
 
 export class ApiError extends Error {
@@ -99,6 +99,7 @@ export interface MemberApi {
   groupRoster(id: string): Promise<GroupRosterRow[]>;
   removeGroupMember(id: string, memberId: string): Promise<GroupRosterRow[]>;
   setGroupModerator(id: string, memberId: string, on: boolean): Promise<GroupRosterRow[]>;
+  updateGroupPage(id: string, patch: GroupPagePatch): Promise<GroupView>;
   saveGroupEvent(id: string, e: Partial<SiteEvent>): Promise<GroupView>;
   like(id: string, on: boolean): Promise<{ liked: boolean; mutual: boolean; vip: boolean }>;
   pass(id: string): Promise<{ ok: boolean }>;
@@ -155,7 +156,7 @@ export interface AdminApi {
   deleteLesson(siteId: string, id: string): Promise<{ ok: boolean }>;
   /** Members whose username or About me has these words now. apply (saved lessons only) puts them up for review. */
   scanLesson(siteId: string, input: { id?: string; pattern?: LessonPattern; apply?: boolean }): Promise<LessonScan>;
-  members(siteId: string, opts: { search?: string; page?: number; status?: MemberStatus }): Promise<{ total: number; page: number; rows: AdminMemberRow[] }>;
+  members(siteId: string, opts: { search?: string; page?: number; status?: AdminMemberFilter }): Promise<{ total: number; page: number; rows: AdminMemberRow[]; comeback?: ImportedComeback }>;
   // Announcement emails (e.g. the relaunch note)
   campaigns(siteId: string): Promise<CampaignView[]>;
   saveCampaign(siteId: string, c: Partial<Campaign>): Promise<CampaignView>;
@@ -187,6 +188,8 @@ export interface AdminApi {
   deleteGroup(siteId: string, id: string): Promise<AdminGroupRow[]>;
   groupMembers(siteId: string, groupId: string): Promise<AdminGroupMember[]>;
   setGroupRole(siteId: string, groupId: string, memberId: string, role: GroupRole | null): Promise<AdminGroupMember[]>;
+  groupPosts(siteId: string, groupId: string): Promise<AdminGroupPost[]>;
+  removeGroupPost(siteId: string, groupId: string, postId: string): Promise<AdminGroupPost[]>;
 
   audit(siteId?: string): Promise<AuditEntry[]>;
 
@@ -281,6 +284,7 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     groupRoster: (id) => wrap(async () => platform.groupRoster(await ctx(), id)),
     removeGroupMember: (id, memberId) => wrap(async () => platform.removeGroupMember(await ctx(), id, memberId)),
     setGroupModerator: (id, memberId, on) => wrap(async () => platform.setGroupModerator(await ctx(), id, memberId, on)),
+    updateGroupPage: (id, patch) => wrap(async () => platform.updateGroupPage(await ctx(), id, patch)),
     saveGroupEvent: (id, e) => wrap(async () => platform.saveGroupEvent(await ctx(), id, e)),
     like: (id, on) => wrap(async () => platform.like(await ctx(), id, on)),
     pass: (id) => wrap(async () => platform.pass(await ctx(), id)),
@@ -382,5 +386,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     deleteGroup: (s, id) => wrap(async () => platform.adminDeleteGroup(await admin(), s, id)),
     groupMembers: (s, g) => wrap(async () => platform.adminGroupMembers(await admin(), s, g)),
     setGroupRole: (s, g, m, role) => wrap(async () => platform.adminSetGroupRole(await admin(), s, g, m, role)),
+    groupPosts: (s, g) => wrap(async () => platform.adminGroupPosts(await admin(), s, g)),
+    removeGroupPost: (s, g, p) => wrap(async () => platform.adminRemoveGroupPost(await admin(), s, g, p)),
   };
 }

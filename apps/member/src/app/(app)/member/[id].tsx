@@ -130,6 +130,15 @@ export default function ProfileScreen() {
               </View>
               {p.couple ? <Txt bold style={{ marginTop: 6 }}>{coupleLabel(p)}</Txt> : null}
               <Txt sub style={{ marginTop: 6 }}>{p.place}{p.miles !== null ? ` · ${awayLabel(p.miles, me!.member.unitsResolved, true)}` : ''}{p.online ? ' · Online now' : ''}</Txt>
+              {p.reachStyle ? (
+                <View accessibilityLabel={`Reach-out style: ${p.reachStyle.label}. ${p.reachStyle.text}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: t.accentSoft, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}>
+                    <Icon name="chat" size={14} color={t.accent} />
+                    <Txt bold size={13} color={t.accent}>{p.reachStyle.label}</Txt>
+                  </View>
+                  <Txt sub size={13} style={{ flexShrink: 1 }}>{p.reachStyle.text}</Txt>
+                </View>
+              ) : null}
             </View>
 
             {preview ? (

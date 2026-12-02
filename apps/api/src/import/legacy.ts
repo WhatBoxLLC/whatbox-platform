@@ -81,8 +81,9 @@ export async function extractLegacy(site: LegacySite, connectionString: string, 
         },
         about: joinAbout([a.get(Q.about) ?? ''], a.get(Q.meet)),
         fields,
-        createdAt: isoDate(u.u_usersince) ?? new Date(0).toISOString(),
-        lastActiveAt: isoDate(u.u_lastonline) ?? isoDate(u.u_lastlogin) ?? isoDate(u.u_usersince)!,
+        // the old join date; without one, the earliest visit we know of (never the import day, so they don't look new)
+        createdAt: isoDate(u.u_usersince) ?? [isoDate(u.u_lastlogin), isoDate(u.u_lastonline)].filter(Boolean).sort()[0] ?? new Date(0).toISOString(),
+        lastActiveAt: isoDate(u.u_lastonline) ?? isoDate(u.u_lastlogin) ?? isoDate(u.u_usersince) ?? new Date(0).toISOString(),
         flags: u.u_spamsuspected ? ['spam_suspected'] : [],
         photos: [],
       });

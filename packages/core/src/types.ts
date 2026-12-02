@@ -4,6 +4,7 @@
 import type { OutreachBurst, PhotoLook } from './fake-profile';
 import type { MemberNetwork, RiskFlag, Suspension } from './network-risk';
 import type { IdCheck, IdCheckView, IdVerificationSettings } from './id-check';
+import type { ReachStats, ReachStyle, ReachStyleSettings } from './reach-style';
 
 export type SiteMode = 'standard' | 'sensitive' | 'adult';
 export type ClientPlatform = 'web' | 'ios' | 'android';
@@ -94,6 +95,8 @@ export interface SiteSettings {
   groups?: GroupSettings;
   /** "ID verified" badge (photo ID + selfie with an outside vendor, see id-check.ts). Off unless set. */
   idVerification?: IdVerificationSettings;
+  /** "Reach-out style" on profiles (see reach-style.ts): shown to other members, never to the member. Off unless set. */
+  reachStyle?: ReachStyleSettings;
 }
 
 export interface GroupSettings {
@@ -290,7 +293,10 @@ export const DELETED_RETENTION_DAYS = 183; // about 6 months
 export const GROUP_MOD_NUDGE_DAYS = 30;
 /** ...and stepped down to member after this many. Organizers are never stepped down automatically. */
 export const GROUP_MOD_STEP_DOWN_DAYS = 60;
-export type DeletedReason = 'member' | 'bounced' | 'admin';
+/** 'inactive': an imported member who never signed in during the come-back window after the relaunch email. */
+export type DeletedReason = 'member' | 'bounced' | 'admin' | 'inactive';
+/** Imported members get this long after a site's relaunch email starts to sign in once; then they come off the site. */
+export const IMPORTED_COMEBACK_DAYS = 183; // about 6 months
 
 export interface Member {
   id: string;
@@ -347,6 +353,8 @@ export interface Member {
   identityHashes?: string[]; // HMACs of "apple:<sub>" / "google:<sub>" for social sign-in
   /** Set on members brought over from an old site: which source systems and when. */
   imported?: { sources: string[]; at: string };
+  /** An admin restored this imported member after they were taken off for not coming back: never taken off again for that. */
+  keepImported?: boolean;
   /** When the account was deleted (status 'deleted') and why. Purged DELETED_RETENTION_DAYS later. */
   deletedAt?: string;
   deletedReason?: DeletedReason;
@@ -604,6 +612,8 @@ export interface Group {
   meets?: string; // e.g. "About twice a month"
   website?: string; // the group's own site, https only
   questions: string[]; // asked when someone requests to join (up to 3)
+  /** The group's color, one of GROUP_COLORS. Shown on its card and page. */
+  color?: string;
   /** Listed in the public groups directory with its own page. Off: members of the site can still find it. */
   publicPage: boolean;
   status: 'active' | 'hidden';
@@ -611,6 +621,15 @@ export interface Group {
   updatedAt: string;
 }
 export type GroupRole = 'member' | 'moderator' | 'owner';
+/** Colors an organizer can pick for their group. Dark enough for white text on top. */
+export const GROUP_COLORS: { value: string; label: string }[] = [
+  { value: '#22655F', label: 'Teal' }, { value: '#2D5E8C', label: 'Blue' }, { value: '#5B4B8A', label: 'Purple' },
+  { value: '#9A3B5A', label: 'Rose' }, { value: '#A4512A', label: 'Rust' }, { value: '#3F6B35', label: 'Green' }, { value: '#3E4A52', label: 'Slate' },
+];
+/** What the organizer and moderators can change on their group's page. Only the organizer can rename it. */
+/** Owner Admin's view of a group post. */
+export interface AdminGroupPost { id: string; kind: 'chat' | 'announcement'; body: string; at: string; memberId: string; displayName: string; role: GroupRole | null }
+export interface GroupPagePatch { name?: string; summary?: string; description?: string; meets?: string; website?: string; questions?: string[]; color?: string }
 export type GroupMemberStatus = 'pending' | 'approved' | 'declined';
 export interface GroupMembership {
   groupId: string;
@@ -647,6 +666,7 @@ export interface GroupSummary {
   country: string;
   summary: string;
   meets?: string;
+  color?: string;
   myStatus: GroupMemberStatus | null;
   myRole: GroupRole | null;
   nextEvent?: { id: string; title: string; startsAt: string; timezone?: string };
@@ -849,6 +869,9 @@ export interface MemberProfile extends MemberCard {
   favoritedByMe: boolean;
   canMessage: boolean;
   messageLockReason?: string;
+  /** How they reach out ("Selective", "Casts a wide net"...). Only for other members, never on their own
+   *  profile or preview, and only when the site turns it on and there is enough recent activity. */
+  reachStyle?: ReachStyle;
 }
 
 export interface CheckoutStart { checkoutUrl: string; subscriptionId: string }
@@ -1110,6 +1133,10 @@ export interface AdminMemberRow {
   purgeAt?: string; // when a deleted account is erased for good
   emailBounced?: boolean;
   optedOut?: boolean;
+  /** Brought over from an old site. */
+  imported?: boolean;
+  /** Imported and hasn't signed in since: when they come off the site unless they do. */
+  removeAt?: string;
   tier: Tier;
   createdAt: string;
   lastActiveAt: string;
@@ -1119,6 +1146,22 @@ export interface AdminMemberRow {
   flags: RiskFlag[];
   /** Why they are suspended, when they are. */
   suspension?: Suspension;
+}
+
+/** Admin Members filter: a status, or 'notback' for imported members who haven't signed in since the import. */
+export type AdminMemberFilter = MemberStatus | 'notback';
+/** Imported members and the relaunch come-back window (admin Members tab). */
+export interface ImportedComeback {
+  /** When the relaunch email started going out; the countdown starts then. Missing: no email has gone out yet. */
+  startedAt?: string;
+  /** Imported members who haven't signed in by then come off the site (soft-deleted, so signing in still brings them back). */
+  deadline?: string;
+  /** Imported, active, and not signed in since the import. */
+  waiting: number;
+  /** Imported members who have signed in on the new site. */
+  cameBack: number;
+  /** Taken off the site because they didn't come back (erased for good 6 months later). */
+  removed: number;
 }
 
 export interface AdminMemberProfile {
@@ -1158,6 +1201,8 @@ export interface AdminMemberProfile {
   /** Admin only, so an admin can correct it. Members never see each other's birth year. */
   birthYear?: number;
   /** ID check result, when the site offers it and the member started one. */
+  /** Reach-out style with the counts behind it (admins only; members see just the label). */
+  reach?: { style?: ReachStyle; stats: ReachStats; enabled: boolean };
   idCheck?: { status: IdCheck['status']; verified: boolean; startedAt: string; decidedAt?: string; triesLeft: number; ageGap?: number; sameIdAs?: { id: string; displayName: string }[]; revokedAt?: string; erased: boolean };
 }
 

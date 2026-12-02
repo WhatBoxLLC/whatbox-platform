@@ -6,7 +6,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { eventWhen } from '../../../lib/events';
 import { useSession } from '../../../lib/session';
 import { EventsGroupsSwitch } from '../../../ui/EventsGroupsSwitch';
-import { Badge, Card, H, Icon, Loading, Notice, Txt, useTheme } from '../../../ui/kit';
+import { Badge, Btn, Card, H, Icon, Loading, Notice, Txt, useTheme } from '../../../ui/kit';
 
 export default function Groups() {
   const { api, site } = useSession();
@@ -45,8 +45,8 @@ function GroupRow({ g }: { g: GroupSummary }) {
     <Pressable accessibilityRole="link" accessibilityLabel={g.name} onPress={() => router.push(`/groups/${g.id}`)}>
       <Card style={{ gap: 6 }}>
         <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-          <View style={{ width: 48, height: 48, borderRadius: 14, backgroundColor: t.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="users" size={24} color={t.accent} />
+          <View style={{ width: 48, height: 48, borderRadius: 14, backgroundColor: g.color ?? t.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="users" size={24} color={g.color ? '#FFFFFF' : t.accent} />
           </View>
           <View style={{ flex: 1, gap: 2 }}>
             <H size={19} level={3}>{g.name}</H>
@@ -56,6 +56,9 @@ function GroupRow({ g }: { g: GroupSummary }) {
         </View>
         {g.summary ? <Txt size={15}>{g.summary}</Txt> : null}
         {g.nextEvent ? <Txt sub size={14}>Next: {g.nextEvent.title}, {eventWhen(g.nextEvent, { short: true })}</Txt> : null}
+        {g.myRole === 'owner' || g.myRole === 'moderator' ? (
+          <Btn size="sm" kind="secondary" icon="settings" label="Manage group" style={{ alignSelf: 'flex-start' }} onPress={() => router.push(`/groups/${g.id}/manage`)} />
+        ) : null}
       </Card>
     </Pressable>
   );

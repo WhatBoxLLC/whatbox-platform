@@ -11,6 +11,8 @@ import { storage } from './storage';
 const API_URL = process.env.EXPO_PUBLIC_API_URL || '';
 export const DEFAULT_SITE = process.env.EXPO_PUBLIC_SITE || 'afterh';
 export const IS_PREVIEW = !API_URL;
+/** The web app is open on the WhatBox admin address (admin.whatboxdating.com), which only shows the admin. */
+export const ON_ADMIN_HOST = Platform.OS === 'web' && typeof window !== 'undefined' && /^admin\./i.test(window.location?.hostname ?? '');
 const SNAP_KEY = 'whatbox.preview.v5';
 const clientPlatform = Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web';
 

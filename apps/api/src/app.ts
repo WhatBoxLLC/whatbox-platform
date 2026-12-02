@@ -141,6 +141,9 @@ export class GroupsController extends SiteScoped {
   @Delete(':id/roster/:member') async removeMember(@Req() r: Request, @Param('id') id: string, @Param('member') m: string) {
     return this.p.removeGroupMember(await this.ctx(r), id, m);
   }
+  @Post(':id/roster/:member/moderator') async setModerator(@Req() r: Request, @Param('id') id: string, @Param('member') m: string, @Body() b: { on?: boolean }) {
+    return this.p.setGroupModerator(await this.ctx(r), id, m, b?.on === true);
+  }
   @Put(':id/events') async saveEvent(@Req() r: Request, @Param('id') id: string, @Body() b: Partial<SiteEvent>) {
     return this.p.saveGroupEvent(await this.ctx(r), id, b ?? {});
   }

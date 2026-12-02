@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { articleCategories, landingStyle } from '@whatbox/core';
-import { appUrl, getPages, getSite } from '../lib/site';
+import { appUrl, getGroups, getPages, getSite } from '../lib/site';
 import { Measure } from './measure';
 import { UpdateBanner } from './UpdateBanner';
 import { AgeGate } from './AgeGate';
@@ -33,6 +33,7 @@ function Logo({ name, accent, second }: { name: string; accent: string; second: 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const site = await getSite();
   const pages = await getPages();
+  const publicGroups = site.groups ? await getGroups() : [];
   const t = site.theme;
   const vars = {
     '--ground': t.ground, '--surface': t.surface, '--ink': t.ink, '--sub': t.sub, '--line': t.line, '--accent': t.accent,
@@ -78,7 +79,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             {topics.length ? (
               <nav aria-label="Resources" className="footer-topics">
                 <a href="/guides"><strong>Resources</strong></a>
-                {site.groups ? <a href="/groups">Local groups</a> : null}
+                {site.groups && publicGroups.length ? <a href="/groups">Local groups</a> : null}
                 {topics.map((c) => <a key={c.slug} href={`/guides/${c.slug}`}>{c.name}</a>)}
               </nav>
             ) : null}

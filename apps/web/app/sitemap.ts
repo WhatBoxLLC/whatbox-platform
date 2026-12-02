@@ -12,7 +12,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: base + '/', changeFrequency: 'weekly', priority: 1 },
     { url: base + '/guides', lastModified: newest(pages.filter((p) => p.placement === 'guides')), changeFrequency: 'weekly', priority: 0.8 },
     ...articleCategories(pages).map((c) => ({ url: `${base}/guides/${c.slug}`, lastModified: newest(c.articles), changeFrequency: 'weekly' as const, priority: 0.6 })),
-    ...(site.groups ? [
+    ...(site.groups && groups.length ? [
       { url: base + '/groups', lastModified: newest(groups), changeFrequency: 'weekly' as const, priority: 0.6 },
       ...groups.map((g) => ({ url: `${base}/groups/${g.slug}`, lastModified: g.updatedAt, priority: 0.6 })),
     ] : []),

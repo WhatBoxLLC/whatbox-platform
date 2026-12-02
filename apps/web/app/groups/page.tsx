@@ -15,7 +15,8 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function Groups() {
   const [site, groups, app] = await Promise.all([getSite(), getGroups(), appUrl()]);
-  if (!site.groups) notFound();
+  // No public page until at least one group chooses to be listed publicly.
+  if (!site.groups || !groups.length) notFound();
   const byPlace = new Map<string, PublicGroup[]>();
   for (const g of groups) {
     const key = g.country === 'US' ? g.region || 'United States' : countryName(g.country);

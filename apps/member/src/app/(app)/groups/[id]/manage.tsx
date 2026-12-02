@@ -1,5 +1,5 @@
 // Moderator tools for one group: join requests, announcements, events, and members.
-import { ApiError, type GroupJoinRequest, type GroupRosterRow, type GroupView } from '@whatbox/core';
+import { ApiError, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type GroupJoinRequest, type GroupRosterRow, type GroupView } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
@@ -36,7 +36,7 @@ export default function ManageGroup() {
         {section === 'requests' ? <Requests id={id} onCount={(n) => setG({ ...g, pendingRequests: n })} /> : null}
         {section === 'post' ? <Announce id={id} onDone={setG} /> : null}
         {section === 'event' ? <EventForm id={id} onDone={(v) => { setG(v); router.push(`/groups/${id}`); }} /> : null}
-        {section === 'members' ? <Roster id={id} /> : null}
+        {section === 'members' ? <Roster id={id} organizer={g.myRole === 'owner'} /> : null}
       </View>
     </ScrollView>
   );
@@ -145,25 +145,35 @@ function EventForm({ id, onDone }: { id: string; onDone: (g: GroupView) => void 
   );
 }
 
-function Roster({ id }: { id: string }) {
+function Roster({ id, organizer }: { id: string; organizer: boolean }) {
   const { api } = useSession();
   const [rows, setRows] = useState<GroupRosterRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { api.groupRoster(id).then(setRows).catch((x) => setError(x?.message ?? 'Could not load.')); }, [api, id]);
   if (!rows) return error ? <Notice tone="error">{error}</Notice> : <Loading />;
+  const run = async (fn: () => Promise<GroupRosterRow[]>) => {
+    setError(null);
+    try { setRows(await fn()); } catch (x) { setError(x instanceof ApiError ? x.message : 'Could not save.'); }
+  };
   return (
     <Card style={{ gap: 12 }}>
-      <Txt sub size={14}>{rows.length} member{rows.length === 1 ? '' : 's'}. Only moderators see this list. Moderators are added or changed by the site admin.</Txt>
+      <Txt sub size={14}>
+        {`${rows.length} member${rows.length === 1 ? '' : 's'}. Only moderators see this list. `}
+        {organizer ? 'You can make any member a moderator. ' : 'The organizer chooses moderators. '}
+        {`Moderators who don't let anyone in, post or take anything down for ${GROUP_MOD_STEP_DOWN_DAYS} days go back to being members.`}
+      </Txt>
       <ErrorText error={error} />
       {rows.map((r) => (
-        <View key={r.memberId} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View key={r.memberId} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <Avatar photo={r.mainPhoto} size={36} />
-          <Pressable accessibilityRole="link" style={{ flex: 1 }} onPress={() => router.push(`/member/${r.memberId}`)}><Txt bold>{r.displayName}</Txt></Pressable>
-          {r.role !== 'member' ? <Badge label={r.role === 'owner' ? 'Organizer' : 'Moderator'} /> : (
-            <Btn size="sm" kind="ghost" label="Remove" onPress={async () => {
-              try { setRows(await api.removeGroupMember(id, r.memberId)); } catch (x) { setError(x instanceof ApiError ? x.message : 'Could not remove.'); }
-            }} />
-          )}
+          <Pressable accessibilityRole="link" style={{ flex: 1, minWidth: 140 }} onPress={() => router.push(`/member/${r.memberId}`)}>
+            <Txt bold>{r.displayName}</Txt>
+            {r.role !== 'member' && (r.quietDays ?? 0) >= GROUP_MOD_NUDGE_DAYS ? <Txt sub size={13}>{`No moderation in ${r.quietDays} days`}</Txt> : null}
+          </Pressable>
+          {r.role !== 'member' ? <Badge label={r.role === 'owner' ? 'Organizer' : 'Moderator'} /> : null}
+          {organizer && r.role === 'member' ? <Btn size="sm" kind="secondary" label="Make moderator" onPress={() => run(() => api.setGroupModerator(id, r.memberId, true))} /> : null}
+          {organizer && r.role === 'moderator' ? <Btn size="sm" kind="ghost" label="Make member" onPress={() => run(() => api.setGroupModerator(id, r.memberId, false))} /> : null}
+          {r.role === 'member' || (organizer && r.role === 'moderator') ? <Btn size="sm" kind="ghost" label="Remove" onPress={() => run(() => api.removeGroupMember(id, r.memberId))} /> : null}
         </View>
       ))}
     </Card>

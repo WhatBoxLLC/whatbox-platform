@@ -284,6 +284,10 @@ export interface PersonView { name?: string; gender: Gender; age: number; detail
  *  never emailed, kept for DELETED_RETENTION_DAYS so they can come back, then erased for good. */
 export type MemberStatus = 'active' | 'suspended' | 'deleted';
 export const DELETED_RETENTION_DAYS = 183; // about 6 months
+/** Group moderators who don't moderate: reminded after this many quiet days... */
+export const GROUP_MOD_NUDGE_DAYS = 30;
+/** ...and stepped down to member after this many. Organizers are never stepped down automatically. */
+export const GROUP_MOD_STEP_DOWN_DAYS = 60;
 export type DeletedReason = 'member' | 'bounced' | 'admin';
 
 export interface Member {
@@ -599,6 +603,11 @@ export interface GroupMembership {
   at: string; // asked, or added
   decidedAt?: string;
   decidedBy?: string; // member id of the moderator, or "admin:{id}"
+  /** Moderators and organizers: when they got the role, and their last moderation action (requests, posts, events, removals). */
+  modSince?: string;
+  modActiveAt?: string;
+  /** Set when a quiet moderator was stepped down to member automatically. */
+  steppedDownAt?: string;
 }
 export interface GroupPost {
   id: string;
@@ -661,6 +670,8 @@ export interface GroupView extends GroupSummary {
   pendingRequests: number;
   /** When a declined request can be sent again. */
   retryAfter?: string;
+  /** Moderators who have been quiet for a while: the day they go back to being members unless they moderate. */
+  modStepDownAt?: string;
 }
 export interface GroupChat { access: GroupChatAccess; posts: GroupPostView[] }
 export interface GroupJoinRequest {
@@ -672,7 +683,7 @@ export interface GroupJoinRequest {
   answers: { question: string; answer: string }[];
   at: string;
 }
-export interface GroupRosterRow { memberId: string; displayName: string; mainPhoto?: PhotoView; role: GroupRole; since: string }
+export interface GroupRosterRow { memberId: string; displayName: string; mainPhoto?: PhotoView; role: GroupRole; since: string; /** Moderators and organizers: days since their last moderation action. */ quietDays?: number }
 /** The public page: never who is in the group. */
 export interface PublicGroup {
   slug: string;
@@ -690,7 +701,7 @@ export interface PublicGroup {
 export interface AdminGroupRow extends Group {
   members: number;
   pending: number;
-  moderators: { memberId: string; displayName: string; role: GroupRole }[];
+  moderators: { memberId: string; displayName: string; role: GroupRole; quietDays: number }[];
 }
 
 /** On a profile, when the member chose to show their events. */

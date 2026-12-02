@@ -22,7 +22,7 @@ import {
 } from './signin';
 import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
 import { systemClock } from './repo';
-import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
+import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals,
@@ -1672,6 +1672,32 @@ export class Platform {
     return { g, mem: mem! };
   }
 
+  /** Days since a moderator's last moderation action (or since they got the role). */
+  private modQuietDays(m: GroupMembership): number {
+    const last = [m.modActiveAt, m.modSince, m.decidedAt, m.at].filter((x): x is string => !!x).sort().pop()!;
+    return Math.max(0, Math.floor((this.now().getTime() - Date.parse(last)) / 86_400_000));
+  }
+
+  /** Counts as moderating: deciding requests, announcements, events, taking posts down, removing members, naming moderators. */
+  private async touchMod(ctx: MemberCtx, groupId: string) {
+    const mem = await this.myMembership(ctx, groupId);
+    if (this.isGroupMod(mem)) await ctx.repo.saveGroupMember({ ...mem!, modActiveAt: this.iso() });
+  }
+
+  /** Steps down moderators (never organizers) who have been quiet for GROUP_MOD_STEP_DOWN_DAYS. */
+  private async stepDownQuietModerators(site: Site, repo: SiteRepo): Promise<number> {
+    if (!this.groupsOn(site)) return 0;
+    let n = 0;
+    for (const g of await repo.listGroups()) {
+      for (const m of await repo.listGroupMembers(g.id)) {
+        if (m.role !== 'moderator' || m.status !== 'approved' || this.modQuietDays(m) < GROUP_MOD_STEP_DOWN_DAYS) continue;
+        await repo.saveGroupMember({ ...m, role: 'member', steppedDownAt: this.iso() });
+        n++;
+      }
+    }
+    return n;
+  }
+
   private recentChatStrikes(m: Member): string[] {
     const since = new Date(this.now().getTime() - 30 * 86_400_000).toISOString();
     return (m.groupChatStrikes ?? []).filter((s) => s >= since);
@@ -1765,6 +1791,8 @@ export class Platform {
       description: g.description, ...(g.website ? { website: g.website } : {}), questions: g.questions,
       events, announcements, chat: this.groupChatAccess(ctx, mem), chatRecent, isModerator, pendingRequests,
       ...(retryAfter && retryAfter > now ? { retryAfter } : {}),
+      ...(mem?.role === 'moderator' && mem.status === 'approved' && this.modQuietDays(mem) >= GROUP_MOD_NUDGE_DAYS
+        ? { modStepDownAt: new Date(this.now().getTime() + (GROUP_MOD_STEP_DOWN_DAYS - this.modQuietDays(mem)) * 86_400_000).toISOString() } : {}),
     };
   }
 
@@ -1857,6 +1885,7 @@ export class Platform {
     if (!p || p.groupId !== g.id || p.removedAt) throw new RuleError('not_found', 'Post not found.', 404);
     if (p.memberId !== ctx.me.id && !this.isGroupMod(await this.myMembership(ctx, g.id))) throw new RuleError('forbidden', 'Only the author or a moderator can remove this.', 403);
     await ctx.repo.saveGroupPost({ ...p, removedAt: this.iso(), removedBy: ctx.me.id });
+    if (p.memberId !== ctx.me.id) await this.touchMod(ctx, g.id);
     this.changed();
     return { ok: true };
   }
@@ -1868,6 +1897,7 @@ export class Platform {
     if (body.length > 2000) throw new RuleError('too_long', 'Announcements can be up to 2,000 characters.');
     if (findContactInfo(body).length) throw new RuleError('contact', 'Leave contact details out of announcements. Members can reach you through the site.');
     await ctx.repo.saveGroupPost({ id: randomId('gp_'), groupId: g.id, memberId: ctx.me.id, kind: 'announcement', body, at: this.iso() });
+    await this.touchMod(ctx, g.id);
     this.changed();
     return this.group(ctx, g.id);
   }
@@ -1892,6 +1922,7 @@ export class Platform {
     const m = (await ctx.repo.listGroupMembers(g.id)).find((x) => x.memberId === memberId && x.status === 'pending');
     if (!m) throw new RuleError('not_found', 'That request was already handled.', 404);
     await ctx.repo.saveGroupMember({ ...m, status: decision === 'approve' ? 'approved' : 'declined', decidedAt: this.iso(), decidedBy: ctx.me.id });
+    await this.touchMod(ctx, g.id);
     this.changed();
     return this.groupRequests(ctx, g.id);
   }
@@ -1903,17 +1934,37 @@ export class Platform {
     const cards = new Map((await this.cards(ctx, members)).map((c) => [c.id, c]));
     const order: Record<GroupRole, number> = { owner: 0, moderator: 1, member: 2 };
     return rows.filter((r) => cards.has(r.memberId))
-      .map((r) => ({ memberId: r.memberId, displayName: cards.get(r.memberId)!.displayName, mainPhoto: cards.get(r.memberId)!.mainPhoto, role: r.role, since: r.decidedAt ?? r.at }))
+      .map((r) => ({
+        memberId: r.memberId, displayName: cards.get(r.memberId)!.displayName, mainPhoto: cards.get(r.memberId)!.mainPhoto, role: r.role, since: r.decidedAt ?? r.at,
+        ...(r.role !== 'member' ? { quietDays: this.modQuietDays(r) } : {}),
+      }))
       .sort((a, b) => order[a.role] - order[b.role] || a.displayName.localeCompare(b.displayName));
   }
 
-  /** Moderators remove ordinary members. Moderators themselves are changed in Owner Admin. */
+  /** Moderators remove ordinary members; the organizer can also remove moderators. The organizer is changed in Owner Admin. */
   async removeGroupMember(ctx: MemberCtx, id: string, memberId: string): Promise<GroupRosterRow[]> {
-    const { g } = await this.requireGroupMod(ctx, id);
+    const { g, mem } = await this.requireGroupMod(ctx, id);
     const m = (await ctx.repo.listGroupMembers(g.id)).find((x) => x.memberId === memberId);
     if (!m) throw new RuleError('not_found', 'Not in this group.', 404);
-    if (m.role !== 'member') throw new RuleError('forbidden', 'Moderators are changed by the site admin.', 403);
+    if (m.role === 'owner') throw new RuleError('forbidden', 'The organizer is changed by the site admin.', 403);
+    if (m.role === 'moderator' && mem.role !== 'owner') throw new RuleError('forbidden', 'Only the organizer can remove a moderator.', 403);
     await ctx.repo.deleteGroupMember(g.id, memberId);
+    await this.touchMod(ctx, g.id);
+    this.changed();
+    return this.groupRoster(ctx, g.id);
+  }
+
+  /** The organizer makes an approved member a moderator, or a moderator a member again. */
+  async setGroupModerator(ctx: MemberCtx, id: string, memberId: string, on: boolean): Promise<GroupRosterRow[]> {
+    const { g, mem } = await this.requireGroupMod(ctx, id);
+    if (mem.role !== 'owner') throw new RuleError('forbidden', 'Only the organizer can choose moderators.', 403);
+    const m = (await ctx.repo.listGroupMembers(g.id)).find((x) => x.memberId === memberId && x.status === 'approved');
+    if (!m) throw new RuleError('not_found', 'Not in this group.', 404);
+    if (m.role === 'owner') throw new RuleError('forbidden', 'The organizer is changed by the site admin.', 403);
+    const now = this.iso();
+    if (on && m.role === 'member') await ctx.repo.saveGroupMember({ ...m, role: 'moderator', modSince: now, modActiveAt: undefined, steppedDownAt: undefined });
+    if (!on && m.role === 'moderator') await ctx.repo.saveGroupMember({ ...m, role: 'member' });
+    await this.touchMod(ctx, g.id);
     this.changed();
     return this.groupRoster(ctx, g.id);
   }
@@ -1929,6 +1980,7 @@ export class Platform {
     }
     const e = this.buildEvent({ ...input, status, featured: false }, prev);
     await ctx.repo.saveEvent({ ...e, groupId: g.id, postedBy: prev?.postedBy ?? ctx.me.id });
+    await this.touchMod(ctx, g.id);
     this.changed();
     return this.group(ctx, g.id);
   }
@@ -3872,7 +3924,7 @@ export class Platform {
   async cleanup() {
     const now = this.iso();
     await this.deps.control.cleanup(now);
-    let lapsed = 0, purged = 0;
+    let lapsed = 0, purged = 0, steppedDown = 0;
     for (const site of await this.deps.control.listSites()) {
       try {
         const repo = await this.repo(site);
@@ -3881,10 +3933,11 @@ export class Platform {
         lapsed += r.lapsedMemberIds.length;
         const cutoff = new Date(this.now().getTime() - DELETED_RETENTION_DAYS * 86_400_000).toISOString();
         for (const id of await repo.listDeletedBefore(cutoff)) { await this.eraseMember(site, repo, id); purged++; }
+        steppedDown += await this.stepDownQuietModerators(site, repo);
       } catch (e) { console.error('[cleanup]', site.id, (e as Error).message); }
     }
-    if (lapsed || purged) this.changed();
-    return { lapsed, purged };
+    if (lapsed || purged || steppedDown) this.changed();
+    return { lapsed, purged, steppedDown };
   }
 
   // ---------------- Platform Admin (WhatBox staff only) ----------------
@@ -4401,7 +4454,7 @@ export class Platform {
         ...g,
         members: rows.filter((r) => r.status === 'approved').length,
         pending: rows.filter((r) => r.status === 'pending').length,
-        moderators: mods.map((m) => ({ memberId: m.memberId, displayName: names.get(m.memberId) ?? '(gone)', role: m.role }))
+        moderators: mods.map((m) => ({ memberId: m.memberId, displayName: names.get(m.memberId) ?? '(gone)', role: m.role, quietDays: this.modQuietDays(m) }))
           .sort((a, b) => (a.role === 'owner' ? -1 : 0) - (b.role === 'owner' ? -1 : 0) || a.displayName.localeCompare(b.displayName)),
       });
     }
@@ -4484,9 +4537,11 @@ export class Platform {
     else {
       // One owner per group: the old owner stays on as a moderator.
       if (role === 'owner') for (const o of rows.filter((r) => r.role === 'owner' && r.memberId !== memberId)) await repo.saveGroupMember({ ...o, role: 'moderator' });
+      const becomesMod = role !== 'member' && (!cur || cur.role === 'member' || cur.status !== 'approved');
       await repo.saveGroupMember({
-        groupId, memberId, role, status: 'approved', answers: cur?.answers ?? [], at: cur?.at ?? now,
+        ...(cur ?? {}), groupId, memberId, role, status: 'approved', answers: cur?.answers ?? [], at: cur?.at ?? now,
         decidedAt: cur?.status === 'approved' ? cur.decidedAt : now, decidedBy: cur?.status === 'approved' ? cur.decidedBy : `admin:${admin.id}`,
+        ...(becomesMod ? { modSince: now, modActiveAt: undefined, steppedDownAt: undefined } : {}),
       });
     }
     await this.audit(admin, 'group.role', site.id, groupId, `${m.displayName}: ${role ?? 'removed'}`);

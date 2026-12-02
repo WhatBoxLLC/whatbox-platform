@@ -288,7 +288,10 @@ export const DELETED_RETENTION_DAYS = 183; // about 6 months
 export const GROUP_MOD_NUDGE_DAYS = 30;
 /** ...and stepped down to member after this many. Organizers are never stepped down automatically. */
 export const GROUP_MOD_STEP_DOWN_DAYS = 60;
-export type DeletedReason = 'member' | 'bounced' | 'admin';
+/** 'inactive': an imported member who never signed in during the come-back window after the relaunch email. */
+export type DeletedReason = 'member' | 'bounced' | 'admin' | 'inactive';
+/** Imported members get this long after a site's relaunch email starts to sign in once; then they come off the site. */
+export const IMPORTED_COMEBACK_DAYS = 183; // about 6 months
 
 export interface Member {
   id: string;
@@ -345,6 +348,8 @@ export interface Member {
   identityHashes?: string[]; // HMACs of "apple:<sub>" / "google:<sub>" for social sign-in
   /** Set on members brought over from an old site: which source systems and when. */
   imported?: { sources: string[]; at: string };
+  /** An admin restored this imported member after they were taken off for not coming back: never taken off again for that. */
+  keepImported?: boolean;
   /** When the account was deleted (status 'deleted') and why. Purged DELETED_RETENTION_DAYS later. */
   deletedAt?: string;
   deletedReason?: DeletedReason;
@@ -1104,6 +1109,10 @@ export interface AdminMemberRow {
   purgeAt?: string; // when a deleted account is erased for good
   emailBounced?: boolean;
   optedOut?: boolean;
+  /** Brought over from an old site. */
+  imported?: boolean;
+  /** Imported and hasn't signed in since: when they come off the site unless they do. */
+  removeAt?: string;
   tier: Tier;
   createdAt: string;
   lastActiveAt: string;
@@ -1113,6 +1122,22 @@ export interface AdminMemberRow {
   flags: RiskFlag[];
   /** Why they are suspended, when they are. */
   suspension?: Suspension;
+}
+
+/** Admin Members filter: a status, or 'notback' for imported members who haven't signed in since the import. */
+export type AdminMemberFilter = MemberStatus | 'notback';
+/** Imported members and the relaunch come-back window (admin Members tab). */
+export interface ImportedComeback {
+  /** When the relaunch email started going out; the countdown starts then. Missing: no email has gone out yet. */
+  startedAt?: string;
+  /** Imported members who haven't signed in by then come off the site (soft-deleted, so signing in still brings them back). */
+  deadline?: string;
+  /** Imported, active, and not signed in since the import. */
+  waiting: number;
+  /** Imported members who have signed in on the new site. */
+  cameBack: number;
+  /** Taken off the site because they didn't come back (erased for good 6 months later). */
+  removed: number;
 }
 
 export interface AdminMemberProfile {

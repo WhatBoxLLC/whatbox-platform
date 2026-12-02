@@ -11,6 +11,9 @@ import { addDays, NETWORK_KEEP_DAYS, REPORT_TIME_ZONE, reportDayStart, sameFinge
 const docs = <T>(rows: { doc: T }[]) => rows.map((r) => r.doc);
 const sessionRow = (r: any): MemberSession => ({ ...(r.doc ?? {}), token: r.token, memberId: r.member_id, expiresAt: new Date(r.expires_at).toISOString() });
 
+/** Imported, active, and hasn't signed in on the new site since the import. */
+const NOT_BACK = "status='active' AND doc ? 'imported' AND last_active_at <= (doc->'imported'->>'at')::timestamptz AND coalesce(doc->>'keepImported', '') <> 'true'";
+
 export class PgControlRepo implements ControlRepo {
   constructor(private db: Pool) {}
   async listSites() { return docs<Site>((await this.db.query('SELECT doc FROM sites ORDER BY slug')).rows); }
@@ -168,7 +171,7 @@ export class PgSiteRepo implements SiteRepo {
       `INSERT INTO members (id,status,profile_complete,display_name,gender,birth_year,lat,lng,city,premium,email_hash,phone_hash,created_at,last_active_at,doc,identity_hashes)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
        ON CONFLICT (id) DO UPDATE SET status=$2,profile_complete=$3,display_name=$4,gender=$5,birth_year=$6,lat=$7,lng=$8,city=$9,
-         premium=$10,email_hash=$11,phone_hash=$12,last_active_at=$14,doc=$15,identity_hashes=$16`,
+         premium=$10,email_hash=$11,phone_hash=$12,created_at=$13,last_active_at=$14,doc=$15,identity_hashes=$16`,
       [m.id, m.status, m.profileComplete, m.displayName, m.gender, m.birthYear, m.lat, m.lng, m.city, m.tier === 'paid' || m.tier === 'vip',
         m.emailHash ?? null, m.phoneHash ?? null, m.createdAt, m.lastActiveAt, m, m.identityHashes ?? []],
     );
@@ -189,9 +192,9 @@ export class PgSiteRepo implements SiteRepo {
     const sql = `SELECT doc FROM members WHERE ${where.join(' AND ')} ORDER BY last_active_at DESC LIMIT 2000`;
     return docs<Member>((await this.db.query(sql, args)).rows);
   }
-  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus) {
+  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts: { notBack?: boolean } = {}) {
     const args: unknown[] = [limit, offset];
-    const conds: string[] = [];
+    const conds: string[] = opts.notBack ? [NOT_BACK] : [];
     if (search) { args.push('%' + search.toLowerCase() + '%'); conds.push(`(lower(display_name) LIKE $${args.length} OR lower(city) LIKE $${args.length})`); }
     if (status) { args.push(status); conds.push(`status = $${args.length}`); }
     const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
@@ -199,6 +202,14 @@ export class PgSiteRepo implements SiteRepo {
     return { total: Number(rows[0]?.total ?? 0), rows: rows.map((r) => r.doc as Member) };
   }
 
+  async importedComeback() {
+    const r = (await this.db.query(
+      `SELECT count(*) FILTER (WHERE ${NOT_BACK}) AS waiting,
+              count(*) FILTER (WHERE last_active_at > (doc->'imported'->>'at')::timestamptz) AS back,
+              count(*) FILTER (WHERE status='deleted' AND doc->>'deletedReason'='inactive') AS removed
+       FROM members WHERE doc ? 'imported'`)).rows[0];
+    return { waiting: Number(r.waiting), cameBack: Number(r.back), removed: Number(r.removed) };
+  }
   async listDeletedBefore(before: string) {
     const r = await this.db.query(`SELECT id FROM members WHERE status='deleted' AND (doc->>'deletedAt') < $1`, [before]);
     return r.rows.map((x: any) => x.id as string);
@@ -666,7 +677,7 @@ export class PgSiteRepo implements SiteRepo {
       `SELECT
          (SELECT count(*) FROM members WHERE status <> 'deleted') AS members,
          (SELECT count(*) FROM members WHERE last_active_at >= $1::timestamptz - interval '1 day') AS active_today,
-         (SELECT count(*) FROM members WHERE created_at >= $1::timestamptz - interval '7 days') AS new_week,
+         (SELECT count(*) FROM members WHERE NOT (doc ? 'imported') AND created_at >= $1::timestamptz - interval '7 days') AS new_week,
          (SELECT count(*) FROM members WHERE premium) AS paid,
          (SELECT count(*) FROM messages WHERE at >= $1::timestamptz - interval '1 day') AS messages_today`, [nowIso])).rows[0];
     return {

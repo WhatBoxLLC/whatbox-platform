@@ -1,7 +1,7 @@
 // Owner Admin: one login, a site switcher, and per-site moderation, members, fields, pages and settings.
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
-  ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
+  ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminConversationRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, ID_PROVIDERS, type IdVerificationSettings,
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
@@ -665,23 +665,62 @@ function TeachTab({ api, siteId }: { api: AdminApi; siteId: string }) {
   );
 }
 
+const DELETED_BADGE: Record<NonNullable<AdminMemberRow['deletedReason']>, string> = {
+  member: 'Deleted by member', admin: 'Deleted by admin', bounced: 'Removed: email bounced', inactive: "Removed: didn't come back",
+};
+
+/** "3 days ago" for recent dates; old-site join dates read better as a month and year. */
+function joinedLabel(iso: string) {
+  const days = (Date.now() - Date.parse(iso)) / 86_400_000;
+  if (!Number.isFinite(days)) return 'unknown';
+  if (Date.parse(iso) < Date.UTC(1996, 0, 1)) return 'date unknown';
+  return days > 60 ? new Date(iso).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : relTime(iso);
+}
+
+/** Imported members and the 6-month come-back window that starts with the relaunch email. */
+function ComebackCard({ c, onShow }: { c: ImportedComeback; onShow: () => void }) {
+  const t = useTheme();
+  const daysLeft = c.deadline ? Math.ceil((Date.parse(c.deadline) - Date.now()) / 86_400_000) : null;
+  const fmt = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+  return (
+    <Card style={{ gap: 6 }}>
+      <Txt bold>Members from the old site</Txt>
+      <Txt size={14}>
+        {c.cameBack.toLocaleString()} came back · {c.waiting.toLocaleString()} not back yet{c.removed ? ` · ${c.removed.toLocaleString()} taken off for not coming back` : ''}
+      </Txt>
+      {daysLeft === null
+        ? <Txt sub size={13}>The {Math.round(IMPORTED_COMEBACK_DAYS / 30)}-month countdown starts when the relaunch email starts going out. Until then nobody is taken off.</Txt>
+        : daysLeft > 0
+          ? <Txt size={13} color={daysLeft <= 30 ? t.alert : t.sub}>
+              {daysLeft.toLocaleString()} day{daysLeft === 1 ? '' : 's'} left. Anyone not back by {fmt(c.deadline!)} comes off the site (the relaunch email started {fmt(c.startedAt!)}).
+            </Txt>
+          : <Txt sub size={13}>The come-back window ended {fmt(c.deadline!)}. Members who weren't back were taken off the site.</Txt>}
+      <Txt sub size={13}>Taken off means hidden and never emailed. Signing in within the following 6 months brings them back; after that they're erased for good. Restore keeps someone for good.</Txt>
+      {c.waiting ? <Btn size="sm" kind="secondary" label="Show who's not back yet" style={{ alignSelf: 'flex-start' }} onPress={onShow} /> : null}
+    </Card>
+  );
+}
+
 function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
   const t = useTheme();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<{ total: number; rows: AdminMemberRow[] } | null>(null);
+  const [data, setData] = useState<{ total: number; rows: AdminMemberRow[]; comeback?: ImportedComeback } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [suspendFirst, setSuspendFirst] = useState(false);
-  const [status, setStatus] = useState<MemberStatus | undefined>(undefined);
+  const [status, setStatus] = useState<AdminMemberFilter | undefined>(undefined);
   const load = useCallback(() => api.members(siteId, { search, page, status }).then(setData), [api, siteId, search, page, status]);
   useEffect(() => { load(); }, [load]);
-  const filters: [MemberStatus | undefined, string][] = [[undefined, 'All'], ['active', 'Active'], ['suspended', 'Suspended'], ['deleted', 'Deleted']];
+  const filters: [AdminMemberFilter | undefined, string][] = [[undefined, 'All'], ['active', 'Active'], ['suspended', 'Suspended'], ['deleted', 'Deleted'],
+    ...(data?.comeback ? [['notback', 'Imported, not back yet'] as [AdminMemberFilter, string]] : [])];
   return (
     <View style={{ gap: 14 }}>
+      {data?.comeback ? <ComebackCard c={data.comeback} onShow={() => { setStatus('notback'); setPage(1); }} /> : null}
       <Field label="Search by name or city" value={search} onChangeText={(v) => { setSearch(v); setPage(1); }} />
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
         {filters.map(([k, label]) => <Chip key={label} label={label} selected={status === k} onPress={() => { setStatus(k); setPage(1); }} />)}
       </View>
+      {status === 'notback' ? <Txt sub size={13}>Members brought over from the old site who haven't signed in on the new site yet. Signing in once keeps them.</Txt> : null}
       {status === 'deleted' ? <Txt sub size={13}>Deleted accounts are hidden from every member and never emailed. They are erased for good 6 months after deletion. A member who signs in again before then gets their account back.</Txt> : null}
       {!data ? <Loading /> : (
         <Card pad={0} style={{ overflow: 'hidden' }}>
@@ -692,13 +731,14 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
                   <Txt bold color={t.accent}>{m.displayName || 'No name yet'}{m.age ? `, ${m.age}` : ''}</Txt>
                   {m.tier !== 'free' ? <Badge label={m.tier === 'vip' ? '★ VIP' : 'Paid'} tone={m.tier === 'vip' ? 'alert' : 'accent'} /> : null}
                   {m.status === 'suspended' ? <Badge label={m.suspension?.by === 'auto' ? 'Suspended automatically' : 'Suspended'} tone="alert" /> : null}
-                  {m.status === 'deleted' ? <Badge label={m.deletedReason === 'bounced' ? 'Removed: email bounced' : m.deletedReason === 'admin' ? 'Deleted by admin' : 'Deleted by member'} tone="dark" /> : null}
+                  {m.status === 'deleted' ? <Badge label={DELETED_BADGE[m.deletedReason ?? 'member']} tone="dark" /> : null}
                   {m.emailBounced && m.status !== 'deleted' ? <Badge label="Email bounced" tone="alert" /> : null}
                   {m.optedOut ? <Badge label="No emails" tone="dark" /> : null}
                   {m.reports ? <Badge label={`${m.reports} report${m.reports > 1 ? 's' : ''}`} tone="alert" /> : null}
                   {m.flags.map((f) => <Badge key={f.code} label={RISK_BADGE[f.code]} tone={f.review ? 'alert' : 'dark'} />)}
                 </View>
-                <Txt sub size={13}>{m.city || 'No city yet'} · {m.photoCount} photos · joined {relTime(m.createdAt)} · active {relTime(m.lastActiveAt)}{m.purgeAt ? ` · erased for good on ${new Date(m.purgeAt).toLocaleDateString()}` : ''}</Txt>
+                <Txt sub size={13}>{m.city || 'No city yet'} · {m.photoCount} photos · joined {joinedLabel(m.createdAt)}{m.imported ? ' (old site)' : ''} · active {joinedLabel(m.lastActiveAt)}{m.purgeAt ? ` · erased for good on ${new Date(m.purgeAt).toLocaleDateString()}` : ''}</Txt>
+                {m.removeAt ? <Txt size={13} color={t.sub}>Hasn't signed in since the import. Comes off the site on {new Date(m.removeAt).toLocaleDateString()} unless they do.</Txt> : null}
                 {m.status === 'suspended' && m.suspension ? <Txt size={13} color={t.alert}>{m.suspension.text}</Txt>
                   : m.flags[0] ? <Txt size={13} color={t.alert}>{m.flags[0].text}</Txt> : null}
               </Pressable>
@@ -842,7 +882,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                       {p.tier !== 'free' ? <Badge label={p.tier === 'vip' ? 'VIP' : 'Paid'} /> : null}
                     </View>
                     <Txt sub size={14}>{p.gender}{p.seeking ? ` · looking for ${p.seeking.join(', ')}` : ''}{p.ageMin ? ` · ages ${p.ageMin} to ${p.ageMax}` : ''}</Txt>
-                    <Txt sub size={14}>Joined {relTime(data.createdAt)} · active {relTime(data.lastActiveAt)}</Txt>
+                    <Txt sub size={14}>Joined {joinedLabel(data.createdAt)}{data.imported ? " on the old site" : ""} · active {joinedLabel(data.lastActiveAt)}</Txt>
                   </View>
                 </View>
                 {done ? <Notice tone="success" icon="check">{done}</Notice> : null}

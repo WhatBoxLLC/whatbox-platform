@@ -7,6 +7,7 @@
 // whether the network is Tor or a hosting provider. The IP itself is never stored.
 // Flags are hints for a person to review in Owner Admin. The one exception is countryRule() below: a
 // sign-in from a country on the site's high-risk list suspends the account at once (Jeff, Dec 1 2026).
+import { sexualName, sexualWordingIn } from './photo-text';
 import { fakeFlags, type FakeInput } from './fake-profile';
 import { countryName } from './geo';
 import type { Member } from './types';
@@ -38,7 +39,7 @@ export interface MemberNetwork {
 }
 
 export type RiskCode = 'country_mismatch' | 'scam_hub' | 'tor' | 'hosting' | 'shared_signup' | 'random_name' | 'dropped_i' | 'spelling' | 'scam_phrases'
-  | 'pro_photos' | 'some_pro_photos' | 'outreach_burst' | 'fake_pattern' | 'photo_reused';
+  | 'pro_photos' | 'some_pro_photos' | 'outreach_burst' | 'fake_pattern' | 'photo_reused' | 'sexual_name' | 'sexual_text';
 export interface RiskFlag { code: RiskCode; text: string; /** true when it goes to the moderation queue */ review: boolean }
 export type RiskConfidence = 'high' | 'medium' | 'low';
 
@@ -59,6 +60,8 @@ const WEIGHT: Record<RiskCode, number> = {
   // fake-profile hints: all-professional photos or an outreach burst goes to review on its own (low);
   // the two together are Jeff's classic fake (high). A photo shared with another account is strong by itself.
   pro_photos: 2, some_pro_photos: 1, outreach_burst: 2, fake_pattern: 1, photo_reused: 3,
+  // a sexual username ("7in19YO") or sexual solicitation in About me ("DTF") goes to review on its own
+  sexual_name: 2, sexual_text: 2,
 };
 export const REVIEW_SCORE = 2;
 export function riskScore(flags: RiskFlag[]): number { return flags.reduce((n, f) => n + WEIGHT[f.code], 0); }
@@ -134,7 +137,9 @@ function nameFlags(m: RiskInput): RiskFlag[] {
   const n = m.risk?.sharedSignup ?? 0;
   if (n >= 3) out.push({ code: 'shared_signup', review: true, text: `Signed up from the same network address as ${n - 1} other accounts within a few weeks, a common sign of a bot or scam farm.` });
   // SkaDate made up random usernames for real members, so its accounts are skipped
-  if (m.displayName && !m.imported?.sources.includes('skadate')) {
+  const sexual = m.displayName ? sexualName(m.displayName) : null;
+  if (sexual) out.push({ code: 'sexual_name', review: true, text: `Username "${m.displayName}" reads as sexual (${sexual}).` });
+  else if (m.displayName && !m.imported?.sources.includes('skadate')) {
     const why = randomName(m.displayName);
     if (why) out.push({ code: 'random_name', review: true, text: `Username "${m.displayName}" looks like ${why}, typical of made-up or bot accounts.` });
   }
@@ -268,12 +273,15 @@ export function writingFlags(about: string, country?: string): RiskFlag[] {
   }
   const hits = SCAM_PHRASES.filter(([re]) => re.test(text)).map(([, label]) => label);
   if (hits.length) out.push({ code: 'scam_phrases', review: false, text: `Wording common in scam profiles: ${hits.join(', ')}.` });
+  const sexual = sexualWordingIn(text);
+  if (sexual.length) out.push({ code: 'sexual_text', review: true, text: `About me asks for sex or uses sexual code words (${sexual.join(', ')}).` });
   return out;
 }
 
 const REASON: Record<RiskCode, string> = {
   country_mismatch: 'country mismatch', scam_hub: 'scam-hub country', tor: 'Tor', hosting: 'VPN or hosting', shared_signup: 'shared sign-up address', random_name: 'random username', dropped_i: 'dropped "I"', spelling: 'British spelling', scam_phrases: 'scam wording',
   pro_photos: 'all photos professional', some_pro_photos: 'professional photos', outreach_burst: 'mass liking', fake_pattern: 'fake-profile pattern', photo_reused: 'photo on another account',
+  sexual_name: 'sexual username', sexual_text: 'sexual wording',
 };
 /** Short labels for the moderation queue's reason chips. */
 export function riskReasons(flags: RiskFlag[]): string[] { return flags.map((f) => REASON[f.code]); }

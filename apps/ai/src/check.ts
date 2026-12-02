@@ -1,5 +1,5 @@
 // Checks one photo. The image lives only in memory for the length of the request.
-import { findContactInfo } from '@whatbox/core';
+import { contactInPhotoText, sexualSolicitationIn } from '@whatbox/core';
 import { randomBytes } from 'node:crypto';
 import jsQR from 'jsqr';
 import sharp from 'sharp';
@@ -21,19 +21,9 @@ export function ratingFor(severity: number): Rating {
   return 'safe';
 }
 
+/** Contact details in text read off a photo, including cut-off numbers and digits OCR read as letters. */
 export function contactIn(text: string): { kind: ContactKind; text: string }[] {
-  if (!text.trim()) return [];
-  // OCR splits text into lines; a phone number can wrap, so check the joined text too.
-  const seen = new Set<string>();
-  const out: { kind: ContactKind; text: string }[] = [];
-  for (const t of [text, text.replace(/\s*\n\s*/g, ' ')]) {
-    for (const m of findContactInfo(t)) {
-      const s = t.slice(m.start, m.end).trim();
-      const k = m.kind + ':' + s.replace(/\s+/g, '').toLowerCase();
-      if (!seen.has(k)) { seen.add(k); out.push({ kind: m.kind, text: s }); }
-    }
-  }
-  return out;
+  return contactInPhotoText(text);
 }
 
 async function decodeQr(img: sharp.Sharp): Promise<string[]> {
@@ -71,11 +61,15 @@ export async function checkPhoto(input: Buffer, engines: Engines, want: { adult:
 
   const matches = want.contact ? [...contactIn(text), ...qr.map((q) => ({ kind: 'qr' as const, text: q.slice(0, 200) }))] : [];
   const kinds = [...new Set(matches.map((m) => m.kind))];
+  // Sexual solicitation written on the photo ("text me if you're DTF"). Part of the contact check: same OCR text,
+  // no extra cost. The caller decides what to do with it (adult sites may ignore it).
+  const sexual = want.contact ? sexualSolicitationIn(text) : [];
   return {
     id: 'chk_' + randomBytes(8).toString('hex'),
     rating: want.adult ? ratingFor(severity) : 'safe',
     adult: { checked: want.adult, severity },
     contact: { checked: want.contact, found: matches.length > 0, kinds, matches },
+    sexualText: { checked: want.contact, found: sexual.length > 0, labels: sexual },
     pro: pro ? { checked: true, score: pro.score, cues: pro.cues } : { checked: false, score: 0, cues: [] },
     ms: Date.now() - started,
   };

@@ -9,7 +9,11 @@ For each photo it answers two questions, plus an optional third:
    (nudity, sexual content). Uses Azure AI Content Safety.
 2. **Does it contain contact info?** Phone numbers, email addresses, web addresses, social handles
    (WhatsApp, Snapchat, Instagram, Telegram and others) written in the photo, and any QR code.
-   Uses Azure AI Vision to read text, then the same rules the dating sites use for messages.
+   Uses Azure AI Vision to read text, then the same rules the dating sites use for messages, plus
+   photo-only rules: digits OCR misread as letters ("(7l9)"), numbers cut off by the edge of the photo,
+   7-digit local numbers, and "text me" next to a number fragment. The same text is also checked for
+   sexual solicitation slang written on the photo (DTF, FWB, NSA, "send nudes", escort wording),
+   returned separately as `sexualText` at no extra cost.
 3. **Does it look professionally shot?** (optional, `checks=...,pro`) A 0 to 1 score for studio,
    model-shoot, stock or heavily retouched photos, with the cues seen ("studio lighting", "backdrop").
    A fake-profile hint: one professional photo means little, but a profile where every photo looks
@@ -64,6 +68,7 @@ Answer:
       { "kind": "qr", "text": "https://instagram.com/someone" }
     ]
   },
+  "sexualText": { "checked": true, "found": true, "labels": ["DTF"] },
   "pro": { "checked": true, "score": 0.86, "cues": ["studio lighting", "retouched skin"] },
   "ms": 640
 }
@@ -72,6 +77,9 @@ Answer:
 - `rating` is what to act on. `severity` is Azure's raw score (0, 2, 4 or 6) if you want your own cutoffs.
 - `contact.kinds` can include `phone`, `email`, `url`, `handle` and `qr`. `matches` shows what was
   found so a moderator can see why.
+- `sexualText.labels` names what was found ("DTF", "FWB", "NSA", "hookup", "nudes or sexting",
+  "explicit wording", "paid sex or promotion"), never the text itself. Talk about sex, STDs or herpes is
+  not on the list. `checked` follows the contact check.
 - `pro.checked` is false when `pro` wasn't asked for, or the model declined the photo (its own
   content filter turns down some adult photos). The other answers still come back.
 
@@ -81,6 +89,7 @@ What the WhatBox dating sites do with the answer, as an example:
 - `suggestive` or `explicit` on an allowed photo: save it with that rating, so members who hide
   explicit photos never see it. The member can't mark it as less explicit.
 - Contact info found: keep the photo hidden until a moderator approves it.
+- Sexual text found (non-adult sites): the same, hidden until a moderator approves it.
 - WhatBox AI unreachable: accept the photo and put it in the moderation queue as usual.
 
 ### Check a profile text or message for gawker or fetish intent

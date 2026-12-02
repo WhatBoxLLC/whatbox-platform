@@ -1,5 +1,6 @@
 export * from './types';
 export * from './rules';
+export * from './photo-text';
 export * from './niche';
 export * from './couples';
 export * from './gaming';

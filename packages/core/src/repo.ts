@@ -273,7 +273,12 @@ export interface PhotoStore {
 }
 
 // WhatBox AI photo check (adult content, contact info, QR codes). The photo is not kept by the service.
-export interface PhotoCheck { rating: PhotoRating; contactKinds: string[]; /** professional-photo score, when WhatBox AI ran it */ pro?: { score: number; cues: string[] } }
+export interface PhotoCheck {
+  rating: PhotoRating; contactKinds: string[];
+  /** sexual solicitation written on the photo ("DTF", "FWB"), as labels; absent from older WhatBox AI versions */
+  sexualText?: string[];
+  /** professional-photo score, when WhatBox AI ran it */ pro?: { score: number; cues: string[] };
+}
 export interface PhotoChecker {
   /** only: run just these checks (default: all). The photo clean-up sends 'pro' alone for photos already rated. */
   check(site: Site, data: Uint8Array, only?: ('adult' | 'contact' | 'pro')[]): Promise<PhotoCheck>;

@@ -150,6 +150,14 @@ function riskCleared(m: Member): Member['risk'] {
   return { ...risk, clearedKey: riskKey({ ...m, risk }) };
 }
 
+/** What holds a photo for a person after WhatBox AI looked at it: contact details written on it, and sexual
+ *  solicitation written on it ("text me if you're DTF"). Adult sites allow sexual wording, so only contact counts there. */
+export function aiFlagsFor(site: Site, ai: Pick<PhotoCheck, 'contactKinds' | 'sexualText'>): string[] {
+  const flags = ai.contactKinds.map((k) => AI_FLAG_LABEL[k] ?? `${k} in photo`);
+  if (ai.sexualText?.length && site.settings.mode !== 'adult') flags.push(`sexual wording in photo (${ai.sexualText.join(', ')})`);
+  return flags;
+}
+
 /** A photo WhatBox AI checked goes live without a person when it found no contact info and it isn't
  *  adult content. Suggestive waits for a person except on adult sites; explicit always waits. */
 function passesAi(site: Site, rating: PhotoRating, aiFlags: string[]): boolean {
@@ -1203,7 +1211,7 @@ export class Platform {
         else await ctx.repo.savePhoto({ ...oldMain, kind: 'public', sort: Date.now() });
       }
     }
-    const aiFlags = (ai?.contactKinds ?? []).map((k) => AI_FLAG_LABEL[k] ?? `${k} in photo`);
+    const aiFlags = ai ? aiFlagsFor(ctx.site, ai) : [];
     // Passed WhatBox AI: checked (not an outage), no contact info, and not adult content (suggestive is fine
     // only on adult sites; explicit always waits for a person). These go live without the queue.
     const passed = !!ai && passesAi(ctx.site, rating, aiFlags);
@@ -1224,7 +1232,7 @@ export class Platform {
     // Passed photos are recorded as already approved, so admins can still find and remove them later.
     await ctx.repo.saveModeration({
       id: randomId('mod_'), kind: 'photo', refId: photo.id, memberId: ctx.me.id,
-      summary: `New ${input.kind} photo, marked ${marked}${ai ? `; WhatBox AI: ${ai.rating}${aiFlags.length ? ', contact info' : ''}` : ''}`,
+      summary: `New ${input.kind} photo, marked ${marked}${ai ? `; WhatBox AI: ${ai.rating}${aiFlags.length ? `, ${aiFlags.join(', ')}` : ''}` : ''}`,
       reasons, status: passed ? 'approved' : 'pending', createdAt: this.iso(),
       ...(passed ? { decidedAt: this.iso(), decidedBy: 'WhatBox AI' } : {}),
     });
@@ -3456,6 +3464,86 @@ export class Platform {
     return { site: site.slug, dryRun: false, photos, members };
   }
 
+  // ---------------- One-time clean-up: sexual usernames/About me, and photos never checked by WhatBox AI ----------------
+
+  /**
+   * Dec 2026. Members: a sexual username ("7in19YO") or sexual solicitation in About me ("DTF") puts them in the
+   * review queue (the same flag new profiles get). Photos: ones that came over from the old sites already approved
+   * were never looked at by WhatBox AI, so a phone number or "DTF" written on a selfie went live. Each is checked
+   * now (adult + contact + sexual text); a hit hides the photo and queues it for a person, the same as a new upload.
+   * recheck: also re-check photos WhatBox AI already passed (to apply the newer text rules). A dry run only counts.
+   */
+  async checkContentOnSite(site: Site, opts: {
+    dryRun: boolean; recheck?: boolean; maxPhotos?: number;
+    fetchPhoto: (url: string) => Promise<Uint8Array | null>;
+  }): Promise<{ site: string; dryRun: boolean; members: Record<string, number>; photos: Record<string, number> }> {
+    const repo = await this.repo(site);
+    const members: Record<string, number> = {}, photos: Record<string, number> = {};
+    const bump = (o: Record<string, number>, k: string, n = 1) => { o[k] = (o[k] ?? 0) + n; };
+    const all: Member[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset);
+      all.push(...rows.filter((m) => m.status === 'active'));
+      if (rows.length < 500) break;
+    }
+    bump(members, 'active members', all.length);
+    for (const m of all) {
+      const codes = riskFlags(m).map((f) => f.code);
+      const name = codes.includes('sexual_name'), text = codes.includes('sexual_text');
+      if (!name && !text) continue;
+      if (name) bump(members, 'sexual username');
+      if (text) bump(members, 'sexual wording in About me');
+      if (riskReviewKey(m) === m.risk?.clearedKey) { bump(members, 'already marked fine by an admin'); continue; }
+      bump(members, opts.dryRun ? 'would go to the review queue' : 'sent to the review queue');
+      if (!opts.dryRun) { await this.checkRisk(site, repo, m); await repo.saveMember(m); }
+    }
+
+    const waiting = new Set((await repo.listModeration('pending', { kind: 'photo', limit: 100_000 })).map((x) => x.refId));
+    let sent = 0;
+    for (let i = 0; i < all.length; i += 200) {
+      for (const p of await repo.listPhotosFor(all.slice(i, i + 200).map((m) => m.id))) {
+        if (p.status !== 'approved') continue; // waiting ones are handled by the "rules" clean-up; rejected ones are gone
+        bump(photos, 'live photos');
+        if (p.aiRating && !opts.recheck) { bump(photos, 'already checked by WhatBox AI'); continue; }
+        if (!p.blobKey || !this.deps.photos || !this.deps.photoChecker) { bump(photos, 'no photo file (demo or missing)'); continue; }
+        if (opts.dryRun) { bump(photos, 'to check now'); continue; }
+        if (sent >= (opts.maxPhotos ?? 20_000)) { bump(photos, "over this run's limit (run again)"); continue; }
+        sent++;
+        try {
+          const data = await opts.fetchPhoto(this.deps.photos.readUrl(site, p.blobKey));
+          if (!data) { bump(photos, 'photo file missing'); continue; }
+          const ai = await this.deps.photoChecker.check(site, data, ['adult', 'contact']);
+          await this.deps.control.recordUsage(site.id, 'ai_photo', 1, this.iso()).catch(() => {});
+          const flags = aiFlagsFor(site, ai);
+          let rating = p.rating;
+          if (RATING_RANK[ai.rating] > RATING_RANK[rating]) rating = ai.rating;
+          const explicitNotAllowed = rating === 'explicit' && (p.kind !== 'private' || !site.settings.explicitPhotosAllowed);
+          const hold = flags.length > 0 || explicitNotAllowed;
+          const cur = (await repo.getPhoto(p.id)) ?? p;
+          await repo.savePhoto({ ...cur, rating, aiRating: ai.rating, ...(flags.length ? { aiFlags: flags } : {}), ...(hold ? { status: 'pending' } : {}) });
+          if (!hold) { bump(photos, rating !== p.rating ? `passed (now rated ${rating})` : 'passed'); continue; }
+          for (const f of flags) bump(photos, `held: ${f.replace(/ \(.*\)$/, '')}`);
+          if (explicitNotAllowed) bump(photos, 'held: explicit');
+          if (!waiting.has(p.id)) {
+            await repo.saveModeration({
+              id: randomId('mod_'), kind: 'photo', refId: p.id, memberId: p.memberId,
+              summary: `Live ${p.kind} photo hidden after a WhatBox AI check: ${[...flags, ...(explicitNotAllowed ? ['explicit'] : [])].join(', ')}`,
+              reasons: ['checked after import', ...flags, ...(ai.rating !== p.rating ? [`WhatBox AI rated it ${ai.rating}`] : [])],
+              status: 'pending', createdAt: this.iso(),
+            });
+            waiting.add(p.id);
+          }
+        } catch (e) {
+          bump(photos, 'WhatBox AI check failed (left as is)');
+          console.error('[check-content]', site.id, (e as Error).message);
+        }
+      }
+    }
+    if (opts.dryRun) photos['estimated cost (USD, about)'] = Math.round((photos['to check now'] ?? 0) * 0.0025 * 100) / 100;
+    else this.changed();
+    return { site: site.slug, dryRun: opts.dryRun, members, photos };
+  }
+
   // ---------------- One-time clean-up: today's rules on members and photos already here ----------------
 
   /**
@@ -3546,7 +3634,7 @@ export class Platform {
           if (!data) { bump(report.photos, 'photo file missing (left for a person)'); continue; }
           const ai = await this.deps.photoChecker.check(site, data);
           await this.deps.control.recordUsage(site.id, 'ai_photo', 1, this.iso()).catch(() => {});
-          flags = ai.contactKinds.map((k) => AI_FLAG_LABEL[k] ?? `${k} in photo`);
+          flags = aiFlagsFor(site, ai);
           if (RATING_RANK[ai.rating] > RATING_RANK[rating]) rating = ai.rating;
           await repo.savePhoto({ ...p, rating, aiRating: ai.rating, ...(flags.length ? { aiFlags: flags } : {}) });
           const reasons = [...new Set([...item.reasons, ...flags, ...(ai.rating !== p.rating ? [`WhatBox AI rated it ${ai.rating}`] : [])])];
@@ -3564,7 +3652,7 @@ export class Platform {
           await repo.saveModeration({ ...item, reasons: [...new Set([...item.reasons, 'passed WhatBox AI'])], status: 'approved', decidedAt: this.iso(), decidedBy: 'WhatBox AI' });
         }
       } else {
-        bump(report.photos, flags.length ? 'contact info found: stays for a person' : rating === 'explicit' ? 'explicit: stays for a person' : 'suggestive: stays for a person');
+        bump(report.photos, flags.length ? 'text on photo (contact or sexual): stays for a person' : rating === 'explicit' ? 'explicit: stays for a person' : 'suggestive: stays for a person');
         if (!opts.dryRun && item.reasons !== undefined) await repo.saveModeration(item);
       }
     }

@@ -1,6 +1,7 @@
 // In-memory repositories. Used by tests and by the browser preview, where state is
 // snapshotted to localStorage. Each site gets its own MemorySiteRepo instance, mirroring
 // the one-database-per-site layout of production.
+import { sameFingerprint } from './fake-profile';
 import { pruneNetwork } from './network-risk';
 import { addDays, reportDay, reportDayStart } from './analytics';
 import type { AdminChallenge, AdminSession, ControlRepo, MailKind, MailLogEntry, MemberCredential, MemberQuery, MemberSession, SiteRepo } from './repo';
@@ -252,6 +253,7 @@ export class MemorySiteRepo implements SiteRepo {
   async getPhoto(id: string) { return clone(this.d.photos.find((p) => p.id === id) ?? null); }
   async savePhoto(p: Photo) { this.upsert(this.d.photos, p, (x) => x.id === p.id); }
   async deletePhoto(id: string) { this.d.photos = this.d.photos.filter((p) => p.id !== id); }
+  async findPhotosByFingerprint(fp: string) { return clone(this.d.photos.filter((p) => sameFingerprint(p.fingerprint, fp))); }
 
   async getAccess(o: string, v: string) {
     return clone(this.d.access.find((a) => a.ownerId === o && a.viewerId === v) ?? null);
@@ -283,6 +285,20 @@ export class MemorySiteRepo implements SiteRepo {
   }
   async listLikesTo(id: string) { return clone(this.d.likes.filter((l) => l.toId === id)); }
   async listLikesFrom(id: string) { return clone(this.d.likes.filter((l) => l.fromId === id)); }
+  async likeNorms(since: string) {
+    const perDay = new Map<string, number>();
+    for (const l of this.d.likes) if (l.at >= since) { const k = l.fromId + '|' + l.at.slice(0, 10); perDay.set(k, (perDay.get(k) ?? 0) + 1); }
+    const byGender = new Map<string, number[]>();
+    for (const [k, n] of perDay) {
+      const g = this.d.members.find((m) => m.id === k.split('|')[0])?.gender;
+      if (g) byGender.set(g, [...(byGender.get(g) ?? []), n]);
+    }
+    return [...byGender.entries()].map(([gender, ns]) => {
+      // same as Postgres percentile_cont(0.95): linear between the two nearest ranks
+      const s = ns.sort((a, b) => a - b), r = 0.95 * (s.length - 1), lo = Math.floor(r);
+      return { gender, memberDays: s.length, p95: s[lo] + (s[Math.min(lo + 1, s.length - 1)] - s[lo]) * (r - lo) };
+    });
+  }
   async recordView(v: View) {
     this.upsert(this.d.views, v, (x) => x.viewerId === v.viewerId && x.viewedId === v.viewedId);
   }

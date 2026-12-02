@@ -21,11 +21,13 @@ async function call<T>(path: string, key: string, init: RequestInit = {}): Promi
 }
 
 export class HttpPhotoChecker implements PhotoChecker {
-  async check(site: Site, data: Uint8Array) {
-    const r = await call<{ rating: PhotoRating; contact: { kinds: string[] } }>(`/v1/photos/check?account=${encodeURIComponent(site.id)}`, config.aiApiKey, {
-      method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: data as BodyInit,
-    });
-    return { rating: r.rating, contactKinds: r.contact?.kinds ?? [] };
+  async check(site: Site, data: Uint8Array, only?: ('adult' | 'contact' | 'pro')[]) {
+    // pro: the professional-photo score, a fake-profile hint (skipped by WhatBox AI when not set up)
+    const r = await call<{ rating: PhotoRating; contact: { kinds: string[] }; pro?: { checked: boolean; score: number; cues: string[] } }>(
+      `/v1/photos/check?account=${encodeURIComponent(site.id)}&checks=${(only?.length ? only : ['adult', 'contact', 'pro']).join(',')}`, config.aiApiKey, {
+        method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: data as BodyInit,
+      });
+    return { rating: r.rating ?? 'safe', contactKinds: r.contact?.kinds ?? [], ...(r.pro?.checked ? { pro: { score: r.pro.score, cues: r.pro.cues } } : {}) };
   }
 }
 

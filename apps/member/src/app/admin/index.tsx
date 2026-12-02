@@ -517,6 +517,7 @@ function ScamBuckets({ api, siteId, buckets, bucket, setBucket, onDone }: {
 
 const RISK_BADGE: Record<RiskFlag['code'], string> = {
   country_mismatch: 'Location mismatch', scam_hub: 'Scam-hub country', shared_signup: 'Shared sign-up address', random_name: 'Random username', tor: 'Tor', hosting: 'VPN or hosting', dropped_i: 'Dropped "I"', spelling: 'British spelling', scam_phrases: 'Scam wording',
+  pro_photos: 'All photos professional', some_pro_photos: 'Professional photos', outreach_burst: 'Mass liking', fake_pattern: 'Fake-profile pattern', photo_reused: 'Photo on another account',
 };
 
 /** Hints from where a member signs in. They are for a person to judge; nothing is blocked automatically. */
@@ -525,7 +526,7 @@ function RiskNotes({ flags }: { flags: RiskFlag[] }) {
   return (
     <View style={{ gap: 6 }}>
       {flags.map((f) => <Notice key={f.code} tone={f.review ? 'warn' : 'info'} icon="globe">{f.text}</Notice>)}
-      <Txt sub size={12}>Hints, not proof: VPNs, travel and phone networks can show another country, and plenty of honest people write this way. Nothing is blocked automatically. IP country data by DB-IP (db-ip.com, CC BY 4.0); we keep only the country and network type, never the IP address.</Txt>
+      <Txt sub size={12}>Hints, not proof: VPNs, travel and phone networks can show another country, and plenty of honest people write this way. Nothing is blocked automatically. Professional-looking photos are scored by WhatBox AI on how the photo was made, never on looks. IP country data by DB-IP (db-ip.com, CC BY 4.0); we keep only the country and network type, never the IP address.</Txt>
     </View>
   );
 }

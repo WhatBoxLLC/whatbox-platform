@@ -4,6 +4,7 @@ import { after, before, describe, it } from 'node:test';
 import QRCode from 'qrcode';
 import sharp from 'sharp';
 import { contactIn, ratingFor } from '../src/check';
+import { parseProLook, PRO_PROMPT } from '../src/engines';
 import { createHandler } from '../src/server';
 import { hashKey, MemoryStore } from '../src/store';
 import type { Engines } from '../src/types';
@@ -20,6 +21,12 @@ const engines: Engines = {
     return 0;
   },
   async readText() { return text; },
+  // green = a "professional" photo; a thrown error stands in for the model refusing
+  async proLook(jpeg) {
+    const { dominant } = await sharp(jpeg).stats();
+    if (dominant.r > 200 && dominant.g > 200 && dominant.b < 60) throw new Error('content_filter');
+    return dominant.g > 200 && dominant.r < 60 ? { score: 0.9, cues: ['studio lighting', 'backdrop'] } : { score: 0.1, cues: ['phone selfie'] };
+  },
 };
 
 const solid = (r: number, g: number, b: number) => sharp({ create: { width: 200, height: 200, channels: 3, background: { r, g, b } } }).jpeg().toBuffer();
@@ -30,6 +37,13 @@ describe('rules', () => {
     assert.equal(ratingFor(2), 'suggestive');
     assert.equal(ratingFor(4), 'explicit');
     assert.equal(ratingFor(6), 'explicit');
+  });
+  it('reads the professional-photo answer defensively', () => {
+    assert.deepEqual(parseProLook('{"score":0.87,"cues":["studio lighting","retouched skin"]}'), { score: 0.87, cues: ['studio lighting', 'retouched skin'] });
+    assert.equal(parseProLook('{"score":7}')!.score, 1);
+    assert.equal(parseProLook('I cannot help with that'), null);
+    assert.equal(parseProLook('{"cues":[]}'), null);
+    assert.match(PRO_PROMPT, /not consider attractiveness/);
   });
   it('finds contact info in OCR text, including a number wrapped over two lines', () => {
     const kinds = (t: string) => contactIn(t).map((m) => m.kind);
@@ -93,6 +107,20 @@ describe('HTTP API', () => {
       assert.equal(k.contact.found, true);
       assert.deepEqual(k.contact.kinds, ['phone']);
     } finally { text = ''; }
+  });
+
+  it('scores professional-looking photos only when asked', async () => {
+    type R = { rating: string; pro: { checked: boolean; score: number; cues: string[] } };
+    let j = await (await check(appKey, await solid(0, 255, 0))).json() as R;
+    assert.equal(j.pro.checked, false); // not asked: old callers see no change
+    j = await (await check(appKey, await solid(0, 255, 0), '?checks=adult,contact,pro')).json() as R;
+    assert.deepEqual(j.pro, { checked: true, score: 0.9, cues: ['studio lighting', 'backdrop'] });
+    j = await (await check(appKey, await solid(0, 0, 255), '?checks=pro')).json() as R;
+    assert.equal(j.pro.score, 0.1);
+    // the model refusing doesn't fail the whole check
+    const r = await check(appKey, await solid(255, 255, 0), '?checks=adult,contact,pro');
+    assert.equal(r.status, 200);
+    assert.equal(((await r.json()) as R).pro.checked, false);
   });
 
   it('decodes QR codes in photos', async () => {

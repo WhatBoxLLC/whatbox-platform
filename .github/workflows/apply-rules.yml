@@ -5,6 +5,8 @@ name: Apply moderation rules
 #     old-site records put them there (waiting "scam-hub country" items), or whose profile says that
 #     country, are suspended; possible travelers and VPN users go to the queue instead
 #   - photos waiting for review that pass WhatBox AI are approved; never-checked ones are checked now
+# Task score-photos (Dec 2026): professional-photo score + picture fingerprint for photos uploaded before the
+#   fake-profile checks, then members who now look fake go to the Possible scammer queue. Dry run shows the cost.
 # dry-run changes nothing and reports what would happen (counts only). Uses the import job's container.
 on:
   workflow_dispatch:
@@ -19,6 +21,11 @@ on:
         type: choice
         options: [afterh, hfriends, datealittle]
         default: afterh
+      task:
+        description: Which clean-up
+        type: choice
+        options: [rules, score-photos]
+        default: rules
       mode:
         description: What to do
         type: choice
@@ -48,6 +55,7 @@ jobs:
       SITE: ${{ inputs.site }}
       MODE: ${{ inputs.mode }}
       PROFILE_COUNTRY: ${{ inputs.profile_country }}
+      TASK: ${{ inputs.task }}
     steps:
       - uses: azure/login@v2
         with:
@@ -69,7 +77,11 @@ jobs:
           az extension add --name containerapp --upgrade --only-show-errors
           job="whatbox-$ENV-import"
           report="reports/rules-$SITE-${{ github.run_id }}.json"
-          args=(apply-rules --site "$SITE" --profile-country "$PROFILE_COUNTRY" --report-blob "$report")
+          if [ "$TASK" = score-photos ]; then
+            args=(score-photos --site "$SITE" --report-blob "$report")
+          else
+            args=(apply-rules --site "$SITE" --profile-country "$PROFILE_COUNTRY" --report-blob "$report")
+          fi
           [ "$MODE" = dry-run ] && args+=(--dry-run)
           printf '%s\n' "${args[@]}" | jq -R . | jq -sc '{args: .}' > "$RUNNER_TEMP/next.json"
           az storage blob upload --auth-mode key -c imports -n jobs/next.json -f "$RUNNER_TEMP/next.json" --overwrite -o none
@@ -84,4 +96,4 @@ jobs:
           [ "$status" = "Succeeded" ] || exit 1
           az storage blob download --auth-mode key -c imports -n "$report" -f "$RUNNER_TEMP/report.json" -o none
           echo "Report (counts only):"; cat "$RUNNER_TEMP/report.json"
-          { echo "### $MODE: $SITE on $ENV"; echo '```json'; cat "$RUNNER_TEMP/report.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### $TASK $MODE: $SITE on $ENV"; echo '```json'; cat "$RUNNER_TEMP/report.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

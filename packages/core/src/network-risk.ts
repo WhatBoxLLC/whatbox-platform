@@ -7,6 +7,7 @@
 // whether the network is Tor or a hosting provider. The IP itself is never stored.
 // Flags are hints for a person to review in Owner Admin. The one exception is countryRule() below: a
 // sign-in from a country on the site's high-risk list suspends the account at once (Jeff, Dec 1 2026).
+import { fakeFlags, type FakeInput } from './fake-profile';
 import { countryName } from './geo';
 import type { Member } from './types';
 
@@ -36,7 +37,8 @@ export interface MemberNetwork {
   torAt?: string;
 }
 
-export type RiskCode = 'country_mismatch' | 'scam_hub' | 'tor' | 'hosting' | 'shared_signup' | 'random_name' | 'dropped_i' | 'spelling' | 'scam_phrases';
+export type RiskCode = 'country_mismatch' | 'scam_hub' | 'tor' | 'hosting' | 'shared_signup' | 'random_name' | 'dropped_i' | 'spelling' | 'scam_phrases'
+  | 'pro_photos' | 'some_pro_photos' | 'outreach_burst' | 'fake_pattern' | 'photo_reused';
 export interface RiskFlag { code: RiskCode; text: string; /** true when it goes to the moderation queue */ review: boolean }
 export type RiskConfidence = 'high' | 'medium' | 'low';
 
@@ -45,13 +47,18 @@ export type RiskInput = Pick<Member, 'country' | 'network'> & {
   about?: string;
   displayName?: string;
   imported?: { sources: string[] };
-  /** Accounts (including this one) that signed up from the same address within a few weeks: a bot-farm sign. */
-  risk?: { sharedSignup?: number };
+  /** Accounts (including this one) that signed up from the same address within a few weeks: a bot-farm sign.
+   *  photos, outreach and photoReused: the fake-profile hints (fake-profile.ts). */
+  risk?: { sharedSignup?: number } & FakeInput['risk'];
+  gender?: FakeInput['gender'];
 };
 
 /** How much each hint counts. 2 or more goes to the queue; 4+ is high confidence, 3 medium, 2 low. */
 const WEIGHT: Record<RiskCode, number> = {
   country_mismatch: 2, scam_hub: 1, tor: 2, shared_signup: 3, random_name: 2, hosting: 1, dropped_i: 1, spelling: 1, scam_phrases: 1,
+  // fake-profile hints: all-professional photos or an outreach burst goes to review on its own (low);
+  // the two together are Jeff's classic fake (high). A photo shared with another account is strong by itself.
+  pro_photos: 2, some_pro_photos: 1, outreach_burst: 2, fake_pattern: 1, photo_reused: 3,
 };
 export const REVIEW_SCORE = 2;
 export function riskScore(flags: RiskFlag[]): number { return flags.reduce((n, f) => n + WEIGHT[f.code], 0); }
@@ -112,7 +119,9 @@ const list = (codes: string[]) => codes.length <= 1 ? codes.map(name).join('') :
  * - hosting: signed in from a datacenter or VPN network. Shown on the member only, since plenty of honest people use a VPN.
  */
 export function riskFlags(m: RiskInput): RiskFlag[] {
-  const out: RiskFlag[] = [...networkFlags(m), ...nameFlags(m), ...writingFlags(m.about ?? '', m.country)];
+  const out: RiskFlag[] = [
+    ...networkFlags(m), ...fakeFlags(m).map((f) => ({ ...f, review: true })), ...nameFlags(m), ...writingFlags(m.about ?? '', m.country),
+  ];
   // Scored together (WEIGHT): a mismatch, Tor, a random name or a shared sign-up address goes to review on
   // its own; a VPN or a writing hint needs a second hint before it does. Below that they stay notes.
   const review = riskScore(out) >= REVIEW_SCORE;
@@ -262,6 +271,7 @@ export function writingFlags(about: string, country?: string): RiskFlag[] {
 
 const REASON: Record<RiskCode, string> = {
   country_mismatch: 'country mismatch', scam_hub: 'scam-hub country', tor: 'Tor', hosting: 'VPN or hosting', shared_signup: 'shared sign-up address', random_name: 'random username', dropped_i: 'dropped "I"', spelling: 'British spelling', scam_phrases: 'scam wording',
+  pro_photos: 'all photos professional', some_pro_photos: 'professional photos', outreach_burst: 'mass liking', fake_pattern: 'fake-profile pattern', photo_reused: 'photo on another account',
 };
 /** Short labels for the moderation queue's reason chips. */
 export function riskReasons(flags: RiskFlag[]): string[] { return flags.map((f) => REASON[f.code]); }

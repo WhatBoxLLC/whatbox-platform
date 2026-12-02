@@ -29,6 +29,9 @@ param postgresAdminPassword string
 @description('Per-site PayPal REST credentials JSON. Optional; {} means PayPal is off.')
 @secure()
 param paypalJson string = '{}'
+@description('ID check vendor credentials JSON (WhatBox\'s Didit and/or Stripe Identity accounts). Optional; {} means ID checks are unavailable.')
+@secure()
+param idVerifyJson string = '{}'
 @description('Per-site Apple / Google sign-in client IDs JSON. Optional.')
 @secure()
 param oauthClientsJson string = '{}'
@@ -253,6 +256,12 @@ resource paypalSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   properties: { value: paypalJson }
 }
 
+resource idVerifySecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
+  parent: kv
+  name: 'id-verify-json'
+  properties: { value: idVerifyJson }
+}
+
 resource oauthSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   parent: kv
   name: 'oauth-clients-json'
@@ -322,6 +331,7 @@ var apiSecrets = [
   { name: 'storage-key', keyVaultUrl: '${kvUri}secrets/storage-key', identity: identity.id }
   { name: 'acs-connection-string', keyVaultUrl: '${kvUri}secrets/acs-connection-string', identity: identity.id }
   { name: 'paypal-json', keyVaultUrl: '${kvUri}secrets/paypal-json', identity: identity.id }
+  { name: 'id-verify-json', keyVaultUrl: '${kvUri}secrets/id-verify-json', identity: identity.id }
   { name: 'oauth-clients-json', keyVaultUrl: '${kvUri}secrets/oauth-clients-json', identity: identity.id }
   { name: 'expo-access-token', keyVaultUrl: '${kvUri}secrets/expo-access-token', identity: identity.id }
   { name: 'mail-events-key', keyVaultUrl: '${kvUri}secrets/mail-events-key', identity: identity.id }
@@ -346,6 +356,7 @@ var apiEnv = [
   { name: 'AZURE_STORAGE_KEY', secretRef: 'storage-key' }
   { name: 'PUBLIC_API_URL', value: 'https://${apiHost}' }
   { name: 'PAYPAL_JSON', secretRef: 'paypal-json' }
+  { name: 'ID_VERIFY_JSON', secretRef: 'id-verify-json' }
   { name: 'OAUTH_CLIENTS_JSON', secretRef: 'oauth-clients-json' }
   { name: 'PUSH', value: 'expo' }
   { name: 'EXPO_ACCESS_TOKEN', secretRef: 'expo-access-token' }

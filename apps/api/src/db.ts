@@ -8,6 +8,7 @@ import { createPhotoStore } from './photos';
 import { consoleMailer, createNotifier } from './notify';
 import { createIdTokenVerifier } from './idp';
 import { createPaymentGateways } from './payments';
+import { createIdVerifiers } from './idv';
 import { PgSiteProvisioner } from './provision';
 import { createIpIntel } from './ipintel';
 import { createPasskeys } from './passkeys';
@@ -67,6 +68,7 @@ export function createPlatform(opts: { ipIntel?: boolean } = {}) {
     exposeDevCodes: config.exposeDevCodes,
     rateLimitScale: config.rateLimitScale,
     payments: createPaymentGateways(),
+    idVerifiers: createIdVerifiers(),
     provisioner: new PgSiteProvisioner(),
     allowSelfServeTier: config.allowSelfServeTier && process.env.NODE_ENV !== 'production',
     geo: new WorldGeo(),

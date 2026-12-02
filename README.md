@@ -19,7 +19,7 @@ Needs Node 22 and PostgreSQL 16.
 ```
 npm ci
 export PG_SERVER_URL=postgres://postgres@localhost:5432 DEV_MASTER_KEY=local-dev-key \
-  EXPOSE_DEV_CODES=true PHOTO_STORE=local PAYMENTS_STUB=true ALLOW_SELF_SERVE_TIER=true
+  EXPOSE_DEV_CODES=true PHOTO_STORE=local PAYMENTS_STUB=true ALLOW_SELF_SERVE_TIER=true ID_VERIFY_STUB=true
 npm run db:migrate && npm run db:seed       # demo data only; never run seed against production
 npm run dev:api                             # http://localhost:4000
 EXPO_PUBLIC_API_URL=http://localhost:4000 npm run dev:member

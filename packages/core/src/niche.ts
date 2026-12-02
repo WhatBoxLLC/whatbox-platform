@@ -94,7 +94,7 @@ export function outsideNiche(site: Site, m: Pick<Member, 'fields'>): boolean {
 
 export interface NicheFlag {
   /** Stable code, so the same concern isn't raised twice. */
-  code: 'stature_short' | 'stature_tall' | 'stature_mixed' | 'disability_mixed' | 'disability_all' | 'couple_third' | 'fetish' | 'ai_gawker' | 'group_chat_contact' | 'group_chat_scam';
+  code: 'stature_short' | 'stature_tall' | 'stature_mixed' | 'disability_mixed' | 'disability_all' | 'couple_third' | 'fetish' | 'ai_gawker' | 'group_chat_contact' | 'group_chat_scam' | 'id_age' | 'id_reuse';
   reason: string;
   signals: string[];
 }

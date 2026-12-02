@@ -65,6 +65,8 @@ export interface MemberApi {
   setTier(tier: Tier): Promise<MyProfile>; // preview and dev only
   checkout(tier: 'paid' | 'vip', urls: { returnUrl: string; cancelUrl: string }): Promise<{ checkoutUrl: string; subscriptionId: string }>;
   cancelSubscription(): Promise<MyProfile>;
+  /** Starts the ID check (photo ID + selfie) on the vendor's page; the member comes back to returnUrl. */
+  startIdCheck(returnUrl: string): Promise<{ url: string }>;
 
   privateAccess(): Promise<{ incoming: AccessRow[]; outgoing: AccessRow[] }>;
   requestAccess(ownerId: string): Promise<'requested' | 'granted'>;
@@ -158,6 +160,8 @@ export interface AdminApi {
   memberConversations(siteId: string, memberId: string): Promise<AdminConversationRow[]>;
   memberConversation(siteId: string, memberId: string, otherId: string): Promise<AdminMessageRow[]>;
   setMemberTier(siteId: string, memberId: string, tier: Tier): Promise<{ ok: boolean }>;
+  /** ID badge: allow one more check, take the badge away, or give it back. */
+  memberIdCheck(siteId: string, memberId: string, action: 'allow_retry' | 'revoke' | 'restore'): Promise<{ ok: boolean }>;
   /** Members can't change their display name or birth year once set; admins can. */
   updateMemberBasics(siteId: string, memberId: string, patch: { displayName?: string; birthYear?: number }): Promise<{ ok: boolean }>;
   pages(siteId: string): Promise<ContentPage[]>;
@@ -243,6 +247,7 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     setTier: (tier) => wrap(async () => platform.setTier(await ctx(), tier)),
     checkout: (tier, urls) => wrap(async () => platform.startCheckout(await ctx(), tier, urls)),
     cancelSubscription: () => wrap(async () => platform.cancelSubscription(await ctx())),
+    startIdCheck: (returnUrl) => wrap(async () => platform.startIdCheck(await ctx(), returnUrl)),
     privateAccess: () => wrap(async () => platform.accessLists(await ctx())),
     requestAccess: (id) => wrap(async () => platform.requestAccess(await ctx(), id)),
     decideAccess: (id, a) => wrap(async () => platform.decideAccess(await ctx(), id, a)),
@@ -334,6 +339,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     memberConversations: (s, m) => wrap(async () => platform.adminMemberConversations(await admin(), s, m)),
     memberConversation: (s, m, o) => wrap(async () => platform.adminMemberConversation(await admin(), s, m, o)),
     setMemberTier: (s, m, t) => wrap(async () => platform.adminSetMemberTier(await admin(), s, m, t)),
+    memberIdCheck: (s, m, a) => wrap(async () => platform.adminIdCheckAction(await admin(), s, m, a)),
     updateMemberBasics: (s, m, p) => wrap(async () => platform.adminUpdateMemberBasics(await admin(), s, m, p)),
     audit: (siteId) => wrap(async () => platform.adminAudit(await admin(), siteId)),
     platform: (month) => wrap(async () => platform.platformOverview(await admin(), month)),

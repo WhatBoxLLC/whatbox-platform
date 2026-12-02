@@ -11,6 +11,7 @@ import { autoSuspendKey, autoSuspendReasons, excerpt, LIMITING_FLAGS, memberFlag
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import { normalizeFieldValue } from './seed';
 import { profileCompletion } from './completion';
+import { idCheckView, idRef, idSettings, idTriesLeft, isIdVerified, parseIdRef, type IdCheck, type IdResult, type IdVerifier, type IdVerificationSettings } from './id-check';
 import {
   buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
 } from './analytics';
@@ -50,6 +51,7 @@ export interface PlatformDeps {
   passkeys?: PasskeyVerifier; // WebAuthn; absent in the preview, which then hides passkeys
   events?: EventSink;
   payments?: Partial<Record<string, PaymentGateway>>; // by provider: paypal, stripe, ccbill, stub
+  idVerifiers?: Partial<Record<string, IdVerifier>>; // ID checks by vendor: didit, stripe (stub stands in for both in dev)
   allowSelfServeTier?: boolean;
   provisioner?: SiteProvisioner; // creates a new site's database // preview and local dev only: switch tier without paying
   clock?: Clock;
@@ -227,6 +229,7 @@ export class Platform {
       nicheIncludeLabel: site.settings.niche?.includeLabel,
       couples: couplesOn(site),
       groups: this.groupsOn(site),
+      ...(idSettings(site).enabled ? { idVerification: { browseFilter: idSettings(site).browseFilter } } : {}),
       googleTags: publicGoogleTags(site),
       signIn: { password: true, passkeys: !!this.deps.passkeys },
     };
@@ -957,6 +960,7 @@ export class Platform {
         likedByMe: liked.has(m.id),
         isNew: now.getTime() - Date.parse(m.createdAt) < ctx.site.settings.discover.newMemberDays * 86_400_000,
         vip: this.tierOf(m) === 'vip',
+        idVerified: isIdVerified(ctx.site, m),
         ...(isCouple(m) ? { couple: {
           mix: coupleMix(m.gender, m.partner!.gender), genders: [m.gender, m.partner!.gender] as [Gender, Gender],
           ages: [ageFromBirthYear(m.birthYear, now), ageFromBirthYear(m.partner!.birthYear, now)] as [number, number],
@@ -984,7 +988,7 @@ export class Platform {
 
   async myProfile(ctx: MemberCtx): Promise<MyProfile> {
     // network and risk are for admins only; showing them would tell a scammer what gave them away
-    const { emailHash, emailEnc, phoneHash, phoneEnc, network, risk, ...rest } = ctx.me;
+    const { emailHash, emailEnc, phoneHash, phoneEnc, network, risk, idCheck, ...rest } = ctx.me;
     const crypto = this.crypto(ctx.site);
     const contactRaw = emailEnc ? await crypto.decrypt(emailEnc) : phoneEnc ? await crypto.decrypt(phoneEnc) : '';
     const photos = await ctx.repo.listPhotos(ctx.me.id);
@@ -998,6 +1002,7 @@ export class Platform {
       photos: photos.map((p) => this.photoView(ctx, p, { owner: true })),
       limits: PHOTO_LIMITS,
       completion: profileCompletion(ctx.site, ctx.me, { hasMainPhoto: photos.some((p) => p.kind === 'main' && p.status !== 'rejected') }),
+      ...(idSettings(ctx.site).enabled ? { idCheck: idCheckView(ctx.site, { idCheck, tier: this.tierOf(ctx.me) }) } : {}),
     };
   }
 
@@ -1394,6 +1399,7 @@ export class Platform {
     }
     let cards = await this.cards(ctx, rows);
     if (f.withPhoto) cards = cards.filter((c) => c.mainPhoto);
+    if (f.idVerified && idSettings(ctx.site).browseFilter) cards = cards.filter((c) => c.idVerified);
     const byId = new Map(rows.map((m) => [m.id, m]));
 
     const sort = f.sort ?? 'recent';
@@ -2287,6 +2293,99 @@ export class Platform {
     void site;
   }
 
+  // ---------------- ID verification ----------------
+  // See id-check.ts. One check per member on the chosen tiers; only the result is kept.
+
+  private idVerifier(site: Site): IdVerifier {
+    const s = idSettings(site);
+    const v = this.deps.idVerifiers?.[s.provider] ?? this.deps.idVerifiers?.stub;
+    if (!v) throw new RuleError('id_unavailable', 'ID verification is not available right now. Please try again later.', 503);
+    return v;
+  }
+
+  /** Starts a check and returns the vendor's page. The member comes back to returnUrl when done. */
+  async startIdCheck(ctx: MemberCtx, returnUrl: string): Promise<{ url: string }> {
+    this.requireComplete(ctx);
+    const view = idCheckView(ctx.site, { idCheck: ctx.me.idCheck, tier: this.tierOf(ctx.me) });
+    if (!view) throw new RuleError('not_found', 'ID verification is not offered on this site.', 404);
+    if (!view.canStart) throw new RuleError(view.verified ? 'already_verified' : 'id_not_allowed', view.blockedReason!, view.verified ? 409 : 402);
+    await this.limit(`idv:${ctx.site.id}:${ctx.me.id}`, 3600, 5, 'Too many tries. Try again in an hour.');
+    const v = this.idVerifier(ctx.site);
+    const prev = ctx.me.idCheck;
+    const { url, sessionRef } = await v.start(ctx.site, { ref: idRef(ctx.site, ctx.me.id), returnUrl });
+    // An unfinished earlier session is left for the vendor to expire (Didit hands back the same one).
+    const next: IdCheck = { status: 'started', provider: v.provider, sessionRef, startedAt: this.iso(), used: prev?.used ?? 0, ...(prev?.extra ? { extra: prev.extra } : {}) };
+    await ctx.repo.saveMember({ ...ctx.me, idCheck: next });
+    this.changed();
+    return { url };
+  }
+
+  /** The vendor's signed result. Keeps the outcome, compares the age, checks the same ID isn't on another account, then has the vendor delete everything. */
+  async handleIdWebhook(provider: string, headers: Record<string, string | undefined>, body: unknown, raw: string) {
+    const v = this.deps.idVerifiers?.[provider];
+    if (!v) throw new RuleError('not_found', 'Unknown provider.', 404);
+    const r = await v.parseWebhook(headers, body, raw);
+    if (!r) return { ok: true, ignored: true };
+    const ref = parseIdRef(r.ref);
+    if (!ref) return { ok: true, ignored: true };
+    let site: Site;
+    try { site = await this.resolveSite(ref.slug, { allowSuspended: true }); } catch { return { ok: true, ignored: true }; }
+    const repo = await this.repo(site);
+    if (r.eventId && !(await repo.claimWebhookEvent('idv_' + v.provider, r.eventId))) return { ok: true, duplicate: true };
+    const m = await repo.getMember(ref.memberId);
+    const c = m?.idCheck;
+    // Only the member's current session counts; anything else is erased and forgotten.
+    if (!m || !c || c.sessionRef !== r.sessionRef) {
+      if (r.outcome !== 'open') await v.erase(r.sessionRef).catch(() => {});
+      return { ok: true, ignored: true };
+    }
+    if (r.outcome === 'open') return { ok: true };
+    if (r.outcome === 'review') {
+      await repo.saveMember({ ...m, idCheck: { ...c, status: 'review' } });
+      this.changed();
+      return { ok: true };
+    }
+    const now = this.iso();
+    const next: IdCheck = { ...c, status: r.outcome, ...(r.outcome === 'expired' ? {} : { decidedAt: now, used: c.used + 1 }) };
+    delete next.ageGap; delete next.sameIdAs;
+    let saved: Member = { ...m, idCheck: next };
+    if (r.outcome !== 'expired') {
+      await this.deps.control.recordUsage(site.id, 'id_check', 1, now).catch(() => {});
+      const year = this.now().getUTCFullYear();
+      if (r.birthYear && r.birthYear > 1900 && r.birthYear <= year) {
+        const gap = m.birthYear - r.birthYear; // positive: older than the profile says
+        if (Math.abs(gap) >= 2 || year - r.birthYear < 18) {
+          next.ageGap = gap;
+          const signals = [`Profile age: ${year - m.birthYear}`, `Age on ID: about ${year - r.birthYear}`];
+          await flagMember(repo, m.id, {
+            code: 'id_age', reason: year - r.birthYear < 18 ? 'The ID check says this member is under 18' : `The age on their ID is ${Math.abs(gap)} years ${gap > 0 ? 'older' : 'younger'} than their profile`, signals,
+          }, now);
+        }
+      }
+      if (r.documentKey) {
+        const hash = await this.crypto(site).lookupHash('iddoc:' + r.documentKey.toUpperCase().replace(/[^A-Z0-9:]/g, ''));
+        const other = await repo.findMemberByHash('identity', hash);
+        if (other && other.id !== m.id) {
+          next.sameIdAs = [other.id];
+          const sig = (x: Member) => [`Same ID as ${x.displayName || 'another account'} (${x.id})`];
+          await flagMember(repo, m.id, { code: 'id_reuse', reason: 'The same ID was used on another account', signals: sig(other) }, now);
+          await flagMember(repo, other.id, { code: 'id_reuse', reason: 'The same ID was used on another account', signals: sig(m) }, now);
+          if (other.idCheck) await repo.saveMember({ ...other, idCheck: { ...other.idCheck, sameIdAs: [...new Set([...(other.idCheck.sameIdAs ?? []), m.id])] } });
+        }
+        if (r.outcome === 'verified') saved = { ...saved, identityHashes: [...new Set([...(m.identityHashes ?? []), hash])] };
+      }
+    }
+    // Results only: the vendor deletes the session, its images and the selfie.
+    try {
+      await v.erase(r.sessionRef);
+      delete next.sessionRef; next.erasedAt = now;
+    } catch (e) { console.warn('[idv] could not erase session at vendor', (e as Error).message); }
+    saved = { ...saved, idCheck: next };
+    await repo.saveMember(saved);
+    this.changed();
+    return { ok: true };
+  }
+
   // ---------------- Messaging ----------------
 
   private async messageLock(ctx: MemberCtx, otherId: string): Promise<string | undefined> {
@@ -3092,7 +3191,41 @@ export class Platform {
       ...(m.safetyNoticeAt ? { safetyNoticeAt: m.safetyNoticeAt } : {}),
       ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
       ...(m.risk?.allowCountries?.length ? { allowCountries: m.risk.allowCountries } : {}),
+      ...(m.idCheck && idSettings(site).enabled ? { idCheck: await this.adminIdCheckView(site, repo, m, m.idCheck) } : {}),
     };
+  }
+
+  private async adminIdCheckView(site: Site, repo: SiteRepo, m: Member, c: IdCheck): Promise<NonNullable<AdminMemberProfile['idCheck']>> {
+    const same = c.sameIdAs?.length ? await repo.getMembers(c.sameIdAs) : [];
+    return {
+      status: c.status, verified: isIdVerified(site, m), startedAt: c.startedAt, triesLeft: idTriesLeft(site, m), erased: !c.sessionRef,
+      ...(c.decidedAt ? { decidedAt: c.decidedAt } : {}), ...(c.ageGap !== undefined ? { ageGap: c.ageGap } : {}), ...(c.revokedAt ? { revokedAt: c.revokedAt } : {}),
+      ...(c.sameIdAs?.length ? { sameIdAs: c.sameIdAs.map((id) => ({ id, displayName: same.find((x) => x.id === id)?.displayName || 'A former member' })) } : {}),
+    };
+  }
+
+  /** Admin: allow one more ID check (a blurry photo, an expired ID), or take the badge away. */
+  async adminIdCheckAction(admin: AdminUser, siteId: string, memberId: string, action: 'allow_retry' | 'revoke' | 'restore'): Promise<{ ok: boolean }> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const m = await repo.getMember(memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    const c = m.idCheck;
+    if (action === 'allow_retry') {
+      if (isIdVerified(site, m)) throw new RuleError('already_verified', 'This member is already ID verified.');
+      m.idCheck = c ? { ...c, extra: (c.extra ?? 0) + 1 } : { status: 'expired', provider: idSettings(site).provider, startedAt: this.iso(), used: 0, extra: 1 };
+    } else if (action === 'revoke') {
+      if (c?.status !== 'verified' || c.revokedAt) throw new RuleError('not_verified', 'This member has no ID badge.');
+      m.idCheck = { ...c, revokedAt: this.iso() };
+    } else if (action === 'restore') {
+      if (c?.status !== 'verified' || !c.revokedAt) throw new RuleError('not_revoked', 'Nothing to restore.');
+      const { revokedAt, ...rest } = c; void revokedAt;
+      m.idCheck = rest;
+    } else throw new RuleError('bad_action', 'Unknown action.');
+    await repo.saveMember(m);
+    await this.audit(admin, 'member.id_check.' + action, site.id, m.id);
+    this.changed();
+    return { ok: true };
   }
 
   /** A member's conversations, for a safety review. Read-only: nothing is marked read. Every look is in the audit log. */
@@ -4128,8 +4261,9 @@ export class Platform {
       site.theme = { ...site.theme, ...patch.theme };
     }
     if (patch.settings) {
-      const { membership, mode, googleTags, ...rest } = patch.settings;
+      const { membership, mode, googleTags, idVerification, ...rest } = patch.settings;
       if (googleTags) site.settings.googleTags = validateGoogleTags(googleTags, site.settings.googleTags);
+      if (idVerification) site.settings.idVerification = validateIdSettings(idVerification, site.settings.idVerification);
       if (mode && mode !== site.settings.mode && admin.role !== 'platform') {
         throw new RuleError('forbidden', 'Only WhatBox can change a site mode.', 403);
       }
@@ -4516,6 +4650,18 @@ export async function flagMember(repo: SiteRepo, memberId: string, f: NicheFlag,
     status: 'pending', createdAt: nowIso,
   });
   return true;
+}
+
+function validateIdSettings(p: Partial<IdVerificationSettings>, cur?: IdVerificationSettings): IdVerificationSettings {
+  const base = { ...idSettings({ settings: { idVerification: cur } } as Site) };
+  const tiers = Array.isArray(p.tiers) ? [...new Set(p.tiers.filter((t): t is Tier => t === 'free' || t === 'paid' || t === 'vip'))] : base.tiers;
+  if (p.provider !== undefined && p.provider !== 'didit' && p.provider !== 'stripe') throw new RuleError('bad_provider', 'Choose Didit or Stripe Identity.');
+  const attempts = p.attempts === undefined ? base.attempts : Number(p.attempts);
+  if (!Number.isInteger(attempts) || attempts < 1 || attempts > 5) throw new RuleError('bad_attempts', 'Checks per member must be 1 to 5.');
+  return {
+    enabled: p.enabled ?? base.enabled, provider: p.provider ?? base.provider, tiers, attempts,
+    browseFilter: p.browseFilter ?? base.browseFilter,
+  };
 }
 
 function checkDisplayName(raw: string): string {

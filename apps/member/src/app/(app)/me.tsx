@@ -12,6 +12,7 @@ import { DISTANCE_STEPS, distanceLabel } from '../../lib/distance';
 import { TIERS, type Tier, type TierPerms, type Units } from '@whatbox/core';
 import { PhotoManager } from '../../ui/PhotoManager';
 import { SecurityCard } from '../../ui/SecurityCard';
+import { IdCheckCard } from '../../ui/IdCheck';
 
 type Tab = 'profile' | 'photos' | 'access' | 'settings';
 const NOTIFY_ROWS: [keyof NotifyPrefs, string][] = [
@@ -287,6 +288,7 @@ function SettingsTab() {
   const m = me!.member;
   return (
     <View style={{ gap: 16 }}>
+      <IdCheckCard />
       <Card style={{ gap: 8 }}>
         <H size={18} level={2}>Content</H>
         <Toggle label="Hide explicit photos" hint={site.explicitPhotosAllowed ? 'When on, explicit private photos show as a placeholder.' : `${site.name} does not allow explicit photos, so this has no effect here.`} value={m.hideExplicit} onChange={async (v) => setMe(await api.updateMe({ hideExplicit: v }))} />

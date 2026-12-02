@@ -12,7 +12,11 @@ import { timingSafeEqual } from 'node:crypto';
 async function main() {
   const { platform, photos, events, control } = createPlatform({ ipIntel: true });
   const app = await NestFactory.create(buildModule(platform), { bodyParser: false, logger: ['error', 'warn', 'log'] });
-  app.use(json({ limit: config.photoStore === 'inline' ? '8mb' : '256kb' }));
+  app.use(json({
+    limit: config.photoStore === 'inline' ? '8mb' : '256kb',
+    // ID vendors sign the exact bytes they send, so keep them for those webhooks only.
+    verify: (req, _res, buf) => { if ((req as { url?: string }).url?.startsWith('/v1/idv/')) (req as { rawBody?: string }).rawBody = buf.toString('utf8'); },
+  }));
   app.useGlobalFilters(new ErrorFilter());
   // Browsers may call from the configured origins, or from https://<site domain> / https://app.<site domain>.
   const corsCache = new Map<string, { ok: boolean; at: number }>();
@@ -149,6 +153,20 @@ async function main() {
 <button id="ok" style="font-size:16px;padding:10px 18px">Approve</button> <a href="${esc(back)}">Cancel</a>
 <script>document.getElementById('ok').onclick=async()=>{await fetch('/v1/webhooks/stub/'+encodeURIComponent(${js(q.site)}),{method:'POST',headers:{'Content-Type':'application/json'},
 body:JSON.stringify({ref:${js(q.ref)},sub:${js(q.sub)},status:'active',periodEnd:new Date(Date.now()+30*864e5).toISOString()})});location.href=${js(back)};}</script>`);
+    });
+  }
+  if (config.idVerifyStub && process.env.NODE_ENV !== 'production') {
+    // Dev only: stands in for the ID vendor's page (photo of an ID, then a selfie).
+    http.get('/dev/id-check', (req, res) => {
+      const q = req.query as Record<string, string>;
+      const js = (v: unknown) => JSON.stringify(String(v ?? '')).replace(/</g, '\\u003c');
+      const back = /^https?:/.test(String(q.return ?? '')) ? String(q.return) : '/';
+      res.set('Content-Type', 'text/html').send(`<!doctype html><meta name="viewport" content="width=device-width">
+<title>Test ID check</title><body style="font:16px system-ui;max-width:420px;margin:40px auto;padding:0 16px">
+<h1>Test ID check</h1><p>No ID is needed. This page stands in for the ID vendor in local development.</p>
+<p><button data-o="verified" style="font-size:16px;padding:10px 18px">Approve</button> <button data-o="declined" style="font-size:16px;padding:10px 18px">Decline</button> <button data-o="review" style="font-size:16px;padding:10px 18px">Send to review</button></p>
+<script>document.querySelectorAll('button').forEach(b=>b.onclick=async()=>{await fetch('/v1/idv/stub',{method:'POST',headers:{'Content-Type':'application/json'},
+body:JSON.stringify({session:${js(q.session)},ref:${js(q.ref)},outcome:b.dataset.o})});location.href=${js(back)};});</script>`);
     });
   }
   if (config.cleanupMinutes > 0) startCleanup(platform, config.cleanupMinutes);

@@ -33,6 +33,9 @@ export const config = {
   azureStorageAccount: process.env.AZURE_STORAGE_ACCOUNT ?? '',
   azureStorageKey: process.env.AZURE_STORAGE_KEY ?? '',
   paypalJson: process.env.PAYPAL_JSON ?? '', // per-site PayPal REST credentials (from Key Vault)
+  // ID verification vendors, WhatBox's own accounts (from Key Vault). See idv.ts.
+  idVerifyJson: process.env.ID_VERIFY_JSON ?? '',
+  idVerifyStub: process.env.ID_VERIFY_STUB === 'true', // dev only: pretend vendor with a /dev/id-check page
   paymentsStub: process.env.PAYMENTS_STUB === 'true', // dev only: pretend processor with a /dev/checkout page
   allowSelfServeTier: process.env.ALLOW_SELF_SERVE_TIER === 'true', // dev only: switch tier without paying
   azureStorageJson: process.env.AZURE_STORAGE_JSON ?? '', // optional storage account per site

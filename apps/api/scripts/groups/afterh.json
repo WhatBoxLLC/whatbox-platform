@@ -1,0 +1,28 @@
+{
+  "groups": [
+    {
+      "slug": "dfw-friends",
+      "name": "DFW Friends",
+      "area": "Dallas-Fort Worth",
+      "city": "Dallas",
+      "region": "TX",
+      "country": "US",
+      "meets": "Monthly meetups",
+      "website": "https://dfwfriends.org",
+      "summary": "A private social group for people living with herpes in the Dallas-Fort Worth area.",
+      "description": "DFW Friends is a social group for people in Dallas, Fort Worth and the surrounding cities who live with herpes. It's for making friends and getting out, not only for dating. Singles, couples and anyone looking for people who get it are welcome.\n\nWe meet for dinners, game nights, bowling and other easy, low-key outings. Events, announcements and the member list are private, and being in the group never shows on your profile.\n\nA volunteer organizer looks at every request to join. Tell us a little about yourself in the question below.",
+      "questions": ["How did you hear about DFW Friends?"]
+    },
+    {
+      "slug": "houston-friends",
+      "name": "Houston Friends",
+      "area": "Greater Houston",
+      "city": "Houston",
+      "region": "TX",
+      "country": "US",
+      "summary": "A private social group for people living with herpes in the Houston area.",
+      "description": "Houston Friends is a new social group for people in Houston and the surrounding cities who live with herpes. It's for making friends and getting out, not only for dating.\n\nWe're just getting started and looking for local members to help plan the first meetups. Events, announcements and the member list are private, and being in the group never shows on your profile.\n\nA volunteer organizer looks at every request to join.",
+      "questions": ["How did you hear about Houston Friends?"]
+    }
+  ]
+}

@@ -67,6 +67,17 @@ export interface GawkerLook { score: number; category: GawkerCategory; cues: str
 /** What a caller gets back for one text. Nothing in it is stored by WhatBox AI. */
 export interface TextResult {
   id: string;
+  /** true when any rule check below found something. */
+  flagged: boolean;
+  /** Contact details in the text; start/end are character positions so the caller can blank them out. */
+  contact: { checked: boolean; found: boolean; kinds: Exclude<ContactKind, 'qr'>[]; matches: { kind: Exclude<ContactKind, 'qr'>; text: string; start: number; end: number }[] };
+  /** Sexual solicitation or coded sexual wording, as short labels (DTF, FWB, penis size...). */
+  sexualText: { checked: boolean; found: boolean; labels: string[] };
+  /** Common romance-scam wording (gift cards, money transfer, crypto...), as short labels. */
+  scam: { checked: boolean; found: boolean; labels: string[] };
+  /** The username, when sent: why it reads as sexual (or null), and any contact details written into it. */
+  name: { checked: boolean; found: boolean; sexual: string | null; contactKinds: Exclude<ContactKind, 'qr'>[] };
+  /** Only when a niche is sent (dating sites for little people or people with disabilities). */
   gawker: { checked: boolean; score: number; category: GawkerCategory; cues: string[] };
   ms: number;
 }

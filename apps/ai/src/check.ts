@@ -1,9 +1,9 @@
 // Checks one photo. The image lives only in memory for the length of the request.
-import { contactInPhotoText, sexualSolicitationIn } from '@whatbox/core';
+import { contactInPhotoText, findContactInfo, findScamSignals, sexualName, sexualSolicitationIn, sexualWordingIn } from '@whatbox/core';
 import { randomBytes } from 'node:crypto';
 import jsQR from 'jsqr';
 import sharp from 'sharp';
-import type { CheckResult, ContactKind, Engines, Rating } from './types';
+import type { CheckResult, ContactKind, Engines, Rating, TextResult } from './types';
 
 export const MAX_BYTES = 10 * 1024 * 1024;
 const ENGINE_EDGE = 2048; // Content Safety takes up to 4 MB; a 2048px JPEG stays well under
@@ -72,5 +72,31 @@ export async function checkPhoto(input: Buffer, engines: Engines, want: { adult:
     sexualText: { checked: want.contact, found: sexual.length > 0, labels: sexual },
     pro: pro ? { checked: true, score: pro.score, cues: pro.cues } : { checked: false, score: 0, cues: [] },
     ms: Date.now() - started,
+  };
+}
+
+export const TEXT_MAX = 4000;
+
+/**
+ * Rule checks on member-written text (a caption, bio or message) and a username. The same rules the WhatBox
+ * dating sites use for messages and profiles: contact details (phone, email, web address, social and gamer
+ * handles, "same name on Snap"), sexual solicitation (DTF, FWB, nudes, penis size), common scam wording and
+ * sexual usernames ("7in19YO"). Negated wording ("no hookups") stays clean. Nothing is stored.
+ */
+export function checkText(text: string, name = ''): Omit<TextResult, 'id' | 'gawker' | 'ms'> {
+  const found = text ? findContactInfo(text) : [];
+  const matches = found.map((m) => ({ kind: m.kind, text: text.slice(m.start, m.end), start: m.start, end: m.end }));
+  const kinds = [...new Set(matches.map((m) => m.kind))];
+  const sexual = text ? sexualWordingIn(text) : [];
+  const scam = text ? findScamSignals(text) : [];
+  const nameWhy = name ? sexualName(name) : null;
+  // a username that is itself a handle or phone number ("snap_me_jess", "5551234567")
+  const nameContact = name ? findContactInfo(name).map((m) => m.kind) : [];
+  return {
+    contact: { checked: !!text, found: matches.length > 0, kinds, matches },
+    sexualText: { checked: !!text, found: sexual.length > 0, labels: sexual },
+    scam: { checked: !!text, found: scam.length > 0, labels: scam },
+    name: { checked: !!name, found: !!nameWhy || nameContact.length > 0, sexual: nameWhy, contactKinds: [...new Set(nameContact)] },
+    flagged: matches.length > 0 || sexual.length > 0 || scam.length > 0 || !!nameWhy || nameContact.length > 0,
   };
 }

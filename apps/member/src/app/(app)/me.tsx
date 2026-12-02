@@ -1,4 +1,4 @@
-import { agesLabel, ApiError, type CoupleMix, DEFAULT_NOTIFY, DEFAULT_STRICT, GENDERS, placeLabel, type NotifyPrefs, type AccessRow, type Gender, type Member, type HiddenPrefs, type StrictPrefs } from '@whatbox/core';
+import { agesLabel, ApiError, type CoupleMix, DEFAULT_NOTIFY, DEFAULT_STRICT, GENDERS, placeLabel, type NotifyPrefs, type AccessRow, type Gender, type GroupSummary, type Member, type HiddenPrefs, type StrictPrefs } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
@@ -37,12 +37,36 @@ export default function Me() {
         <Segmented<Tab> value={tab} onChange={setTab} options={[
           { value: 'profile', label: 'Profile' }, { value: 'photos', label: 'Photos' }, { value: 'access', label: 'Requests' }, { value: 'settings', label: 'Settings' },
         ]} />
+        {tab === 'profile' && site.groups ? <MyGroups /> : null}
         {tab === 'profile' ? <ProfileTab /> : null}
         {tab === 'photos' ? <Card><PhotoManager /></Card> : null}
         {tab === 'access' ? <AccessTab /> : null}
         {tab === 'settings' ? <SettingsTab /> : null}
       </View>
     </ScrollView>
+  );
+}
+
+/** Groups I'm in, with Manage for the ones I organize or moderate. Hidden when the site has groups off. */
+function MyGroups() {
+  const { api } = useSession();
+  const [list, setList] = useState<GroupSummary[] | null>(null);
+  useEffect(() => { api.groups().then((l) => setList(l.filter((g) => g.myStatus === 'approved'))).catch(() => setList([])); }, [api]);
+  if (!list) return null;
+  return (
+    <Card style={{ gap: 10 }}>
+      <H size={18} level={2}>Your groups</H>
+      {list.length === 0 ? <Txt sub size={14}>You aren&apos;t in a local group yet.</Txt> : list.map((g) => (
+        <View key={g.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <Pressable accessibilityRole="link" style={{ flex: 1, minWidth: 160 }} onPress={() => router.push(`/groups/${g.id}`)}>
+            <Txt bold>{g.name}</Txt>
+            <Txt sub size={13}>{g.myRole === 'owner' ? 'Organizer' : g.myRole === 'moderator' ? 'Moderator' : 'Member'} · {g.area}</Txt>
+          </Pressable>
+          {g.myRole === 'owner' || g.myRole === 'moderator' ? <Btn size="sm" icon="settings" label="Manage group" onPress={() => router.push(`/groups/${g.id}/manage`)} /> : null}
+        </View>
+      ))}
+      <Btn size="sm" kind="ghost" label="Find local groups" style={{ alignSelf: 'flex-start' }} onPress={() => router.push('/groups')} />
+    </Card>
   );
 }
 

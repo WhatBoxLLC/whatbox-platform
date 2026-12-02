@@ -95,17 +95,18 @@ export default function GroupScreen() {
           <Icon name="back" size={18} color={t.accent} stroke={2.2} />
           <Txt bold size={15} color={t.accent}>All groups</Txt>
         </Pressable>
-        <View style={{ gap: 6 }}>
-          <H size={32}>{g.name}</H>
-          <Txt sub>{g.area}{g.meets ? ` · ${g.meets}` : ''}</Txt>
+        <View style={{ backgroundColor: g.color ?? t.accent, borderRadius: 20, padding: 20, gap: 6 }}>
+          <H size={32} style={{ color: "#FFFFFF" }}>{g.name}</H>
+          <Txt color="#FFFFFF">{g.area}{g.meets ? ` · ${g.meets}` : ''}</Txt>
+          {g.isModerator ? (
+            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+              <Btn kind="secondary" icon="settings" label={g.pendingRequests ? `Manage group · ${g.pendingRequests} waiting` : 'Manage group'} onPress={() => router.push(`/groups/${g.id}/manage`)} />
+              <Btn kind="secondary" label="Edit page and look" onPress={() => router.push(`/groups/${g.id}/manage?section=page`)} />
+            </View>
+          ) : null}
         </View>
-        {g.isModerator ? (
-          <Pressable accessibilityRole="link" onPress={() => router.push(`/groups/${g.id}/manage`)}>
-            <Notice tone={g.pendingRequests || g.modStepDownAt ? 'warn' : 'info'} icon="settings" title="Moderator tools">
-              {g.pendingRequests ? `${g.pendingRequests} join request${g.pendingRequests === 1 ? '' : 's'} waiting. Tap to review, post an event or an announcement.` : 'Review join requests, post events and announcements, manage members.'}
-              {g.modStepDownAt ? ` You haven't moderated in a while. Post, review a request or plan an event by ${new Date(g.modStepDownAt).toLocaleDateString()} to stay a moderator.` : ''}
-            </Notice>
-          </Pressable>
+        {g.isModerator && g.modStepDownAt ? (
+          <Notice tone="warn" icon="settings" title="Still moderating?">{`You haven't moderated in a while. Review a request, post or plan an event by ${new Date(g.modStepDownAt).toLocaleDateString()} to stay a moderator.`}</Notice>
         ) : null}
         <View style={{ flexDirection: wide ? 'row' : 'column', gap: 28, alignItems: 'flex-start' }}>
           <View style={{ flex: 3, width: '100%', gap: 16 }}>

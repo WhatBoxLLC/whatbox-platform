@@ -4,6 +4,7 @@
 import type { OutreachBurst, PhotoLook } from './fake-profile';
 import type { MemberNetwork, RiskFlag, Suspension } from './network-risk';
 import type { IdCheck, IdCheckView, IdVerificationSettings } from './id-check';
+import type { ReachStats, ReachStyle, ReachStyleSettings } from './reach-style';
 
 export type SiteMode = 'standard' | 'sensitive' | 'adult';
 export type ClientPlatform = 'web' | 'ios' | 'android';
@@ -92,6 +93,8 @@ export interface SiteSettings {
   groups?: GroupSettings;
   /** "ID verified" badge (photo ID + selfie with an outside vendor, see id-check.ts). Off unless set. */
   idVerification?: IdVerificationSettings;
+  /** "Reach-out style" on profiles (see reach-style.ts): shown to other members, never to the member. Off unless set. */
+  reachStyle?: ReachStyleSettings;
 }
 
 export interface GroupSettings {
@@ -848,6 +851,9 @@ export interface MemberProfile extends MemberCard {
   favoritedByMe: boolean;
   canMessage: boolean;
   messageLockReason?: string;
+  /** How they reach out ("Selective", "Casts a wide net"...). Only for other members, never on their own
+   *  profile or preview, and only when the site turns it on and there is enough recent activity. */
+  reachStyle?: ReachStyle;
 }
 
 export interface CheckoutStart { checkoutUrl: string; subscriptionId: string }
@@ -1177,6 +1183,8 @@ export interface AdminMemberProfile {
   /** Admin only, so an admin can correct it. Members never see each other's birth year. */
   birthYear?: number;
   /** ID check result, when the site offers it and the member started one. */
+  /** Reach-out style with the counts behind it (admins only; members see just the label). */
+  reach?: { style?: ReachStyle; stats: ReachStats; enabled: boolean };
   idCheck?: { status: IdCheck['status']; verified: boolean; startedAt: string; decidedAt?: string; triesLeft: number; ageGap?: number; sameIdAs?: { id: string; displayName: string }[]; revokedAt?: string; erased: boolean };
 }
 

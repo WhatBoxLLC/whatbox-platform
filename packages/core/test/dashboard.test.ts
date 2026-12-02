@@ -132,6 +132,7 @@ test('drill-down: the members, messages and pages behind a number, for one site 
   const signIns = await owner.dashboardDetail('site_hfriends', 'signIns', today);
   assert.equal(signIns.total, 1);
   assert.equal(signIns.people![0].n, 1);
+  assert.equal(signIns.people![0].contact, 'd•••@example.com'); // masked, so a row with no name can still be told apart
   const views = await owner.dashboardDetail('site_hfriends', 'views', today);
   assert.deepEqual(views.traffic!.pages, [{ path: '/guides', views: 1 }]);
   assert.deepEqual(views.traffic!.referrers, [{ host: 'bing', views: 1 }]);

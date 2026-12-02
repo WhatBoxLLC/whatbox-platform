@@ -2766,16 +2766,28 @@ export class Platform {
     const ctxFor = (m: Member): MemberCtx => ({ site, repo, me: m, platform: 'web' });
     if (raw.people) {
       const mains = new Map((await repo.listPhotosFor(raw.people.map((p) => p.id))).filter((p) => p.kind === 'main').map((p) => [p.memberId, p]));
-      out.people = raw.people.flatMap((p) => {
+      // Masked like the member sees it on their own settings, so a row with no name or photo can still be told apart.
+      const crypto = this.crypto(site);
+      const contactOf = async (m: Member) => {
+        try {
+          if (m.emailEnc) return maskTarget('email', await crypto.decrypt(m.emailEnc));
+          if (m.phoneEnc) return maskTarget('phone', await crypto.decrypt(m.phoneEnc));
+        } catch { /* unreadable: fall back to no contact */ }
+        return '';
+      };
+      out.people = [];
+      for (const p of raw.people) {
         const m = members.get(p.id);
-        if (!m) return [];
+        if (!m) continue;
         const main = mains.get(m.id);
-        return [{
+        const contact = await contactOf(m);
+        out.people.push({
           id: m.id, displayName: m.displayName || '(no name yet)', age: ageFromBirthYear(m.birthYear, now), city: m.city, status: m.status, tier: m.tier,
           createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, profileComplete: m.profileComplete, imported: !!m.imported, at: p.at, n: p.n,
+          ...(contact ? { contact } : {}),
           ...(main ? { photo: this.photoView(ctxFor(m), main, { owner: true }) } : {}),
-        }];
-      });
+        });
+      }
       out.shown = out.people.length;
       if (metric === 'signIns') out.note = 'Sign-ins by member are recorded from this update on; earlier days show the total only.';
     }
@@ -2795,7 +2807,10 @@ export class Platform {
       out.moderation = raw.moderation.map((i) => ({ id: i.id, kind: i.kind, summary: i.summary, reasons: i.reasons, status: i.status, createdAt: i.createdAt, memberId: i.memberId, memberName: name(i.memberId) }));
       out.shown = out.moderation.length;
     }
-    if (raw.traffic) { out.traffic = raw.traffic; out.shown = raw.total; }
+    if (raw.traffic) {
+      out.traffic = raw.traffic; out.shown = raw.total;
+      out.note = 'Visitors are counted without cookies or IP addresses, so they can\'t be named. Members who use the site are listed under Active members.';
+    }
     return out;
   }
 
@@ -3183,8 +3198,7 @@ export class Platform {
       if (rows.length < 500) break;
     }
     r.profileCountry = top(r.profileCountry); r.signInCountry = top(r.signInCountry);
-    const day = (d: Date) => d.toISOString().slice(0, 10);
-    const k = await repo.kpis(day(since), day(since), now.toISOString());
+    const k = await repo.kpis(reportDay(since), reportDay(since), now.toISOString());
     r.referrers = k.referrers.slice(0, 15);
     r.topPages = k.topPages.slice(0, 10);
     r.views = k.traffic.reduce((a, t) => a + t.views, 0);

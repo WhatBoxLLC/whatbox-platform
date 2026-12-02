@@ -9,7 +9,8 @@ async function main() {
   const store = new PgStore(pool);
   if (config.engine === 'azure' && !(config.contentSafetyKey && config.visionKey)) throw new Error('AI_ENGINE=azure needs CONTENT_SAFETY_* and VISION_* settings.');
   const engines = config.engine === 'azure'
-    ? new AzureEngines({ endpoint: config.contentSafetyEndpoint, key: config.contentSafetyKey }, { endpoint: config.visionEndpoint, key: config.visionKey })
+    ? new AzureEngines({ endpoint: config.contentSafetyEndpoint, key: config.contentSafetyKey }, { endpoint: config.visionEndpoint, key: config.visionKey },
+      config.openaiKey ? { endpoint: config.openaiEndpoint, key: config.openaiKey, deployment: config.openaiDeployment } : undefined)
     : new StubEngines();
 
   // The dating platform's key comes from Key Vault, so it is (re)registered on every start.

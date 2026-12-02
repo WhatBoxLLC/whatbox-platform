@@ -1,6 +1,7 @@
 // Domain types shared by the API, the member app and the public site.
 // Control-plane records (sites, admins) live in the shared control database.
 // Everything under "Per-site records" lives in that site's own database.
+import type { OutreachBurst, PhotoLook } from './fake-profile';
 import type { MemberNetwork, RiskFlag, Suspension } from './network-risk';
 import type { IdCheck, IdCheckView, IdVerificationSettings } from './id-check';
 
@@ -356,9 +357,17 @@ export interface Member {
     allowCountries?: string[];
     /** A sign-in from a high-risk country that was put up for review instead of suspended (VPN or traveler). */
     countryReview?: { country: string; text: string; reasons: string[] };
+    /** Fake-profile hints (fake-profile.ts): how professional their photos look, the biggest outreach burst
+     *  in their first days, and how many other accounts here use one of their photos. */
+    photos?: PhotoLook;
+    outreach?: OutreachBurst;
+    photoReused?: number;
   };
   /** Why the account is suspended: the high-risk country rule or an admin. Cleared on reinstate. */
   suspension?: Suspension;
+  /** Niche sites (niche.ts): review flags that limit the account while they wait (hidden from Browse and Discover,
+   *  first messages held), and the hard-rule evidence an admin reinstated, so it isn't suspended again for it. */
+  nicheReview?: { hold?: string[]; holdAt?: string; allowKey?: string; ai?: { score: number; at: string } };
   /** ID check (photo ID + selfie). Results only: no images, names, numbers or birth dates. */
   idCheck?: IdCheck;
   createdAt: string;
@@ -381,6 +390,10 @@ export interface Photo {
   blobKey?: string; // object key in the site's photo store (production)
   aiRating?: PhotoRating; // what WhatBox AI found; the member can't mark the photo as less explicit
   aiFlags?: string[]; // e.g. "phone number in photo"; the photo stays hidden until a moderator approves it
+  /** WhatBox AI: how professional the photo looks (0 to 1) and what it saw. A fake-profile hint, admins only. */
+  aiPro?: { score: number; cues: string[] };
+  /** Picture fingerprint (64-bit difference hash, hex) to spot the same photo on two accounts of this site. */
+  fingerprint?: string;
   tone?: [string, string]; // seeded placeholder silhouette colors
   sort: number;
   createdAt: string;
@@ -1078,6 +1091,8 @@ export interface AdminMemberRow {
 }
 
 export interface AdminMemberProfile {
+  /** Niche sites: hidden from Browse/Discover with first messages held while a gawker/fetish review waits. */
+  limited?: boolean;
   /** Exactly what other members see (approved photos only, private photos locked). */
   profile: MemberProfile;
   /** Every photo the member has, with its review status, for the admin. */

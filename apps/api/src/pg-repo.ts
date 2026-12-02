@@ -6,7 +6,7 @@ import type { OwnerAccount,
   Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, KpiDetailRaw, KpiMetric, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
 } from '@whatbox/core';
 import type { Pool } from 'pg';
-import { addDays, NETWORK_KEEP_DAYS, REPORT_TIME_ZONE, reportDayStart } from '@whatbox/core';
+import { addDays, NETWORK_KEEP_DAYS, REPORT_TIME_ZONE, reportDayStart, sameFingerprint } from '@whatbox/core';
 
 const docs = <T>(rows: { doc: T }[]) => rows.map((r) => r.doc);
 const sessionRow = (r: any): MemberSession => ({ ...(r.doc ?? {}), token: r.token, memberId: r.member_id, expiresAt: new Date(r.expires_at).toISOString() });
@@ -251,6 +251,14 @@ export class PgSiteRepo implements SiteRepo {
     );
   }
   async deletePhoto(id: string) { await this.db.query('DELETE FROM photos WHERE id=$1', [id]); }
+  async findPhotosByFingerprint(fp: string) {
+    // candidates sharing a quarter of the hash (indexed); the caller keeps the close ones
+    const q = [0, 1, 2, 3].map((i) => fp.slice(i * 4, i * 4 + 4));
+    return (await this.db.query(
+      `SELECT doc FROM photos WHERE doc->>'fingerprint' IS NOT NULL AND (substr(doc->>'fingerprint', 1, 4) = $1 OR substr(doc->>'fingerprint', 5, 4) = $2
+         OR substr(doc->>'fingerprint', 9, 4) = $3 OR substr(doc->>'fingerprint', 13, 4) = $4) LIMIT 200`, q)).rows
+      .map((r) => r.doc as Photo).filter((p) => sameFingerprint(p.fingerprint, fp));
+  }
 
   // ---- private access
   private access = (r: any): PrivateAccess => ({ ownerId: r.owner_id, viewerId: r.viewer_id, status: r.status, updatedAt: iso(r.updated_at) });
@@ -347,6 +355,14 @@ export class PgSiteRepo implements SiteRepo {
   async removeLike(f: string, t: string) { await this.db.query('DELETE FROM likes WHERE from_id=$1 AND to_id=$2', [f, t]); }
   async listLikesTo(id: string) { return (await this.db.query('SELECT * FROM likes WHERE to_id=$1', [id])).rows.map(like); }
   async listLikesFrom(id: string) { return (await this.db.query('SELECT * FROM likes WHERE from_id=$1', [id])).rows.map(like); }
+  async likeNorms(since: string) {
+    const r = await this.db.query(
+      `SELECT m.gender, count(*)::int AS member_days, percentile_cont(0.95) WITHIN GROUP (ORDER BY d.n) AS p95
+         FROM (SELECT from_id, (at AT TIME ZONE 'UTC')::date AS day, count(*) AS n FROM likes WHERE at >= $1::timestamptz GROUP BY 1, 2) d
+         JOIN members m ON m.id = d.from_id
+        GROUP BY m.gender`, [since]);
+    return r.rows.map((x: any) => ({ gender: x.gender as string, memberDays: Number(x.member_days), p95: Number(x.p95) }));
+  }
   async recordView(v: View) {
     await this.db.query('INSERT INTO views VALUES ($1,$2,$3) ON CONFLICT (viewer_id, viewed_id) DO UPDATE SET at=$3', [v.viewerId, v.viewedId, v.at]);
   }

@@ -94,7 +94,7 @@ export function outsideNiche(site: Site, m: Pick<Member, 'fields'>): boolean {
 
 export interface NicheFlag {
   /** Stable code, so the same concern isn't raised twice. */
-  code: 'stature_short' | 'stature_tall' | 'stature_mixed' | 'disability_mixed' | 'disability_all' | 'couple_third' | 'fetish' | 'group_chat_contact' | 'group_chat_scam' | 'id_age' | 'id_reuse';
+  code: 'stature_short' | 'stature_tall' | 'stature_mixed' | 'disability_mixed' | 'disability_all' | 'couple_third' | 'fetish' | 'ai_gawker' | 'group_chat_contact' | 'group_chat_scam' | 'id_age' | 'id_reuse';
   reason: string;
   signals: string[];
 }
@@ -236,3 +236,88 @@ export function mergeFlags(into: NicheFlag[], more: NicheFlag[]) {
   }
   return into;
 }
+
+// ---------------- Automatic suspension (Dec 2026) ----------------
+//
+// Jeff: gawkers and fetish accounts have no value on these sites. The few cases that are clear enough are
+// suspended at once, with the reason shown to admins; a reinstate sticks for the same answers and wording.
+// Everything else above stays a review flag.
+
+/** Flags (review) whose account is limited while it waits: hidden from Browse/Discover, first messages held. */
+export const LIMITING_FLAGS: NicheFlag['code'][] = ['fetish', 'couple_third', 'ai_gawker'];
+
+/** Heights far enough above the condition that it can't be a typo of a real answer (cm). */
+export const AUTO_STATURE_LIMITS = {
+  /** Little person or a named dwarfism type, at 5'8" or taller: nobody with dwarfism is that tall. */
+  littleMin: 173,
+  /** Short stature at women 5'8", men 6'0", everyone else 5'10" or taller. */
+  shortMin: { woman: 173, man: 183, other: 178 },
+};
+
+export interface NicheAutoSuspend {
+  code: 'slur' | 'stature_far' | 'devotee';
+  /** Shown to admins on the member and in the audit log. */
+  text: string;
+  signals: string[];
+}
+
+const SLUR = /\bmidg[ie]ts?\b|\bmidgit+s?\b|\bm[i1!]dg[e3]ts?\b/i;
+// "Don't call me a midget", "I hate the word midget": a little person setting a boundary goes to review instead.
+const SLUR_BOUNDARY = /\b(?:no|not|don'?t|do not|never|stop|hate|hates|offensive|word|term|called|call me|calling|say|said|aren'?t|isn'?t|nor)\b[^.!?\n]{0,25}$/i;
+const DEVOTEE: Record<'dwarfism' | 'disability', RegExp[]> = {
+  dwarfism: [
+    /\b(?:dwarf|midget|little person|little people|lp|short people|small people) (?:fetish|chaser|porn|lover|lovers)\b/i,
+    /\bfetish (?:for|about|with) (?:dwarfs?|midgets?|little (?:people|persons?|women|men)|short (?:people|women|men))\b/i,
+  ],
+  disability: [
+    /\bdevotees?\b(?! (?:of|to) (?:god|christ|jesus|the lord|music|jazz|yoga))/i,
+    /\b(?:amputee|amputees|stump|stumps|wheelchair|disability|disabled|paraplegic|quadriplegic|brace|cast) (?:fetish|chaser|chasers|lover|lovers|admirer|admirers)\b/i,
+    /\bfetish (?:for|about|with) (?:amputees?|stumps?|wheelchairs?|disabled (?:people|women|men|girls|guys)|disabilities)\b/i,
+  ],
+};
+
+/** Hard rules: what is clear enough to suspend without a person looking first. Empty when nothing applies. */
+export function autoSuspendReasons(site: Site, m: Pick<Member, 'fields' | 'gender' | 'about' | 'displayName'>): NicheAutoSuspend[] {
+  const kind = site.settings.niche?.kind;
+  if (!kind) return [];
+  const out: NicheAutoSuspend[] = [];
+  const texts: [string, string][] = [['Display name', m.displayName ?? ''], ['About me', m.about ?? '']];
+  for (const def of site.fields) if (def.type === 'text' && typeof m.fields[def.key] === 'string') texts.push([def.label, m.fields[def.key] as string]);
+  const negatedAt = (text: string, at: number, len: number) =>
+    /\b(?:no|not|non|don'?t|do not|never|without|anti|zero|nor|aren'?t|isn'?t)\b[^.!?\n]{0,20}$/i.test(text.slice(Math.max(0, at - 30), at))
+    || /^[\s,:-]{0,3}(?:are |is |need )?(?:not welcome|not allowed|need not apply|not apply|unwelcome|not wanted|stay away|keep away|go away|move on|keep scrolling|swipe left)/i.test(text.slice(at + len, at + len + 30));
+  const find = (re: RegExp, boundary: (t: string, at: number, len: number) => boolean) => {
+    const sig: string[] = [];
+    for (const [where, t] of texts) {
+      for (const h of t.matchAll(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g'))) {
+        if (boundary(t, h.index!, h[0].length)) continue;
+        sig.push(`${where}: "${excerpt(t, h.index!, h[0].length)}"`);
+        break;
+      }
+    }
+    return sig;
+  };
+  if (kind === 'dwarfism') {
+    const slur = find(SLUR, (t, at, len) => negatedAt(t, at, len) || SLUR_BOUNDARY.test(t.slice(Math.max(0, at - 40), at)) || /["“'‘]$/.test(t.slice(0, at)));
+    if (slur.length) out.push({ code: 'slur', text: 'Suspended automatically: used the word "midget" on their profile.', signals: slur.slice(0, 3) });
+    const h = typeof m.fields.height === 'number' ? m.fields.height : undefined;
+    const stature = typeof m.fields.stature === 'string' ? m.fields.stature : undefined;
+    const type = typeof m.fields.dwarfism_type === 'string' ? m.fields.dwarfism_type : undefined;
+    const namesType = !!type && !NOT_A_TYPE.has(type);
+    if (h !== undefined) {
+      const ht = `${formatHeight(h, 'imperial')} (${h} cm)`;
+      const facts = [`Stature: ${stature ?? 'not answered'}`, ...(type ? [`Type of dwarfism: ${type}`] : []), `Height: ${ht}`, `Gender: ${GENDER_LABEL[m.gender] ?? m.gender}`];
+      if ((stature === 'Little person' || (namesType && stature !== 'Average height')) && h >= AUTO_STATURE_LIMITS.littleMin) {
+        out.push({ code: 'stature_far', text: `Suspended automatically: says ${namesType ? type : 'little person'}, but gives a height of ${ht}.`, signals: facts });
+      } else if (stature === 'Short stature' && h >= forGender(m.gender, AUTO_STATURE_LIMITS.shortMin)) {
+        out.push({ code: 'stature_far', text: `Suspended automatically: says short stature, but gives a height of ${ht}.`, signals: facts });
+      }
+    }
+  }
+  const dev = DEVOTEE[kind].flatMap((re) => find(re, negatedAt));
+  if (dev.length) out.push({ code: 'devotee', text: kind === 'dwarfism' ? 'Suspended automatically: profile wording shows a fetish for little people.' : 'Suspended automatically: profile wording shows a disability fetish ("devotee").', signals: [...new Set(dev)].slice(0, 3) });
+  return out;
+}
+
+/** Stable key for a set of hard-rule hits, so a reinstate holds until the profile says something new. */
+export const autoSuspendKey = (hits: NicheAutoSuspend[]) => hits.flatMap((h) => [h.code, ...h.signals]).sort().join('|');

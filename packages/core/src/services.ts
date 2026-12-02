@@ -3024,6 +3024,75 @@ export class Platform {
     return { ok: true, notified, noEmail };
   }
 
+  // ---------------- One-time clean-up: professional-photo score and fingerprints for photos already here ----------------
+
+  /**
+   * Scores photos uploaded before the fake-profile checks (Dec 2026): sends each photo without a
+   * professional-photo score to WhatBox AI (that check only), adds its picture fingerprint, then re-reads the
+   * fake-profile hints of every member touched, which queues the ones that now look fake. A dry run only counts.
+   * Deleted and suspended members' photos are skipped. Run by the clean-up job (task score-photos).
+   */
+  async scorePhotosOnSite(site: Site, opts: {
+    dryRun: boolean; maxPhotos?: number;
+    fetchPhoto: (url: string) => Promise<Uint8Array | null>;
+    fingerprintOf?: (data: Uint8Array) => Promise<string | undefined>;
+  }): Promise<{ site: string; dryRun: boolean; photos: Record<string, number>; members: Record<string, number> }> {
+    const repo = await this.repo(site);
+    const photos: Record<string, number> = {}, members: Record<string, number> = {};
+    const bump = (o: Record<string, number>, k: string, n = 1) => { o[k] = (o[k] ?? 0) + n; };
+    const all: Member[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset);
+      all.push(...rows.filter((m) => m.status === 'active'));
+      if (rows.length < 500) break;
+    }
+    const touched = new Set<string>();
+    let sent = 0;
+    for (let i = 0; i < all.length; i += 200) {
+      for (const p of await repo.listPhotosFor(all.slice(i, i + 200).map((m) => m.id))) {
+        if (p.status === 'rejected') continue;
+        bump(photos, 'photos checked');
+        const needPro = !p.aiPro, needFp = !p.fingerprint && !!opts.fingerprintOf;
+        if (!needPro && !needFp) { bump(photos, 'already scored'); continue; }
+        if (!p.blobKey || !this.deps.photos) { bump(photos, 'no photo file (demo or missing)'); continue; }
+        if (opts.dryRun) { bump(photos, 'to score now'); continue; }
+        if (sent >= (opts.maxPhotos ?? 20_000)) { bump(photos, 'over this run\'s limit (run again)'); continue; }
+        sent++;
+        try {
+          const data = await opts.fetchPhoto(this.deps.photos.readUrl(site, p.blobKey));
+          if (!data) { bump(photos, 'photo file missing'); continue; }
+          const next: Photo = { ...p };
+          if (needFp) { const fp = await opts.fingerprintOf!(data).catch(() => undefined); if (fp) next.fingerprint = fp; }
+          if (needPro && this.deps.photoChecker) {
+            const ai = await this.deps.photoChecker.check(site, data, ['pro']);
+            await this.deps.control.recordUsage(site.id, 'ai_photo', 1, this.iso()).catch(() => {});
+            if (ai.pro) { next.aiPro = ai.pro; bump(photos, ai.pro.score >= PRO_PHOTO_SCORE ? 'scored: looks professional' : 'scored: looks personal'); }
+            else bump(photos, 'WhatBox AI declined (left unscored)');
+          }
+          await repo.savePhoto({ ...(await repo.getPhoto(p.id) ?? p), aiPro: next.aiPro, fingerprint: next.fingerprint });
+          touched.add(p.memberId);
+        } catch (e) {
+          bump(photos, 'WhatBox AI check failed');
+          console.error('[score-photos]', site.id, (e as Error).message);
+        }
+      }
+    }
+    if (opts.dryRun) {
+      photos['estimated cost (USD, about)'] = Math.round((photos['to score now'] ?? 0) * 0.002 * 100) / 100;
+      return { site: site.slug, dryRun: true, photos, members };
+    }
+    const before = new Set((await repo.listModeration('pending', { kind: 'risk', limit: 100_000 })).map((x) => x.memberId));
+    for (const id of touched) await this.refreshPhotoHints(site, repo, id);
+    for (const x of await repo.listModeration('pending', { kind: 'risk', limit: 100_000 })) {
+      if (!touched.has(x.memberId)) continue;
+      bump(members, before.has(x.memberId) ? 'already in the queue (reasons updated)' : `newly queued (${x.confidence ?? 'low'})`);
+      for (const r of x.reasons) if (['all photos professional', 'professional photos', 'photo on another account'].includes(r)) bump(members, `with: ${r}`);
+    }
+    members['members with photos scored'] = touched.size;
+    this.changed();
+    return { site: site.slug, dryRun: false, photos, members };
+  }
+
   // ---------------- One-time clean-up: today's rules on members and photos already here ----------------
 
   /**

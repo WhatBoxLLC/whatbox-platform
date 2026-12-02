@@ -119,3 +119,28 @@ test('the same photo on two accounts flags both, and clears when it is removed',
   await b.api.deletePhoto(me.photos[0].id);
   assert.equal((await t.repo.getMember(a.id))!.risk?.photoReused, undefined);
 });
+
+test('scoring photos already on the site queues the all-professional profiles', async () => {
+  const t = await setup({ score: 0.95, cues: ['studio lighting'] });
+  const her = await t.join('old.glam@example.com', 'woman', 'Kim');
+  await her.add(); await her.add();
+  // as if uploaded before the checks existed
+  for (const p of await t.repo.listPhotos(her.id)) await t.repo.savePhoto({ ...p, aiPro: undefined });
+  const m = (await t.repo.getMember(her.id))!;
+  await t.repo.saveMember({ ...m, risk: undefined });
+  for (const i of await t.risk()) await t.repo.saveModeration({ ...i, status: 'approved' });
+  const site = await t.mp.platform.resolveSite('afterh');
+  const fetchPhoto = async () => new Uint8Array([1]);
+  const dry = await t.mp.platform.scorePhotosOnSite(site, { dryRun: true, fetchPhoto });
+  assert.equal(dry.photos['to score now'], 2);
+  assert.equal((await t.risk()).length, 0, 'a dry run changes nothing');
+  let only: unknown;
+  (t.mp.platform as any).deps.photoChecker.check = async (_s: unknown, _d: unknown, o: unknown) => { only = o; return { rating: 'safe', contactKinds: [], pro: { score: 0.95, cues: ['studio lighting'] } }; };
+  const run = await t.mp.platform.scorePhotosOnSite(site, { dryRun: false, fetchPhoto, fingerprintOf: async () => 'a1b2c3d4e5f60718' });
+  assert.deepEqual(only, ['pro'], 'only the professional-photo check is paid for');
+  assert.equal(run.photos['scored: looks professional'], 2);
+  assert.equal(run.members['newly queued (low)'], 1);
+  assert.equal((await t.repo.listPhotos(her.id))[0].fingerprint, 'a1b2c3d4e5f60718');
+  const again = await t.mp.platform.scorePhotosOnSite(site, { dryRun: true, fetchPhoto, fingerprintOf: async () => 'x' });
+  assert.equal(again.photos['to score now'], undefined, 'nothing left to do');
+});

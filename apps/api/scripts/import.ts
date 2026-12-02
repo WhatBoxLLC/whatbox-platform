@@ -18,6 +18,9 @@
 //     from a high-risk country (or whose old-site records or profile country say so), and approves waiting
 //     photos that pass WhatBox AI (unchecked ones are checked now). No bundle needed. Try --dry-run first.
 //     npm run import -w @whatbox/api -- apply-rules --site afterh [--dry-run] [--profile-country false]
+//   score-photos  one-time (Dec 2026): professional-photo score and picture fingerprint for photos uploaded
+//     before the fake-profile checks, then queues members who now look fake. Try --dry-run first (counts + cost).
+//     npm run import -w @whatbox/api -- score-photos --site afterh [--dry-run]
 //   Extracts look sign-in IPs up in DB-IP Lite (downloaded then; --no-ip-check skips it) and keep only
 //   the derived countries in the bundle, never the IPs.
 //
@@ -32,6 +35,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { config } from '../src/config';
 import { closePools, createPlatform, keyProvider, pool } from '../src/db';
+import { fingerprint } from '../src/photos';
 import { WorldGeo } from '../src/geo';
 import { PgControlRepo, PgSiteRepo, siteDbName } from '../src/pg-repo';
 import { createPhotoStore } from '../src/photos';
@@ -98,7 +102,7 @@ async function argsFromBlob(): Promise<string[]> {
   const blob = importsContainer().getBlockBlobClient('jobs/next.json');
   const task = JSON.parse((await blob.downloadToBuffer()).toString('utf8')) as { args: string[] };
   await blob.delete(); // single use
-  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules", ...]}');
+  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules', 'score-photos'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules" | "score-photos", ...]}');
   return task.args.map(String);
 }
 
@@ -172,8 +176,15 @@ async function argsFromBlob(): Promise<string[]> {
         return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
       };
       await output(await platform.applyRulesToExisting(site, { dryRun, profileCountry: a['profile-country']?.[0] !== 'false', fetchPhoto }));
+    } else if (cmd === 'score-photos') {
+      const { platform } = createPlatform();
+      const fetchPhoto = async (url: string) => {
+        const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+        return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+      };
+      await output(await platform.scorePhotosOnSite(site, { dryRun, fetchPhoto, fingerprintOf: (d) => fingerprint(Buffer.from(d)) }));
     } else {
-      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules (see the top of scripts/import.ts)');
+      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules | score-photos (see the top of scripts/import.ts)');
     }
   } finally {
     if (tmp) await rm(tmp, { recursive: true, force: true }); // the downloaded bundle holds member data

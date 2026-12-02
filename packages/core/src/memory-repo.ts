@@ -137,6 +137,9 @@ function countByDay<T>(rows: T[], day: (r: T) => string | undefined, since: stri
   return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([d, n]) => ({ day: d, n }));
 }
 
+/** Imported, active, and hasn't signed in on the new site since the import (and no admin chose to keep them). */
+const notBack = (m: Member) => m.status === 'active' && !!m.imported && m.lastActiveAt <= m.imported.at && !m.keepImported;
+
 export class MemorySiteRepo implements SiteRepo {
   d: SiteSnapshot = {
     members: [], photos: [], access: [], likes: [], views: [], blocks: [], passes: [], favorites: [], messages: [], optins: [],
@@ -214,6 +217,14 @@ export class MemorySiteRepo implements SiteRepo {
       ),
     );
   }
+  async importedComeback() {
+    const imp = this.d.members.filter((m) => !!m.imported);
+    return {
+      waiting: imp.filter(notBack).length,
+      cameBack: imp.filter((m) => m.lastActiveAt > m.imported!.at).length,
+      removed: imp.filter((m) => m.status === 'deleted' && m.deletedReason === 'inactive').length,
+    };
+  }
   async listDeletedBefore(before: string) {
     return this.d.members.filter((m) => m.status === 'deleted' && !!m.deletedAt && m.deletedAt < before).map((m) => m.id);
   }
@@ -242,9 +253,10 @@ export class MemorySiteRepo implements SiteRepo {
     for (const r of this.d.mailSends ?? []) if (r.campaignId === campaignId) out[r.status] = (out[r.status] ?? 0) + 1;
     return out;
   }
-  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus) {
+  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts: { notBack?: boolean } = {}) {
     let rows = [...this.d.members].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     if (status) rows = rows.filter((m) => m.status === status);
+    if (opts.notBack) rows = rows.filter(notBack);
     if (search) {
       const s = search.toLowerCase();
       rows = rows.filter((m) => m.displayName.toLowerCase().includes(s) || m.city.toLowerCase().includes(s));

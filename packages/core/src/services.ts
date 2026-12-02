@@ -24,13 +24,13 @@ import {
 } from './signin';
 import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
 import { systemClock } from './repo';
-import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
+import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, IMPORTED_COMEBACK_DAYS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals,
 } from './rules';
 import type {
-  AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
+  AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
   ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
   PhotoKind, PhotoRating, PhotoView, TakedownInput, TakedownMatch, TakedownRequest, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
@@ -3556,23 +3556,30 @@ export class Platform {
     };
   }
 
-  async adminMembers(admin: AdminUser, siteId: string, opts: { search?: string; page?: number; status?: MemberStatus }) {
+  async adminMembers(admin: AdminUser, siteId: string, opts: { search?: string; page?: number; status?: AdminMemberFilter }) {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     const page = Math.max(1, opts.page ?? 1);
-    const status = opts.status && ['active', 'suspended', 'deleted'].includes(opts.status) ? opts.status : undefined;
-    const { total, rows } = await repo.listAllMembers(25, (page - 1) * 25, opts.search, status);
+    const notBack = opts.status === 'notback';
+    const status = !notBack && opts.status && ['active', 'suspended', 'deleted'].includes(opts.status) ? opts.status as MemberStatus : undefined;
+    const { total, rows } = await repo.listAllMembers(25, (page - 1) * 25, opts.search, status, { notBack });
     const photos = await repo.listPhotosFor(rows.map((r) => r.id));
+    const counts = await repo.importedComeback();
+    const window = await this.comebackWindow(repo);
+    const comeback: ImportedComeback | undefined = counts.waiting + counts.cameBack + counts.removed ? { ...window, ...counts } : undefined;
     const out: AdminMemberRow[] = [];
     for (const m of rows) {
+      const waiting = m.status === 'active' && !!m.imported && m.lastActiveAt <= m.imported.at && !m.keepImported;
       out.push({
+        ...(m.imported ? { imported: true } : {}),
+        ...(waiting && window.deadline ? { removeAt: window.deadline } : {}),
         id: m.id, displayName: m.displayName || '(unfinished signup)', age: ageFromBirthYear(m.birthYear, this.now()),
         city: m.city, status: m.status, ...this.deletionInfo(m), tier: this.tierOf(m), createdAt: m.createdAt, lastActiveAt: m.lastActiveAt,
         photoCount: photos.filter((p) => p.memberId === m.id).length, reports: await repo.countReports(m.id), flags: riskFlags(m),
         ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
       });
     }
-    return { total, page, rows: out };
+    return { total, page, rows: out, ...(comeback ? { comeback } : {}) };
   }
 
   /**
@@ -3589,7 +3596,8 @@ export class Platform {
     if (status !== 'active' && status !== 'suspended' && status !== 'deleted') throw new RuleError('bad_status', 'Unknown status.');
     let saved: Member = status === 'deleted'
       ? { ...m, status, deletedAt: m.deletedAt ?? this.iso(), deletedReason: m.deletedReason ?? 'admin' }
-      : { ...m, status, deletedAt: undefined, deletedReason: undefined };
+      // restoring someone taken off for not coming back keeps them on the site from now on
+      : { ...m, status, deletedAt: undefined, deletedReason: undefined, ...(m.deletedReason === 'inactive' ? { keepImported: true } : {}) };
     if (status === 'suspended' && m.status !== 'suspended') {
       const label = { scam: 'possible scammer', safety: 'safety', other: 'other' }[opts.reason ?? 'other'] ?? 'other';
       saved.suspension = this.adminSuspension(admin, opts.reason ?? 'other', `Suspended by an admin (${label}).`);
@@ -3701,6 +3709,53 @@ export class Platform {
    * now (adult + contact + sexual text); a hit hides the photo and queues it for a person, the same as a new upload.
    * recheck: also re-check photos WhatBox AI already passed (to apply the newer text rules). A dry run only counts.
    */
+  /**
+   * Join dates of imported members (Dec 2026). They should be the date they joined the OLD site, never the import
+   * day, so they don't count or show as new sign-ups. Reports how the dates look (counts and years only) and, unless
+   * dryRun, repairs any that look new or were never known: the earliest old-site date we have for them (photo dates,
+   * their last visit on the old site). Saving also brings the database's join-date column in line with the profile.
+   */
+  async fixImportedJoinDates(site: Site, opts: { dryRun: boolean }): Promise<{ site: string; dryRun: boolean; members: Record<string, number>; joinYears: Record<string, number> }> {
+    const repo = await this.repo(site);
+    const members: Record<string, number> = {}, joinYears: Record<string, number> = {};
+    const bump = (o: Record<string, number>, k: string, n = 1) => { o[k] = (o[k] ?? 0) + n; };
+    const all: Member[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset);
+      all.push(...rows.filter((m) => !!m.imported));
+      if (rows.length < 500) break;
+    }
+    bump(members, 'imported members', all.length);
+    const DAY = 86_400_000;
+    // re-read just before saving, so a member using the site right now keeps everything else as it is
+    const save = async (id: string, createdAt?: string) => { const cur = await repo.getMember(id); if (cur) await repo.saveMember(createdAt ? { ...cur, createdAt } : cur); };
+    for (let i = 0; i < all.length; i += 200) {
+      const chunk = all.slice(i, i + 200);
+      const photos = await repo.listPhotosFor(chunk.map((m) => m.id));
+      for (const m of chunk) {
+        const firstImport = Date.parse(m.imported!.at);
+        const joined = Date.parse(m.createdAt);
+        const unknown = !Number.isFinite(joined) || joined < Date.UTC(1996, 0, 1); // 1970 means the old site had no date
+        const looksNew = Number.isFinite(joined) && joined >= firstImport - 2 * DAY;
+        if (!unknown && !looksNew) {
+          bump(members, 'join date is from the old site');
+          bump(joinYears, new Date(joined).getUTCFullYear().toString());
+          if (!opts.dryRun) await save(m.id); // brings the join-date column the lists sort by in line
+          continue;
+        }
+        bump(members, unknown ? 'join date missing (shows 1970)' : 'join date looks new (import day or later)');
+        const old = [m.lastActiveAt, ...photos.filter((p) => p.memberId === m.id).map((p) => p.createdAt)]
+          .map((x) => Date.parse(x)).filter((t) => Number.isFinite(t) && t >= Date.UTC(1996, 0, 1) && t < firstImport - 2 * DAY);
+        if (!old.length) { bump(members, 'no old-site date to use (left as is)'); if (!opts.dryRun) await save(m.id); continue; }
+        const at = new Date(Math.min(...old)).toISOString();
+        bump(joinYears, at.slice(0, 4));
+        bump(members, opts.dryRun ? 'would get their old-site date' : 'given their old-site date');
+        if (!opts.dryRun) await save(m.id, at);
+      }
+    }
+    return { site: site.slug, dryRun: opts.dryRun, members, joinYears: Object.fromEntries(Object.entries(joinYears).sort()) };
+  }
+
   async checkContentOnSite(site: Site, opts: {
     dryRun: boolean; recheck?: boolean; maxPhotos?: number;
     fetchPhoto: (url: string) => Promise<Uint8Array | null>;
@@ -4240,7 +4295,7 @@ export class Platform {
   async cleanup() {
     const now = this.iso();
     await this.deps.control.cleanup(now);
-    let lapsed = 0, purged = 0, steppedDown = 0;
+    let lapsed = 0, purged = 0, steppedDown = 0, retired = 0;
     for (const site of await this.deps.control.listSites()) {
       try {
         const repo = await this.repo(site);
@@ -4249,11 +4304,38 @@ export class Platform {
         lapsed += r.lapsedMemberIds.length;
         const cutoff = new Date(this.now().getTime() - DELETED_RETENTION_DAYS * 86_400_000).toISOString();
         for (const id of await repo.listDeletedBefore(cutoff)) { await this.eraseMember(site, repo, id); purged++; }
+        retired += await this.retireImportedNotBack(repo);
         steppedDown += await this.stepDownQuietModerators(site, repo);
       } catch (e) { console.error('[cleanup]', site.id, (e as Error).message); }
     }
-    if (lapsed || purged || steppedDown) this.changed();
-    return { lapsed, purged, steppedDown };
+    if (lapsed || purged || steppedDown || retired) this.changed();
+    return { lapsed, purged, steppedDown, retired };
+  }
+
+  /**
+   * The come-back window for imported members starts when the site's first email to members (the relaunch email)
+   * starts going out, and lasts IMPORTED_COMEBACK_DAYS. No email yet: no countdown, nobody is taken off.
+   */
+  private async comebackWindow(repo: SiteRepo): Promise<{ startedAt?: string; deadline?: string }> {
+    const startedAt = (await repo.listCampaigns()).map((c) => c.startedAt).filter((x): x is string => !!x).sort()[0];
+    if (!startedAt) return {};
+    return { startedAt, deadline: new Date(Date.parse(startedAt) + IMPORTED_COMEBACK_DAYS * 86_400_000).toISOString() };
+  }
+
+  /**
+   * Past the deadline, imported members who never signed in come off the site: a soft delete (reason 'inactive'),
+   * so they're hidden and never emailed, erased for good DELETED_RETENTION_DAYS later, and signing in brings them back.
+   */
+  private async retireImportedNotBack(repo: SiteRepo, batch = 500): Promise<number> {
+    const { deadline } = await this.comebackWindow(repo);
+    if (!deadline || this.iso() < deadline) return 0;
+    const { rows } = await repo.listAllMembers(batch, 0, undefined, undefined, { notBack: true });
+    const at = this.iso();
+    for (const m of rows) {
+      await repo.saveMember({ ...m, status: 'deleted', deletedAt: at, deletedReason: 'inactive' });
+      await repo.deleteSessionsOf(m.id);
+    }
+    return rows.length;
   }
 
   // ---------------- Platform Admin (WhatBox staff only) ----------------

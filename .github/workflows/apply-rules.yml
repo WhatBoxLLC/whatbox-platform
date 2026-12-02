@@ -13,6 +13,8 @@ name: Apply moderation rules
 # Task check-content (Dec 2026): members with a sexual username ("7in19YO") or sexual wording in About me go to the
 #   review queue; live photos WhatBox AI never checked (most came over from the old sites) are checked now, and a
 #   phone number, handle or sexual text written on one hides it for review. "recheck" re-checks every live photo.
+# Task member-dates (Dec 2026): imported members' join dates should be when they joined the old site, so they never
+#   count or show as new sign-ups. The dry run reports how they look (counts and join years); apply repairs them.
 # dry-run changes nothing and reports what would happen (counts only). Uses the import job's container.
 on:
   workflow_dispatch:
@@ -30,7 +32,7 @@ on:
       task:
         description: Which clean-up
         type: choice
-        options: [rules, score-photos, niche, check-content]
+        options: [rules, score-photos, niche, check-content, member-dates]
         default: rules
       mode:
         description: What to do
@@ -97,6 +99,8 @@ jobs:
             args=(score-photos --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = check-content ]; then
             args=(check-content --site "$SITE" --recheck "$RECHECK" --report-blob "$report")
+          elif [ "$TASK" = member-dates ]; then
+            args=(member-dates --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = niche ]; then
             args=(niche-rules --site "$SITE" --ai "$AI" --report-blob "$report")
           else

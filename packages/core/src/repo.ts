@@ -103,8 +103,11 @@ export interface SiteRepo {
   deleteMember(id: string): Promise<void>; // the member and everything that references them
   saveMember(m: Member): Promise<void>;
   queryMembers(q: MemberQuery): Promise<Member[]>;
-  listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus): Promise<{ total: number; rows: Member[] }>;
+  /** Newest join date first. notBack: only imported members who are active and haven't signed in since the import. */
+  listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts?: { notBack?: boolean }): Promise<{ total: number; rows: Member[] }>;
   listDeletedBefore(beforeIso: string): Promise<string[]>; // ids of deleted accounts due to be erased
+  /** Imported members: active and not back since the import, signed in since, and taken off for not coming back. */
+  importedComeback(): Promise<{ waiting: number; cameBack: number; removed: number }>;
   deleteSessionsOf(memberId: string): Promise<void>;
 
   // photos

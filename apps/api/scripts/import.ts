@@ -30,6 +30,10 @@
 //     ("DTF"), and sends live photos WhatBox AI never checked (most came over from the old sites) through it now;
 //     a phone number, handle or sexual text on a photo hides it for review. --recheck true re-checks every live photo.
 //     npm run import -w @whatbox/api -- check-content --site afterh [--recheck true] [--dry-run]
+//   member-dates  (Dec 2026): imported members' join dates should be when they joined the OLD site, so they never
+//     count or show as new sign-ups. Reports how the dates look (counts and years only); without --dry-run it gives
+//     any that look new or are missing the earliest old-site date we have, and lines up the join-date column.
+//     npm run import -w @whatbox/api -- member-dates --site afterh [--dry-run]
 //   setup-groups  turns regional groups on for a site and creates the groups in scripts/groups/<site>.json
 //     (skips any that already exist, so Owner Admin edits are kept). --emails lists a Platform Admin's email
 //     (who the change is recorded as) and the organizer's member email(s); the first active member found
@@ -117,7 +121,7 @@ async function argsFromBlob(): Promise<string[]> {
   const blob = importsContainer().getBlockBlobClient('jobs/next.json');
   const task = JSON.parse((await blob.downloadToBuffer()).toString('utf8')) as { args: string[] };
   await blob.delete(); // single use
-  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules', 'setup-groups', 'score-photos', 'niche-rules', 'check-content'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules" | "setup-groups" | "score-photos" | "niche-rules" | "check-content", ...]}');
+  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules', 'setup-groups', 'score-photos', 'niche-rules', 'check-content', 'member-dates'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules" | "setup-groups" | "score-photos" | "niche-rules" | "check-content" | "member-dates", ...]}');
   return task.args.map(String);
 }
 
@@ -254,13 +258,16 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
         return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
       };
       await output(await platform.checkContentOnSite(site, { dryRun, fetchPhoto, recheck: a.recheck?.[0] === 'true' }));
+    } else if (cmd === 'member-dates') {
+      const { platform } = createPlatform();
+      await output(await platform.fixImportedJoinDates(site, { dryRun }));
     } else if (cmd === 'niche-rules') {
       const { platform } = createPlatform();
       const signups = await platform.signupReport(site, 30);
       const rules = await platform.applyNicheRules(site, { dryRun, ai: a.ai?.[0] === 'true' });
       await output({ signups, rules });
     } else {
-      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules | setup-groups | score-photos | niche-rules | check-content (see the top of scripts/import.ts)');
+      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules | setup-groups | score-photos | niche-rules | check-content | member-dates (see the top of scripts/import.ts)');
     }
   } finally {
     if (tmp) await rm(tmp, { recursive: true, force: true }); // the downloaded bundle holds member data

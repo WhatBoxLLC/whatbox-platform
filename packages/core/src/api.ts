@@ -7,7 +7,7 @@ import type { LessonPattern } from './teach';
 import type { RenderedMail } from './mail';
 import type { SecurityInfo, SignInOptions } from './signin';
 import type { OwnerAccount,
-  ActivityKind, ActivityList, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
+  ActivityKind, ActivityList, AdminConversationRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
   Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, MemberHome, NewsItem, NewsPost, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard, KpiDetail, KpiMetric,
   AiCallerPatch, AiCallerRow, AiOverview,
@@ -155,7 +155,7 @@ export interface AdminApi {
   deleteLesson(siteId: string, id: string): Promise<{ ok: boolean }>;
   /** Members whose username or About me has these words now. apply (saved lessons only) puts them up for review. */
   scanLesson(siteId: string, input: { id?: string; pattern?: LessonPattern; apply?: boolean }): Promise<LessonScan>;
-  members(siteId: string, opts: { search?: string; page?: number; status?: MemberStatus }): Promise<{ total: number; page: number; rows: AdminMemberRow[] }>;
+  members(siteId: string, opts: { search?: string; page?: number; status?: AdminMemberFilter }): Promise<{ total: number; page: number; rows: AdminMemberRow[]; comeback?: ImportedComeback }>;
   // Announcement emails (e.g. the relaunch note)
   campaigns(siteId: string): Promise<CampaignView[]>;
   saveCampaign(siteId: string, c: Partial<Campaign>): Promise<CampaignView>;

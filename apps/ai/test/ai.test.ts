@@ -63,6 +63,9 @@ describe('rules', () => {
     assert.ok(kinds('snap: jenny_b').includes('handle'));
     assert.ok(kinds('me at jen@mail.com').includes('email'));
     assert.deepEqual(kinds('Sunset at the lake'), []);
+    // angled overlay text as the reader returns it: digits read as letters, the edge cutting words off
+    assert.deepEqual(contactIn('(5S5) 0l0-4624\nt me if your DTfu'), [{ kind: 'phone', text: '(555) 010-4624' }]);
+    assert.deepEqual(kinds('(555) 010-46'), ['phone']);
   });
 });
 
@@ -118,6 +121,22 @@ describe('HTTP API', () => {
       const k = await (await check(appKey, await solid(0, 0, 255))).json() as { contact: { found: boolean; kinds: string[] } };
       assert.equal(k.contact.found, true);
       assert.deepEqual(k.contact.kinds, ['phone']);
+    } finally { text = ''; }
+  });
+
+  it('reports sexual solicitation written on the photo, separately from contact info', async () => {
+    type R = { contact: { found: boolean; kinds: string[] }; sexualText: { checked: boolean; found: boolean; labels: string[] } };
+    try {
+      text = '(555) 010-4624\nt me if your DTfu';
+      const j = await (await check(appKey, await solid(0, 0, 255))).json() as R;
+      assert.deepEqual(j.contact.kinds, ['phone']);
+      assert.deepEqual(j.sexualText, { checked: true, found: true, labels: ['DTF'] });
+      assert.ok(!JSON.stringify(j).includes('t me if'), 'the text read off the photo is never sent back');
+      text = 'Herpes support group picnic, no hookups';
+      const k = await (await check(appKey, await solid(0, 0, 255))).json() as R;
+      assert.deepEqual(k.sexualText, { checked: true, found: false, labels: [] });
+      const a = await (await check(appKey, await solid(0, 0, 255), '?checks=adult')).json() as R;
+      assert.equal(a.sexualText.checked, false, 'runs with the contact check');
     } finally { text = ''; }
   });
 

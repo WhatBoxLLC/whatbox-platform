@@ -12,6 +12,9 @@ export interface CheckResult {
     kinds: ContactKind[];
     matches: { kind: ContactKind; text: string }[]; // what was found, so a moderator can see why
   };
+  /** Sexual solicitation written on the photo (DTF, FWB, "send nudes"...), as short labels, never the text.
+   *  Read from the same OCR text as the contact check, so it runs whenever contact does. */
+  sexualText: { checked: boolean; found: boolean; labels: string[] };
   /** How much the photo looks like a professional shoot (studio, model, stock). A hint toward fake profiles,
    *  only meaningful across all of a profile's photos. checked is false when not asked for or the model declined. */
   pro: { checked: boolean; score: number; cues: string[] };

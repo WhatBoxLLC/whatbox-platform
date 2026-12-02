@@ -118,10 +118,10 @@ export function createHandler(deps: Deps) {
       }
       const result = await checkPhoto(body, deps.engines, want);
       await deps.store.addUsage(c.id, account, now().toISOString().slice(0, 10), {
-        checks: 1, flaggedAdult: result.rating === 'safe' ? 0 : 1, flaggedContact: result.contact.found ? 1 : 0,
+        checks: 1, flaggedAdult: result.rating === 'safe' ? 0 : 1, flaggedContact: result.contact.found || result.sexualText.found ? 1 : 0,
       });
       // Counts only: no image, no text read from it.
-      log(`check ${result.id} caller=${c.id} account=${account || '-'} rating=${result.rating} contact=${result.contact.kinds.join('+') || 'none'} pro=${result.pro.checked ? result.pro.score : '-'} ${result.ms}ms`);
+      log(`check ${result.id} caller=${c.id} account=${account || '-'} rating=${result.rating} contact=${result.contact.kinds.join('+') || 'none'} sexual_text=${result.sexualText.found ? 'yes' : 'no'} pro=${result.pro.checked ? result.pro.score : '-'} ${result.ms}ms`);
       return send(res, 200, result);
     }
 

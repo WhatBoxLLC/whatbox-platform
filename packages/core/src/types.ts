@@ -1049,13 +1049,15 @@ export interface KpiDetailPerson {
   createdAt: string; lastActiveAt: string; profileComplete: boolean; imported: boolean;
   at: string; // when, within the range (joined, last active, last sign-in)
   n: number; // days active or sign-ins in the range (1 for sign-ups)
+  /** Their sign-in email (or phone), masked like j•••@gmail.com, so rows with no name or photo can be told apart. */
+  contact?: string;
   photo?: PhotoView;
 }
 
 /** The rows behind one dashboard number, for one day or the whole period. Admin only, one site. */
 export interface KpiDetail {
   metric: KpiMetric;
-  from: string; // first day, YYYY-MM-DD (UTC)
+  from: string; // first day, YYYY-MM-DD (Central time, see REPORT_TIME_ZONE)
   to: string; // last day, inclusive
   total: number;
   shown: number;

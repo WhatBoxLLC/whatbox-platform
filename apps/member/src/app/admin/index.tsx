@@ -520,7 +520,7 @@ function ScamBuckets({ api, siteId, buckets, bucket, setBucket, onDone }: {
 
 const RISK_BADGE: Record<RiskFlag['code'], string> = {
   country_mismatch: 'Location mismatch', scam_hub: 'Scam-hub country', shared_signup: 'Shared sign-up address', random_name: 'Random username', tor: 'Tor', hosting: 'VPN or hosting', dropped_i: 'Dropped "I"', spelling: 'British spelling', scam_phrases: 'Scam wording',
-  pro_photos: 'All photos professional', some_pro_photos: 'Professional photos', outreach_burst: 'Mass liking', fake_pattern: 'Fake-profile pattern', photo_reused: 'Photo on another account',
+  pro_photos: 'All photos professional', some_pro_photos: 'Professional photos', outreach_burst: 'Mass liking', fake_pattern: 'Fake-profile pattern', photo_reused: 'Photo on another account', sexual_name: 'Sexual username', sexual_text: 'Sexual wording',
 };
 
 /** Hints from where a member signs in. They are for a person to judge; nothing is blocked automatically. */

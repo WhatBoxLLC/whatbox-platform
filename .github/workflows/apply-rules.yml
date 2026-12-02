@@ -10,6 +10,9 @@ name: Apply moderation rules
 # Task niche (Dec 2026, DateALittle and HFriends): where the last 30 days of sign-ups came from, then the gawker and
 #   fetish rules over every member (hard rules suspend, the rest queue and limit). "ai" also scores each About me
 #   with WhatBox AI. Choose site datealittle or hfriends.
+# Task check-content (Dec 2026): members with a sexual username ("7in19YO") or sexual wording in About me go to the
+#   review queue; live photos WhatBox AI never checked (most came over from the old sites) are checked now, and a
+#   phone number, handle or sexual text written on one hides it for review. "recheck" re-checks every live photo.
 # dry-run changes nothing and reports what would happen (counts only). Uses the import job's container.
 on:
   workflow_dispatch:
@@ -27,7 +30,7 @@ on:
       task:
         description: Which clean-up
         type: choice
-        options: [rules, score-photos, niche]
+        options: [rules, score-photos, niche, check-content]
         default: rules
       mode:
         description: What to do
@@ -40,6 +43,10 @@ on:
         default: true
       ai:
         description: "Task niche: also score each About me with WhatBox AI"
+        type: boolean
+        default: false
+      recheck:
+        description: "Task check-content: also re-check photos WhatBox AI already passed"
         type: boolean
         default: false
 
@@ -64,6 +71,7 @@ jobs:
       PROFILE_COUNTRY: ${{ inputs.profile_country }}
       TASK: ${{ inputs.task }}
       AI: ${{ inputs.ai }}
+      RECHECK: ${{ inputs.recheck }}
     steps:
       - uses: azure/login@v2
         with:
@@ -87,6 +95,8 @@ jobs:
           report="reports/rules-$SITE-${{ github.run_id }}.json"
           if [ "$TASK" = score-photos ]; then
             args=(score-photos --site "$SITE" --report-blob "$report")
+          elif [ "$TASK" = check-content ]; then
+            args=(check-content --site "$SITE" --recheck "$RECHECK" --report-blob "$report")
           elif [ "$TASK" = niche ]; then
             args=(niche-rules --site "$SITE" --ai "$AI" --report-blob "$report")
           else

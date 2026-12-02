@@ -1,0 +1,152 @@
+// Text read off a photo (OCR). People overlay a phone number or "DTF" on a selfie to get around the
+// profile text checks, and OCR on angled, colored text over a face is noisy: digits come back as letters
+// ("(7l9)"), lines split, and the edge of the photo cuts numbers off. These rules only run on photo text,
+// where a run of 7+ digits or sexual slang has almost no innocent reason to be there. A hit holds the photo
+// for a person to look at; nothing here refuses or deletes anything.
+import { findContactInfo } from './rules';
+
+/** Letters OCR commonly returns for digits. Only applied inside tokens that are mostly digits. */
+const LOOKALIKE: Record<string, string> = { O: '0', o: '0', D: '0', I: '1', l: '1', '|': '1', i: '1', S: '5', s: '5', B: '8', Z: '2', z: '2', g: '9', q: '9' };
+
+/** "(7l9) 353-46Z4" -> "(719) 353-4624". Words stay as they are ("Sunset", "DTF", "lol"). */
+export function normalizeOcrDigits(text: string): string {
+  return text.replace(/\S+/g, (tok) => {
+    const digits = (tok.match(/\d/g) ?? []).length;
+    if (digits < 2) return tok;
+    const alnum = tok.replace(/[^0-9A-Za-z|]/g, '');
+    const fixable = [...alnum].filter((c) => !/\d/.test(c) && LOOKALIKE[c]).length;
+    const other = alnum.length - digits - fixable;
+    // mostly digits, at most two lookalikes, nothing else: "3S3-4624" yes, "S0ccer2024" no
+    if (fixable === 0 || fixable > 2 || other > 0 || digits < fixable * 2) return tok;
+    return tok.replace(/[OoDIl|iSsBZzgq]/g, (c) => LOOKALIKE[c] ?? c);
+  });
+}
+
+// A phone number with the edge cut off, or a 7-digit local number: "(719) 353-46", "19) 353-4624", "353-4624".
+// Slashes are left out so dates ("12/25/2024") never match.
+const PARTIAL_PHONE_RE = /(?<![\d/])\(?\d{3}\)?[\s.-]{0,3}\d{3}[\s.-]{0,3}\d{1,4}(?![\d/])|(?<![\d/])\d{3}[\s.-]\d{4}(?![\d/])/g;
+// "text me", "call me", "hmu": an invitation to make contact off the site
+const INVITE_RE = /\b(?:te?xt|txt|call|ring|whats\s?app|facetime|snap|kik|telegram)\s+(?:me|us)\b|\bhmu\b|\bhit\s+me\s+up\b/i;
+
+function partialPhones(text: string): string[] {
+  const out: string[] = [];
+  PARTIAL_PHONE_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = PARTIAL_PHONE_RE.exec(text))) {
+    const s = m[0].replace(/[\s.-]+$/, '');
+    const groups = s.match(/\d+/g) ?? [];
+    const digits = groups.join('').length;
+    // "2019 2020 2021" or "100 200 300": years and round numbers, not a phone
+    if (groups.every((g) => /^(?:19|20)\d\d$/.test(g))) continue;
+    if (groups.length > 1 && groups.every((g) => /^[1-9]0+$/.test(g))) continue;
+    if (digits >= 8 || (digits === 7 && /\d{3}[\s.-]\d{4}/.test(s))) out.push(s);
+  }
+  return out;
+}
+
+export type PhotoContactKind = 'email' | 'url' | 'phone' | 'handle';
+export interface PhotoTextMatch { kind: PhotoContactKind; text: string }
+
+/**
+ * Contact details in text read off a photo: everything the profile rules find (on the text as read, with
+ * wrapped lines joined, and with lookalike letters turned back into digits), plus cut-off and 7-digit phone
+ * numbers, plus "text me" next to a number fragment of 4 or more digits.
+ */
+export function contactInPhotoText(text: string): PhotoTextMatch[] {
+  if (!text.trim()) return [];
+  const joined = text.replace(/\s*\n\s*/g, ' ');
+  const fixed = normalizeOcrDigits(joined);
+  const seen = new Set<string>();
+  const out: PhotoTextMatch[] = [];
+  const add = (kind: PhotoContactKind, s: string) => {
+    const k = kind + ':' + (kind === 'phone' ? s.replace(/\D/g, '') : s.replace(/\s+/g, '').toLowerCase());
+    if (!seen.has(k)) { seen.add(k); out.push({ kind, text: s.trim().replace(/\s+/g, ' ') }); }
+  };
+  for (const t of [text, joined, fixed]) {
+    for (const m of findContactInfo(t)) add(m.kind, t.slice(m.start, m.end));
+  }
+  for (const p of partialPhones(fixed)) add('phone', p);
+  if (!out.some((m) => m.kind === 'phone') && INVITE_RE.test(fixed)) {
+    const frag = fixed.match(/\d[\d\s().-]{2,}\d/g)?.find((f) => f.replace(/\D/g, '').length >= 4);
+    if (frag) add('phone', frag);
+  }
+  // one number read three ways is still one number: keep the longest reading of each
+  return out.filter((m, i) => m.kind !== 'phone' || !out.some((o, j) => j !== i && o.kind === 'phone' && o.text.length > m.text.length
+    && o.text.replace(/\D/g, '').includes(m.text.replace(/\D/g, ''))));
+}
+
+// Sexual solicitation slang: asking for sex, not talking about it. "sex", "STD", "herpes", "HSV", "intimacy"
+// and "hookup culture"-style discussion are deliberately absent, since AfterH members talk about them openly.
+const SEXUAL_PATTERNS: [RegExp, string][] = [
+  // DTF; OCR often runs the next letter into it ("DTFu"), so only the start needs a word edge
+  [/\bd\.?\s?t\.?\s?f(?![a-z]{2})/i, 'DTF'],
+  [/\bdown\s+to\s+(?:f[u*@#]+c?k|bang|smash)/i, 'DTF'],
+  [/\bf[u*]ck\s?(?:buddy|buddies|me|you)\b|\bf\s?buddy\b|\b(?:wanna|let'?s|want\s+to)\s+f[u*]ck\b/i, 'asks for sex'],
+  [/\bfwb\b|\bfriends?\s+with\s+benefits\b/i, 'FWB'],
+  [/\bnsa\s+(?:fun|sex|hook\s?ups?|only|meets?)\b|\bno\s+strings\s+attached\b/i, 'NSA'],
+  [/\bhook\s?ups?\b|\bbooty\s+call\b|\bone\s+night\s+stands?\b|\bquickie\b|\bnetflix\s+(?:and|&|n)\s+chill\b/i, 'hookup'],
+  [/\bsend\s+(?:me\s+)?nudes?\b|\bnude\s+pics?\b|\bpics?\s+for\s+pics?\b|\bsext(?:ing)?\b|\bdick\s?pics?\b/i, 'nudes or sexting'],
+  [/\bhorny\b|\bblow\s?jobs?\b|\bcum\b(?!\s+laude)/i, 'explicit wording'],
+  [/\bescort\b|\bin\s?call\b|\bout\s?call\b|\bonly\s?fans\b|\bsugar\s?(?:daddy|baby|mommy)\b/i, 'paid sex or promotion'],
+];
+
+// "no hookups", "not DTF", "don't want FWB": a boundary, not a request
+const NEGATION = /\b(?:no|not|never|nothing|without|zero|nor|neither)\b|n['’]?t\b/i;
+function hits(patterns: [RegExp, string][], text: string): string[] {
+  const out = new Set<string>();
+  for (const [re, label] of patterns) {
+    const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
+    for (const m of text.matchAll(g)) {
+      const before = text.slice(Math.max(0, m.index - 30), m.index).split(/[.!?;\n]/).pop() ?? '';
+      if (!NEGATION.test(before)) { out.add(label); break; }
+    }
+  }
+  return [...out];
+}
+
+/** Sexual solicitation in text read off a photo. Returns short labels ("DTF", "FWB"), never the text itself. */
+export function sexualSolicitationIn(text: string): string[] {
+  if (!text.trim()) return [];
+  return hits(SEXUAL_PATTERNS, text.replace(/\s*\n\s*/g, ' '));
+}
+
+// Penis size: "7 inches thick", "8in cut", "9\" bbc". A number of inches needs a sexual word right after it,
+// so "5 inches taller than me" and heights (5'7") stay clean.
+const SIZE_IN_TEXT: [RegExp, string][] = [
+  [/(?<![\d'’.])(?:[6-9]|1[0-4])\s?(?:inch(?:es)?|in\b|")\s*(?:(?:and|&|of)\s+)?(?:thick|long|hung|cut|uncut|bbc|bwc|dick|cock|package|meat|pleasure|fun)\b/i, 'penis size'],
+  [/\bwell[\s-]?(?:hung|endowed)\b|\b(?:nicely|very)\s+hung\b|\bhung\s+like\b/i, 'penis size'],
+];
+
+/** Sexual solicitation or coded sexual wording in a profile's About me (or any member-written text). Labels only. */
+export function sexualWordingIn(text: string): string[] {
+  if (!text.trim()) return [];
+  const t = text.replace(/\s*\n\s*/g, ' ');
+  return [...new Set([...hits(SEXUAL_PATTERNS, t), ...hits(SIZE_IN_TEXT, t)])];
+}
+
+// Whole words in a username that are sexual on their own. Matched against the name's parts ("BigCock69" ->
+// big, cock), so surnames and words that only contain them (Hancock, Chung, Dickens, Cumberland) stay clean.
+const NAME_WORDS = new Set(['cock', 'pussy', 'slut', 'slutty', 'hung', 'horny', 'dtf', 'fwb', 'nsfw', 'nsa', 'bbc', 'bwc', 'nudes', 'sext', 'sexting', 'cum', 'fuck', 'fuk', 'fuckboy', 'milf', 'dilf', 'thot', 'onlyfans', 'escort', 'kinky', 'freaky']);
+// run together in an all-lowercase name ("hornyguy88", "wellhung")
+const NAME_RUN = /(?:dtf|horny|bigdick|bigcock|wellhung|fuckbuddy|pussy|slut|onlyfans|sendnudes|nsfw|hungguy|hungman|hungstud)/;
+
+/**
+ * Why a username reads as sexual, or null. Catches coded size-and-age names like "7in19YO" (7-inch penis,
+ * age 19) and "8inch", plus sexual words ("HornyGuy", "DTF4U", "BigCock69").
+ */
+export function sexualName(name: string): string | null {
+  const raw = name.trim();
+  if (!raw) return null;
+  // a number of inches written into the name: "7in19YO", "8inch", "Mike_9in", "10inches". Not after a ' (heights)
+  if (/(?:^|[^0-9'’.])(?:[5-9]|1[0-4])[\s_.-]?(?:in|inch|inches|")(?![a-z])/i.test(raw)) {
+    return /\d{2}\s?y\.?o\b|yo\b|yrs?\b/i.test(raw) ? 'penis size and age' : 'penis size';
+  }
+  const low = raw.toLowerCase();
+  const compact = low.replace(/[^a-z0-9]/g, '');
+  const parts = (raw.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])/g) ?? []).map((w) => w.toLowerCase());
+  const word = parts.find((w) => NAME_WORDS.has(w));
+  if (word) return `the word "${word}"`;
+  const run = compact.match(NAME_RUN);
+  if (run) return `the word "${run[0]}"`;
+  return null;
+}

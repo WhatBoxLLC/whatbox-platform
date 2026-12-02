@@ -2,7 +2,7 @@ import type { MemberApi, MemberEvent, MyProfile, PublicSite } from '@whatbox/cor
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { registerForPush } from './push';
 import { Platform } from 'react-native';
-import { DEFAULT_SITE, IS_PREVIEW, memberApi } from './backend';
+import { DEFAULT_SITE, IS_PREVIEW, memberApi, ON_ADMIN_HOST } from './backend';
 import { storage, tabStorage } from './storage';
 
 interface SessionState {
@@ -33,7 +33,7 @@ function initialSite(): string {
     if (q) return q;
     // Production: app.afterh.com serves AfterH. The API matches the bare domain.
     const host = window.location.hostname;
-    if (!IS_PREVIEW && host && host !== 'localhost' && !/^[\d.]+$/.test(host) && !host.endsWith('.azurecontainerapps.io')) return host.replace(/^(app|www)\./, '');
+    if (!IS_PREVIEW && !ON_ADMIN_HOST && host && host !== 'localhost' && !/^[\d.]+$/.test(host) && !host.endsWith('.azurecontainerapps.io')) return host.replace(/^(app|www)\./, '');
   }
   return DEFAULT_SITE;
 }

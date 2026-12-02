@@ -1,7 +1,8 @@
-import { Stack } from 'expo-router';
+import { router, Stack, usePathname } from 'expo-router';
 import { useEffect } from 'react';
 import { ActivityIndicator, Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ON_ADMIN_HOST } from '../lib/backend';
 import { SessionProvider, useSession } from '../lib/session';
 import { PrototypeBar } from '../ui/PrototypeBar';
 import { UpdateBanner } from '../ui/UpdateBanner';
@@ -11,7 +12,7 @@ function WebHead() {
   const { site } = useSession();
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
-    document.title = site.name;
+    document.title = ON_ADMIN_HOST ? 'WhatBox Admin' : site.name;
     const id = 'site-fonts';
     let link = document.getElementById(id) as HTMLLinkElement | null;
     if (!link) {
@@ -31,6 +32,9 @@ function WebHead() {
 
 function Shell() {
   const { site } = useSession();
+  // The WhatBox admin address only shows the admin, never member pages.
+  const path = usePathname();
+  useEffect(() => { if (ON_ADMIN_HOST && !path.startsWith('/admin')) router.replace('/admin'); }, [path]);
   return (
     <View style={{ flex: 1, backgroundColor: site.theme.ground }}>
       <WebHead />

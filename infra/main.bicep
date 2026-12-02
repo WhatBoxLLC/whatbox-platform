@@ -53,6 +53,11 @@ param webCustomDomains array = []
 @description('Custom domains already bound to the member app (app.<domain>). Same as webCustomDomains.')
 param appCustomDomains array = []
 
+@description('The WhatBox admin address (e.g. admin.whatboxdating.com) once its certificate is bound to the member app; the deploy workflow reads it back from Azure. Empty: the admin stays at app.<site domain>/admin.')
+param adminHost string = ''
+@description('Keep /admin working on member site domains (app.afterh.com/admin) even when adminHost is set.')
+param keepSiteAdmin bool = false
+
 @description('Optional: resource id of an existing Container Apps environment to run the apps in, instead of creating this environment\'s own. Used while the subscription allows only one environment (prod shares dev\'s). Leave empty to create <prefix>-<env>-env.')
 param sharedEnvironmentId string = ''
 
@@ -361,7 +366,8 @@ var apiEnv = [
   { name: 'PUSH', value: 'expo' }
   { name: 'EXPO_ACCESS_TOKEN', secretRef: 'expo-access-token' }
   // The member app's default Azure address, for testing before site domains point here.
-  { name: 'CORS_ORIGINS', value: join(filter(['https://${memberHost}', extraCorsOrigins], o => !empty(o)), ',') }
+  // Plus the WhatBox admin address, which isn't a site domain.
+  { name: 'CORS_ORIGINS', value: join(filter(['https://${memberHost}', empty(adminHost) ? '' : 'https://${adminHost}', extraCorsOrigins], o => !empty(o)), ',') }
   { name: 'TRUST_PROXY_HOPS', value: '1' }
   { name: 'EXPOSE_DEV_CODES', value: 'false' }
   { name: 'CLEANUP_MINUTES', value: '10' }
@@ -588,6 +594,11 @@ resource member 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {
         {
           name: 'app'
           image: '${acr.properties.loginServer}/whatbox-member:${imageTag}'
+          // Admin on its own WhatBox address; /admin on site domains becomes a 404 (see apps/member/server.mjs).
+          env: [
+            { name: 'ADMIN_HOST', value: adminHost }
+            { name: 'SITE_ADMIN', value: keepSiteAdmin ? 'on' : 'off' }
+          ]
           resources: { cpu: json('0.25'), memory: '0.5Gi' }
           probes: [ { type: 'Liveness', httpGet: { path: '/healthz', port: 8080 }, periodSeconds: 30 } ]
         }

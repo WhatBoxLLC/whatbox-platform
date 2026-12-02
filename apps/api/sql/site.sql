@@ -261,8 +261,10 @@ CREATE TABLE IF NOT EXISTS traffic_referrers (
 );
 -- Start the active-member history from what we already know: each member's last active day.
 -- Imported members count only once they have used the new site.
+-- Dashboard days are US Central (REPORT_TIME_ZONE in core analytics.ts), so the backfill files each member
+-- under their last active day in Central time too.
 INSERT INTO member_days (day, member_id)
-  SELECT (last_active_at AT TIME ZONE 'UTC')::date, id FROM members
+  SELECT (last_active_at AT TIME ZONE 'America/Chicago')::date, id FROM members
   WHERE NOT (doc ? 'imported') OR last_active_at > (doc->'imported'->>'at')::timestamptz
   ON CONFLICT DO NOTHING;
 
@@ -309,6 +311,14 @@ CREATE TABLE IF NOT EXISTS member_sign_ins (
   n          integer NOT NULL DEFAULT 1,
   PRIMARY KEY (day, member_id)
 );
+
+-- The member_days backfill above used to file by UTC day, so members last active after 6 PM Central (7 PM in
+-- summer) were counted as active "tomorrow". Remove those rows: a day after their last activity, with no sign-in that day.
+DELETE FROM member_days d USING members m
+  WHERE d.member_id = m.id
+    AND d.day = (m.last_active_at AT TIME ZONE 'UTC')::date
+    AND d.day > (m.last_active_at AT TIME ZONE 'America/Chicago')::date
+    AND NOT EXISTS (SELECT 1 FROM member_sign_ins s WHERE s.member_id = d.member_id AND s.day = d.day);
 
 -- Fake-profile checks: the same photo on two accounts (picture fingerprint), and each gender's usual likes per day.
 -- A re-saved copy differs in a few bits, so candidates share any one of the four 16-bit quarters, then the

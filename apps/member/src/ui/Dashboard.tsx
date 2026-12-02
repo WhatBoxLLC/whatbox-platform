@@ -1,6 +1,6 @@
 // KPI dashboard for Owner Admin (one site) and Platform Admin (every site added up).
 // Numbers come from each site's own database; traffic is WhatBox's own cookieless count of the public pages.
-import { addDays, ApiError, REPORT_TIME_ZONE_LABEL, type AdminApi, type KpiDay, type KpiDetail, type KpiMetric, type NetworkDashboard, type SiteDashboard } from '@whatbox/core';
+import { addDays, ApiError, REPORT_TIME_ZONE, REPORT_TIME_ZONE_LABEL, type AdminApi, type KpiDay, type KpiDetail, type KpiMetric, type NetworkDashboard, type SiteDashboard } from '@whatbox/core';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Modal, Platform, Pressable, ScrollView, View } from 'react-native';
 import Svg, { Line, Path } from 'react-native-svg';
@@ -365,7 +365,9 @@ function TrafficNote({ since }: { since?: string }) {
 const TITLES = Object.fromEntries(CHARTS.map((c) => [c.key, c.title])) as Record<KpiMetric, string>;
 TITLES.visits = 'Visits';
 const rangeLabel = (p: { from: string; to: string }) => (p.from === p.to ? dayLabel(p.from, true) : `${dayLabel(p.from)} to ${dayLabel(p.to, true)}`);
-const timeLabel = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+// Shown in the same time zone the dashboard days use, so a time in "Today" always falls on today.
+const timeLabel = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: REPORT_TIME_ZONE });
+const dateLabel = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: REPORT_TIME_ZONE });
 
 function Sheet({ title, sub, onClose, children, nav, hidden }: { title: string; sub?: string; onClose: () => void; children: ReactNode; nav?: ReactNode; hidden?: boolean }) {
   const t = useTheme();
@@ -483,6 +485,7 @@ function PeopleList({ d, onOpenMember }: { d: KpiDetail; onOpenMember?: (id: str
           <View style={{ flex: 1, gap: 2 }}>
             <Txt bold size={15} color={onOpenMember ? t.accent : undefined}>{`${p.displayName}${p.age ? `, ${p.age}` : ''}`}</Txt>
             <Txt sub size={13}>{[p.city, when(p)].filter(Boolean).join(' · ')}</Txt>
+            <Txt sub size={13}>{[p.contact || `ID ${p.id}`, d.metric !== 'signups' ? `Joined ${dateLabel(p.createdAt)}` : ''].filter(Boolean).join(' · ')}</Txt>
           </View>
           <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: 200 }}>
             {p.imported ? <Badge label="Imported" /> : null}

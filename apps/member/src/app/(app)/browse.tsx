@@ -1,5 +1,5 @@
 import { agesLabel, COUPLE_MIXES, coupleLabel, GENDERS, tierFor, type MemberCard, type SearchFilters, type SearchResult } from '@whatbox/core';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { awayLabel, DISTANCE_STEPS, distanceLabel } from '../../lib/distance';
@@ -34,7 +34,12 @@ export default function Browse() {
     seeking: me!.member.seeking, ageMin: me!.member.ageMin, ageMax: me!.member.ageMax, withinMiles: me!.member.maxMiles === undefined ? 50 : me!.member.maxMiles, withPhoto: true, onlineNow: false, everyone: !!me!.member.showEveryone, sort: 'recent', page: 1, pageSize: 12, fields: {},
   }), [me]);
   const key = keptKey(site.id, me!.member.id);
-  const [filters, setFilters] = useState<SearchFilters>(() => keptFilters(key) ?? defaults());
+  // "N online now" on the home page links here with ?online=1: the member's own filters, narrowed to who's online.
+  const { online } = useLocalSearchParams<{ online?: string }>();
+  const [filters, setFilters] = useState<SearchFilters>(() => {
+    const f = keptFilters(key) ?? defaults();
+    return online === '1' ? { ...f, onlineNow: true, page: 1 } : f;
+  });
   const [draft, setDraft] = useState(filters);
   // Ages are typed as text so a box can be empty while you type; they're checked when you search.
   const [ageFrom, setAgeFrom] = useState(String(filters.ageMin ?? ''));

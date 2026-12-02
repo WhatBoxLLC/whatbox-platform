@@ -4,7 +4,7 @@ import type { OutreachNorm } from './fake-profile';
 import type { AiLesson, SharedPattern } from './teach';
 import type { OwnerAccount,
   AdminUser, AiCallerPatch, AiCallerRow, AiOverview, AuditEntry, Campaign, MailSend, MailSendStatus, MemberStatus, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost, Block, Favorite, MemberEvent, Pass, ContactOptIn, ContentPage, Gender, Like, Member, Message, ModerationItem,
-  Photo, PhotoRating, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, TrafficHit, KpiDetailRaw, KpiMetric, UsageKind, VerificationChallenge, View,
+  Photo, PhotoRating, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, SitePulseRaw, TrafficHit, KpiDetailRaw, KpiMetric, UsageKind, VerificationChallenge, View,
 } from './types';
 
 export interface AdminSession { token: string; adminId: string; expiresAt: string; createdAt?: string; lastUsedAt?: string }
@@ -253,6 +253,9 @@ export interface SiteRepo {
   noteSignIn(memberId: string, day: string): Promise<void>; // per member per day, for the sign-ins drill-down
   // The rows behind one number, from fromDay to toDay inclusive, at most `limit` of them.
   kpiDetail(metric: KpiMetric, fromDay: string, toDay: string, limit: number): Promise<KpiDetailRaw>;
+
+  /** Site-wide totals for the member home page's "since your last visit" card (SitePulse). excludeId is the viewer. */
+  pulse(sinceIso: string, onlineSinceIso: string, excludeId: string): Promise<SitePulseRaw>;
 
   // admin stats
   stats(nowIso: string): Promise<{

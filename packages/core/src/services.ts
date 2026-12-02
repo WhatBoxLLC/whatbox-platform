@@ -27,17 +27,22 @@ import { systemClock } from './repo';
 import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
-  ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals,
+  onlineWindowMs, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals,
 } from './rules';
 import type {
   AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
   ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
   PhotoKind, PhotoRating, PhotoView, TakedownInput, TakedownMatch, TakedownRequest, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
-  Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, KpiDetail, KpiMetric, EventView, ProfileEvent, RsvpStatus, SiteEvent, MemberHome, MyStats, NewsItem, NewsPost,
+  Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, KpiDetail, KpiMetric, EventView, ProfileEvent, RsvpStatus, SiteEvent, MemberHome, MyStats, NewsItem, NewsPost, SitePulse, SitePulseRaw,
   AiCallerPatch, AiOverview,
   AdminGroupRow, Group, GroupChat, GroupChatAccess, GroupJoinRequest, GroupMembership, GroupPost, GroupPostView, GroupRole, GroupRosterRow, GroupSettings, GroupSummary, GroupView, PublicGroup,
 } from './types';
+
+/** A break this long starts a new visit (see Member.prevVisitAt). */
+const VISIT_BREAK_MS = 30 * 60_000;
+/** Below this many site events in the "since your last visit" window, the home page widens it. */
+const PULSE_MIN_EVENTS = 5;
 
 export interface PlatformDeps {
   control: ControlRepo;
@@ -644,7 +649,10 @@ export class Platform {
     // touch activity at most once a minute, and note each day they use the site
     const today = reportDay(this.now());
     const newDay = reportDay(me.lastActiveAt) !== today;
-    if (newDay || this.now().getTime() - Date.parse(me.lastActiveAt) > 60_000) {
+    const idle = this.now().getTime() - Date.parse(me.lastActiveAt);
+    if (newDay || idle > 60_000) {
+      // Back after a break: remember where the last visit ended, for "since your last visit" on the home page.
+      if (idle >= VISIT_BREAK_MS) me.prevVisitAt = me.lastActiveAt;
       me.lastActiveAt = this.iso();
       await repo.saveMember(me);
       if (newDay) await repo.markActive(me.id, today).catch(() => {});
@@ -965,7 +973,7 @@ export class Platform {
         id: m.id, displayName: m.displayName, age: ageFromBirthYear(m.birthYear, now), city: m.city, region: m.region,
         country: m.country || 'US', place: placeLabel(m),
         miles: ctx.me.lat || ctx.me.lng ? Math.round(milesBetween(ctx.me, m)) : null,
-        online: now.getTime() - Date.parse(m.lastActiveAt) < ONLINE_WINDOW_MS,
+        online: now.getTime() - Date.parse(m.lastActiveAt) < onlineWindowMs(ctx.site),
         photoCount: mine.filter((p) => p.kind !== 'private').length,
         mainPhoto: main ? this.photoView(ctx, main, { owner: false }) : undefined,
         headline: this.headline(ctx.site, m),
@@ -1394,7 +1402,7 @@ export class Platform {
       genders: couples ? undefined : want.seeking,
       birthYearMin: couples ? undefined : year - ageMax,
       birthYearMax: couples ? undefined : year - ageMin,
-      activeSince: f.onlineNow ? new Date(now.getTime() - ONLINE_WINDOW_MS).toISOString() : undefined,
+      activeSince: f.onlineNow ? new Date(now.getTime() - onlineWindowMs(ctx.site)).toISOString() : undefined,
       bbox,
       onlyComplete: true,
     });
@@ -1602,7 +1610,35 @@ export class Platform {
   async home(ctx: MemberCtx): Promise<MemberHome> {
     this.requireComplete(ctx);
     const news = await this.newsFor(ctx);
-    return { news: news.slice(0, HOME_NEWS_LIMIT), moreNews: Math.max(0, news.length - HOME_NEWS_LIMIT), stats: await this.myStats(ctx) };
+    const [stats, pulse] = await Promise.all([this.myStats(ctx), this.sitePulse(ctx).catch(() => undefined)]);
+    return { news: news.slice(0, HOME_NEWS_LIMIT), moreNews: Math.max(0, news.length - HOME_NEWS_LIMIT), stats, ...(pulse ? { pulse } : {}) };
+  }
+
+  /**
+   * What happened on the whole site since this member's last visit, so a quiet evening still shows a living site.
+   * Real totals only: no names, no faces, nothing made up. A visit under a day ago shows the last 24 hours, one over
+   * a month ago (or none yet) the last 30 days (7 for a brand-new member). When the window is nearly empty it widens
+   * to 7, then 30 days, and the label says so.
+   */
+  private async sitePulse(ctx: MemberCtx): Promise<SitePulse> {
+    const now = this.now().getTime();
+    const DAY = 86_400_000;
+    const onlineMs = onlineWindowMs(ctx.site);
+    const onlineSince = new Date(now - onlineMs).toISOString();
+    const prev = ctx.me.prevVisitAt ? Date.parse(ctx.me.prevVisitAt) : NaN;
+    const brandNew = now - Date.parse(ctx.me.createdAt) < 2 * DAY;
+    let window: SitePulse['window'];
+    let since: number;
+    if (Number.isNaN(prev)) [window, since] = brandNew ? ['week', now - 7 * DAY] : ['month', now - 30 * DAY];
+    else if (now - prev < DAY) [window, since] = ['day', now - DAY];
+    else if (now - prev > 30 * DAY) [window, since] = ['month', now - 30 * DAY];
+    else [window, since] = ['lastVisit', prev];
+    const count = (from: number) => ctx.repo.pulse(new Date(from).toISOString(), onlineSince, ctx.me.id);
+    let raw = await count(since);
+    const quiet = (r: SitePulseRaw) => r.activeMembers + r.newMembers + r.messages + r.likes < PULSE_MIN_EVENTS;
+    if (quiet(raw) && since > now - 7 * DAY) { window = 'week'; since = now - 7 * DAY; raw = await count(since); }
+    if (quiet(raw) && since > now - 30 * DAY) { window = 'month'; since = now - 30 * DAY; raw = await count(since); }
+    return { window, since: new Date(since).toISOString(), ...raw, onlineMinutes: onlineMs / 60_000 };
   }
 
   async news(ctx: MemberCtx): Promise<NewsItem[]> {
@@ -4635,6 +4671,11 @@ export class Platform {
       if (idVerification) site.settings.idVerification = validateIdSettings(idVerification, site.settings.idVerification);
       if (mode && mode !== site.settings.mode && admin.role !== 'platform') {
         throw new RuleError('forbidden', 'Only WhatBox can change a site mode.', 403);
+      }
+      if (rest.onlineMinutes !== undefined) {
+        const m = Number(rest.onlineMinutes);
+        if (!Number.isInteger(m) || m < 5 || m > 720) throw new RuleError('bad_online_minutes', 'Online time must be between 5 minutes and 12 hours.');
+        rest.onlineMinutes = m;
       }
       site.settings = { ...site.settings, ...rest, ...(mode ? { mode } : {}), membership: mergeMembership(site.settings.membership, membership) };
       if (site.settings.mode === 'sensitive') site.settings.publicTeasers = false;

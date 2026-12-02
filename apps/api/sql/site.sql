@@ -328,6 +328,8 @@ CREATE INDEX IF NOT EXISTS photos_fp2_idx ON photos (substr(doc->>'fingerprint',
 CREATE INDEX IF NOT EXISTS photos_fp3_idx ON photos (substr(doc->>'fingerprint', 9, 4)) WHERE doc->>'fingerprint' IS NOT NULL;
 CREATE INDEX IF NOT EXISTS photos_fp4_idx ON photos (substr(doc->>'fingerprint', 13, 4)) WHERE doc->>'fingerprint' IS NOT NULL;
 CREATE INDEX IF NOT EXISTS likes_at_idx ON likes (at);
+-- Member home "since your last visit": messages sent on the site in a window.
+CREATE INDEX IF NOT EXISTS messages_at_idx ON messages (at);
 
 -- "Missed by WhatBox AI": what an admin taught the checks on this site (an example, a note, words to look for).
 -- Kept per site; when a member is erased, the example is dropped from the lesson and the words and note stay.

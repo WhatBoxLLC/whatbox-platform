@@ -76,6 +76,8 @@ export interface SiteSettings {
   paymentProvider: PaymentProvider;
   paymentPlans?: Partial<Record<'paid' | 'vip', string>>; // the provider's plan id for each paid tier
   units: Units; // default for members; each member can override
+  /** A member shows as online for this many minutes after their last activity (default 60). */
+  onlineMinutes?: number;
   discover: {
     newMemberDays: number; // how long a new member gets a visibility boost
     passCooldownDays: number; // a passed profile can reappear after this
@@ -376,6 +378,9 @@ export interface Member {
   idCheck?: IdCheck;
   createdAt: string;
   lastActiveAt: string;
+  /** Where the member's previous visit ended (their last activity before a break of 30+ minutes).
+   *  Drives "since your last visit" on the home page. Never shown to other members. */
+  prevVisitAt?: string;
   /** When contacts were last sent a safety notice about this member (sent once). */
   safetyNoticeAt?: string;
 }
@@ -553,7 +558,20 @@ export interface MyStats {
   /** Shown when the paywall is on and this member can't see who viewed or liked them: the level that can. */
   upgrade?: { tier: Tier; label: string; what: string };
 }
-export interface MemberHome { news: NewsItem[]; moreNews: number; stats: MyStats }
+/** Site-wide activity for the home page, real totals only, never anyone's identity. */
+export interface SitePulse {
+  /** What the numbers cover: since the member's last visit, or a fixed window when that is too short or too long. */
+  window: 'lastVisit' | 'day' | 'week' | 'month';
+  since: string;
+  activeMembers: number; // members who used the site in the window (not counting you)
+  newMembers: number; // new accounts with a finished profile (imported members left out)
+  messages: number; // messages sent between members (held ones left out)
+  likes: number;
+  onlineNow: number; // members online now (not counting you)
+  onlineMinutes: number;
+}
+export interface SitePulseRaw { activeMembers: number; newMembers: number; messages: number; likes: number; onlineNow: number }
+export interface MemberHome { news: NewsItem[]; moreNews: number; stats: MyStats; pulse?: SitePulse }
 
 export type RsvpStatus = 'going' | 'interested';
 export interface EventRsvp { eventId: string; memberId: string; status: RsvpStatus; at: string }

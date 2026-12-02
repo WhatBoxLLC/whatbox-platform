@@ -786,6 +786,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                     <Txt sub size={15}>{[p.city, p.region].filter(Boolean).join(', ') || 'No location yet'}</Txt>
                     <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                       {data.status === 'suspended' ? <Badge label={data.suspension?.by === 'auto' ? 'Suspended automatically' : 'Suspended'} tone="alert" /> : null}
+                      {data.limited && data.status === 'active' ? <Badge label="Limited until reviewed" tone="alert" /> : null}
                       {data.status === 'deleted' ? <Badge label={`Deleted${data.purgeAt ? `, erased ${new Date(data.purgeAt).toLocaleDateString()}` : ''}`} tone="dark" /> : null}
                       {data.emailBounced ? <Badge label="Email bounced" tone="alert" /> : null}
                       {data.optedOut ? <Badge label="No emails" tone="dark" /> : null}
@@ -800,7 +801,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                 </View>
                 {done ? <Notice tone="success" icon="check">{done}</Notice> : null}
                 {data.status === 'suspended' && data.suspension ? (
-                  <Notice tone="warn">{`${data.suspension.text} ${data.suspension.by === 'auto' ? '' : `By ${data.suspension.by}, `}${new Date(data.suspension.at).toLocaleString()}.${data.suspension.reason === 'country' && data.suspension.country ? ` Reinstate if this is a real member: they can then sign in from ${countryName(data.suspension.country)} without being suspended again.` : ''}`}</Notice>
+                  <Notice tone="warn">{`${data.suspension.text} ${data.suspension.by === 'auto' ? '' : `By ${data.suspension.by}, `}${new Date(data.suspension.at).toLocaleString()}.${data.suspension.reason === 'country' && data.suspension.country ? ` Reinstate if this is a real member: they can then sign in from ${countryName(data.suspension.country)} without being suspended again.` : data.suspension.reason === 'niche' ? ' Reinstate if this is a real member: the same answers and wording won\'t suspend them again.' : ''}`}</Notice>
                 ) : null}
                 {data.allowCountries?.length ? <Txt sub size={13}>{`Allowed to sign in from ${data.allowCountries.map(countryName).join(', ')} (an admin reinstated them or marked it fine).`}</Txt> : null}
                 {suspending ? (

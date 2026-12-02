@@ -1,6 +1,6 @@
 // Talks to WhatBox AI (apps/ai), the shared photo check service. Each photo is sent once, in the
 // request body, with this site's id as the "account" so usage is counted per site. Nothing is stored there.
-import { type AiAdmin, type AiCallerPatch, type PhotoChecker, type PhotoRating, RuleError, type Site } from '@whatbox/core';
+import { type AiAdmin, type AiCallerPatch, type PhotoChecker, type PhotoRating, RuleError, type Site, type TextChecker } from '@whatbox/core';
 import { config } from './config';
 
 const TIMEOUT_MS = 20_000;
@@ -31,6 +31,17 @@ export class HttpPhotoChecker implements PhotoChecker {
   }
 }
 
+/** Gawker/fetish score for a profile text or first message on a niche site. Null when the service has no model set up. */
+export class HttpTextChecker implements TextChecker {
+  async gawker(site: Site, text: string, niche: 'dwarfism' | 'disability') {
+    const r = await call<{ gawker?: { checked: boolean; score: number; category: string; cues: string[] } }>(
+      `/v1/text/check?account=${encodeURIComponent(site.id)}`, config.aiApiKey, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, niche }),
+      });
+    return r.gawker?.checked ? { score: r.gawker.score, category: r.gawker.category, cues: r.gawker.cues ?? [] } : null;
+  }
+}
+
 export class HttpAiAdmin implements AiAdmin {
   url = config.aiUrl;
   private json = (method: string, body?: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -40,10 +51,11 @@ export class HttpAiAdmin implements AiAdmin {
   replaceKey(id: string) { return call<Awaited<ReturnType<AiAdmin['replaceKey']>>>(`/v1/admin/callers/${encodeURIComponent(id)}/key`, config.aiAdminKey, this.json('POST')); }
 }
 
-export function createAiClients(): { photoChecker?: PhotoChecker; aiAdmin?: AiAdmin } {
+export function createAiClients(): { photoChecker?: PhotoChecker; textChecker?: TextChecker; aiAdmin?: AiAdmin } {
   if (!config.aiUrl) return {};
   return {
     photoChecker: config.aiApiKey ? new HttpPhotoChecker() : undefined,
+    textChecker: config.aiApiKey ? new HttpTextChecker() : undefined,
     aiAdmin: config.aiAdminKey ? new HttpAiAdmin() : undefined,
   };
 }

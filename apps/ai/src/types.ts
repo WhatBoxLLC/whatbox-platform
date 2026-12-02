@@ -50,4 +50,18 @@ export interface Engines {
   readText(jpeg: Buffer): Promise<string>;
   /** 0 to 1: how professional the photo looks, with short visible cues. Null when no vision model is set up. */
   proLook(jpeg: Buffer): Promise<{ score: number; cues: string[] } | null>;
+  /** 0 to 1: how likely a dating-profile text or message is from a gawker or fetish account for the given niche.
+   *  Null when no language model is set up. */
+  gawkerLook(text: string, niche: Niche): Promise<GawkerLook | null>;
+}
+
+export type Niche = 'dwarfism' | 'disability';
+export type GawkerCategory = 'none' | 'gawker' | 'fetish' | 'slur' | 'couple_third';
+export interface GawkerLook { score: number; category: GawkerCategory; cues: string[] }
+
+/** What a caller gets back for one text. Nothing in it is stored by WhatBox AI. */
+export interface TextResult {
+  id: string;
+  gawker: { checked: boolean; score: number; category: GawkerCategory; cues: string[] };
+  ms: number;
 }

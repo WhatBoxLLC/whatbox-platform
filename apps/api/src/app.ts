@@ -4,7 +4,7 @@ import {
   Param, Patch, Post, Put, Query, Req, UploadedFile, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { normalizeImage } from './photos';
+import { fingerprint, normalizeImage } from './photos';
 import { safeReturnUrl } from './payments';
 import { type ActivityKind, type Campaign, type MemberStatus, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type NewsPost, type Tier, type Group, type GroupRole } from '@whatbox/core';
 import type { Request, Response } from 'express';
@@ -200,7 +200,8 @@ export class MeController extends SiteScoped {
     const ctx = await this.ctx(r);
     if (!file?.buffer?.length) throw new RuleError('no_file', 'Choose a photo to upload.');
     const img = await normalizeImage(file.buffer);
-    return this.p.addPhoto(ctx, { kind: b.kind as PhotoKind, rating: b.rating as PhotoRating, file: img, consent: b.consent === 'true' });
+    const fp = await fingerprint(img.data).catch(() => undefined);
+    return this.p.addPhoto(ctx, { kind: b.kind as PhotoKind, rating: b.rating as PhotoRating, file: img, consent: b.consent === 'true', fingerprint: fp });
   }
   @Patch('photos/:id') async updPhoto(@Req() r: Request, @Param('id') id: string, @Body() b: any) {
     return this.p.updatePhoto(await this.ctx(r), id, { kind: b.kind, rating: b.rating, consent: b.consent === true });

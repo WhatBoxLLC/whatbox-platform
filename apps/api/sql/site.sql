@@ -309,3 +309,12 @@ CREATE TABLE IF NOT EXISTS member_sign_ins (
   n          integer NOT NULL DEFAULT 1,
   PRIMARY KEY (day, member_id)
 );
+
+-- Fake-profile checks: the same photo on two accounts (picture fingerprint), and each gender's usual likes per day.
+-- A re-saved copy differs in a few bits, so candidates share any one of the four 16-bit quarters, then the
+-- app keeps those within a few bits (fake-profile.ts sameFingerprint).
+CREATE INDEX IF NOT EXISTS photos_fp1_idx ON photos (substr(doc->>'fingerprint', 1, 4)) WHERE doc->>'fingerprint' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS photos_fp2_idx ON photos (substr(doc->>'fingerprint', 5, 4)) WHERE doc->>'fingerprint' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS photos_fp3_idx ON photos (substr(doc->>'fingerprint', 9, 4)) WHERE doc->>'fingerprint' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS photos_fp4_idx ON photos (substr(doc->>'fingerprint', 13, 4)) WHERE doc->>'fingerprint' IS NOT NULL;
+CREATE INDEX IF NOT EXISTS likes_at_idx ON likes (at);

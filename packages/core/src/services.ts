@@ -4,6 +4,7 @@ import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, placeLabel, unitsForCountry } from './geo';
 import { countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
+import { OUTREACH_WATCH_DAYS, type OutreachNorm, outreachLimit, photoLook, PRO_PHOTO_SCORE } from './fake-profile';
 import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShowsTo } from './news';
 import { takedownLookups, takedownSpamHints } from './takedown';
 import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
@@ -397,6 +398,87 @@ export class Platform {
       await this.deps.control.audit({ id: randomId('aud_'), at: this.iso(), actorId: 'system', actorEmail: 'Automatic rule', siteId: site.id, action: 'member.auto_suspend', target: member.id, detail: `signed in from ${countryName(country)} (${country})` });
     } catch (e) { console.error('[audit] write failed', (e as Error).message); }
     this.changed();
+  }
+
+  // ---------------- Fake-profile hints (fake-profile.ts) ----------------
+
+  private likeNormCache = new Map<string, { at: number; norms: OutreachNorm[] }>();
+  /** Each gender's usual likes per day on this site over the last 30 days. Cached for 6 hours per site. */
+  private async likeNorms(site: Site, repo: SiteRepo): Promise<OutreachNorm[]> {
+    const hit = this.likeNormCache.get(site.id);
+    const now = this.now().getTime();
+    if (hit && now - hit.at < 6 * 3_600_000) return hit.norms;
+    const norms = await repo.likeNorms(new Date(now - 30 * 86_400_000).toISOString()).catch(() => [] as OutreachNorm[]);
+    this.likeNormCache.set(site.id, { at: now, norms });
+    return norms;
+  }
+
+  /**
+   * A new account (first OUTREACH_WATCH_DAYS days) that likes or first-messages far more people in 24 hours
+   * than is usual for its gender on this site. Liking back someone who liked them first, and replying, don't
+   * count: a popular new member answering their inbox is normal. Keeps the biggest burst; never blocks anything.
+   */
+  private async checkOutreach(ctx: MemberCtx) {
+    try {
+      const now = this.now();
+      const age = now.getTime() - Date.parse(ctx.me.createdAt);
+      if (!(age >= 0 && age <= OUTREACH_WATCH_DAYS * 86_400_000)) return;
+      const since = new Date(now.getTime() - 86_400_000).toISOString();
+      const { usual, limit } = outreachLimit(ctx.me.gender, await this.likeNorms(ctx.site, ctx.repo));
+      const likes = (await ctx.repo.listLikesFrom(ctx.me.id)).filter((l) => l.at >= since);
+      const sent = await ctx.repo.listMessagesFromSince(ctx.me.id, since);
+      if (likes.length + new Set(sent.map((m) => m.toId)).size < limit) return; // cheap way out for nearly everyone
+      const likedMeAt = new Map((await ctx.repo.listLikesTo(ctx.me.id)).map((l) => [l.fromId, l.at]));
+      const people = new Set(likes.filter((l) => !(likedMeAt.has(l.toId) && likedMeAt.get(l.toId)! <= l.at)).map((l) => l.toId));
+      // first messages: conversations whose earliest message is theirs, sent in the last 24 hours
+      const first = new Map<string, { fromMe: boolean; at: string }>();
+      for (const m of (await ctx.repo.listMessagesInvolving(ctx.me.id)).sort((a, b) => a.at.localeCompare(b.at))) {
+        const other = m.fromId === ctx.me.id ? m.toId : m.fromId;
+        if (!first.has(other)) first.set(other, { fromMe: m.fromId === ctx.me.id, at: m.at });
+      }
+      for (const [other, f] of first) if (f.fromMe && f.at >= since) people.add(other);
+      const prev = ctx.me.risk?.outreach;
+      if (people.size < limit || (prev && prev.people >= people.size)) return;
+      const m = await ctx.repo.getMember(ctx.me.id);
+      if (!m) return;
+      m.risk = { ...m.risk, outreach: { at: this.iso(), people: people.size, usual, limit, gender: m.gender, accountDay: Math.floor(age / 86_400_000) + 1 } };
+      await this.checkRisk(ctx.site, ctx.repo, m);
+      await ctx.repo.saveMember(m);
+      ctx.me.risk = m.risk;
+    } catch (e) { console.error('[outreach]', ctx.site.id, (e as Error).message); }
+  }
+
+  /** Re-reads a member's photos: how many look professional, and how many other accounts here use one of them.
+   *  Returns those other accounts. */
+  private async refreshPhotoHints(site: Site, repo: SiteRepo, memberId: string): Promise<string[]> {
+    const m = await repo.getMember(memberId);
+    if (!m) return [];
+    const photos = await repo.listPhotos(memberId);
+    const others = new Set<string>();
+    for (const p of photos) {
+      if (!p.fingerprint) continue;
+      for (const q of await repo.findPhotosByFingerprint(p.fingerprint)) if (q.memberId !== memberId) others.add(q.memberId);
+    }
+    const look = photoLook(photos);
+    const reused = others.size || undefined;
+    if (JSON.stringify(look) === JSON.stringify(m.risk?.photos) && reused === m.risk?.photoReused) return [...others];
+    m.risk = { ...m.risk, photos: look, photoReused: reused };
+    await this.checkRisk(site, repo, m);
+    await repo.saveMember(m);
+    return [...others];
+  }
+
+  /** After a photo is added or removed: this member's photo hints, and those of any account sharing the photo. */
+  private async fakeHintsAfterPhotoChange(ctx: MemberCtx, fingerprint?: string) {
+    try {
+      const others = new Set(await this.refreshPhotoHints(ctx.site, ctx.repo, ctx.me.id));
+      // a removed photo no longer counts against the accounts it matched
+      if (fingerprint) for (const q of await ctx.repo.findPhotosByFingerprint(fingerprint)) others.add(q.memberId);
+      others.delete(ctx.me.id);
+      for (const id of others) await this.refreshPhotoHints(ctx.site, ctx.repo, id);
+      const me = await ctx.repo.getMember(ctx.me.id);
+      if (me) ctx.me.risk = me.risk;
+    } catch (e) { console.error('[photo hints]', ctx.site.id, (e as Error).message); }
   }
 
   /** Puts a member in the moderation queue when their review flags are new. Saves the item, not the member. */
@@ -1072,7 +1154,7 @@ export class Platform {
     }
   }
 
-  async addPhoto(ctx: MemberCtx, input: { kind: PhotoKind; rating?: PhotoRating; url?: string; tone?: [string, string]; file?: { data: Uint8Array; contentType: string }; consent?: boolean }) {
+  async addPhoto(ctx: MemberCtx, input: { kind: PhotoKind; rating?: PhotoRating; url?: string; tone?: [string, string]; file?: { data: Uint8Array; contentType: string }; consent?: boolean; /** picture fingerprint from the API */ fingerprint?: string }) {
     const marked = input.rating ?? 'safe';
     let rating = marked;
     const existing = await ctx.repo.listPhotos(ctx.me.id);
@@ -1124,12 +1206,15 @@ export class Platform {
       url: blobKey ? undefined : input.url, blobKey, tone: input.tone, sort: Date.now(), createdAt: this.iso(),
       ...(consent ? { consent } : {}),
       ...(ai ? { aiRating: ai.rating } : {}), ...(aiFlags.length ? { aiFlags } : {}),
+      ...(ai?.pro ? { aiPro: ai.pro } : {}),
+      ...(input.fingerprint && /^[0-9a-f]{16}$/.test(input.fingerprint) ? { fingerprint: input.fingerprint } : {}),
     };
     await ctx.repo.savePhoto(photo);
     const reasons = ['new upload', ...aiFlags];
     if (ai && ai.rating !== marked) reasons.push(`WhatBox AI rated it ${ai.rating}`);
     if (aiNote) reasons.push(aiNote);
     if (passed) reasons.push('passed WhatBox AI');
+    if (ai?.pro && ai.pro.score >= PRO_PHOTO_SCORE) reasons.push('looks professionally shot');
     // Passed photos are recorded as already approved, so admins can still find and remove them later.
     await ctx.repo.saveModeration({
       id: randomId('mod_'), kind: 'photo', refId: photo.id, memberId: ctx.me.id,
@@ -1137,6 +1222,7 @@ export class Platform {
       reasons, status: passed ? 'approved' : 'pending', createdAt: this.iso(),
       ...(passed ? { decidedAt: this.iso(), decidedBy: 'WhatBox AI' } : {}),
     });
+    await this.fakeHintsAfterPhotoChange(ctx, photo.fingerprint);
     this.changed();
     return this.myProfile(ctx);
   }
@@ -1186,6 +1272,7 @@ export class Platform {
     if (!p || p.memberId !== ctx.me.id) throw new RuleError('not_found', 'Photo not found.', 404);
     await ctx.repo.deletePhoto(id);
     if (p.blobKey) await this.deps.photos?.delete(ctx.site, p.blobKey);
+    await this.fakeHintsAfterPhotoChange(ctx, p.fingerprint);
     this.changed();
     return this.myProfile(ctx);
   }
@@ -1872,6 +1959,7 @@ export class Platform {
     const vip = on && this.isPriority(ctx);
     if (on) await ctx.repo.addLike({ fromId: ctx.me.id, toId: id, at: this.iso(), vip: vip || undefined });
     else await ctx.repo.removeLike(ctx.me.id, id);
+    if (on) await this.checkOutreach(ctx);
     this.changed();
     const mutual = on && (await ctx.repo.listLikesFrom(id)).some((l) => l.toId === ctx.me.id);
     if (on) {
@@ -2326,6 +2414,7 @@ export class Platform {
       senderTier: this.tierOf(ctx.me),
     };
     await ctx.repo.saveMessage(msg);
+    if (!thread.length) await this.checkOutreach(ctx);
     // Niche wording (fetish, couples looking for a "third") doesn't hold the message: it puts the sender up for review.
     for (const f of textFlags(ctx.site, body, `Message to ${other.displayName}`)) await flagMember(ctx.repo, ctx.me.id, f, this.iso());
     if (!screen.hold) this.emit(ctx, other.id, { type: 'message', fromId: ctx.me.id });

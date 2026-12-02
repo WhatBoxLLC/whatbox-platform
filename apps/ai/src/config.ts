@@ -9,6 +9,10 @@ export const config = {
   contentSafetyKey: process.env.CONTENT_SAFETY_KEY ?? '',
   visionEndpoint: process.env.VISION_ENDPOINT ?? '',
   visionKey: process.env.VISION_KEY ?? '',
+  // Azure OpenAI vision model for the "professional photo" score. Optional: without it that check is skipped.
+  openaiEndpoint: process.env.OPENAI_ENDPOINT ?? '',
+  openaiKey: process.env.OPENAI_KEY ?? '',
+  openaiDeployment: process.env.OPENAI_DEPLOYMENT ?? 'gpt-4.1-mini',
   // Platform Admin uses this to list callers and add new ones. From Key Vault in Azure.
   adminKey: process.env.AI_ADMIN_KEY ?? '',
   // The dating platform's own key. Registered as the "whatbox-dating" caller (not billed) on start.

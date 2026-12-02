@@ -1,6 +1,7 @@
 // WhatBox AI HTTP API. Plain node:http, no framework: a handful of routes.
 //
 //   POST /v1/photos/check            caller key   photo in the body -> rating + contact info found
+//                                                 (?checks=adult,contact,pro adds the professional-photo score)
 //   GET  /v1/usage?month=YYYY-MM     caller key   the caller's own counts for the month
 //   GET  /v1/admin/callers?month=    admin key    every caller, usage and bill estimate
 //   POST /v1/admin/callers           admin key    add a caller; returns its key once
@@ -108,8 +109,8 @@ export function createHandler(deps: Deps) {
       const account = (url.searchParams.get('account') ?? '').slice(0, 64);
       if (account && !/^[A-Za-z0-9_.-]+$/.test(account)) throw new HttpError(400, 'bad_account', 'account may use letters, digits, dot, dash and underscore.');
       const checks = (url.searchParams.get('checks') ?? 'adult,contact').split(',');
-      const want = { adult: checks.includes('adult'), contact: checks.includes('contact') };
-      if (!want.adult && !want.contact) throw new HttpError(400, 'bad_checks', 'checks must include adult, contact or both.');
+      const want = { adult: checks.includes('adult'), contact: checks.includes('contact'), pro: checks.includes('pro') };
+      if (!want.adult && !want.contact && !want.pro) throw new HttpError(400, 'bad_checks', 'checks must include adult, contact, pro or a mix.');
       let body = await readBody(req, Math.ceil(MAX_BYTES * 1.4));
       if ((req.headers['content-type'] ?? '').startsWith('application/json')) {
         try { body = Buffer.from(String(JSON.parse(body.toString('utf8')).imageBase64 ?? ''), 'base64'); } catch { throw new HttpError(400, 'bad_json', 'Send {"imageBase64": "..."} or the raw image bytes.'); }
@@ -119,7 +120,7 @@ export function createHandler(deps: Deps) {
         checks: 1, flaggedAdult: result.rating === 'safe' ? 0 : 1, flaggedContact: result.contact.found ? 1 : 0,
       });
       // Counts only: no image, no text read from it.
-      log(`check ${result.id} caller=${c.id} account=${account || '-'} rating=${result.rating} contact=${result.contact.kinds.join('+') || 'none'} ${result.ms}ms`);
+      log(`check ${result.id} caller=${c.id} account=${account || '-'} rating=${result.rating} contact=${result.contact.kinds.join('+') || 'none'} pro=${result.pro.checked ? result.pro.score : '-'} ${result.ms}ms`);
       return send(res, 200, result);
     }
 

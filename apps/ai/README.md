@@ -3,13 +3,18 @@
 One service, run by WhatBox in its Azure account, that every WhatBox dating site and every other
 WhatBox app uses to check photos. Outside sites and apps can use it too and are billed per photo.
 
-For each photo it answers two questions:
+For each photo it answers two questions, plus an optional third:
 
 1. **Is it adult content?** `safe`, `suggestive` (revealing clothing, suggestive poses) or `explicit`
    (nudity, sexual content). Uses Azure AI Content Safety.
 2. **Does it contain contact info?** Phone numbers, email addresses, web addresses, social handles
    (WhatsApp, Snapchat, Instagram, Telegram and others) written in the photo, and any QR code.
    Uses Azure AI Vision to read text, then the same rules the dating sites use for messages.
+3. **Does it look professionally shot?** (optional, `checks=...,pro`) A 0 to 1 score for studio,
+   model-shoot, stock or heavily retouched photos, with the cues seen ("studio lighting", "backdrop").
+   A fake-profile hint: one professional photo means little, but a profile where every photo looks
+   like a shoot often turns out fake. It judges how the photo was made, never how attractive the
+   person is. Uses an Azure OpenAI vision model (gpt-4.1-mini) at low detail.
 
 Photos are checked in memory and thrown away. WhatBox AI never stores a photo or the text read
 from it. It keeps only who called it and how many photos they checked each day.
@@ -40,7 +45,7 @@ Optional query parameters:
 
 | Parameter | Meaning |
 |---|---|
-| `checks=adult` or `checks=contact` | Run only one of the two checks. Default is both. Each photo counts once either way. |
+| `checks=adult`, `checks=contact`, `checks=adult,contact,pro` | Which checks to run. Default is `adult,contact`; add `pro` for the professional-photo score. Each photo counts once either way. |
 | `account=<id>` | Your own label for usage reports, e.g. a customer or site id. Letters, digits, `.`, `-`, `_`. |
 
 Answer:
@@ -59,6 +64,7 @@ Answer:
       { "kind": "qr", "text": "https://instagram.com/someone" }
     ]
   },
+  "pro": { "checked": true, "score": 0.86, "cues": ["studio lighting", "retouched skin"] },
   "ms": 640
 }
 ```
@@ -66,6 +72,8 @@ Answer:
 - `rating` is what to act on. `severity` is Azure's raw score (0, 2, 4 or 6) if you want your own cutoffs.
 - `contact.kinds` can include `phone`, `email`, `url`, `handle` and `qr`. `matches` shows what was
   found so a moderator can see why.
+- `pro.checked` is false when `pro` wasn't asked for, or the model declined the photo (its own
+  content filter turns down some adult photos). The other answers still come back.
 
 What the WhatBox dating sites do with the answer, as an example:
 

@@ -1,5 +1,6 @@
 // Storage interfaces. The API implements these on PostgreSQL (one database per site plus
 // a control database); the clickable preview implements them in memory.
+import type { OutreachNorm } from './fake-profile';
 import type { OwnerAccount,
   AdminUser, AiCallerPatch, AiCallerRow, AiOverview, AuditEntry, Campaign, MailSend, MailSendStatus, MemberStatus, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost, Block, Favorite, MemberEvent, Pass, ContactOptIn, ContentPage, Gender, Like, Member, Message, ModerationItem,
   Photo, PhotoRating, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, TrafficHit, KpiDetailRaw, KpiMetric, UsageKind, VerificationChallenge, View,
@@ -107,6 +108,8 @@ export interface SiteRepo {
   getPhoto(id: string): Promise<Photo | null>;
   savePhoto(p: Photo): Promise<void>;
   deletePhoto(id: string): Promise<void>;
+  /** Photos on this site with the same or a near-identical picture fingerprint (any member): sameFingerprint(). */
+  findPhotosByFingerprint(fingerprint: string): Promise<Photo[]>;
 
   // private photo access
   getAccess(ownerId: string, viewerId: string): Promise<PrivateAccess | null>;
@@ -119,6 +122,9 @@ export interface SiteRepo {
   removeLike(fromId: string, toId: string): Promise<void>;
   listLikesTo(memberId: string): Promise<Like[]>;
   listLikesFrom(memberId: string): Promise<Like[]>;
+  /** Per gender: how many people one member likes in a day, over member-days with at least one like since
+   *  sinceIso (95th percentile). The site's own norm for the fake-profile outreach check. */
+  likeNorms(sinceIso: string): Promise<OutreachNorm[]>;
   addPass(p: Pass): Promise<void>;
   setFavorite(f: Favorite, on: boolean): Promise<void>;
   listFavoritesFrom(memberId: string): Promise<Favorite[]>;
@@ -267,7 +273,7 @@ export interface PhotoStore {
 }
 
 // WhatBox AI photo check (adult content, contact info, QR codes). The photo is not kept by the service.
-export interface PhotoCheck { rating: PhotoRating; contactKinds: string[] }
+export interface PhotoCheck { rating: PhotoRating; contactKinds: string[]; /** professional-photo score, when WhatBox AI ran it */ pro?: { score: number; cues: string[] } }
 export interface PhotoChecker {
   check(site: Site, data: Uint8Array): Promise<PhotoCheck>;
 }

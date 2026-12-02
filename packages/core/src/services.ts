@@ -13,6 +13,7 @@ import { autoSuspendKey, autoSuspendReasons, excerpt, LIMITING_FLAGS, memberFlag
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import { normalizeFieldValue } from './seed';
 import { profileCompletion } from './completion';
+import { reachSettings, reachStats, reachStyleOf, reachStyleView, REACH_WINDOW_DAYS, validateReachSettings, type ReachStats } from './reach-style';
 import { idCheckView, idRef, idSettings, idTriesLeft, isIdVerified, parseIdRef, type IdCheck, type IdResult, type IdVerifier, type IdVerificationSettings } from './id-check';
 import {
   buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
@@ -206,6 +207,8 @@ function normalizeTarget(channel: 'email' | 'phone', raw: string): string {
 export class Platform {
   private keys: KeyProvider;
   private clock: Clock;
+  /** Reach-out stats per site member, recomputed at most every 30 minutes. */
+  private reachCache = new Map<string, { at: number; stats: ReachStats }>();
 
   constructor(private deps: PlatformDeps) {
     this.keys = deps.keys ?? new DevKeyProvider('dev-only-master-key');
@@ -1508,7 +1511,34 @@ export class Platform {
       favoritedByMe: !preview && (await ctx.repo.listFavoritesFrom(ctx.me.id)).some((f) => f.toId === m.id),
       canMessage: !lock,
       messageLockReason: lock,
+      ...(!preview && m.id !== ctx.me.id && reachSettings(ctx.site).enabled ? this.reachStyleField(ctx.site, await this.reachStatsFor(ctx.site, ctx.repo, m)) : {}),
     };
+  }
+
+  /** Admins always see the counts, and the style it would show even while the site has it off. */
+  private async adminReach(site: Site, repo: SiteRepo, m: Member): Promise<NonNullable<AdminMemberProfile['reach']>> {
+    const stats = await this.reachStatsFor(site, repo, m);
+    const style = reachStyleView(reachStyleOf(stats, reachSettings(site)));
+    return { ...(style ? { style } : {}), stats, enabled: reachSettings(site).enabled };
+  }
+
+  private reachStyleField(site: Site, stats: ReachStats) {
+    const style = reachStyleView(reachStyleOf(stats, reachSettings(site)));
+    return style ? { reachStyle: style } : {};
+  }
+
+  private async reachStatsFor(site: Site, repo: SiteRepo, m: Member): Promise<ReachStats> {
+    const key = `${site.id}:${m.id}`, nowMs = this.now().getTime();
+    const hit = this.reachCache.get(key);
+    if (hit && nowMs - hit.at < 30 * 60_000) return hit.stats;
+    const since = new Date(nowMs - REACH_WINDOW_DAYS * 86_400_000).toISOString();
+    const [likesFrom, likesTo, passes, messages] = await Promise.all([
+      repo.listLikesFrom(m.id), repo.listLikesTo(m.id), repo.listPassesFrom(m.id, since), repo.listMessagesInvolving(m.id),
+    ]);
+    const stats = reachStats({ memberId: m.id, createdAt: m.createdAt, now: this.now(), likesFrom, likesTo, passes, messages });
+    if (this.reachCache.size > 5000) this.reachCache.clear();
+    this.reachCache.set(key, { at: nowMs, stats });
+    return stats;
   }
 
   // ---------------- Events ----------------
@@ -3480,6 +3510,7 @@ export class Platform {
       ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
       ...(m.risk?.allowCountries?.length ? { allowCountries: m.risk.allowCountries } : {}),
       ...(m.idCheck && idSettings(site).enabled ? { idCheck: await this.adminIdCheckView(site, repo, m, m.idCheck) } : {}),
+      reach: await this.adminReach(site, repo, m),
     };
   }
 
@@ -4630,8 +4661,9 @@ export class Platform {
       site.theme = { ...site.theme, ...patch.theme };
     }
     if (patch.settings) {
-      const { membership, mode, googleTags, idVerification, ...rest } = patch.settings;
+      const { membership, mode, googleTags, idVerification, reachStyle, ...rest } = patch.settings;
       if (googleTags) site.settings.googleTags = validateGoogleTags(googleTags, site.settings.googleTags);
+      if (reachStyle) site.settings.reachStyle = validateReachSettings(reachStyle, site.settings.reachStyle);
       if (idVerification) site.settings.idVerification = validateIdSettings(idVerification, site.settings.idVerification);
       if (mode && mode !== site.settings.mode && admin.role !== 'platform') {
         throw new RuleError('forbidden', 'Only WhatBox can change a site mode.', 403);

@@ -109,6 +109,8 @@ export function seedSites(now: Date): Site[] {
         billingDescriptor: 'WBX MEMBERSHIP',
         // Demo and preview only: real sites start with groups off.
         groups: { enabled: true, freeChat: false, paidShareContact: true },
+        // Demo and preview only: real sites start with reach-out style off. Low bar so the small demo shows labels.
+        reachStyle: { enabled: true, manyOut: 5, popularIn: 25 },
       }),
       fields: [
         STATUS_FIELD,
@@ -402,6 +404,16 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
     const sam = byName('Sam');
     sam.about = "A giver at heart. more later\n\nWho I'd like to meet: Tallish, more latter";
     moderation.push({ id: 'mod_seed_profile_old', kind: 'profile', refId: sam.id, memberId: sam.id, summary: sam.about, reasons: ['contact info in profile'], status: 'pending', createdAt: t(45) });
+  }
+
+  // Reach-out style demo: Priya likes lots of people (Casts a wide net); Rosa answers most who like her (Responsive).
+  if (big) {
+    const priya = byName('Priya'), rosa = byName('Rosa');
+    const rest = members.filter((m) => m.id !== demo.id && m.id !== priya.id && m.id !== rosa.id);
+    rest.slice(0, 18).forEach((m, i) => likes.push({ fromId: priya.id, toId: m.id, at: t(300 + i * 60) }));
+    rest.slice(12, 18).forEach((m, i) => likes.push({ fromId: m.id, toId: rosa.id, at: t(900 + i * 60) }));
+    rest.slice(12, 17).forEach((m, i) => likes.push({ fromId: rosa.id, toId: m.id, at: t(500 + i * 60) }));
+    rest.slice(18, 22).forEach((m, i) => likes.push({ fromId: rosa.id, toId: m.id, at: t(400 + i * 60) }));
   }
 
   // Priya is VIP in the demo: with the paywall on, her messages stay readable for free members.

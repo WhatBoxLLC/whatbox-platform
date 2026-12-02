@@ -3,7 +3,7 @@
 import {
   ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
-  type AdminConversationRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, ID_PROVIDERS, type IdVerificationSettings,
+  type AdminConversationRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
 } from '@whatbox/core';
 import { router } from 'expo-router';
@@ -897,6 +897,15 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                   </View>
                 ) : null}
                 {data.idCheck ? <AdminIdCheck api={api} siteId={siteId} memberId={data.profile.id} c={data.idCheck} onDone={(msg) => { setDone(msg); reload(); onChanged?.(); }} /> : null}
+                {data.reach ? (
+                  <View style={{ gap: 4 }}>
+                    <Txt bold>Reach-out style{data.reach.style ? `: ${data.reach.style.label}` : ''}</Txt>
+                    <Txt sub size={14}>
+                      Last {Math.min(90, data.reach.stats.days)} days: reached out to {data.reach.stats.outreach} {data.reach.stats.outreach === 1 ? 'person' : 'people'}, reached by {data.reach.stats.incoming}, answered {data.reach.stats.answered} of them, {data.reach.stats.likesSent} likes and {data.reach.stats.passes} passes.
+                      {' '}{!data.reach.enabled ? 'Off on this site, so members see nothing.' : data.reach.style ? 'Other members see the label only, never the numbers.' : 'Not enough activity, or nothing stands out, so members see nothing.'}
+                    </Txt>
+                  </View>
+                ) : null}
                 {data.network?.countries.length ? (
                   <Txt sub size={14}>
                     Signs in from: {data.network.countries.map((c) => `${c.name} (${c.count === 1 ? 'once' : `${c.count} times`}, last ${relTime(c.lastAt)})`).join(', ')}
@@ -1910,6 +1919,7 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
         </>
       ))}
       <IdVerificationSection site={site} save={save} />
+      <ReachStyleSection site={site} save={save} />
       <GoogleTagsSection site={site} save={save} />
       {section('Site mode', (
         <ChipPicker options={['standard', 'sensitive', 'adult']} value={site.settings.mode} onChange={(v: any) => save({ settings: { mode: v } })} />
@@ -1935,6 +1945,23 @@ function IdVerificationSection({ site, save }: { site: Site; save: (p: Parameter
       <Toggle label="Browse filter" hint="Members can tick ID verified to see only verified people." value={s.browseFilter} onChange={(v) => set({ browseFilter: v })} />
       <ChipPicker label="ID company" options={ID_PROVIDERS.map((p) => p.label)} value={vendor.label} onChange={(v: string) => set({ provider: ID_PROVIDERS.find((p) => p.label === v)!.value })} />
       <Txt sub size={12}>{vendor.note}. WhatBox holds the account; checks show in this site's usage.</Txt>
+    </Card>
+  );
+}
+function ReachStyleSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
+  const s = { ...DEFAULT_REACH_STYLE, ...site.settings.reachStyle };
+  const [form, setForm] = useState({ manyOut: String(s.manyOut), popularIn: String(s.popularIn) });
+  const dirty = form.manyOut !== String(s.manyOut) || form.popularIn !== String(s.popularIn);
+  return (
+    <Card style={{ gap: 10 }}>
+      <H size={18} level={2}>Reach-out style</H>
+      <Txt sub size={14}>A friendly label on each profile from the last 90 days of likes, passes and messages on this site, so someone being liked or messaged gets a feel for the person: {Object.values(REACH_STYLES).map((x) => x.label).join(', ')}. Members never see numbers, and never see their own label. It shows only after someone has reached out to or been reached by {REACH_MIN_PEOPLE} different people, and only when something stands out.</Txt>
+      <Toggle label="Show reach-out style on profiles" hint={s.enabled ? 'On. Other members see the label under the name.' : 'Off. Admins still see it on the member page.'} value={s.enabled} onChange={(v) => save({ settings: { reachStyle: { ...s, enabled: v } } })} />
+      <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <View style={{ flex: 1, minWidth: 180 }}><Field label="Reaches out to a lot of people" value={form.manyOut} onChangeText={(v) => setForm({ ...form, manyOut: v.replace(/\D/g, '') })} keyboardType="number-pad" hint="Different people per 30 days, for Casts a wide net" /></View>
+        <View style={{ flex: 1, minWidth: 180 }}><Field label="Gets a lot of attention" value={form.popularIn} onChangeText={(v) => setForm({ ...form, popularIn: v.replace(/\D/g, '') })} keyboardType="number-pad" hint="Different people per 30 days, for Popular" /></View>
+        <SaveBar dirty={dirty} values={form} onSave={() => save({ settings: { reachStyle: { ...s, manyOut: Number(form.manyOut) || s.manyOut, popularIn: Number(form.popularIn) || s.popularIn } } })} />
+      </View>
     </Card>
   );
 }

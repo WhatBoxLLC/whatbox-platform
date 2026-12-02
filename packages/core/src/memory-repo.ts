@@ -2,6 +2,7 @@
 // snapshotted to localStorage. Each site gets its own MemorySiteRepo instance, mirroring
 // the one-database-per-site layout of production.
 import { sameFingerprint } from './fake-profile';
+import type { AiLesson, SharedPattern } from './teach';
 import { pruneNetwork } from './network-risk';
 import { addDays, reportDay, reportDayStart } from './analytics';
 import type { AdminChallenge, AdminSession, ControlRepo, MailKind, MailLogEntry, MemberCredential, MemberQuery, MemberSession, SiteRepo } from './repo';
@@ -12,19 +13,20 @@ import type { Campaign, MailSend, MailSendStatus, MemberStatus, UsageKind, Audit
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
-export interface ControlSnapshot { sites: Site[]; admins: AdminUser[]; sessions: AdminSession[]; accounts?: OwnerAccount[] }
+export interface ControlSnapshot { sites: Site[]; admins: AdminUser[]; sessions: AdminSession[]; accounts?: OwnerAccount[]; patterns?: SharedPattern[] }
 
 export class MemoryControlRepo implements ControlRepo {
   sites: Site[] = [];
   admins: AdminUser[] = [];
   sessions: AdminSession[] = [];
   accounts: OwnerAccount[] = [];
+  patterns: SharedPattern[] = [];
 
   constructor(snap?: Partial<ControlSnapshot>) {
     if (snap) Object.assign(this, clone(snap));
   }
   snapshot(): ControlSnapshot {
-    return clone({ sites: this.sites, admins: this.admins, sessions: this.sessions, accounts: this.accounts });
+    return clone({ sites: this.sites, admins: this.admins, sessions: this.sessions, accounts: this.accounts, patterns: this.patterns });
   }
   async listSites() { return clone(this.sites); }
   async getSite(id: string) { return clone(this.sites.find((s) => s.id === id) ?? null); }
@@ -47,6 +49,9 @@ export class MemoryControlRepo implements ControlRepo {
   async getAccount(id: string) { return clone(this.accounts.find((a) => a.id === id) ?? null); }
   async saveAccount(a: OwnerAccount) { this.accounts = [...this.accounts.filter((x) => x.id !== a.id), clone(a)]; }
   async deleteAccount(id: string) { this.accounts = this.accounts.filter((x) => x.id !== id); }
+  async listSharedPatterns() { return clone(this.patterns ?? []); }
+  async saveSharedPattern(p: SharedPattern) { this.patterns = [...(this.patterns ?? []).filter((x) => x.id !== p.id), clone(p)]; }
+  async deleteSharedPattern(id: string) { this.patterns = (this.patterns ?? []).filter((x) => x.id !== id); }
   async getAdmin(id: string) { return clone(this.admins.find((a) => a.id === id) ?? null); }
   async getAdminByEmail(email: string) {
     return clone(this.admins.find((a) => a.email.toLowerCase() === email.toLowerCase()) ?? null);
@@ -112,6 +117,7 @@ export interface SiteSnapshot {
   groups?: Group[]; groupMembers?: GroupMembership[]; groupPosts?: GroupPost[];
   analytics?: MemoryAnalytics;
   campaigns?: Campaign[]; mailSends?: MailSend[];
+  lessons?: AiLesson[];
 }
 export interface MemoryAnalytics {
   activeDays: string[]; // "day|memberId"
@@ -142,6 +148,7 @@ export class MemorySiteRepo implements SiteRepo {
     this.d.events ??= [];
     this.d.rsvps ??= [];
     this.d.news ??= [];
+    this.d.lessons ??= [];
     this.d.groups ??= [];
     this.d.groupMembers ??= [];
     this.d.groupPosts ??= [];
@@ -183,6 +190,8 @@ export class MemorySiteRepo implements SiteRepo {
     d.optins = d.optins.filter((x) => !pair(x.memberId, x.otherId));
     d.reports = d.reports.filter((x) => !pair(x.reporterId, x.targetId));
     d.moderation = d.moderation.filter((x) => x.memberId !== id);
+    // lessons keep the words and the note, not the erased member's example
+    d.lessons = (d.lessons ?? []).map((l) => (l.memberId === id ? { ...l, memberId: undefined, photoId: undefined, messageId: undefined, example: undefined } : l));
     d.sessions = d.sessions.filter((x) => x.memberId !== id);
     d.credentials = (d.credentials ?? []).filter((x) => x.memberId !== id);
     d.subscriptions = (d.subscriptions ?? []).filter((x) => x.memberId !== id);
@@ -366,6 +375,10 @@ export class MemorySiteRepo implements SiteRepo {
     if (r.status) this.d.rsvps.push(clone(r as EventRsvp));
   }
   async listRsvpsFor(ids: string[]) { return clone(this.d.rsvps!.filter((r) => ids.includes(r.eventId))); }
+  async listLessons() { return clone([...(this.d.lessons ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt))); }
+  async getLesson(id: string) { return clone((this.d.lessons ?? []).find((l) => l.id === id) ?? null); }
+  async saveLesson(l: AiLesson) { this.d.lessons ??= []; this.upsert(this.d.lessons, l, (x) => x.id === l.id); }
+  async deleteLesson(id: string) { this.d.lessons = (this.d.lessons ?? []).filter((l) => l.id !== id); }
   async listNews() { return clone(this.d.news!); }
   async getNews(id: string) { return clone(this.d.news!.find((p) => p.id === id) ?? null); }
   async saveNews(p: NewsPost) { this.upsert(this.d.news!, p, (x) => x.id === p.id); }

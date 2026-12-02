@@ -1,6 +1,7 @@
 // Storage interfaces. The API implements these on PostgreSQL (one database per site plus
 // a control database); the clickable preview implements them in memory.
 import type { OutreachNorm } from './fake-profile';
+import type { AiLesson, SharedPattern } from './teach';
 import type { OwnerAccount,
   AdminUser, AiCallerPatch, AiCallerRow, AiOverview, AuditEntry, Campaign, MailSend, MailSendStatus, MemberStatus, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost, Block, Favorite, MemberEvent, Pass, ContactOptIn, ContentPage, Gender, Like, Member, Message, ModerationItem,
   Photo, PhotoRating, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, TrafficHit, KpiDetailRaw, KpiMetric, UsageKind, VerificationChallenge, View,
@@ -73,6 +74,10 @@ export interface ControlRepo {
   logMail(e: MailLogEntry): Promise<void>;
   countMailSince(sinceIso: string): Promise<number>;
   findMailMessage(messageId: string): Promise<{ siteId: string; kind: MailKind } | null>;
+  // "Missed by WhatBox AI" words a platform admin shared with every site (teach.ts). No examples or members.
+  listSharedPatterns(): Promise<SharedPattern[]>;
+  saveSharedPattern(p: SharedPattern): Promise<void>;
+  deleteSharedPattern(id: string): Promise<void>;
 }
 export type MailKind = 'code' | 'admin_code' | 'campaign' | 'notice';
 export interface MailLogEntry { siteId: string; kind: MailKind; at: string; messageId?: string }
@@ -157,6 +162,11 @@ export interface SiteRepo {
   countPendingByConfidence(kind: string): Promise<Record<string, number>>;
   // Members with something waiting in the moderation queue (all of them, not just the first page), by kind.
   pendingModerationMembers(): Promise<{ memberId: string; kind: string }[]>;
+  // "Missed by WhatBox AI" lessons (teach.ts), newest first
+  listLessons(): Promise<AiLesson[]>;
+  getLesson(id: string): Promise<AiLesson | null>;
+  saveLesson(l: AiLesson): Promise<void>;
+  deleteLesson(id: string): Promise<void>;
 
   // announcement emails
   saveCampaign(c: Campaign): Promise<void>;
@@ -287,7 +297,8 @@ export interface PhotoChecker {
 // niche (dwarfism or disability). Nothing is stored by the service. Null when the check isn't set up there.
 export interface TextCheck { score: number; category: string; cues: string[] }
 export interface TextChecker {
-  gawker(site: Site, text: string, niche: 'dwarfism' | 'disability'): Promise<TextCheck | null>;
+  /** examples: what this site's admins taught (teach.ts aiExamples), so the model learns what they mean. */
+  gawker(site: Site, text: string, niche: 'dwarfism' | 'disability', examples?: { text: string; label: string; note: string }[]): Promise<TextCheck | null>;
 }
 // Platform Admin's view of the shared WhatBox AI service: every caller, usage and keys.
 export interface AiAdmin {

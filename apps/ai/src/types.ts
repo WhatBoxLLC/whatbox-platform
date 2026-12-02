@@ -55,8 +55,10 @@ export interface Engines {
   proLook(jpeg: Buffer): Promise<{ score: number; cues: string[] } | null>;
   /** 0 to 1: how likely a dating-profile text or message is from a gawker or fetish account for the given niche.
    *  Null when no language model is set up. */
-  gawkerLook(text: string, niche: Niche): Promise<GawkerLook | null>;
+  gawkerLook(text: string, niche: Niche, examples?: TextExample[]): Promise<GawkerLook | null>;
 }
+/** Something a site's moderator flagged that the checks missed, with their note. Sent by the caller with each check; never stored here. */
+export interface TextExample { text: string; label: string; note: string }
 
 export type Niche = 'dwarfism' | 'disability';
 export type GawkerCategory = 'none' | 'gawker' | 'fetish' | 'slur' | 'couple_third';

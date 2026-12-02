@@ -1,7 +1,8 @@
-# WhatBox AI: shared photo checks
+# WhatBox AI: shared photo and text checks
 
 One service, run by WhatBox in its Azure account, that every WhatBox dating site and every other
-WhatBox app uses to check photos. Outside sites and apps can use it too and are billed per photo.
+WhatBox app uses to check photos and member-written text. Outside sites and apps can use it too and
+are billed per check.
 
 For each photo it answers two questions, plus an optional third:
 
@@ -23,9 +24,14 @@ For each photo it answers two questions, plus an optional third:
 Photos are checked in memory and thrown away. WhatBox AI never stores a photo or the text read
 from it. It keeps only who called it and how many photos they checked each day.
 
+It also checks text (captions, bios, messages, usernames) for contact info, sexual wording and scam
+wording with the same rules the dating sites use. See "Check text" below.
+
 ## Plugging in another app
 
-You need two things from WhatBox: the service address and an API key. A WhatBox platform admin
+You need two things from WhatBox: the service address and an API key. The production address is
+`https://whatbox-prod-ai.politewater-1169e59a.centralus.azurecontainerapps.io`, so in the examples
+below `<whatbox-ai-address>` is `whatbox-prod-ai.politewater-1169e59a.centralus.azurecontainerapps.io`. A WhatBox platform admin
 makes the key in **Platform Admin → All sites and owners → WhatBox AI → Add an app or site**.
 The key is shown once; keep it on your server, never in a phone app or web page.
 
@@ -92,23 +98,60 @@ What the WhatBox dating sites do with the answer, as an example:
 - Sexual text found (non-adult sites): the same, hidden until a moderator approves it.
 - WhatBox AI unreachable: accept the photo and put it in the moderation queue as usual.
 
-### Check a profile text or message for gawker or fetish intent
+### Check text: captions, bios, messages, usernames
 
-For niche dating sites (people with dwarfism or disabilities), WhatBox AI scores how likely a profile
-text or message comes from a "gawker" or fetish account rather than someone looking to meet people.
-It is told that simply liking short people, or being open to dating a disabled person, is fine.
-Uses the same Azure OpenAI model as the professional-photo score; without it, `checked` is false.
+`POST /v1/text/check` runs the same text rules the WhatBox dating sites use on messages and profiles:
+
+- **Contact info:** phone numbers (also spelled out, "five five five..."), emails ("jess at gmail dot com"),
+  web addresses, social and gamer handles ("snap me jessfit22", "same name on IG", "@jess").
+- **Sexual wording:** DTF, FWB, NSA, hookups, nudes, escort, penis size. Negated wording ("no hookups")
+  and plain talk about sex or health stays clean.
+- **Scam wording:** gift cards, money transfer, crypto or investment, asking for money, payment apps,
+  common scam stories.
+- **Username** (optional): sexual names like "7in19YO" or "HornyGuy", and handles or numbers written into it.
+
+These are rules, not a language model: instant, nothing sent to Azure, and the text is never stored or logged.
 
 ```
 curl -X POST "https://<whatbox-ai-address>/v1/text/check?account=<id>" \
   -H "Authorization: Bearer wbai_your_key" -H "Content-Type: application/json" \
-  -d '{"text": "...", "niche": "dwarfism"}'
+  -d '{"text": "Love this jacket! Text me 555-867-5309, DTF", "name": "jessfit22"}'
 ```
 
-`niche` is `dwarfism` or `disability`. Answer:
-`{"id": "txt_...", "gawker": {"checked": true, "score": 0.86, "category": "fetish", "cues": ["pocket sized"]}, "ms": 640}`.
-category is `none`, `gawker`, `fetish`, `slur` or `couple_third`. Each text counts as one check.
-The text is never stored or logged.
+Send `text`, `name` or both. `text` is cut at 4,000 characters, `name` at 100. Answer:
+
+```json
+{
+  "id": "txt_3b9d0c1e7a2f4c55",
+  "flagged": true,
+  "contact": {
+    "checked": true, "found": true, "kinds": ["phone"],
+    "matches": [{ "kind": "phone", "text": "555-867-5309", "start": 26, "end": 38 }]
+  },
+  "sexualText": { "checked": true, "found": true, "labels": ["DTF"] },
+  "scam": { "checked": true, "found": false, "labels": [] },
+  "name": { "checked": true, "found": false, "sexual": null, "contactKinds": [] },
+  "gawker": { "checked": false, "score": 0, "category": "none", "cues": [] },
+  "ms": 1
+}
+```
+
+- `flagged` is true when any of contact, sexual wording, scam wording or the username found something.
+- `contact.kinds` can include `phone`, `email`, `url` and `handle`. `start` and `end` are character
+  positions in `text`, so you can blank out just the contact details and keep the rest.
+- `name.sexual` says why a username reads as sexual ("penis size and age", `the word "horny"`), or null.
+
+Each call counts as one check, like a photo. The WhatBox dating sites' own taught word patterns
+(Teach WhatBox AI) stay with each site and are not part of this check.
+
+#### Gawker or fetish intent (niche dating sites)
+
+For niche dating sites (people with dwarfism or disabilities), add `"niche": "dwarfism"` or
+`"niche": "disability"` and WhatBox AI also scores how likely the text comes from a "gawker" or fetish
+account rather than someone looking to meet people. It is told that simply liking short people, or
+being open to dating a disabled person, is fine. Uses the same Azure OpenAI model as the
+professional-photo score; without it, `gawker.checked` is false. `gawker.category` is `none`, `gawker`,
+`fetish`, `slur` or `couple_third`. The niche check needs `text`.
 
 ### Errors
 
@@ -120,7 +163,8 @@ Errors come back as `{"code": "...", "message": "..."}` with a plain-English mes
 | 403 | Your key has been turned off |
 | 413 | Photo over 10 MB |
 | 415 | Not a photo we can read |
-| 429 | Too many photos this minute (default 120 a minute per key; ask WhatBox for more) |
+| 400 | Something missing from the request, e.g. a text check with neither `text` nor `name` |
+| 429 | Too many checks this minute, photos and texts together (default 120 a minute per key; ask WhatBox for more) |
 | 502 | The check is down for a moment. Retry later, or accept the photo and review it by hand |
 
 ### Your usage
@@ -129,7 +173,7 @@ Errors come back as `{"code": "...", "message": "..."}` with a plain-English mes
 curl "https://<whatbox-ai-address>/v1/usage?month=2026-12" -H "Authorization: Bearer wbai_your_key"
 ```
 
-Returns photos checked, how many were flagged, and the bill estimate for the month (zero for
+Returns checks made (photos and texts), how many were flagged, and the bill estimate for the month (zero for
 WhatBox's own apps).
 
 ## Billing

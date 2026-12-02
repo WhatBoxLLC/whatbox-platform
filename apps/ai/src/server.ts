@@ -2,7 +2,8 @@
 //
 //   POST /v1/photos/check            caller key   photo in the body -> rating + contact info found
 //                                                 (?checks=adult,contact,pro adds the professional-photo score)
-//   POST /v1/text/check              caller key   {"text", "niche": "dwarfism"|"disability", "examples"?} -> gawker/fetish score
+//   POST /v1/text/check              caller key   {"text"?, "name"?, "niche"?, "examples"?} -> contact info, sexual wording,
+//                                                 scam wording, sexual username; with niche, also the gawker/fetish score
 //   GET  /v1/usage?month=YYYY-MM     caller key   the caller's own counts for the month
 //   GET  /v1/admin/callers?month=    admin key    every caller, usage and bill estimate
 //   POST /v1/admin/callers           admin key    add a caller; returns its key once
@@ -11,7 +12,7 @@
 //   GET  /healthz
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { checkPhoto, CheckError, MAX_BYTES } from './check';
+import { checkPhoto, checkText, CheckError, MAX_BYTES, TEXT_MAX } from './check';
 import { hashKey, hintOf, newKey } from './store';
 import type { Caller, Engines, Store, TextExample, TextResult, UsageRow } from './types';
 
@@ -131,20 +132,27 @@ export function createHandler(deps: Deps) {
       const account = (url.searchParams.get('account') ?? '').slice(0, 64);
       if (account && !/^[A-Za-z0-9_.-]+$/.test(account)) throw new HttpError(400, 'bad_account', 'account may use letters, digits, dot, dash and underscore.');
       const b = parse(await readBody(req, 64 * 1024));
-      const text = String(b.text ?? '').trim().slice(0, 4000);
+      const text = String(b.text ?? '').trim().slice(0, TEXT_MAX);
+      const name = String(b.name ?? '').trim().slice(0, 100);
       const niche = b.niche === 'disability' ? 'disability' : b.niche === 'dwarfism' ? 'dwarfism' : null;
-      if (!text) throw new HttpError(400, 'bad_text', 'Send {"text": "...", "niche": "dwarfism" | "disability"}.');
-      if (!niche) throw new HttpError(400, 'bad_niche', 'niche must be dwarfism or disability.');
+      if (!text && !name) throw new HttpError(400, 'bad_text', 'Send {"text": "..."} and/or {"name": "..."}.');
+      if (b.niche !== undefined && b.niche !== null && b.niche !== '' && !niche) throw new HttpError(400, 'bad_niche', 'niche must be dwarfism or disability, or left out.');
+      if (niche && !text) throw new HttpError(400, 'bad_text', 'The niche check needs {"text": "..."}.');
       const started = Date.now();
-      const look = await deps.engines.gawkerLook(text, niche, cleanExamples(b.examples));
+      // The rule checks are instant and cost nothing; only the niche check calls the language model.
+      const rules = checkText(text, name);
+      const look = niche ? await deps.engines.gawkerLook(text, niche, cleanExamples(b.examples)) : null;
       const result: TextResult = {
         id: 'txt_' + randomBytes(8).toString('hex'),
+        ...rules,
         gawker: look ? { checked: true, ...look } : { checked: false, score: 0, category: 'none', cues: [] },
         ms: Date.now() - started,
       };
-      await deps.store.addUsage(c.id, account, now().toISOString().slice(0, 10), { checks: 1, flaggedAdult: 0, flaggedContact: 0 });
+      await deps.store.addUsage(c.id, account, now().toISOString().slice(0, 10), {
+        checks: 1, flaggedAdult: 0, flaggedContact: rules.flagged ? 1 : 0,
+      });
       // Counts only: never the text.
-      log(`text ${result.id} caller=${c.id} account=${account || '-'} niche=${niche} gawker=${look ? look.score : '-'} ${result.ms}ms`);
+      log(`text ${result.id} caller=${c.id} account=${account || '-'} contact=${rules.contact.kinds.join('+') || 'none'} sexual=${rules.sexualText.found || rules.name.found ? 'yes' : 'no'} scam=${rules.scam.found ? 'yes' : 'no'} niche=${niche ?? '-'} gawker=${look ? look.score : '-'} ${result.ms}ms`);
       return send(res, 200, result);
     }
 

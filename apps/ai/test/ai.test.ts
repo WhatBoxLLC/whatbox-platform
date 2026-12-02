@@ -216,6 +216,36 @@ describe('HTTP API', () => {
     assert.ok(!logs.some((l) => /bucket|hiking/i.test(l)));
   });
 
+  it('checks any text for contact info, sexual wording, scam wording and usernames, without a niche', async () => {
+    const t = (body: unknown) => fetch(`${base}/v1/text/check?account=pickmyfit`, { method: 'POST', headers: { Authorization: 'Bearer wbai_platform', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    type R = { flagged: boolean; contact: { found: boolean; kinds: string[]; matches: { text: string; start: number; end: number }[] }; sexualText: { found: boolean; labels: string[] }; scam: { found: boolean; labels: string[] }; name: { checked: boolean; found: boolean; sexual: string | null; contactKinds: string[] }; gawker: { checked: boolean } };
+    const text = 'Love this jacket! Text me 555-867-5309 or snap me jessfit22, DTF tonight';
+    let r = await t({ text });
+    assert.equal(r.status, 200);
+    let j = await r.json() as R;
+    assert.equal(j.flagged, true);
+    assert.ok(j.contact.kinds.includes('phone'));
+    const m = j.contact.matches.find((x) => /867/.test(x.text))!;
+    assert.equal(text.slice(m.start, m.end), m.text);
+    assert.deepEqual(j.sexualText.labels.length > 0, true);
+    assert.equal(j.gawker.checked, false);
+    assert.equal(j.name.checked, false);
+
+    j = await (await t({ text: 'Cute outfit for brunch, no hookups please', name: 'SunnyStyle' })).json() as R;
+    assert.deepEqual([j.flagged, j.contact.found, j.sexualText.found, j.scam.found, j.name.found], [false, false, false, false, false]);
+
+    j = await (await t({ name: '7in19YO' })).json() as R;
+    assert.equal(j.name.sexual, 'penis size and age');
+    assert.equal(j.flagged, true);
+
+    j = await (await t({ text: 'Can you send me a steam gift card? I am stuck at the airport' })).json() as R;
+    assert.ok(j.scam.labels.includes('gift cards'));
+
+    assert.equal((await t({})).status, 400);
+    assert.equal((await t({ name: 'x', niche: 'dwarfism' })).status, 400);
+    assert.ok(!logs.some((l) => /jacket|867|jessfit|brunch|7in19|airport/i.test(l)));
+  });
+
   it('never logs photo text', () => {
     assert.ok(logs.length > 0);
     // Match the photo text itself, not a bare "555", which random check ids (chk_<hex>) sometimes contain.

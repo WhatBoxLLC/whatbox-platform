@@ -2,7 +2,8 @@
 // knows whether it is backed by HTTP (packages/core/src/http-client.ts -> apps/api)
 // or by the in-browser Platform (createLocalApis, used for the clickable preview).
 import { RuleError } from './rules';
-import type { AccessRow, Platform, ProfilePatch } from './services';
+import type { AccessRow, AdminLessons, AiLessonView, LessonPatch, LessonScan, Platform, ProfilePatch, TeachInput } from './services';
+import type { LessonPattern } from './teach';
 import type { RenderedMail } from './mail';
 import type { SecurityInfo, SignInOptions } from './signin';
 import type { OwnerAccount,
@@ -147,6 +148,13 @@ export interface AdminApi {
   /** Marks waiting "contact info in profile" items fine when today's check no longer finds contact details. */
   recheckModeration(siteId: string): Promise<{ cleared: number; items: ModerationView[] }>;
   runNicheChecks(siteId: string): Promise<{ checked: number; flagged: number; items: ModerationView[] }>;
+  // "Missed by WhatBox AI": examples and words admins teach the checks (teach.ts)
+  lessons(siteId: string): Promise<AdminLessons>;
+  teach(siteId: string, input: TeachInput): Promise<{ lesson: AiLessonView; found: LessonScan }>;
+  updateLesson(siteId: string, id: string, patch: LessonPatch): Promise<AiLessonView>;
+  deleteLesson(siteId: string, id: string): Promise<{ ok: boolean }>;
+  /** Members whose username or About me has these words now. apply (saved lessons only) puts them up for review. */
+  scanLesson(siteId: string, input: { id?: string; pattern?: LessonPattern; apply?: boolean }): Promise<LessonScan>;
   members(siteId: string, opts: { search?: string; page?: number; status?: MemberStatus }): Promise<{ total: number; page: number; rows: AdminMemberRow[] }>;
   // Announcement emails (e.g. the relaunch note)
   campaigns(siteId: string): Promise<CampaignView[]>;
@@ -329,6 +337,11 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     decide: (s, i, d, text) => wrap(async () => platform.adminDecide(await admin(), s, i, d, text)),
     recheckModeration: (s) => wrap(async () => platform.adminRecheckModeration(await admin(), s)),
     runNicheChecks: (s) => wrap(async () => platform.adminRunNicheChecks(await admin(), s)),
+    lessons: (s) => wrap(async () => platform.adminLessons(await admin(), s)),
+    teach: (s, i) => wrap(async () => platform.adminTeach(await admin(), s, i)),
+    updateLesson: (s, id, p) => wrap(async () => platform.adminUpdateLesson(await admin(), s, id, p)),
+    deleteLesson: (s, id) => wrap(async () => platform.adminDeleteLesson(await admin(), s, id)),
+    scanLesson: (s, i) => wrap(async () => platform.adminScanLesson(await admin(), s, i)),
     members: (s, o) => wrap(async () => platform.adminMembers(await admin(), s, o)),
     memberProfile: (s, m) => wrap(async () => platform.adminMemberProfile(await admin(), s, m)),
     campaigns: (s) => wrap(async () => platform.adminCampaigns(await admin(), s)),

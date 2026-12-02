@@ -30,3 +30,4 @@ export * from './fake-profile';
 export * from './takedown';
 export * from './content';
 export * from './signin';
+export * from './teach';

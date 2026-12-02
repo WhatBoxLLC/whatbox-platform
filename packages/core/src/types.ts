@@ -424,7 +424,7 @@ export interface Favorite { fromId: string; toId: string; at: string } // privat
 export interface View { viewerId: string; viewedId: string; at: string }
 export interface Block { blockerId: string; blockedId: string; at: string }
 
-export type MessageFlag = 'contact_info' | 'scam_language' | 'duplicate' | 'throttled';
+export type MessageFlag = 'contact_info' | 'scam_language' | 'duplicate' | 'throttled' | 'taught';
 export interface Message {
   id: string;
   fromId: string;

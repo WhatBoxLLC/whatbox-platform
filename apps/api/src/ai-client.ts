@@ -33,10 +33,10 @@ export class HttpPhotoChecker implements PhotoChecker {
 
 /** Gawker/fetish score for a profile text or first message on a niche site. Null when the service has no model set up. */
 export class HttpTextChecker implements TextChecker {
-  async gawker(site: Site, text: string, niche: 'dwarfism' | 'disability') {
+  async gawker(site: Site, text: string, niche: 'dwarfism' | 'disability', examples?: { text: string; label: string; note: string }[]) {
     const r = await call<{ gawker?: { checked: boolean; score: number; category: string; cues: string[] } }>(
       `/v1/text/check?account=${encodeURIComponent(site.id)}`, config.aiApiKey, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, niche }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, niche, ...(examples?.length ? { examples } : {}) }),
       });
     return r.gawker?.checked ? { score: r.gawker.score, category: r.gawker.category, cues: r.gawker.cues ?? [] } : null;
   }

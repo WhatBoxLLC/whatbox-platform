@@ -2,7 +2,7 @@
 //
 //   POST /v1/photos/check            caller key   photo in the body -> rating + contact info found
 //                                                 (?checks=adult,contact,pro adds the professional-photo score)
-//   POST /v1/text/check              caller key   {"text", "niche": "dwarfism"|"disability"} -> gawker/fetish score
+//   POST /v1/text/check              caller key   {"text", "niche": "dwarfism"|"disability", "examples"?} -> gawker/fetish score
 //   GET  /v1/usage?month=YYYY-MM     caller key   the caller's own counts for the month
 //   GET  /v1/admin/callers?month=    admin key    every caller, usage and bill estimate
 //   POST /v1/admin/callers           admin key    add a caller; returns its key once
@@ -13,7 +13,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { checkPhoto, CheckError, MAX_BYTES } from './check';
 import { hashKey, hintOf, newKey } from './store';
-import type { Caller, Engines, Store, TextResult, UsageRow } from './types';
+import type { Caller, Engines, Store, TextExample, TextResult, UsageRow } from './types';
 
 export interface Deps {
   store: Store;
@@ -136,7 +136,7 @@ export function createHandler(deps: Deps) {
       if (!text) throw new HttpError(400, 'bad_text', 'Send {"text": "...", "niche": "dwarfism" | "disability"}.');
       if (!niche) throw new HttpError(400, 'bad_niche', 'niche must be dwarfism or disability.');
       const started = Date.now();
-      const look = await deps.engines.gawkerLook(text, niche);
+      const look = await deps.engines.gawkerLook(text, niche, cleanExamples(b.examples));
       const result: TextResult = {
         id: 'txt_' + randomBytes(8).toString('hex'),
         gawker: look ? { checked: true, ...look } : { checked: false, score: 0, category: 'none', cues: [] },
@@ -235,4 +235,16 @@ function perMinute(v: unknown, dflt: number) {
   const n = Math.round(Number(v ?? dflt));
   if (!Number.isFinite(n) || n < 1 || n > 10_000) throw new HttpError(400, 'bad_limit', 'Per-minute limit is 1 to 10000.');
   return n;
+}
+
+/** Up to 8 moderator examples ({text, label, note}) the caller sends with a text check. Used in the prompt, never stored or logged. */
+export function cleanExamples(v: unknown): TextExample[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, 8).flatMap((e) => {
+    if (!e || typeof e !== 'object') return [];
+    const x = e as Record<string, unknown>;
+    const text = String(x.text ?? '').trim().slice(0, 300);
+    if (!text) return [];
+    return [{ text, label: String(x.label ?? '').trim().slice(0, 60), note: String(x.note ?? '').trim().slice(0, 200) }];
+  });
 }

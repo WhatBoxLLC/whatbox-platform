@@ -25,7 +25,8 @@
 //     (skips any that already exist, so Owner Admin edits are kept). --emails lists a Platform Admin's email
 //     (who the change is recorded as) and the organizer's member email(s); the first active member found
 //     becomes organizer of each group that has none. Try --dry-run first.
-//     npm run import -w @whatbox/api -- setup-groups --site afterh --emails a@x.com,b@y.com [--dry-run]
+//     --public on|off also shows or hides those groups on the public site (members still find them in the app).
+//     npm run import -w @whatbox/api -- setup-groups --site afterh --emails a@x.com,b@y.com [--public off] [--dry-run]
 //   Extracts look sign-in IPs up in DB-IP Lite (downloaded then; --no-ip-check skips it) and keep only
 //   the derived countries in the bundle, never the IPs.
 //
@@ -112,7 +113,7 @@ async function argsFromBlob(): Promise<string[]> {
 }
 
 /** Turns groups on and creates the site's starter groups. Reports names and counts only, never member details. */
-async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['findSite']>>>, control: PgControlRepo, repo: PgSiteRepo, emails: string[], dryRun: boolean) {
+async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['findSite']>>>, control: PgControlRepo, repo: PgSiteRepo, emails: string[], dryRun: boolean, publicPage?: boolean) {
   const spec = JSON.parse(await readFile(join(__dirname, 'groups', `${site.slug}.json`), 'utf8')) as { groups: Partial<Group>[] };
   const admin = (await control.listAdmins()).find((x) => x.role === 'platform' && emails.includes(x.email.toLowerCase()));
   if (!admin) throw new Error('None of --emails belongs to a Platform Admin.');
@@ -136,7 +137,17 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
     const notes: string[] = [];
     if (row) notes.push('already there, left as is');
     else if (dryRun) notes.push('would create');
-    else { rows = await platform.adminSaveGroup(admin, site.id, g); row = rows.find((r) => r.slug === g.slug); notes.push('created'); }
+    else { rows = await platform.adminSaveGroup(admin, site.id, { ...g, ...(publicPage !== undefined ? { publicPage } : {}) }); row = rows.find((r) => r.slug === g.slug); notes.push('created'); }
+    if (row && publicPage !== undefined && row.publicPage !== publicPage) {
+      if (dryRun) notes.push(publicPage ? 'would show publicly' : 'would hide from the public site');
+      else {
+        const { members: _m, pending: _p, moderators: _mods, ...group } = row;
+        rows = await platform.adminSaveGroup(admin, site.id, { ...group, publicPage });
+        row = rows.find((r) => r.slug === g.slug);
+        notes.push(publicPage ? 'now public' : 'hidden from the public site');
+      }
+    }
+    if (row) notes.push(row.publicPage ? 'public page on' : 'members only');
     if (row?.moderators.some((m) => m.role === 'owner')) notes.push('has an organizer');
     else if (!organizer) notes.push('no organizer (member email not found)');
     else if (dryRun || !row) notes.push('would set organizer');
@@ -217,7 +228,9 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
       };
       await output(await platform.applyRulesToExisting(site, { dryRun, profileCountry: a['profile-country']?.[0] !== 'false', fetchPhoto }));
     } else if (cmd === 'setup-groups') {
-      await output(await setupGroups(site, control, repo, one(a, 'emails').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean), dryRun));
+      const pub = one(a, 'public', false);
+      if (pub && pub !== 'on' && pub !== 'off' && pub !== 'keep') throw new Error('--public must be on, off or keep');
+      await output(await setupGroups(site, control, repo, one(a, 'emails').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean), dryRun, pub === 'on' ? true : pub === 'off' ? false : undefined));
     } else if (cmd === 'score-photos') {
       const { platform } = createPlatform();
       const fetchPhoto = async (url: string) => {

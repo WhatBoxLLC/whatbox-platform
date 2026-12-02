@@ -23,6 +23,11 @@ on:
         type: choice
         options: [dry-run, apply]
         default: dry-run
+      public:
+        description: "Public page for these groups (members still find them in the app)"
+        type: choice
+        options: [keep, off, on]
+        default: keep
       emails:
         description: "Comma-separated: a Platform Admin's email (recorded as who made the change) and the organizer's member email(s)"
         type: string
@@ -47,6 +52,7 @@ jobs:
       SITE: ${{ inputs.site }}
       MODE: ${{ inputs.mode }}
       EMAILS: ${{ inputs.emails }}
+      PUBLIC: ${{ inputs.public }}
     steps:
       - name: Hide the emails in logs
         run: |
@@ -73,7 +79,7 @@ jobs:
           az extension add --name containerapp --upgrade --only-show-errors
           job="whatbox-$ENV-import"
           report="reports/groups-$SITE-${{ github.run_id }}.json"
-          args=(setup-groups --site "$SITE" --emails "$EMAILS" --report-blob "$report")
+          args=(setup-groups --site "$SITE" --emails "$EMAILS" --public "$PUBLIC" --report-blob "$report")
           [ "$MODE" = dry-run ] && args+=(--dry-run)
           printf '%s\n' "${args[@]}" | jq -R . | jq -sc '{args: .}' > "$RUNNER_TEMP/next.json"
           az storage blob upload --auth-mode key -c imports -n jobs/next.json -f "$RUNNER_TEMP/next.json" --overwrite -o none

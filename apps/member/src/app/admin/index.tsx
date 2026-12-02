@@ -2,7 +2,7 @@
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
   ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
-  type AdminSiteSummary, type AdminGroupRow, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
+  type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminConversationRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, ID_PROVIDERS, type IdVerificationSettings,
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
 } from '@whatbox/core';
@@ -1471,11 +1471,11 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
 
 // ---------------- Regional groups ----------------
 type GroupForm = { id?: string; name: string; slug: string; area: string; city: string; region: string; country: string; summary: string; description: string;
-  meets: string; website: string; questions: string; publicPage: boolean; hidden: boolean };
+  meets: string; website: string; questions: string; publicPage: boolean; hidden: boolean; color: string };
 const toGroupForm = (g?: AdminGroupRow): GroupForm => ({
   id: g?.id, name: g?.name ?? '', slug: g?.slug ?? '', area: g?.area ?? '', city: g?.city ?? '', region: g?.region ?? '', country: g?.country || 'US',
   summary: g?.summary ?? '', description: g?.description ?? '', meets: g?.meets ?? '', website: g?.website ?? '',
-  questions: (g?.questions ?? ['How did you hear about the group?']).join('\n'), publicPage: g?.publicPage ?? true, hidden: g?.status === 'hidden',
+  questions: (g?.questions ?? ['How did you hear about the group?']).join('\n'), publicPage: g?.publicPage ?? true, hidden: g?.status === 'hidden', color: g?.color ?? '',
 });
 
 function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: Site) => void }) {
@@ -1535,7 +1535,7 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
     try {
       const next = await api.saveGroup(site.id, {
         id: f.id, name: f.name, slug: f.slug, area: f.area, city: f.city, region: f.region, country: f.country, summary: f.summary, description: f.description,
-        meets: f.meets, website: f.website, questions: f.questions.split('\n'), publicPage: f.publicPage, status: f.hidden ? 'hidden' : 'active',
+        meets: f.meets, website: f.website, questions: f.questions.split('\n'), publicPage: f.publicPage, status: f.hidden ? 'hidden' : 'active', color: f.color,
       });
       setRows(next);
       const saved = next.find((g) => (f.id ? g.id === f.id : g.name === f.name.trim()));
@@ -1555,6 +1555,17 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         {row(<Field label="How often it meets (optional)" value={f.meets} onChangeText={(v) => set({ meets: v })} placeholder="About twice a month" />,
           <Field label="The group's own website (optional)" value={f.website} onChangeText={(v) => set({ website: v })} placeholder="https://dfwfriends.org" autoCapitalize="none" />)}
         <Field label="Questions people answer when they ask to join (one per line, up to 3)" value={f.questions} onChangeText={(v) => set({ questions: v })} multiline style={{ minHeight: 80, textAlignVertical: 'top' }} />
+        <View style={{ gap: 8 }}>
+          <Txt bold size={15}>Color</Txt>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+            {[{ value: '', label: 'Site color' }, ...GROUP_COLORS.filter((c) => c.value.toLowerCase() !== site.theme.accent.toLowerCase() || f.color === c.value)].map((c) => (
+              <Pressable key={c.label} accessibilityRole="radio" accessibilityState={{ checked: f.color === c.value }} accessibilityLabel={c.label} onPress={() => set({ color: c.value })} style={{ alignItems: 'center', gap: 4, minWidth: 56 }}>
+                <View style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c.value || site.theme.accent, borderWidth: f.color === c.value ? 3 : 1, borderColor: f.color === c.value ? t.ink : t.line }} />
+                <Txt size={12} sub={f.color !== c.value} bold={f.color === c.value}>{c.label}</Txt>
+              </Pressable>
+            ))}
+          </View>
+        </View>
         <Toggle label="Public page" hint="Listed in the public groups directory so people can find it in search. Shows the name, area and description only." value={f.publicPage} onChange={(v) => set({ publicPage: v })} />
         <Toggle label="Hidden" hint="Members can't find or open it. Use this instead of deleting a group that has members." value={f.hidden} onChange={(v) => set({ hidden: v })} />
         <ErrorText error={error} />
@@ -1568,6 +1579,7 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         </View>
       </Card>
       {f.id ? <GroupPeople api={api} siteId={site.id} groupId={f.id} onChange={() => api.groups(site.id).then(setRows)} /> : null}
+      {f.id ? <GroupPosts api={api} siteId={site.id} groupId={f.id} /> : null}
     </View>
   );
 }
@@ -1586,7 +1598,7 @@ function GroupPeople({ api, siteId, groupId, onChange }: { api: AdminApi; siteId
   const label = (p: AdminGroupMember) => p.status === 'pending' ? 'Waiting' : p.status === 'declined' ? 'Declined' : p.role === 'owner' ? 'Organizer' : p.role === 'moderator' ? 'Moderator' : 'Member';
   return (
     <Card style={{ gap: 12 }}>
-      <H size={18} level={2}>Organizer and moderators</H>
+      <H size={18} level={2}>People, join requests and roles</H>
       <Txt sub size={14}>{`The organizer and moderators let people in, post events and announcements, and remove chat posts, all from the member app. The organizer can name more moderators. Moderators with no moderation for ${GROUP_MOD_NUDGE_DAYS} days get a reminder, and after ${GROUP_MOD_STEP_DOWN_DAYS} days they go back to being members (the organizer never does). Give them VIP in Members if you want to thank them.`}</Txt>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}>
         <View style={{ flex: 1 }}><Field label="Find a member" value={q} onChangeText={setQ} placeholder="Display name or email" onSubmitEditing={() => api.members(siteId, { search: q }).then((r) => setFound(r.rows))} /></View>
@@ -1606,10 +1618,47 @@ function GroupPeople({ api, siteId, groupId, onChange }: { api: AdminApi; siteId
             <View key={p.memberId} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, borderBottomWidth: 1, borderColor: t.line, flexWrap: 'wrap' }}>
               <Txt bold style={{ flex: 1, minWidth: 140 }}>{p.displayName}</Txt>
               <Badge label={label(p)} tone={p.role === 'member' ? 'dark' : 'accent'} />
+              {p.status === 'pending' ? <Btn size="sm" label="Let in" onPress={() => setRole(p.memberId, 'member')} /> : null}
               {p.status === 'approved' && p.role !== 'owner' ? <Btn size="sm" kind="ghost" label="Make organizer" onPress={() => setRole(p.memberId, 'owner')} /> : null}
               {p.status === 'approved' && p.role === 'member' ? <Btn size="sm" kind="ghost" label="Make moderator" onPress={() => setRole(p.memberId, 'moderator')} /> : null}
               {p.status === 'approved' && p.role !== 'member' ? <Btn size="sm" kind="ghost" label="Make member" onPress={() => setRole(p.memberId, 'member')} /> : null}
-              <Btn size="sm" kind="ghost" label="Remove" onPress={() => setRole(p.memberId, null)} />
+              <Btn size="sm" kind="ghost" label={p.status === 'pending' ? 'Decline' : 'Remove'} onPress={() => setRole(p.memberId, null)} />
+            </View>
+          ))}
+        </View>
+      )}
+    </Card>
+  );
+}
+
+/** Owner Admin: recent chat posts and announcements in a group, to take down. Site admins outrank organizers and moderators. */
+function GroupPosts({ api, siteId, groupId }: { api: AdminApi; siteId: string; groupId: string }) {
+  const t = useTheme();
+  const [posts, setPosts] = useState<AdminGroupPost[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { api.groupPosts(siteId, groupId).then(setPosts).catch((e) => setError(e instanceof ApiError ? e.message : 'Could not load.')); }, [api, siteId, groupId]);
+  return (
+    <Card style={{ gap: 12 }}>
+      <H size={18} level={2}>Chat and announcements</H>
+      <Txt sub size={14}>The latest posts in this group. Remove anything that breaks the rules, including posts by the organizer.</Txt>
+      <ErrorText error={error} />
+      {!posts ? <Loading /> : posts.length === 0 ? <Txt sub>No posts yet.</Txt> : (
+        <View style={{ borderTopWidth: 1, borderColor: t.line }}>
+          {posts.map((p) => (
+            <View key={p.id} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingVertical: 10, borderBottomWidth: 1, borderColor: t.line }}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Txt bold size={14}>{p.displayName}</Txt>
+                  {p.kind === 'announcement' ? <Badge label="Announcement" /> : null}
+                  {p.role === 'owner' ? <Badge label="Organizer" tone="accent" /> : p.role === 'moderator' ? <Badge label="Moderator" tone="accent" /> : null}
+                  <Txt sub size={12}>{relTime(p.at)}</Txt>
+                </View>
+                <Txt size={15}>{p.body}</Txt>
+              </View>
+              <Btn size="sm" kind="ghost" label="Remove" onPress={async () => {
+                setError(null);
+                try { setPosts(await api.removeGroupPost(siteId, groupId, p.id)); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not remove.'); }
+              }} />
             </View>
           ))}
         </View>

@@ -221,3 +221,58 @@ test('organizers name moderators; quiet moderators get a reminder at 30 days and
   await org.api.setGroupModerator(g.id, kim.id, true);
   assert.equal((await org.api.groupRoster(g.id)).find((x) => x.memberId === kim.id)!.quietDays, 0);
 });
+
+test('manage group: organizer edits the page and look, moderators edit the words, admins outrank both', async () => {
+  const { admin, member } = await setup();
+  await admin.updateSite(SITE, { settings: { groups: { enabled: true, freeChat: true, paidShareContact: true } } });
+  const g = (await admin.saveGroup(SITE, { name: 'Hill Country Friends', city: 'Austin', region: 'TX', country: 'US' })).find((x) => x.name === 'Hill Country Friends')!;
+  const org = await member('org.page@example.com', 'Org');
+  const mod = await member('mod.page@example.com', 'Mod');
+  const pal = await member('pal.page@example.com', 'Pal');
+  await admin.setGroupRole(SITE, g.id, org.id, 'owner');
+  await admin.setGroupRole(SITE, g.id, mod.id, 'moderator');
+  await admin.setGroupRole(SITE, g.id, pal.id, 'member');
+
+  let v = await org.api.updateGroupPage(g.id, { name: 'Hill Country Social', description: 'Monthly dinners.', color: '#5B4B8A', questions: ['Who invited you?'] });
+  assert.equal(v.name, 'Hill Country Social');
+  assert.equal(v.slug, 'hill-country-friends', 'renaming keeps the web address');
+  assert.equal(v.color, '#5B4B8A');
+  assert.equal((await pal.api.groups()).find((x) => x.id === g.id)!.color, '#5B4B8A');
+  await assert.rejects(org.api.updateGroupPage(g.id, { color: '#123456' }), /colors shown/);
+  await assert.rejects(org.api.updateGroupPage(g.id, { description: 'Text me at 512-555-0100' }), /phone numbers/);
+
+  v = await mod.api.updateGroupPage(g.id, { summary: 'Friends in the Hill Country', description: 'Dinners and hikes.' });
+  assert.equal(v.summary, 'Friends in the Hill Country');
+  await assert.rejects(mod.api.updateGroupPage(g.id, { name: 'Mine now' }), /Only the organizer can rename/);
+  await assert.rejects(mod.api.updateGroupPage(g.id, { color: '#2D5E8C' }), /Only the organizer/);
+  await assert.rejects(pal.api.updateGroupPage(g.id, { summary: 'hi' }), /moderators/);
+
+  // Moderators can't take down the organizer's posts; the organizer and site admins can take down anything
+  await org.api.postGroupChat(g.id, 'Welcome, everyone');
+  await mod.api.postGroupChat(g.id, 'Hi all');
+  const orgPost = (await mod.api.groupChat(g.id)).posts.find((p) => p.body === 'Welcome, everyone')!;
+  const modPost = (await mod.api.groupChat(g.id)).posts.find((p) => p.body === 'Hi all')!;
+  await assert.rejects(mod.api.removeGroupPost(g.id, orgPost.id), /organizer or the site admin/);
+  await org.api.removeGroupPost(g.id, modPost.id);
+  const adminPosts = await admin.groupPosts(SITE, g.id);
+  assert.deepEqual(adminPosts.map((p) => p.body), ['Welcome, everyone']);
+  assert.equal(adminPosts[0].role, 'owner');
+  assert.equal((await admin.removeGroupPost(SITE, g.id, orgPost.id)).length, 0);
+
+  // Admin edits keep the organizer's color unless changed
+  const row = (await admin.groups(SITE)).find((x) => x.id === g.id)!;
+  const { members: _m, pending: _p, moderators: _mods, ...grp } = row;
+  const saved = (await admin.saveGroup(SITE, { ...grp, summary: 'Set by admin' })).find((x) => x.id === g.id)!;
+  assert.equal(saved.color, '#5B4B8A');
+  assert.equal(saved.summary, 'Set by admin');
+});
+
+test('moderator tools work from a slug link too', async () => {
+  const { admin, member } = await setup();
+  await admin.updateSite(SITE, { settings: { groups: { enabled: true, freeChat: true, paidShareContact: true } } });
+  const g = (await admin.saveGroup(SITE, { name: 'Bayou City Friends', city: 'Houston', region: 'TX', country: 'US' })).find((x) => x.name === 'Bayou City Friends')!;
+  const org = await member('org.slug@example.com', 'Org');
+  await admin.setGroupRole(SITE, g.id, org.id, 'owner');
+  assert.equal((await org.api.groupRoster('bayou-city-friends')).length, 1);
+  assert.equal((await org.api.updateGroupPage('bayou-city-friends', { summary: 'Hello Houston' })).summary, 'Hello Houston');
+});

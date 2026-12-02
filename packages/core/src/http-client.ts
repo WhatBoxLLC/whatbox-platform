@@ -144,6 +144,7 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     decideGroupRequest: (id, memberId, decision) => req('POST', g(id) + '/requests/' + encodeURIComponent(memberId), { decision }),
     groupRoster: (id) => req('GET', g(id) + '/roster'),
     removeGroupMember: (id, memberId) => req('DELETE', g(id) + '/roster/' + encodeURIComponent(memberId)),
+    updateGroupPage: (id, patch) => req('PATCH', g(id), patch),
     setGroupModerator: (id, memberId, on) => req('POST', g(id) + '/roster/' + encodeURIComponent(memberId) + '/moderator', { on }),
     saveGroupEvent: (id, e) => req('PUT', g(id) + '/events', e),
     like: (id, on) => req(on ? 'POST' : 'DELETE', `/v1/members/${id}/like`),
@@ -233,6 +234,8 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     saveGroup: (id, grp) => req('PUT', s(id) + '/groups', grp),
     deleteGroup: (id, gid) => req('DELETE', s(id) + '/groups/' + encodeURIComponent(gid)),
     groupMembers: (id, gid) => req('GET', s(id) + '/groups/' + encodeURIComponent(gid) + '/members'),
+    groupPosts: (id, gid) => req('GET', s(id) + '/groups/' + encodeURIComponent(gid) + '/posts'),
+    removeGroupPost: (id, gid, pid) => req('DELETE', s(id) + '/groups/' + encodeURIComponent(gid) + '/posts/' + encodeURIComponent(pid)),
     setGroupRole: (id, gid, memberId, role) => req('PUT', s(id) + '/groups/' + encodeURIComponent(gid) + '/members/' + encodeURIComponent(memberId), { role }),
   };
 }

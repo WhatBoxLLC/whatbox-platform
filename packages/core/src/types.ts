@@ -586,6 +586,8 @@ export interface Group {
   meets?: string; // e.g. "About twice a month"
   website?: string; // the group's own site, https only
   questions: string[]; // asked when someone requests to join (up to 3)
+  /** The group's color, one of GROUP_COLORS. Shown on its card and page. */
+  color?: string;
   /** Listed in the public groups directory with its own page. Off: members of the site can still find it. */
   publicPage: boolean;
   status: 'active' | 'hidden';
@@ -593,6 +595,15 @@ export interface Group {
   updatedAt: string;
 }
 export type GroupRole = 'member' | 'moderator' | 'owner';
+/** Colors an organizer can pick for their group. Dark enough for white text on top. */
+export const GROUP_COLORS: { value: string; label: string }[] = [
+  { value: '#22655F', label: 'Teal' }, { value: '#2D5E8C', label: 'Blue' }, { value: '#5B4B8A', label: 'Purple' },
+  { value: '#9A3B5A', label: 'Rose' }, { value: '#A4512A', label: 'Rust' }, { value: '#3F6B35', label: 'Green' }, { value: '#3E4A52', label: 'Slate' },
+];
+/** What the organizer and moderators can change on their group's page. Only the organizer can rename it. */
+/** Owner Admin's view of a group post. */
+export interface AdminGroupPost { id: string; kind: 'chat' | 'announcement'; body: string; at: string; memberId: string; displayName: string; role: GroupRole | null }
+export interface GroupPagePatch { name?: string; summary?: string; description?: string; meets?: string; website?: string; questions?: string[]; color?: string }
 export type GroupMemberStatus = 'pending' | 'approved' | 'declined';
 export interface GroupMembership {
   groupId: string;
@@ -629,6 +640,7 @@ export interface GroupSummary {
   country: string;
   summary: string;
   meets?: string;
+  color?: string;
   myStatus: GroupMemberStatus | null;
   myRole: GroupRole | null;
   nextEvent?: { id: string; title: string; startsAt: string; timezone?: string };

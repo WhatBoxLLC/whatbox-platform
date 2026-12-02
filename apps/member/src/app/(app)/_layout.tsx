@@ -17,7 +17,7 @@ const TABS: { href: Href; match: string; label: string; icon: IconName }[] = [
 ];
 
 export default function AppLayout() {
-  const { signedIn, me, unread, refreshUnread } = useSession();
+  const { signedIn, me, unread, refreshUnread, site } = useSession();
   const t = useTheme();
   const wide = useWide(760);
   const path = usePathname();
@@ -53,7 +53,7 @@ export default function AppLayout() {
                 return (
                   <Link key={tab.label} href={tab.href} asChild>
                     <Pressable aria-current={on ? 'page' : undefined} style={{ paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, backgroundColor: on ? t.accentSoft : 'transparent', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      {tabLabel(tab.label, on, 15)}
+                      {tabLabel(tab.label === 'Events' && site.groups ? 'Events & groups' : tab.label, on, 15)}
                       {tab.label === 'Messages' ? unreadBadge : null}
                     </Pressable>
                   </Link>

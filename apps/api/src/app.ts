@@ -6,7 +6,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { fingerprint, normalizeImage } from './photos';
 import { safeReturnUrl } from './payments';
-import { type ActivityKind, type Campaign, type MemberStatus, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type NewsPost, type Tier, type Group, type GroupRole } from '@whatbox/core';
+import { type ActivityKind, type GroupPagePatch, type Campaign, type MemberStatus, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type NewsPost, type Tier, type Group, type GroupRole } from '@whatbox/core';
 import type { Request, Response } from 'express';
 
 export const PLATFORM = 'PLATFORM';
@@ -140,6 +140,9 @@ export class GroupsController extends SiteScoped {
   @Get(':id/roster') async roster(@Req() r: Request, @Param('id') id: string) { return this.p.groupRoster(await this.ctx(r), id); }
   @Delete(':id/roster/:member') async removeMember(@Req() r: Request, @Param('id') id: string, @Param('member') m: string) {
     return this.p.removeGroupMember(await this.ctx(r), id, m);
+  }
+  @Patch(':id') async updatePage(@Req() r: Request, @Param('id') id: string, @Body() b: GroupPagePatch) {
+    return this.p.updateGroupPage(await this.ctx(r), id, b ?? {});
   }
   @Post(':id/roster/:member/moderator') async setModerator(@Req() r: Request, @Param('id') id: string, @Param('member') m: string, @Body() b: { on?: boolean }) {
     return this.p.setGroupModerator(await this.ctx(r), id, m, b?.on === true);
@@ -432,6 +435,12 @@ export class AdminController {
   }
   @Get('sites/:site/groups/:id/members') async groupMembers(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
     return this.p.adminGroupMembers(await this.admin(a), s, id);
+  }
+  @Get('sites/:site/groups/:id/posts') async groupPosts(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminGroupPosts(await this.admin(a), s, id);
+  }
+  @Delete('sites/:site/groups/:id/posts/:post') async groupPostRemove(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Param('post') post: string) {
+    return this.p.adminRemoveGroupPost(await this.admin(a), s, id, post);
   }
   @Put('sites/:site/groups/:id/members/:member') async groupRole(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Param('member') m: string, @Body() b: { role?: GroupRole | null }) {
     return this.p.adminSetGroupRole(await this.admin(a), s, id, m, b?.role ?? null);

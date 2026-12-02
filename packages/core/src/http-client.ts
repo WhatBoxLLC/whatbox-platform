@@ -143,6 +143,7 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     decideGroupRequest: (id, memberId, decision) => req('POST', g(id) + '/requests/' + encodeURIComponent(memberId), { decision }),
     groupRoster: (id) => req('GET', g(id) + '/roster'),
     removeGroupMember: (id, memberId) => req('DELETE', g(id) + '/roster/' + encodeURIComponent(memberId)),
+    setGroupModerator: (id, memberId, on) => req('POST', g(id) + '/roster/' + encodeURIComponent(memberId) + '/moderator', { on }),
     saveGroupEvent: (id, e) => req('PUT', g(id) + '/events', e),
     like: (id, on) => req(on ? 'POST' : 'DELETE', `/v1/members/${id}/like`),
     pass: (id) => req('POST', `/v1/members/${id}/pass`, {}),

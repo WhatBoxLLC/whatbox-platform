@@ -2,7 +2,7 @@
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
   ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
-  type AdminSiteSummary, type AdminGroupRow, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
+  type AdminSiteSummary, type AdminGroupRow, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminConversationRow, type AdminMessageRow, type SuspendReason,
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
 } from '@whatbox/core';
@@ -1414,7 +1414,7 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
                   {g.publicPage && g.status === 'active' ? <Badge label="Public page" /> : null}
                   {g.pending ? <Badge label={`${g.pending} waiting`} tone="alert" /> : null}
                 </View>
-                <Txt sub size={13}>{g.area} · {g.members} member{g.members === 1 ? '' : 's'} · {g.moderators.length ? g.moderators.map((m) => `${m.displayName}${m.role === 'owner' ? ' (organizer)' : ''}`).join(', ') : 'No organizer yet'}</Txt>
+                <Txt sub size={13}>{g.area} · {g.members} member{g.members === 1 ? '' : 's'} · {g.moderators.length ? g.moderators.map((m) => `${m.displayName}${m.role === 'owner' ? ' (organizer)' : ''}${m.quietDays >= GROUP_MOD_NUDGE_DAYS ? `, quiet ${m.quietDays} days` : ''}`).join('; ') : 'No organizer yet'}</Txt>
               </View>
               <Btn size="sm" kind="secondary" label="Edit" onPress={() => open(toGroupForm(g))} />
             </View>
@@ -1483,7 +1483,7 @@ function GroupPeople({ api, siteId, groupId, onChange }: { api: AdminApi; siteId
   return (
     <Card style={{ gap: 12 }}>
       <H size={18} level={2}>Organizer and moderators</H>
-      <Txt sub size={14}>The organizer and moderators let people in, post events and announcements, and remove chat posts, all from the member app. Give them VIP in Members if you want to thank them.</Txt>
+      <Txt sub size={14}>{`The organizer and moderators let people in, post events and announcements, and remove chat posts, all from the member app. The organizer can name more moderators. Moderators with no moderation for ${GROUP_MOD_NUDGE_DAYS} days get a reminder, and after ${GROUP_MOD_STEP_DOWN_DAYS} days they go back to being members (the organizer never does). Give them VIP in Members if you want to thank them.`}</Txt>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}>
         <View style={{ flex: 1 }}><Field label="Find a member" value={q} onChangeText={setQ} placeholder="Display name or email" onSubmitEditing={() => api.members(siteId, { search: q }).then((r) => setFound(r.rows))} /></View>
         <Btn label="Search" kind="secondary" onPress={() => api.members(siteId, { search: q }).then((r) => setFound(r.rows))} />

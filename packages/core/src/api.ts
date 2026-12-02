@@ -95,6 +95,7 @@ export interface MemberApi {
   decideGroupRequest(id: string, memberId: string, decision: 'approve' | 'decline'): Promise<GroupJoinRequest[]>;
   groupRoster(id: string): Promise<GroupRosterRow[]>;
   removeGroupMember(id: string, memberId: string): Promise<GroupRosterRow[]>;
+  setGroupModerator(id: string, memberId: string, on: boolean): Promise<GroupRosterRow[]>;
   saveGroupEvent(id: string, e: Partial<SiteEvent>): Promise<GroupView>;
   like(id: string, on: boolean): Promise<{ liked: boolean; mutual: boolean; vip: boolean }>;
   pass(id: string): Promise<{ ok: boolean }>;
@@ -266,6 +267,7 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     decideGroupRequest: (id, memberId, decision) => wrap(async () => platform.decideGroupRequest(await ctx(), id, memberId, decision)),
     groupRoster: (id) => wrap(async () => platform.groupRoster(await ctx(), id)),
     removeGroupMember: (id, memberId) => wrap(async () => platform.removeGroupMember(await ctx(), id, memberId)),
+    setGroupModerator: (id, memberId, on) => wrap(async () => platform.setGroupModerator(await ctx(), id, memberId, on)),
     saveGroupEvent: (id, e) => wrap(async () => platform.saveGroupEvent(await ctx(), id, e)),
     like: (id, on) => wrap(async () => platform.like(await ctx(), id, on)),
     pass: (id) => wrap(async () => platform.pass(await ctx(), id)),

@@ -101,8 +101,9 @@ export default function GroupScreen() {
         </View>
         {g.isModerator ? (
           <Pressable accessibilityRole="link" onPress={() => router.push(`/groups/${g.id}/manage`)}>
-            <Notice tone={g.pendingRequests ? 'warn' : 'info'} icon="settings" title="Moderator tools">
+            <Notice tone={g.pendingRequests || g.modStepDownAt ? 'warn' : 'info'} icon="settings" title="Moderator tools">
               {g.pendingRequests ? `${g.pendingRequests} join request${g.pendingRequests === 1 ? '' : 's'} waiting. Tap to review, post an event or an announcement.` : 'Review join requests, post events and announcements, manage members.'}
+              {g.modStepDownAt ? ` You haven't moderated in a while. Post, review a request or plan an event by ${new Date(g.modStepDownAt).toLocaleDateString()} to stay a moderator.` : ''}
             </Notice>
           </Pressable>
         ) : null}

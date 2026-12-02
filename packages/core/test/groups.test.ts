@@ -163,3 +163,61 @@ test('group chat is open to everyone while the paywall is off, but contact detai
   assert.equal(chat.access.contactAllowed, false);
   await assert.rejects(free.api.postGroupChat(g.id, 'email me jo@example.com'), /warning 1 of 2/);
 });
+
+test('organizers name moderators; quiet moderators get a reminder at 30 days and step down at 60', async () => {
+  let now = new Date();
+  const mp = await createMemoryPlatform({ clock: { now: () => now } });
+  const admin = createLocalAdminApi(mp.platform);
+  const signInAdmin = async () => { const st = await admin.start(DEMO_OWNER_EMAIL); admin.setToken((await admin.verify(st.challengeId, st.devCode!)).token); };
+  await signInAdmin();
+  const member = async (email: string, name: string) => {
+    const api = createLocalMemberApi(mp.platform, 'afterh', 'web');
+    const s = await api.startVerification('email', email);
+    const v = await api.verify(s.challengeId, s.devCode!, { remember: true });
+    api.setToken(v.token);
+    if (v.isNew) await api.updateMe({ displayName: name, birthYear: 1985, gender: 'woman', seeking: ['man'], postal: '80202', fields: { hsv_status: ['HSV-2'] } });
+    return { api, id: (await api.me()).member.id };
+  };
+  await admin.updateSite(SITE, { settings: { groups: { enabled: true, freeChat: false, paidShareContact: true } } });
+  const g = (await admin.saveGroup(SITE, { name: 'Gulf Coast Friends', city: 'Houston', region: 'TX', country: 'US' })).find((x) => x.name === 'Gulf Coast Friends')!;
+  const org = await member('org.mods@example.com', 'Org');
+  const sam = await member('sam.mods@example.com', 'Sam');
+  const kim = await member('kim.mods@example.com', 'Kim');
+  await admin.setGroupRole(SITE, g.id, org.id, 'owner');
+  await admin.setGroupRole(SITE, g.id, sam.id, 'member');
+  await admin.setGroupRole(SITE, g.id, kim.id, 'member');
+
+  // Only the organizer names moderators; there can be several
+  await assert.rejects(sam.api.setGroupModerator(g.id, kim.id, true), /moderators/);
+  await org.api.setGroupModerator(g.id, sam.id, true);
+  let roster = await org.api.setGroupModerator(g.id, kim.id, true);
+  assert.equal(roster.filter((r) => r.role === 'moderator').length, 2);
+  await assert.rejects(sam.api.setGroupModerator(g.id, kim.id, false), /Only the organizer/);
+  await assert.rejects(sam.api.removeGroupMember(g.id, kim.id), /Only the organizer/);
+  await assert.rejects(org.api.setGroupModerator(g.id, org.id, false), /site admin/);
+
+  // 31 days on: Sam moderated recently, Kim did nothing
+  now = new Date(now.getTime() + 25 * 86_400_000);
+  await sam.api.postGroupAnnouncement(g.id, 'First meetup soon!');
+  now = new Date(now.getTime() + 6 * 86_400_000);
+  assert.ok((await kim.api.group(g.id)).modStepDownAt, 'quiet moderator sees a reminder');
+  assert.equal((await sam.api.group(g.id)).modStepDownAt, undefined);
+  roster = await org.api.groupRoster(g.id);
+  assert.equal(roster.find((r) => r.memberId === kim.id)!.quietDays, 31);
+  await signInAdmin();
+  assert.ok((await admin.groups(SITE)).find((x) => x.id === g.id)!.moderators.some((m) => m.memberId === kim.id && m.quietDays === 31));
+
+  // 61 days: cleanup steps Kim down; Sam (active on day 25) and the organizer stay
+  now = new Date(now.getTime() + 30 * 86_400_000);
+  const r = await mp.platform.cleanup();
+  assert.ok(r.steppedDown >= 1);
+  roster = await org.api.groupRoster(g.id);
+  assert.equal(roster.find((x) => x.memberId === kim.id)!.role, 'member');
+  assert.equal(roster.find((x) => x.memberId === sam.id)!.role, 'moderator');
+  assert.equal(roster.find((x) => x.memberId === org.id)!.role, 'owner');
+  assert.equal((await kim.api.group(g.id)).myStatus, 'approved', 'stepped-down moderators stay in the group');
+
+  // Naming them again restarts the clock
+  await org.api.setGroupModerator(g.id, kim.id, true);
+  assert.equal((await org.api.groupRoster(g.id)).find((x) => x.memberId === kim.id)!.quietDays, 0);
+});

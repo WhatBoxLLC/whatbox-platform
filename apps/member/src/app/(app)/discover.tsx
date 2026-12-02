@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, PanResponder, Platform, Pressable, ScrollView, View } from 'react-native';
 import { awayLabel } from '../../lib/distance';
 import { useSession } from '../../lib/session';
-import { MyStatsCard, NewsList, ProfileCard } from '../../ui/HomeExtras';
+import { MyStatsCard, NewsList, ProfileCard, SitePulseCard } from '../../ui/HomeExtras';
 import { Badge, Btn, Card, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide, type IconName } from '../../ui/kit';
 import { IdBadge } from '../../ui/IdCheck';
 
@@ -113,6 +113,7 @@ export default function Discover() {
           {priority ? <Badge label={`★ ${ms.tiers.vip.label}: your likes go first`} tone="alert" /> : null}
         </View>
 
+        {!side && home?.pulse ? <SitePulseCard pulse={home.pulse} site={site.name} compact /> : null}
         {!side && home ? <MyStatsCard stats={home.stats} profile={me?.completion} compact /> : null}
         {toast ? <Notice tone={toast.tone} icon={toast.tone === 'success' ? 'heart' : 'shield'}>{toast.text}</Notice> : null}
         {ms.paywallEnabled && !priority ? (
@@ -184,7 +185,7 @@ export default function Discover() {
       </View>
       {side ? (
         <View style={{ width: 340, paddingTop: 24 + 58, gap: 16 }}>
-          {home ? <>{me?.completion ? <ProfileCard p={me.completion} /> : null}<MyStatsCard stats={home.stats} /><NewsList items={home.news} more={home.moreNews} /></> : null}
+          {home ? <>{home.pulse ? <SitePulseCard pulse={home.pulse} site={site.name} /> : null}{me?.completion ? <ProfileCard p={me.completion} /> : null}<MyStatsCard stats={home.stats} /><NewsList items={home.news} more={home.moreNews} /></> : null}
         </View>
       ) : null}
       </View>

@@ -2,7 +2,13 @@
 import type { MembershipSettings, MessageFlag, PhotoKind, PhotoRating, Site, Tier, TierPerms } from './types';
 
 export const PHOTO_LIMITS: Record<PhotoKind, number> = { main: 1, public: 6, private: 6 };
-export const ONLINE_WINDOW_MS = 15 * 60 * 1000;
+/** How long after their last activity a member still shows as online, unless the site sets its own. */
+export const ONLINE_MINUTES_DEFAULT = 60;
+export const ONLINE_MINUTES_OPTIONS = [15, 60, 120, 240] as const;
+export function onlineWindowMs(site: Site): number {
+  const m = site.settings.onlineMinutes;
+  return (m && m >= 5 && m <= 720 ? m : ONLINE_MINUTES_DEFAULT) * 60_000;
+}
 export const CODE_TTL_MS = 10 * 60 * 1000;
 export const CODE_MAX_ATTEMPTS = 5;
 

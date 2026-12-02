@@ -612,6 +612,18 @@ export class MemorySiteRepo implements SiteRepo {
     };
   }
 
+  async pulse(sinceIso: string, onlineSinceIso: string, excludeId: string) {
+    const live = this.d.members.filter((m) => m.status === 'active' && m.id !== excludeId);
+    const seen = (m: Member) => !m.imported || m.lastActiveAt > m.imported.at; // imported members count once they come back
+    return {
+      activeMembers: live.filter((m) => seen(m) && m.lastActiveAt >= sinceIso).length,
+      newMembers: live.filter((m) => !m.imported && m.profileComplete && m.createdAt >= sinceIso).length,
+      messages: this.d.messages.filter((m) => !m.held && m.at >= sinceIso).length,
+      likes: this.d.likes.filter((l) => l.at >= sinceIso).length,
+      onlineNow: live.filter((m) => seen(m) && m.lastActiveAt >= onlineSinceIso).length,
+    };
+  }
+
   async stats(nowIso: string) {
     const now = Date.parse(nowIso);
     const day = new Date(now - 86_400_000).toISOString();

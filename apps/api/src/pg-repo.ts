@@ -672,6 +672,19 @@ export class PgSiteRepo implements SiteRepo {
     };
   }
 
+  async pulse(sinceIso: string, onlineSinceIso: string, excludeId: string) {
+    const SEEN = "(NOT (doc ? 'imported') OR last_active_at > (doc->'imported'->>'at')::timestamptz)";
+    const r = (await this.db.query(
+      `SELECT
+         (SELECT count(*) FROM members WHERE status = 'active' AND id <> $3 AND ${SEEN} AND last_active_at >= $1) AS active,
+         (SELECT count(*) FROM members WHERE status = 'active' AND id <> $3 AND NOT (doc ? 'imported') AND profile_complete AND created_at >= $1) AS joined,
+         (SELECT count(*) FROM messages WHERE at >= $1 AND NOT held) AS messages,
+         (SELECT count(*) FROM likes WHERE at >= $1) AS likes,
+         (SELECT count(*) FROM members WHERE status = 'active' AND id <> $3 AND ${SEEN} AND last_active_at >= $2) AS online`,
+      [sinceIso, onlineSinceIso, excludeId])).rows[0];
+    return { activeMembers: Number(r.active), newMembers: Number(r.joined), messages: Number(r.messages), likes: Number(r.likes), onlineNow: Number(r.online) };
+  }
+
   async stats(nowIso: string) {
     const r = (await this.db.query(
       `SELECT

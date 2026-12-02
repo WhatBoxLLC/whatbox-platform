@@ -4,7 +4,7 @@ import {
   ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminConversationRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
-  type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
+  ONLINE_MINUTES_DEFAULT, ONLINE_MINUTES_OPTIONS, type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
 } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -2004,6 +2004,10 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
               }} />
             </View>
           ) : null}
+          <ChipPicker label="Show members as online for" options={ONLINE_MINUTES_OPTIONS.map(onlineLabel)}
+            value={onlineLabel(site.settings.onlineMinutes ?? ONLINE_MINUTES_DEFAULT)}
+            onChange={(v: string) => save({ settings: { onlineMinutes: ONLINE_MINUTES_OPTIONS.find((m) => onlineLabel(m) === v)! } })} />
+          <Txt sub size={12}>After their last tap or page, a member keeps the green Online badge and shows under the Online now filter for this long. The home page's "online now" count uses it too.</Txt>
           <Toggle label="Members can opt in to a public teaser" hint={site.settings.mode === 'sensitive' ? 'Always off on sensitive sites. Nothing about members is ever public.' : 'A first name, age, city and main photo on a crawlable page.'} value={site.settings.publicTeasers} onChange={(v) => site.settings.mode === 'sensitive' ? setError('Sensitive sites never show public teasers.') : save({ settings: { publicTeasers: v } })} />
         </>
       ))}
@@ -2037,6 +2041,7 @@ function IdVerificationSection({ site, save }: { site: Site; save: (p: Parameter
     </Card>
   );
 }
+const onlineLabel = (m: number) => (m < 60 ? `${m} minutes` : m === 60 ? '1 hour' : `${m / 60} hours`);
 function ReachStyleSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
   const s = { ...DEFAULT_REACH_STYLE, ...site.settings.reachStyle };
   const [form, setForm] = useState({ manyOut: String(s.manyOut), popularIn: String(s.popularIn) });

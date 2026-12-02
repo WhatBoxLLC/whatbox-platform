@@ -1,10 +1,71 @@
 // Member home extras: profile completion, "Your week" numbers and site news. Shown beside Discover on wide screens
 // and above/below it on phones. Kept small so Discover stays the main thing.
-import type { CompletionItem, MyStats, NewsItem, ProfileCompletion } from '@whatbox/core';
+import type { CompletionItem, MyStats, NewsItem, ProfileCompletion, SitePulse } from '@whatbox/core';
 import { router, type Href } from 'expo-router';
 import { useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { Badge, Btn, Card, H, Icon, relTime, Txt, useTheme, type IconName } from './kit';
+
+const pulseTitle = (p: SitePulse, site: string) =>
+  p.window === 'lastVisit' ? 'Since your last visit' : p.window === 'day' ? `Today on ${site}` : p.window === 'week' ? `This week on ${site}` : `This month on ${site}`;
+const pulseHint = (p: SitePulse) => p.window === 'day' ? 'last 24 hours' : p.window === 'week' ? 'last 7 days' : p.window === 'month' ? 'last 30 days' : '';
+const n = (x: number) => x.toLocaleString('en-US');
+
+/**
+ * Site-wide activity: real totals since the member's last visit, so the site shows it is alive even when nobody new
+ * is their match. No names or faces. Numbers that are zero are left out, and the card hides when all are.
+ */
+export function SitePulseCard({ pulse, site, compact }: { pulse: SitePulse; site: string; compact?: boolean }) {
+  const t = useTheme();
+  const items: { value: number; label: string; icon: IconName }[] = [
+    { value: pulse.activeMembers, label: pulse.activeMembers === 1 ? 'member active' : 'members active', icon: 'users' },
+    { value: pulse.newMembers, label: pulse.newMembers === 1 ? 'new member' : 'new members', icon: 'plus' },
+    { value: pulse.messages, label: pulse.messages === 1 ? 'message sent' : 'messages sent', icon: 'chat' },
+    { value: pulse.likes, label: pulse.likes === 1 ? 'like' : 'likes', icon: 'heart' },
+  ].filter((x) => x.value > 0) as { value: number; label: string; icon: IconName }[];
+  if (!items.length && !pulse.onlineNow) return null;
+  const online = pulse.onlineNow ? (
+    <Pressable accessibilityRole="link" accessibilityLabel={`${pulse.onlineNow} online now. Browse who's online.`} onPress={() => router.push('/browse?online=1')}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: '#2F7A52' }} />
+      <Txt bold size={compact ? 13 : 14} color="#23663F">{`${n(pulse.onlineNow)} online now`}</Txt>
+      <Icon name="next" size={13} color="#23663F" />
+    </Pressable>
+  ) : null;
+  if (compact) {
+    return (
+      <View accessibilityRole="summary" style={{ backgroundColor: t.accentSoft, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10, gap: 4 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+          <Txt bold size={14} color={t.accent}>{pulseTitle(pulse, site)}</Txt>
+          {online}
+        </View>
+        {items.length ? <Txt size={13}>{items.map((x) => `${n(x.value)} ${x.label}`).join(' · ')}</Txt> : null}
+      </View>
+    );
+  }
+  return (
+    <Card pad={18} style={{ gap: 12 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
+        <H size={18} level={2}>{pulseTitle(pulse, site)}</H>
+        {pulseHint(pulse) ? <Txt sub size={13}>{pulseHint(pulse)}</Txt> : null}
+      </View>
+      {items.length ? (
+        <View style={{ flexDirection: 'row', flexWrap: items.length === 4 ? 'wrap' : 'nowrap', gap: 10 }}>
+          {items.map((x) => (
+            <View key={x.label} style={{ flexBasis: items.length === 4 ? '46%' : 0, flexGrow: 1, backgroundColor: t.ground, borderRadius: 12, paddingVertical: 10, paddingHorizontal: 12, gap: 2 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Icon name={x.icon} size={16} color={t.accent} />
+                <Txt bold size={22}>{n(x.value)}</Txt>
+              </View>
+              <Txt sub size={12}>{x.label}</Txt>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {online}
+    </Card>
+  );
+}
 
 export function MyStatsCard({ stats, compact, profile }: { stats: MyStats; compact?: boolean; profile?: ProfileCompletion }) {
   const t = useTheme();

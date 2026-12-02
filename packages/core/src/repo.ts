@@ -278,6 +278,12 @@ export interface PhotoChecker {
   /** only: run just these checks (default: all). The photo clean-up sends 'pro' alone for photos already rated. */
   check(site: Site, data: Uint8Array, only?: ('adult' | 'contact' | 'pro')[]): Promise<PhotoCheck>;
 }
+// WhatBox AI text check: how likely a profile or message is from a gawker or fetish account for this site's
+// niche (dwarfism or disability). Nothing is stored by the service. Null when the check isn't set up there.
+export interface TextCheck { score: number; category: string; cues: string[] }
+export interface TextChecker {
+  gawker(site: Site, text: string, niche: 'dwarfism' | 'disability'): Promise<TextCheck | null>;
+}
 // Platform Admin's view of the shared WhatBox AI service: every caller, usage and keys.
 export interface AiAdmin {
   url?: string;

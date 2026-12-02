@@ -362,6 +362,9 @@ export interface Member {
   };
   /** Why the account is suspended: the high-risk country rule or an admin. Cleared on reinstate. */
   suspension?: Suspension;
+  /** Niche sites (niche.ts): review flags that limit the account while they wait (hidden from Browse and Discover,
+   *  first messages held), and the hard-rule evidence an admin reinstated, so it isn't suspended again for it. */
+  nicheReview?: { hold?: string[]; holdAt?: string; allowKey?: string; ai?: { score: number; at: string } };
   createdAt: string;
   lastActiveAt: string;
   /** When contacts were last sent a safety notice about this member (sent once). */
@@ -1074,6 +1077,8 @@ export interface AdminMemberRow {
 }
 
 export interface AdminMemberProfile {
+  /** Niche sites: hidden from Browse/Discover with first messages held while a gawker/fetish review waits. */
+  limited?: boolean;
   /** Exactly what other members see (approved photos only, private photos locked). */
   profile: MemberProfile;
   /** Every photo the member has, with its review status, for the admin. */

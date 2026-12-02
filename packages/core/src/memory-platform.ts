@@ -1,7 +1,7 @@
 // Builds a fully seeded, in-memory platform. Used by tests and the browser preview.
 import { DevKeyProvider, SiteCrypto } from './crypto';
 import { MemoryControlRepo, MemorySiteRepo, type ControlSnapshot, type SiteSnapshot } from './memory-repo';
-import type { AiAdmin, Clock, IdTokenVerifier, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoChecker, PhotoStore, SecurityChange } from './repo';
+import type { AiAdmin, Clock, IdTokenVerifier, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoChecker, PhotoStore, SecurityChange, TextChecker } from './repo';
 import type { IpIntel } from './network-risk';
 import { DEMO_MEMBER_EMAIL, seedAdmins, seedSite, seedSites } from './seed';
 import { Platform } from './services';
@@ -36,6 +36,7 @@ export async function createMemoryPlatform(opts: {
   passwords?: PasswordHasher;
   photos?: PhotoStore; // tests only; the preview keeps data URIs
   photoChecker?: PhotoChecker;
+  textChecker?: TextChecker; // tests only: stands in for the WhatBox AI text check
   aiAdmin?: AiAdmin;
 } = {}): Promise<MemoryPlatform> {
   const keys = new DevKeyProvider(opts.masterKey ?? 'preview-master-key');
@@ -81,7 +82,7 @@ export async function createMemoryPlatform(opts: {
     keys, notifier, clock: opts.clock, exposeDevCodes: opts.exposeDevCodes ?? true, onChange: opts.onChange, rateLimitScale: opts.rateLimitScale, idTokens: opts.idTokens, events: new LocalEventHub(),
     allowSelfServeTier: opts.allowSelfServeTier ?? true, payments: opts.payments, ipIntel: opts.ipIntel,
     passkeys: opts.passkeys, passwords: opts.passwords,
-    photos: opts.photos, photoChecker: opts.photoChecker, aiAdmin: opts.aiAdmin,
+    photos: opts.photos, photoChecker: opts.photoChecker, textChecker: opts.textChecker, aiAdmin: opts.aiAdmin,
   });
 
   return {

@@ -4,7 +4,7 @@ import { after, before, describe, it } from 'node:test';
 import QRCode from 'qrcode';
 import sharp from 'sharp';
 import { contactIn, ratingFor } from '../src/check';
-import { parseProLook, PRO_PROMPT } from '../src/engines';
+import { GAWKER_PROMPT, parseGawkerLook, parseProLook, PRO_PROMPT } from '../src/engines';
 import { createHandler } from '../src/server';
 import { hashKey, MemoryStore } from '../src/store';
 import type { Engines } from '../src/types';
@@ -22,6 +22,11 @@ const engines: Engines = {
   },
   async readText() { return text; },
   // green = a "professional" photo; a thrown error stands in for the model refusing
+  // the text check: "midget" or "bucket list" read as a gawker; "refuse" stands in for the model declining
+  async gawkerLook(text) {
+    if (/refuse/.test(text)) return null;
+    return /midget|bucket list/i.test(text) ? { score: 0.92, category: 'fetish', cues: ['bucket list'] } : { score: 0.05, category: 'none', cues: [] };
+  },
   async proLook(jpeg) {
     const { dominant } = await sharp(jpeg).stats();
     if (dominant.r > 200 && dominant.g > 200 && dominant.b < 60) throw new Error('content_filter');
@@ -44,6 +49,13 @@ describe('rules', () => {
     assert.equal(parseProLook('I cannot help with that'), null);
     assert.equal(parseProLook('{"cues":[]}'), null);
     assert.match(PRO_PROMPT, /not consider attractiveness/);
+  });
+  it('reads the gawker/fetish answer defensively', () => {
+    assert.deepEqual(parseGawkerLook('{"score":0.81,"category":"fetish","cues":["size difference"]}'), { score: 0.81, category: 'fetish', cues: ['size difference'] });
+    assert.equal(parseGawkerLook('{"score":0.4,"category":"weird"}')!.category, 'none');
+    assert.equal(parseGawkerLook('no'), null);
+    assert.match(GAWKER_PROMPT('dwarfism'), /simply liking short people/);
+    assert.match(GAWKER_PROMPT('disability'), /devotee/);
   });
   it('finds contact info in OCR text, including a number wrapped over two lines', () => {
     const kinds = (t: string) => contactIn(t).map((m) => m.kind);
@@ -169,6 +181,20 @@ describe('HTTP API', () => {
     const r = await (await admin('/v1/admin/callers/other-whatbox-app/key', { method: 'POST' })).json() as { key: string };
     assert.equal((await check(old, img)).status, 401);
     assert.equal((await check(r.key, img)).status, 200);
+  });
+
+  it('scores profile text and messages for gawker or fetish intent, and never logs the text', async () => {
+    const t = (body: unknown) => fetch(`${base}/v1/text/check?account=datealittle`, { method: 'POST', headers: { Authorization: 'Bearer wbai_platform', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    type R = { gawker: { checked: boolean; score: number; category: string } };
+    let j = await (await t({ text: 'Dating a midget is on my bucket list', niche: 'dwarfism' })).json() as R;
+    assert.deepEqual([j.gawker.checked, j.gawker.score, j.gawker.category], [true, 0.92, 'fetish']);
+    j = await (await t({ text: 'I love hiking and my dog', niche: 'disability' })).json() as R;
+    assert.equal(j.gawker.score, 0.05);
+    j = await (await t({ text: 'please refuse', niche: 'dwarfism' })).json() as R;
+    assert.equal(j.gawker.checked, false);
+    assert.equal((await t({ text: 'hi', niche: 'other' })).status, 400);
+    assert.equal((await t({ niche: 'dwarfism' })).status, 400);
+    assert.ok(!logs.some((l) => /bucket|hiking/i.test(l)));
   });
 
   it('never logs photo text', () => {

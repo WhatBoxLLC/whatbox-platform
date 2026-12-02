@@ -7,6 +7,9 @@ name: Apply moderation rules
 #   - photos waiting for review that pass WhatBox AI are approved; never-checked ones are checked now
 # Task score-photos (Dec 2026): professional-photo score + picture fingerprint for photos uploaded before the
 #   fake-profile checks, then members who now look fake go to the Possible scammer queue. Dry run shows the cost.
+# Task niche (Dec 2026, DateALittle and HFriends): where the last 30 days of sign-ups came from, then the gawker and
+#   fetish rules over every member (hard rules suspend, the rest queue and limit). "ai" also scores each About me
+#   with WhatBox AI. Choose site datealittle or hfriends.
 # dry-run changes nothing and reports what would happen (counts only). Uses the import job's container.
 on:
   workflow_dispatch:
@@ -24,7 +27,7 @@ on:
       task:
         description: Which clean-up
         type: choice
-        options: [rules, score-photos]
+        options: [rules, score-photos, niche]
         default: rules
       mode:
         description: What to do
@@ -35,6 +38,10 @@ on:
         description: Also suspend members whose profile country is on the high-risk list
         type: boolean
         default: true
+      ai:
+        description: "Task niche: also score each About me with WhatBox AI"
+        type: boolean
+        default: false
 
 permissions:
   id-token: write
@@ -56,6 +63,7 @@ jobs:
       MODE: ${{ inputs.mode }}
       PROFILE_COUNTRY: ${{ inputs.profile_country }}
       TASK: ${{ inputs.task }}
+      AI: ${{ inputs.ai }}
     steps:
       - uses: azure/login@v2
         with:
@@ -79,6 +87,8 @@ jobs:
           report="reports/rules-$SITE-${{ github.run_id }}.json"
           if [ "$TASK" = score-photos ]; then
             args=(score-photos --site "$SITE" --report-blob "$report")
+          elif [ "$TASK" = niche ]; then
+            args=(niche-rules --site "$SITE" --ai "$AI" --report-blob "$report")
           else
             args=(apply-rules --site "$SITE" --profile-country "$PROFILE_COUNTRY" --report-blob "$report")
           fi

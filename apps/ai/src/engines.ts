@@ -3,7 +3,7 @@
 // neither keeps the image. QR codes are decoded locally (see check.ts), so they cost nothing.
 // The "professional photo" score uses an Azure OpenAI vision model in WhatBox's own Azure account
 // (not used for training; the image is sent at low detail and not stored by us).
-import type { Engines } from './types';
+import type { Engines, GawkerLook } from './types';
 
 const TIMEOUT_MS = 15_000;
 
@@ -28,6 +28,21 @@ agency logo. Cues for personal: phone selfie angle, mirror, ordinary room or car
 Do not consider attractiveness, body, age, race or clothing amount. A nicely lit personal photo is not professional.
 Answer only JSON: {"score": number, "cues": [up to 4 short phrases naming what you saw]}.`;
 
+/** The gawker/fetish text check. Written to protect the members a niche site is for, without judging ordinary
+ *  attraction: a tall person who likes short people, or someone open to dating a wheelchair user, is fine. */
+export const GAWKER_PROMPT = (niche: 'dwarfism' | 'disability') => `You help moderate a dating site for ${niche === 'dwarfism'
+  ? 'little people (people with dwarfism or short stature) and the people who want to date them'
+  : 'people with disabilities and the people who want to date them'}.
+Read one profile text or message and score 0 to 1 how likely it was written by a "gawker" or fetish account rather
+than someone looking for a real relationship or friendship.
+Gawker or fetish signs: treating ${niche === 'dwarfism' ? 'little people' : 'disabled people'} as a novelty, bucket-list item, experiment or
+sexual curiosity; focusing on ${niche === 'dwarfism' ? 'size, height difference, "pocket" or body proportions' : 'stumps, braces, wheelchairs, helplessness or the disability itself'} in a sexual way;
+${niche === 'dwarfism' ? 'the slur "midget"; ' : 'calling themselves a "devotee", "admirer" or "pretender"; '}couples looking for a "third"; crude sexual opening lines.
+NOT signs: simply liking ${niche === 'dwarfism' ? 'short people or being tall' : 'disabled people or not being disabled'}; describing their own condition, height or needs;
+setting boundaries ("no devotees", "don't call me a midget"); ordinary flirting; casual dating.
+category: "slur", "fetish", "couple_third", "gawker" (curiosity/novelty without sexual detail) or "none".
+Answer only JSON: {"score": number, "category": string, "cues": [up to 3 short quotes or phrases from the text]}.`;
+
 export class AzureEngines implements Engines {
   name = 'azure';
   constructor(
@@ -51,6 +66,20 @@ export class AzureEngines implements Engines {
       }),
     })) as { choices?: { message?: { content?: string } }[] };
     return parseProLook(out.choices?.[0]?.message?.content ?? '');
+  }
+
+  async gawkerLook(text: string, niche: 'dwarfism' | 'disability') {
+    if (!this.openai?.endpoint || !this.openai.key) return null;
+    const url = `${this.openai.endpoint.replace(/\/$/, '')}/openai/deployments/${encodeURIComponent(this.openai.deployment)}/chat/completions?api-version=2024-10-21`;
+    const out = (await call(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'api-key': this.openai.key },
+      body: JSON.stringify({
+        temperature: 0, max_tokens: 120, response_format: { type: 'json_object' },
+        messages: [{ role: 'system', content: GAWKER_PROMPT(niche) }, { role: 'user', content: text }],
+      }),
+    })) as { choices?: { message?: { content?: string } }[] };
+    return parseGawkerLook(out.choices?.[0]?.message?.content ?? '');
   }
 
   async adultSeverity(jpeg: Buffer) {
@@ -78,6 +107,20 @@ export class StubEngines implements Engines {
   async adultSeverity() { return 0; }
   async readText() { return ''; }
   async proLook() { return null; }
+  async gawkerLook() { return null; }
+}
+
+const CATEGORIES = new Set(['none', 'gawker', 'fetish', 'slur', 'couple_third']);
+/** Reads the model's JSON answer for the text check. Anything unexpected counts as "not checked". */
+export function parseGawkerLook(text: string): GawkerLook | null {
+  try {
+    const j = JSON.parse(text) as { score?: unknown; category?: unknown; cues?: unknown };
+    const score = Number(j.score);
+    if (!Number.isFinite(score)) return null;
+    const category = (typeof j.category === 'string' && CATEGORIES.has(j.category) ? j.category : 'none') as GawkerLook['category'];
+    const cues = Array.isArray(j.cues) ? j.cues.filter((c): c is string => typeof c === 'string').map((c) => c.trim().slice(0, 80)).filter(Boolean).slice(0, 3) : [];
+    return { score: Math.round(Math.min(1, Math.max(0, score)) * 100) / 100, category, cues };
+  } catch { return null; }
 }
 
 /** Reads the model's JSON answer. Anything unexpected counts as "not checked" rather than a guess. */

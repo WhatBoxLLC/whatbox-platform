@@ -186,8 +186,10 @@ export interface Suspension {
   at: string;
   by: string;
   /** 'country': the high-risk country rule; otherwise the admin's reason. */
-  reason: 'country' | 'scam' | 'safety' | 'other';
+  reason: 'country' | 'scam' | 'safety' | 'other' | 'niche';
   country?: string;
+  /** 'niche': the hard rule hits (autoSuspendKey), so a reinstate holds until the profile says something new. */
+  key?: string;
   text: string;
 }
 

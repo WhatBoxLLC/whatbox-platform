@@ -3,7 +3,7 @@
 import {
   ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
-  type AdminConversationRow, type AdminMessageRow, type SuspendReason,
+  type AdminConversationRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, ID_PROVIDERS, type IdVerificationSettings,
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
 } from '@whatbox/core';
 import { router } from 'expo-router';
@@ -742,6 +742,32 @@ function BasicsForm({ api, siteId, memberId, name, birthYear, onDone }: {
   );
 }
 
+/** ID check result (only the result is kept) with the two admin actions: another try, or take the badge away. */
+function AdminIdCheck({ api, siteId, memberId, c, onDone }: { api: AdminApi; siteId: string; memberId: string; c: NonNullable<AdminMemberProfile['idCheck']>; onDone: (msg: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const label = c.revokedAt ? 'Badge taken away' : c.verified ? 'ID verified' : { started: 'Started, not finished', review: 'Being reviewed by the ID company', declined: 'Declined', expired: 'Not finished (not charged)', verified: 'ID verified' }[c.status];
+  const act = async (action: 'allow_retry' | 'revoke' | 'restore', msg: string) => {
+    setBusy(true); setError(null);
+    try { await api.memberIdCheck(siteId, memberId, action); onDone(msg); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); } finally { setBusy(false); }
+  };
+  return (
+    <View style={{ gap: 6 }}>
+      <Txt bold>ID check</Txt>
+      <Txt size={15}>{label}{c.decidedAt ? `, ${relTime(c.decidedAt)}` : `, started ${relTime(c.startedAt)}`}{c.triesLeft ? ` · ${c.triesLeft} ${c.triesLeft === 1 ? 'try' : 'tries'} left` : ''}</Txt>
+      {c.ageGap !== undefined ? <Notice tone="warn" icon="flag">{`The age on their ID is ${Math.abs(c.ageGap)} years ${c.ageGap > 0 ? 'older' : 'younger'} than their profile says.`}</Notice> : null}
+      {c.sameIdAs?.length ? <Notice tone="warn" icon="flag">{`The same ID was used on: ${c.sameIdAs.map((x) => x.displayName).join(', ')}.`}</Notice> : null}
+      <Txt sub size={13}>{c.erased ? 'Only the result is kept. The ID photo and selfie were deleted at the ID company.' : 'The ID company still holds this check; it is deleted once decided.'}</Txt>
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        {!c.verified && (c.status === 'declined' || c.triesLeft === 0) ? <Btn size="sm" kind="secondary" busy={busy} label="Allow another try" onPress={() => act('allow_retry', 'They can try the ID check once more.')} /> : null}
+        {c.status === 'verified' && !c.revokedAt ? <Btn size="sm" kind="secondary" busy={busy} label="Take badge away" onPress={() => act('revoke', 'The ID verified badge is off.')} /> : null}
+        {c.revokedAt ? <Btn size="sm" kind="secondary" busy={busy} label="Give badge back" onPress={() => act('restore', 'The ID verified badge is back.')} /> : null}
+      </View>
+      <ErrorText error={error} />
+    </View>
+  );
+}
+
 /** The member's profile as other members see it, plus every photo with its review status. Viewing records nothing. */
 function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onChanged }: {
   api: AdminApi; siteId: string; memberId: string | null; onClose: () => void; startSuspend?: boolean; onChanged?: () => void;
@@ -786,11 +812,13 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                     <Txt sub size={15}>{[p.city, p.region].filter(Boolean).join(', ') || 'No location yet'}</Txt>
                     <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                       {data.status === 'suspended' ? <Badge label={data.suspension?.by === 'auto' ? 'Suspended automatically' : 'Suspended'} tone="alert" /> : null}
+                      {data.limited && data.status === 'active' ? <Badge label="Limited until reviewed" tone="alert" /> : null}
                       {data.status === 'deleted' ? <Badge label={`Deleted${data.purgeAt ? `, erased ${new Date(data.purgeAt).toLocaleDateString()}` : ''}`} tone="dark" /> : null}
                       {data.emailBounced ? <Badge label="Email bounced" tone="alert" /> : null}
                       {data.optedOut ? <Badge label="No emails" tone="dark" /> : null}
                       {!data.profileComplete ? <Badge label="Profile not finished" tone="dark" /> : null}
                       {p.verified ? <Badge label="Verified" /> : null}
+                      {p.idVerified ? <Badge label="ID verified" /> : null}
                       {data.imported ? <Badge label="Imported from the old site" tone="dark" /> : null}
                       {p.tier !== 'free' ? <Badge label={p.tier === 'vip' ? 'VIP' : 'Paid'} /> : null}
                     </View>
@@ -800,7 +828,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                 </View>
                 {done ? <Notice tone="success" icon="check">{done}</Notice> : null}
                 {data.status === 'suspended' && data.suspension ? (
-                  <Notice tone="warn">{`${data.suspension.text} ${data.suspension.by === 'auto' ? '' : `By ${data.suspension.by}, `}${new Date(data.suspension.at).toLocaleString()}.${data.suspension.reason === 'country' && data.suspension.country ? ` Reinstate if this is a real member: they can then sign in from ${countryName(data.suspension.country)} without being suspended again.` : ''}`}</Notice>
+                  <Notice tone="warn">{`${data.suspension.text} ${data.suspension.by === 'auto' ? '' : `By ${data.suspension.by}, `}${new Date(data.suspension.at).toLocaleString()}.${data.suspension.reason === 'country' && data.suspension.country ? ` Reinstate if this is a real member: they can then sign in from ${countryName(data.suspension.country)} without being suspended again.` : data.suspension.reason === 'niche' ? ' Reinstate if this is a real member: the same answers and wording won\'t suspend them again.' : ''}`}</Notice>
                 ) : null}
                 {data.allowCountries?.length ? <Txt sub size={13}>{`Allowed to sign in from ${data.allowCountries.map(countryName).join(', ')} (an admin reinstated them or marked it fine).`}</Txt> : null}
                 {suspending ? (
@@ -843,6 +871,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                     ))}
                   </View>
                 ) : null}
+                {data.idCheck ? <AdminIdCheck api={api} siteId={siteId} memberId={data.profile.id} c={data.idCheck} onDone={(msg) => { setDone(msg); reload(); onChanged?.(); }} /> : null}
                 {data.network?.countries.length ? (
                   <Txt sub size={14}>
                     Signs in from: {data.network.countries.map((c) => `${c.name} (${c.count === 1 ? 'once' : `${c.count} times`}, last ${relTime(c.lastAt)})`).join(', ')}
@@ -1845,6 +1874,7 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
           <Toggle label="Members can opt in to a public teaser" hint={site.settings.mode === 'sensitive' ? 'Always off on sensitive sites. Nothing about members is ever public.' : 'A first name, age, city and main photo on a crawlable page.'} value={site.settings.publicTeasers} onChange={(v) => site.settings.mode === 'sensitive' ? setError('Sensitive sites never show public teasers.') : save({ settings: { publicTeasers: v } })} />
         </>
       ))}
+      <IdVerificationSection site={site} save={save} />
       <GoogleTagsSection site={site} save={save} />
       {section('Site mode', (
         <ChipPicker options={['standard', 'sensitive', 'adult']} value={site.settings.mode} onChange={(v: any) => save({ settings: { mode: v } })} />
@@ -1852,6 +1882,28 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
     </View>
   );
 }
+
+function IdVerificationSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
+  const s = { ...DEFAULT_ID_VERIFICATION, ...site.settings.idVerification };
+  const tiers = site.settings.membership.tiers;
+  const set = (patch: Partial<IdVerificationSettings>) => save({ settings: { idVerification: { ...s, ...patch } } });
+  const vendor = ID_PROVIDERS.find((p) => p.value === s.provider)!;
+  return (
+    <Card style={{ gap: 10 }}>
+      <H size={18} level={2}>ID verified badge</H>
+      <Txt sub size={14}>Members photograph a government ID and take a selfie on the ID company's page. A match puts an ID verified badge on their profile and in Browse. Only the result is kept: the ID photo and selfie are deleted at the ID company as soon as it decides.</Txt>
+      <Toggle label="Offer ID verification" hint={s.enabled ? `On. ${joinLabels(s.tiers.map((x) => tiers[x].label))} members see "Get ID verified" in Settings.` : 'Off. No badges show.'} value={s.enabled} onChange={(v) => set({ enabled: v })} />
+      <ChipPicker multi label="Who can get verified" options={TIERS.map((x) => tiers[x].label)} value={s.tiers.map((x) => tiers[x].label)}
+        onChange={(v: string[]) => set({ tiers: TIERS.filter((x) => v.includes(tiers[x].label)) })} />
+      <Txt sub size={12}>By their actual level, even while the paywall is off. Each check costs about {s.provider === 'didit' ? '$0.33' : '$1.50'}, so it comes with a paid level.</Txt>
+      <ChipPicker label="Checks per member" options={['1', '2', '3']} value={String(s.attempts)} onChange={(v: string) => set({ attempts: Number(v) })} />
+      <Toggle label="Browse filter" hint="Members can tick ID verified to see only verified people." value={s.browseFilter} onChange={(v) => set({ browseFilter: v })} />
+      <ChipPicker label="ID company" options={ID_PROVIDERS.map((p) => p.label)} value={vendor.label} onChange={(v: string) => set({ provider: ID_PROVIDERS.find((p) => p.label === v)!.value })} />
+      <Txt sub size={12}>{vendor.note}. WhatBox holds the account; checks show in this site's usage.</Txt>
+    </Card>
+  );
+}
+const joinLabels = (xs: string[]) => xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
 
 function GoogleTagsSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
   const g = site.settings.googleTags;

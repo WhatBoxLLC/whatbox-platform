@@ -16,6 +16,7 @@ const USAGE: { kind: UsageKind; label: string; unit: string }[] = [
   { kind: 'storage_mb', label: 'Photo MB', unit: 'MB' },
   { kind: 'ai_screen', label: 'AI checks', unit: 'check' },
   { kind: 'ai_photo', label: 'Photo AI checks', unit: 'photo' },
+  { kind: 'id_check', label: 'ID checks', unit: 'check' },
 ];
 const money = (c: number) => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 function shiftMonth(m: string, by: number) {

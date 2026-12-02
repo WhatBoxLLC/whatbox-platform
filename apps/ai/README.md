@@ -83,6 +83,24 @@ What the WhatBox dating sites do with the answer, as an example:
 - Contact info found: keep the photo hidden until a moderator approves it.
 - WhatBox AI unreachable: accept the photo and put it in the moderation queue as usual.
 
+### Check a profile text or message for gawker or fetish intent
+
+For niche dating sites (people with dwarfism or disabilities), WhatBox AI scores how likely a profile
+text or message comes from a "gawker" or fetish account rather than someone looking to meet people.
+It is told that simply liking short people, or being open to dating a disabled person, is fine.
+Uses the same Azure OpenAI model as the professional-photo score; without it, `checked` is false.
+
+```
+curl -X POST "https://<whatbox-ai-address>/v1/text/check?account=<id>" \
+  -H "Authorization: Bearer wbai_your_key" -H "Content-Type: application/json" \
+  -d '{"text": "...", "niche": "dwarfism"}'
+```
+
+`niche` is `dwarfism` or `disability`. Answer:
+`{"id": "txt_...", "gawker": {"checked": true, "score": 0.86, "category": "fetish", "cues": ["pocket sized"]}, "ms": 640}`.
+category is `none`, `gawker`, `fetish`, `slur` or `couple_third`. Each text counts as one check.
+The text is never stored or logged.
+
 ### Errors
 
 Errors come back as `{"code": "...", "message": "..."}` with a plain-English message.

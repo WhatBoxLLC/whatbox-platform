@@ -21,6 +21,11 @@
 //   score-photos  one-time (Dec 2026): professional-photo score and picture fingerprint for photos uploaded
 //     before the fake-profile checks, then queues members who now look fake. Try --dry-run first (counts + cost).
 //     npm run import -w @whatbox/api -- score-photos --site afterh [--dry-run]
+//   niche-rules  DateALittle/HFriends (Dec 2026): where recent sign-ups come from (counts only), then the gawker
+//     rules over every active member: hard rules suspend ("midget", devotee wording, a height far above the stated
+//     condition); review flags queue and limit the account. --ai true also scores each About me with WhatBox AI
+//     (sends the texts even in a dry run; nothing is kept). Try --dry-run first.
+//     npm run import -w @whatbox/api -- niche-rules --site datealittle [--ai true] [--dry-run]
 //   setup-groups  turns regional groups on for a site and creates the groups in scripts/groups/<site>.json
 //     (skips any that already exist, so Owner Admin edits are kept). --emails lists a Platform Admin's email
 //     (who the change is recorded as) and the organizer's member email(s); the first active member found
@@ -108,7 +113,7 @@ async function argsFromBlob(): Promise<string[]> {
   const blob = importsContainer().getBlockBlobClient('jobs/next.json');
   const task = JSON.parse((await blob.downloadToBuffer()).toString('utf8')) as { args: string[] };
   await blob.delete(); // single use
-  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules', 'setup-groups', 'score-photos'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules" | "setup-groups" | "score-photos", ...]}');
+  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules', 'setup-groups', 'score-photos', 'niche-rules'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules" | "setup-groups" | "score-photos" | "niche-rules", ...]}');
   return task.args.map(String);
 }
 
@@ -238,8 +243,13 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
         return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
       };
       await output(await platform.scorePhotosOnSite(site, { dryRun, fetchPhoto, fingerprintOf: (d) => fingerprint(Buffer.from(d)) }));
+    } else if (cmd === 'niche-rules') {
+      const { platform } = createPlatform();
+      const signups = await platform.signupReport(site, 30);
+      const rules = await platform.applyNicheRules(site, { dryRun, ai: a.ai?.[0] === 'true' });
+      await output({ signups, rules });
     } else {
-      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules | setup-groups | score-photos (see the top of scripts/import.ts)');
+      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules | setup-groups | score-photos | niche-rules (see the top of scripts/import.ts)');
     }
   } finally {
     if (tmp) await rm(tmp, { recursive: true, force: true }); // the downloaded bundle holds member data

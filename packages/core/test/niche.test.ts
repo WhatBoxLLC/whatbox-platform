@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  createLocalAdminApi, createLocalMemberApi, createMemoryPlatform, DEMO_OWNER_EMAIL, memberFlags, outsideNiche,
+  autoSuspendReasons, createLocalAdminApi, createLocalMemberApi, createMemoryPlatform, DEMO_OWNER_EMAIL, memberFlags, outsideNiche,
   profileFlags, seedSites, textFlags, upgradeNicheFields, type Site,
 } from '../src/index';
 
@@ -148,11 +148,11 @@ test('suspicious accounts land in review once; Looks fine sticks; Suspend is the
   assert.ok(again.checked > 1);
   assert.equal((await mine()).length, 0, 'marked fine: same answers are not raised again');
 
-  // messages: wording flags the sender for review without holding the message
+  // messages: wording flags the sender for review, and a first message from a limited account waits for an admin
   const other = await dalMember(mp, 'lp.other@example.com', { stature: 'Little person', height: 115 }, 'woman');
   const otherId = (await other.me()).member.id;
   const conv = await sus.send(otherId, 'My wife and I are looking for a third, are you interested?');
-  assert.equal(conv.messages.at(-1)!.held ?? false, false);
+  assert.equal(conv.messages.at(-1)!.held, true);
   items = await mine();
   assert.equal(items.length, 1);
   assert.equal(items[0].reasons[0], 'May be a couple looking for a "third"');
@@ -172,4 +172,118 @@ test('profile edits accept heights under 3 feet and longer disability details', 
   h.setToken((await h.verify(st.challengeId, st.devCode!)).token);
   await h.updateMe({ displayName: 'Robin', birthYear: 1985, gender: 'woman', seeking: ['man'], postal: '80202', fields: { accessibility: ['Wheelchair user'], disability_details: 'x'.repeat(450) } });
   await assert.rejects(h.updateMe({ fields: { accessibility: ['No disability', 'Wheelchair user'] } }), /can't be combined/);
+});
+
+const hard = (site: Site, fields: Record<string, any>, about = '', gender: any = 'man', displayName = 'Sam') =>
+  autoSuspendReasons(site, { fields, gender, about, displayName }).map((h) => h.code);
+
+test('hard rules: "midget", far-off heights and devotee wording suspend; boundaries and real answers do not', () => {
+  const s = dal();
+  assert.deepEqual(hard(s, {}, 'Looking for a cute midget to have fun with'), ['slur']);
+  assert.deepEqual(hard(s, {}, 'midgets are hot'), ['slur']);
+  assert.deepEqual(hard(s, {}, '', 'man', 'MidgetLover'), [], 'a run-together name is not the word itself');
+  assert.deepEqual(hard(s, {}, '', 'man', 'Midget Lover'), ['slur', 'devotee']);
+  // little people setting a boundary
+  assert.deepEqual(hard(s, {}, "Please don't call me a midget."), []);
+  assert.deepEqual(hard(s, {}, 'I hate the word midget. I am a proud little person.'), []);
+  assert.deepEqual(hard(s, {}, 'No midget jokes'), []);
+  // heights: 6'2" with dwarfism is out; a short-but-plausible answer stays a review flag
+  assert.deepEqual(hard(s, { stature: 'Little person', dwarfism_type: 'Achondroplasia', height: 188 }), ['stature_far']);
+  assert.deepEqual(hard(s, { stature: 'Prefer not to say', dwarfism_type: 'Achondroplasia', height: 180 }), ['stature_far']);
+  assert.deepEqual(hard(s, { stature: 'Little person', height: 165 }), [], '5\'5" little person: review, not suspend');
+  assert.deepEqual(codes(s, { stature: 'Little person', height: 165 }), ['stature_tall']);
+  assert.deepEqual(hard(s, { stature: 'Short stature', height: 188 }), ['stature_far']);
+  assert.deepEqual(hard(s, { stature: 'Short stature', height: 178 }, '', 'man'), []);
+  assert.deepEqual(hard(s, { stature: 'Short stature', height: 175 }, '', 'woman'), ['stature_far']);
+  // tall people who like short people are welcome
+  assert.deepEqual(hard(s, { stature: 'Average height', height: 190 }, "I'm 6'3\" and I love short women."), []);
+  assert.deepEqual(hard(s, {}, 'Not a dwarf fetish, just a regular guy'), []);
+  assert.deepEqual(hard(s, {}, 'I have a dwarf fetish'), ['devotee']);
+  // HFriends
+  const h = hf();
+  assert.deepEqual(hard(h, {}, 'Amputee devotee looking for fun'), ['devotee']);
+  assert.deepEqual(hard(h, {}, 'Stump lover here'), ['devotee']);
+  assert.deepEqual(hard(h, {}, 'No devotees please. Devotees not welcome.'), []);
+  assert.deepEqual(hard(h, {}, 'A devotee of jazz and long walks'), []);
+  assert.deepEqual(hard(h, {}, 'I use a wheelchair and love music'), []);
+  assert.deepEqual(hard(h, {}, 'midget'), [], 'the slur rule is for DateALittle');
+  assert.deepEqual(hard(sites()[0], {}, 'midget devotee'), [], 'AfterH has no niche rules');
+});
+
+async function signedAdmin(mp: Awaited<ReturnType<typeof createMemoryPlatform>>) {
+  const admin = createLocalAdminApi(mp.platform);
+  const st = await admin.start(DEMO_OWNER_EMAIL);
+  admin.setToken((await admin.verify(st.challengeId, st.devCode!)).token);
+  return admin;
+}
+
+test('hard rules suspend at sign-up with a reason; a reinstate sticks for the same words', async () => {
+  const mp = await createMemoryPlatform();
+  const admin = await signedAdmin(mp);
+  const tall = await dalMember(mp, 'tall@example.com', { stature: 'Little person', dwarfism_type: 'Achondroplasia', height: 188 });
+  await assert.rejects(tall.me(), /./, 'signed out once suspended');
+  const site = await (mp.platform as any).resolveSite('datealittle');
+  const repo = await (mp.platform as any).repo(site);
+  const m = (await repo.listAllMembers(500, 0)).rows.find((x: any) => x.displayName === 'tall');
+  assert.equal(m.status, 'suspended');
+  assert.equal(m.suspension.reason, 'niche');
+  assert.match(m.suspension.text, /says Achondroplasia, but gives a height of 6′ 2″/);
+  await admin.setMemberStatus('site_datealittle', m.id, 'active');
+  const back = await repo.getMember(m.id);
+  assert.equal(back.status, 'active');
+  // re-running the rules leaves a reinstated member alone
+  const r = await (mp.platform as any).applyNicheRules(site, { dryRun: false });
+  assert.equal(r.suspended.stature_far ?? 0, 0);
+  assert.equal((await repo.getMember(m.id)).status, 'active');
+});
+
+test('WhatBox AI and fetish wording limit an account until an admin decides', async () => {
+  const calls: string[] = [];
+  const mp = await createMemoryPlatform({
+    textChecker: { async gawker(_s, text) { calls.push(text); return /pocket/i.test(text) ? { score: 0.9, category: 'fetish', cues: ['pocket sized'] } : { score: 0.1, category: 'none', cues: [] }; } },
+  });
+  const admin = await signedAdmin(mp);
+  const viewer = await dalMember(mp, 'lp.viewer2@example.com', { stature: 'Little person', height: 120 }, 'woman');
+  const gawk = await dalMember(mp, 'gawk@example.com', { stature: 'Average height', height: 185 }, 'man', 'I want a pocket sized girlfriend to carry around');
+  const fine = await dalMember(mp, 'fine@example.com', { stature: 'Average height', height: 185 }, 'man', 'Tall guy who loves short women and hiking.');
+  const gid = (await gawk.me()).member.id, fid = (await fine.me()).member.id, vid = (await viewer.me()).member.id;
+  assert.ok(calls.some((t) => /pocket/.test(t)) && calls.some((t) => /hiking/.test(t)));
+  const wide = { withinMiles: null, withPhoto: false, ageMin: 18, ageMax: 99, pageSize: 48, everyone: true } as const;
+  const ids = async () => (await viewer.search(wide)).people.map((p) => p.id);
+  assert.ok(!(await ids()).includes(gid), 'limited account hidden from Browse');
+  assert.ok((await ids()).includes(fid), 'a tall man who likes short women is shown');
+  // a limited account's first message waits for an admin
+  assert.equal((await gawk.send(vid, 'Hey there, how are you?')).messages.at(-1)!.held, true);
+  assert.equal((await fine.send(vid, 'Hey there, how are you?')).messages.at(-1)!.held ?? false, false);
+  const items = (await admin.moderation('site_datealittle', 'pending')).filter((i) => i.memberId === gid && i.kind === 'member');
+  const ai = items.find((i) => i.reasons[0].startsWith('WhatBox AI'))!;
+  assert.ok(ai, 'AI concern is in the queue');
+  assert.match(ai.signals![0], /About me: WhatBox AI 90% \(fetish\)/);
+  assert.ok(items.some((i) => i.reasons[0].startsWith('Wording suggests')), '"pocket sized" is also caught by wording');
+  await admin.decide('site_datealittle', ai.id, 'approve');
+  assert.ok(!(await ids()).includes(gid), 'still limited while the other concern waits');
+  for (const i of items.filter((x) => x.id !== ai.id)) await admin.decide('site_datealittle', i.id, 'approve');
+  assert.ok((await ids()).includes(gid), 'shown again once every concern is marked fine');
+});
+
+test('the clean-up dry run counts without changing anyone; the sign-up report has counts only', async () => {
+  const mp = await createMemoryPlatform();
+  const site = await (mp.platform as any).resolveSite('datealittle');
+  const repo = await (mp.platform as any).repo(site);
+  await dalMember(mp, 'ok@example.com', { stature: 'Little person', height: 120 }, 'woman');
+  // an older account that predates the rules
+  const before = await dalMember(mp, 'older@example.com', { stature: 'Average height', height: 180 });
+  const bid = (await before.me()).member.id;
+  const m = await repo.getMember(bid);
+  await repo.saveMember({ ...m, about: 'Dating a midget is on my bucket list' });
+  const dry = await (mp.platform as any).applyNicheRules(site, { dryRun: true });
+  assert.equal(dry.suspended.slur, 1);
+  assert.equal((await repo.getMember(bid)).status, 'active', 'dry run changes nothing');
+  const real = await (mp.platform as any).applyNicheRules(site, { dryRun: false });
+  assert.equal(real.suspended.slur, 1);
+  assert.equal((await repo.getMember(bid)).status, 'suspended');
+  const rep = await (mp.platform as any).signupReport(site, 30);
+  assert.ok(rep.signups >= 2);
+  assert.ok(rep.byGender.woman >= 1);
+  assert.ok(!JSON.stringify(rep).includes('example.com'), 'no member details');
 });

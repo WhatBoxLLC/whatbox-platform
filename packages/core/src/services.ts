@@ -7,14 +7,15 @@ import { countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, ris
 import { OUTREACH_WATCH_DAYS, type OutreachNorm, outreachLimit, photoLook, PRO_PHOTO_SCORE } from './fake-profile';
 import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShowsTo } from './news';
 import { takedownLookups, takedownSpamHints } from './takedown';
-import { memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
+import { autoSuspendKey, autoSuspendReasons, excerpt, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import { normalizeFieldValue } from './seed';
 import { profileCompletion } from './completion';
+import { idCheckView, idRef, idSettings, idTriesLeft, isIdVerified, parseIdRef, type IdCheck, type IdResult, type IdVerifier, type IdVerificationSettings } from './id-check';
 import {
   buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
 } from './analytics';
-import type { AiAdmin, ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoCheck, PhotoChecker, PhotoStore, SecurityChange, SignInMethod, SiteProvisioner, SiteRepo } from './repo';
+import type { AiAdmin, ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoCheck, PhotoChecker, PhotoStore, SecurityChange, TextChecker, SignInMethod, SiteProvisioner, SiteRepo } from './repo';
 import {
   ADMIN_SESSION_IDLE_MS, checkPasswordStrength, deviceLabel, MAX_SESSIONS, MEMBER_SESSION_IDLE_MS, PASSWORD_LOCK_AFTER, passwordLockMs,
   Pbkdf2Hasher, REAUTH_WINDOW_MS, SESSION_TOUCH_MS, SHORT_SESSION_MS, type SecurityInfo,
@@ -42,6 +43,7 @@ export interface PlatformDeps {
   keys?: KeyProvider;
   notifier: Notifier;
   photos?: PhotoStore; // absent in the preview, which keeps data URIs
+  textChecker?: TextChecker; // WhatBox AI gawker/fetish text check (niche sites); absent where not configured
   photoChecker?: PhotoChecker; // WhatBox AI; absent where not configured (then photos are reviewed by people only)
   aiAdmin?: AiAdmin; // Platform Admin's view of WhatBox AI callers and usage
   idTokens?: IdTokenVerifier; // Apple and Google sign-in; absent where not configured
@@ -49,6 +51,7 @@ export interface PlatformDeps {
   passkeys?: PasskeyVerifier; // WebAuthn; absent in the preview, which then hides passkeys
   events?: EventSink;
   payments?: Partial<Record<string, PaymentGateway>>; // by provider: paypal, stripe, ccbill, stub
+  idVerifiers?: Partial<Record<string, IdVerifier>>; // ID checks by vendor: didit, stripe (stub stands in for both in dev)
   allowSelfServeTier?: boolean;
   provisioner?: SiteProvisioner; // creates a new site's database // preview and local dev only: switch tier without paying
   clock?: Clock;
@@ -66,6 +69,8 @@ export interface PlatformDeps {
 export interface MailLimits { hourly: number; reserve: number; perMinute: number }
 export const DEFAULT_MAIL_LIMITS: MailLimits = { hourly: 100, reserve: 30, perMinute: 20 };
 const MAIL_MAX_ATTEMPTS = 3;
+/** WhatBox AI gawker/fetish score (0-1) at which a profile or first message goes to review and the account is limited. */
+export const AI_GAWKER_MIN = 0.7;
 const BOUNCE_PAUSE_RATE = 0.08; // pause a campaign when more than 8% hard-bounce (Azure may block senders with high bounce rates)
 const BOUNCE_PAUSE_MIN = 40;
 // A hard bounce soft-removes the member unless they've used the site lately (then only their email is marked bad).
@@ -224,6 +229,7 @@ export class Platform {
       nicheIncludeLabel: site.settings.niche?.includeLabel,
       couples: couplesOn(site),
       groups: this.groupsOn(site),
+      ...(idSettings(site).enabled ? { idVerification: { browseFilter: idSettings(site).browseFilter } } : {}),
       googleTags: publicGoogleTags(site),
       signIn: { password: true, passkeys: !!this.deps.passkeys },
     };
@@ -954,6 +960,7 @@ export class Platform {
         likedByMe: liked.has(m.id),
         isNew: now.getTime() - Date.parse(m.createdAt) < ctx.site.settings.discover.newMemberDays * 86_400_000,
         vip: this.tierOf(m) === 'vip',
+        idVerified: isIdVerified(ctx.site, m),
         ...(isCouple(m) ? { couple: {
           mix: coupleMix(m.gender, m.partner!.gender), genders: [m.gender, m.partner!.gender] as [Gender, Gender],
           ages: [ageFromBirthYear(m.birthYear, now), ageFromBirthYear(m.partner!.birthYear, now)] as [number, number],
@@ -981,7 +988,7 @@ export class Platform {
 
   async myProfile(ctx: MemberCtx): Promise<MyProfile> {
     // network and risk are for admins only; showing them would tell a scammer what gave them away
-    const { emailHash, emailEnc, phoneHash, phoneEnc, network, risk, ...rest } = ctx.me;
+    const { emailHash, emailEnc, phoneHash, phoneEnc, network, risk, idCheck, ...rest } = ctx.me;
     const crypto = this.crypto(ctx.site);
     const contactRaw = emailEnc ? await crypto.decrypt(emailEnc) : phoneEnc ? await crypto.decrypt(phoneEnc) : '';
     const photos = await ctx.repo.listPhotos(ctx.me.id);
@@ -995,6 +1002,7 @@ export class Platform {
       photos: photos.map((p) => this.photoView(ctx, p, { owner: true })),
       limits: PHOTO_LIMITS,
       completion: profileCompletion(ctx.site, ctx.me, { hasMainPhoto: photos.some((p) => p.kind === 'main' && p.status !== 'rejected') }),
+      ...(idSettings(ctx.site).enabled ? { idCheck: idCheckView(ctx.site, { idCheck, tier: this.tierOf(ctx.me) }) } : {}),
     };
   }
 
@@ -1086,9 +1094,7 @@ export class Platform {
     // Sign-up sets the country after the first sign-in, so compare again whenever it or the profile text changes.
     if (patch.location || patch.postal !== undefined || patch.about !== undefined || patch.displayName !== undefined) await this.checkRisk(ctx.site, ctx.repo, m);
     await ctx.repo.saveMember(m);
-    if (nicheCheck && m.profileComplete) {
-      for (const f of memberFlags(ctx.site, m)) await flagMember(ctx.repo, m.id, f, this.iso());
-    }
+    if (nicheCheck && m.profileComplete) await this.nicheCheckMember(ctx.site, ctx.repo, m, { ai: patch.about !== undefined });
     this.changed();
     return this.myProfile(ctx);
   }
@@ -1382,6 +1388,7 @@ export class Platform {
     if (couples) rows = rows.filter((m) => seeks(want, m) && fitsAges(m, year, ageMin, ageMax));
     if (within && bbox) rows = rows.filter((m) => milesBetween(ctx.me, m) <= within);
     if (!(f.everyone ?? ctx.me.showEveryone)) rows = rows.filter((m) => !outsideNiche(ctx.site, m));
+    rows = rows.filter((m) => !m.nicheReview?.hold?.length); // waiting for a gawker/fetish review
     if (f.fields) {
       for (const [key, wanted] of Object.entries(f.fields)) {
         if (!wanted?.length) continue;
@@ -1392,6 +1399,7 @@ export class Platform {
     }
     let cards = await this.cards(ctx, rows);
     if (f.withPhoto) cards = cards.filter((c) => c.mainPhoto);
+    if (f.idVerified && idSettings(ctx.site).browseFilter) cards = cards.filter((c) => c.idVerified);
     const byId = new Map(rows.map((m) => [m.id, m]));
 
     const sort = f.sort ?? 'recent';
@@ -2109,7 +2117,7 @@ export class Platform {
       const dLat = within / 69, dLng = within / (69 * Math.max(0.2, Math.cos((ctx.me.lat * Math.PI) / 180)));
       return { minLat: ctx.me.lat - dLat, maxLat: ctx.me.lat + dLat, minLng: ctx.me.lng - dLng, maxLng: ctx.me.lng + dLng };
     };
-    const inNiche = (m: Member) => !!ctx.me.showEveryone || !outsideNiche(ctx.site, m);
+    const inNiche = (m: Member) => (!!ctx.me.showEveryone || !outsideNiche(ctx.site, m)) && !m.nicheReview?.hold?.length;
     const couples = couplesOn(ctx.site);
     const inPrefs = (m: Member) => seeks(ctx.me, m) && fitsAges(m, year, ctx.me.ageMin, ctx.me.ageMax) && (!miles || !hasLoc || milesBetween(ctx.me, m) <= miles);
     let rows = (await ctx.repo.queryMembers({
@@ -2337,6 +2345,99 @@ export class Platform {
     void site;
   }
 
+  // ---------------- ID verification ----------------
+  // See id-check.ts. One check per member on the chosen tiers; only the result is kept.
+
+  private idVerifier(site: Site): IdVerifier {
+    const s = idSettings(site);
+    const v = this.deps.idVerifiers?.[s.provider] ?? this.deps.idVerifiers?.stub;
+    if (!v) throw new RuleError('id_unavailable', 'ID verification is not available right now. Please try again later.', 503);
+    return v;
+  }
+
+  /** Starts a check and returns the vendor's page. The member comes back to returnUrl when done. */
+  async startIdCheck(ctx: MemberCtx, returnUrl: string): Promise<{ url: string }> {
+    this.requireComplete(ctx);
+    const view = idCheckView(ctx.site, { idCheck: ctx.me.idCheck, tier: this.tierOf(ctx.me) });
+    if (!view) throw new RuleError('not_found', 'ID verification is not offered on this site.', 404);
+    if (!view.canStart) throw new RuleError(view.verified ? 'already_verified' : 'id_not_allowed', view.blockedReason!, view.verified ? 409 : 402);
+    await this.limit(`idv:${ctx.site.id}:${ctx.me.id}`, 3600, 5, 'Too many tries. Try again in an hour.');
+    const v = this.idVerifier(ctx.site);
+    const prev = ctx.me.idCheck;
+    const { url, sessionRef } = await v.start(ctx.site, { ref: idRef(ctx.site, ctx.me.id), returnUrl });
+    // An unfinished earlier session is left for the vendor to expire (Didit hands back the same one).
+    const next: IdCheck = { status: 'started', provider: v.provider, sessionRef, startedAt: this.iso(), used: prev?.used ?? 0, ...(prev?.extra ? { extra: prev.extra } : {}) };
+    await ctx.repo.saveMember({ ...ctx.me, idCheck: next });
+    this.changed();
+    return { url };
+  }
+
+  /** The vendor's signed result. Keeps the outcome, compares the age, checks the same ID isn't on another account, then has the vendor delete everything. */
+  async handleIdWebhook(provider: string, headers: Record<string, string | undefined>, body: unknown, raw: string) {
+    const v = this.deps.idVerifiers?.[provider];
+    if (!v) throw new RuleError('not_found', 'Unknown provider.', 404);
+    const r = await v.parseWebhook(headers, body, raw);
+    if (!r) return { ok: true, ignored: true };
+    const ref = parseIdRef(r.ref);
+    if (!ref) return { ok: true, ignored: true };
+    let site: Site;
+    try { site = await this.resolveSite(ref.slug, { allowSuspended: true }); } catch { return { ok: true, ignored: true }; }
+    const repo = await this.repo(site);
+    if (r.eventId && !(await repo.claimWebhookEvent('idv_' + v.provider, r.eventId))) return { ok: true, duplicate: true };
+    const m = await repo.getMember(ref.memberId);
+    const c = m?.idCheck;
+    // Only the member's current session counts; anything else is erased and forgotten.
+    if (!m || !c || c.sessionRef !== r.sessionRef) {
+      if (r.outcome !== 'open') await v.erase(r.sessionRef).catch(() => {});
+      return { ok: true, ignored: true };
+    }
+    if (r.outcome === 'open') return { ok: true };
+    if (r.outcome === 'review') {
+      await repo.saveMember({ ...m, idCheck: { ...c, status: 'review' } });
+      this.changed();
+      return { ok: true };
+    }
+    const now = this.iso();
+    const next: IdCheck = { ...c, status: r.outcome, ...(r.outcome === 'expired' ? {} : { decidedAt: now, used: c.used + 1 }) };
+    delete next.ageGap; delete next.sameIdAs;
+    let saved: Member = { ...m, idCheck: next };
+    if (r.outcome !== 'expired') {
+      await this.deps.control.recordUsage(site.id, 'id_check', 1, now).catch(() => {});
+      const year = this.now().getUTCFullYear();
+      if (r.birthYear && r.birthYear > 1900 && r.birthYear <= year) {
+        const gap = m.birthYear - r.birthYear; // positive: older than the profile says
+        if (Math.abs(gap) >= 2 || year - r.birthYear < 18) {
+          next.ageGap = gap;
+          const signals = [`Profile age: ${year - m.birthYear}`, `Age on ID: about ${year - r.birthYear}`];
+          await flagMember(repo, m.id, {
+            code: 'id_age', reason: year - r.birthYear < 18 ? 'The ID check says this member is under 18' : `The age on their ID is ${Math.abs(gap)} years ${gap > 0 ? 'older' : 'younger'} than their profile`, signals,
+          }, now);
+        }
+      }
+      if (r.documentKey) {
+        const hash = await this.crypto(site).lookupHash('iddoc:' + r.documentKey.toUpperCase().replace(/[^A-Z0-9:]/g, ''));
+        const other = await repo.findMemberByHash('identity', hash);
+        if (other && other.id !== m.id) {
+          next.sameIdAs = [other.id];
+          const sig = (x: Member) => [`Same ID as ${x.displayName || 'another account'} (${x.id})`];
+          await flagMember(repo, m.id, { code: 'id_reuse', reason: 'The same ID was used on another account', signals: sig(other) }, now);
+          await flagMember(repo, other.id, { code: 'id_reuse', reason: 'The same ID was used on another account', signals: sig(m) }, now);
+          if (other.idCheck) await repo.saveMember({ ...other, idCheck: { ...other.idCheck, sameIdAs: [...new Set([...(other.idCheck.sameIdAs ?? []), m.id])] } });
+        }
+        if (r.outcome === 'verified') saved = { ...saved, identityHashes: [...new Set([...(m.identityHashes ?? []), hash])] };
+      }
+    }
+    // Results only: the vendor deletes the session, its images and the selfie.
+    try {
+      await v.erase(r.sessionRef);
+      delete next.sessionRef; next.erasedAt = now;
+    } catch (e) { console.warn('[idv] could not erase session at vendor', (e as Error).message); }
+    saved = { ...saved, idCheck: next };
+    await repo.saveMember(saved);
+    this.changed();
+    return { ok: true };
+  }
+
   // ---------------- Messaging ----------------
 
   private async messageLock(ctx: MemberCtx, otherId: string): Promise<string | undefined> {
@@ -2461,14 +2562,29 @@ export class Platform {
       body, site: ctx.site, isNewConversation: !thread.length, recentFromSender: recent, now: this.now(),
     });
     if (screen.reject) throw screen.reject;
+    // Niche sites: wording that suggests a fetish puts the sender up for review and limits the account; while it
+    // waits, the first message to someone new is held for an admin.
+    const nicheTo = `Message to ${other.displayName}`;
+    const nicheHits = textFlags(ctx.site, body, nicheTo);
+    if (!thread.length && ctx.site.settings.niche) {
+      const ai = await this.aiGawker(ctx.site, body);
+      if (ai) nicheHits.push(ai.flag(nicheTo));
+    }
+    for (const f of nicheHits) {
+      await flagMember(ctx.repo, ctx.me.id, f, this.iso());
+      if (LIMITING_FLAGS.includes(f.code)) this.holdNiche(ctx.me, f.code);
+    }
+    if (nicheHits.length) await ctx.repo.saveMember(ctx.me);
+    if (!thread.length && ctx.me.nicheReview?.hold?.length && !screen.hold) {
+      screen.hold = true;
+      screen.reasons.push('Sender is waiting for an account review (possible gawker or fetish account)');
+    }
     const msg = {
       id: randomId('msg_'), fromId: ctx.me.id, toId: other.id, body, flags: screen.flags, held: screen.hold, at: this.iso(),
       senderTier: this.tierOf(ctx.me),
     };
     await ctx.repo.saveMessage(msg);
     if (!thread.length) await this.checkOutreach(ctx);
-    // Niche wording (fetish, couples looking for a "third") doesn't hold the message: it puts the sender up for review.
-    for (const f of textFlags(ctx.site, body, `Message to ${other.displayName}`)) await flagMember(ctx.repo, ctx.me.id, f, this.iso());
     if (!screen.hold) this.emit(ctx, other.id, { type: 'message', fromId: ctx.me.id });
     if (screen.hold) {
       await ctx.repo.saveModeration({
@@ -2811,10 +2927,17 @@ export class Platform {
       const m = await repo.getMessage(item.refId);
       // approve releases the message to the recipient; reject keeps it held forever
       if (m && decision === 'approve') await repo.saveMessage({ ...m, held: false, at: this.iso() });
-    } else if (item.kind === 'member' && decision === 'reject') {
-      // "Suspend account": the admin's call, never automatic
+    } else if (item.kind === 'member') {
+      // "Suspend account" (reject) or "Looks fine" (approve). Either way this concern no longer limits the account.
       const m = await repo.getMember(item.memberId);
-      if (m) await repo.saveMember({ ...m, status: 'suspended', suspension: this.adminSuspension(admin, 'other', 'Suspended from the moderation queue (account review).') });
+      const tail = `_${item.memberId}`;
+      const code = item.id.startsWith('mod_niche_') && item.id.endsWith(tail) ? item.id.slice('mod_niche_'.length, -tail.length) : '';
+      if (m) {
+        const hold = (m.nicheReview?.hold ?? []).filter((c) => c !== code);
+        const nicheReview = m.nicheReview ? { ...m.nicheReview, hold: hold.length ? hold : undefined, holdAt: hold.length ? m.nicheReview.holdAt : undefined } : undefined;
+        await repo.saveMember({ ...m, nicheReview, ...(decision === 'reject' ? { status: 'suspended' as const, suspension: this.adminSuspension(admin, 'other', 'Suspended from the moderation queue (account review).') } : {}) });
+        if (decision === 'reject') await repo.deleteSessionsOf(m.id);
+      }
     } else if (item.kind === 'report' && decision === 'approve') {
       const m = await repo.getMember(item.memberId);
       if (m) await repo.saveMember({ ...m, status: 'suspended', suspension: this.adminSuspension(admin, 'safety', 'Suspended from the moderation queue (member report).') });
@@ -2918,6 +3041,157 @@ export class Platform {
     return { cleared, items: await this.adminModeration(admin, siteId, 'pending') };
   }
 
+  // ---------------- Niche sites: gawker and fetish accounts (niche.ts) ----------------
+
+  /** Marks the account as limited by one review concern (hidden from Browse/Discover, first messages held). In place. */
+  private holdNiche(m: Member, code: string) {
+    const hold = m.nicheReview?.hold ?? [];
+    if (hold.includes(code)) return;
+    m.nicheReview = { ...m.nicheReview, hold: [...hold, code], holdAt: m.nicheReview?.holdAt ?? this.iso() };
+  }
+
+  /** WhatBox AI's gawker/fetish score for a text on a niche site, as a review flag when it is high enough. Never throws. */
+  private async aiGawker(site: Site, text: string): Promise<{ score: number; flag: (where: string) => NicheFlag } | null> {
+    const kind = site.settings.niche?.kind;
+    if (!kind || !this.deps.textChecker || text.trim().length < 15) return null;
+    try {
+      const r = await this.deps.textChecker.gawker(site, text.slice(0, 2000), kind);
+      await this.deps.control.recordUsage(site.id, 'ai_screen', 1, this.iso()).catch(() => {});
+      if (!r || r.score < AI_GAWKER_MIN) return null;
+      return {
+        score: r.score,
+        flag: (where) => ({
+          code: 'ai_gawker', reason: 'WhatBox AI: reads like a gawker or fetish account',
+          signals: [`${where}: WhatBox AI ${Math.round(r.score * 100)}% (${r.category})${r.cues.length ? ': ' + r.cues.join('; ') : ''}`,
+            `${where}: "${excerpt(text, 0, 0, 160)}"`],
+        }),
+      };
+    } catch (e) { console.error('[ai-text]', site.id, (e as Error).message); return null; }
+  }
+
+  /**
+   * After a profile change on a niche site: the hard rules suspend at once (unless an admin reinstated the member
+   * for the same evidence); otherwise the review flags go to the queue, and fetish/"third"/AI concerns limit the
+   * account while they wait. opts.ai sends About me to WhatBox AI. Saves the member when anything changed.
+   */
+  private async nicheCheckMember(site: Site, repo: SiteRepo, m: Member, opts: { ai?: boolean; dryRun?: boolean } = {}): Promise<{ suspended?: string; flagged: string[] }> {
+    const out: { suspended?: string; flagged: string[] } = { flagged: [] };
+    if (!site.settings.niche || m.status !== 'active') return out;
+    const hits = autoSuspendReasons(site, m);
+    const key = autoSuspendKey(hits);
+    if (hits.length && key !== m.nicheReview?.allowKey) {
+      out.suspended = hits.map((h) => h.code).join('+');
+      if (opts.dryRun) return out;
+      m.status = 'suspended';
+      m.suspension = { at: this.iso(), by: 'auto', reason: 'niche', text: hits.map((h) => h.text).join(' '), key };
+      await repo.saveMember(m);
+      await repo.deleteSessionsOf(m.id);
+      try {
+        await this.deps.control.audit({ id: randomId('aud_'), at: this.iso(), actorId: 'system', actorEmail: 'Automatic rule', siteId: site.id, action: 'member.auto_suspend', target: m.id, detail: `niche: ${hits.map((h) => `${h.code} (${h.signals.join('; ')})`).join(', ')}`.slice(0, 900) });
+      } catch (e) { console.error('[audit] write failed', (e as Error).message); }
+      this.changed();
+      return out;
+    }
+    const flags = memberFlags(site, m);
+    if (opts.ai && m.about) {
+      const ai = await this.aiGawker(site, m.about);
+      if (ai) {
+        flags.push(ai.flag('About me'));
+        if (!opts.dryRun) m.nicheReview = { ...m.nicheReview, ai: { score: ai.score, at: this.iso() } };
+      }
+    }
+    let changed = false;
+    for (const f of flags) {
+      const raised = opts.dryRun ? !(await repo.getModeration(`mod_niche_${f.code}_${m.id}`)) : await flagMember(repo, m.id, f, this.iso());
+      if (raised) out.flagged.push(f.code);
+      if (!opts.dryRun && LIMITING_FLAGS.includes(f.code) && (raised || (await repo.getModeration(`mod_niche_${f.code}_${m.id}`))?.status === 'pending')) {
+        const before = m.nicheReview?.hold?.length ?? 0;
+        this.holdNiche(m, f.code);
+        changed ||= (m.nicheReview?.hold?.length ?? 0) !== before;
+      }
+    }
+    if ((changed || out.flagged.includes('ai_gawker')) && !opts.dryRun) await repo.saveMember(m);
+    return out;
+  }
+
+  /**
+   * One-time clean-up for niche sites (Dec 2026): the hard rules and review flags over every active member, and
+   * (opts.ai) WhatBox AI over each About me. Dry run changes nothing; with AI it still sends the texts to score them.
+   * Counts only.
+   */
+  async applyNicheRules(site: Site, opts: { dryRun: boolean; ai?: boolean; maxAi?: number }) {
+    if (!site.settings.niche) throw new RuleError('no_niche', 'This site has no niche checks.');
+    const repo = await this.repo(site);
+    const r = { site: site.slug, dryRun: opts.dryRun, ai: !!opts.ai && !!this.deps.textChecker, checked: 0, suspended: {} as Record<string, number>, suspendedNewThisMonth: 0,
+      flagged: {} as Record<string, number>, limited: 0, aiChecked: 0, aiSkipped: 0 };
+    const bump = (o: Record<string, number>, k: string) => { o[k] = (o[k] ?? 0) + 1; };
+    const month = new Date(this.now().getTime() - 30 * 86_400_000).toISOString();
+    let sent = 0;
+    for (let offset = 0; ; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset);
+      for (const m of rows) {
+        if (m.status !== 'active' || !m.profileComplete) continue;
+        r.checked++;
+        const useAi = !!opts.ai && !!m.about && m.about.trim().length >= 15 && sent < (opts.maxAi ?? 5000);
+        if (useAi) sent++;
+        else if (opts.ai && m.about) r.aiSkipped++;
+        const res = await this.nicheCheckMember(site, repo, m, { ai: useAi, dryRun: opts.dryRun });
+        if (res.suspended) { bump(r.suspended, res.suspended); if (!m.imported && m.createdAt >= month) r.suspendedNewThisMonth++; }
+        for (const c of res.flagged) bump(r.flagged, c);
+        if (res.flagged.some((c) => LIMITING_FLAGS.includes(c as NicheFlag['code']))) r.limited++;
+      }
+      if (rows.length < 500) break;
+    }
+    r.aiChecked = sent;
+    return r;
+  }
+
+  /** Where a site's recent sign-ups come from, for the owner (counts only, no member details). */
+  async signupReport(site: Site, days = 30) {
+    const repo = await this.repo(site);
+    const now = this.now();
+    const since = new Date(now.getTime() - days * 86_400_000);
+    const sinceIso = since.toISOString();
+    const count = (o: Record<string, number>, k: string) => { o[k] = (o[k] ?? 0) + 1; };
+    const top = (o: Record<string, number>, n = 12) => Object.fromEntries(Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n));
+    const r = {
+      site: site.slug, days, signups: 0, finishedProfile: 0, byDay: {} as Record<string, number>, byStatus: {} as Record<string, number>,
+      byGender: {} as Record<string, number>, byNiche: {} as Record<string, number>, profileCountry: {} as Record<string, number>,
+      signInCountry: {} as Record<string, number>, signInCountryDiffers: 0, vpnOrHosting: 0, nicheConcerns: {} as Record<string, number>,
+      wouldAutoSuspend: {} as Record<string, number>, referrers: [] as { host: string; views: number }[], topPages: [] as { path: string; views: number }[],
+      visitors: 0, views: 0,
+    };
+    const field = site.settings.niche?.field;
+    for (let offset = 0; ; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset);
+      for (const m of rows) {
+        if (m.imported || m.createdAt < sinceIso) continue;
+        r.signups++;
+        if (m.profileComplete) r.finishedProfile++;
+        count(r.byDay, m.createdAt.slice(0, 10));
+        count(r.byStatus, m.status);
+        count(r.byGender, m.gender);
+        if (field) { const v = m.fields[field]; count(r.byNiche, Array.isArray(v) ? (v.length ? v.join(' + ') : 'not answered') : String(v ?? 'not answered')); }
+        count(r.profileCountry, (m.country || '??').toUpperCase());
+        const seen = (m.network?.countries ?? []).map((c) => c.code);
+        for (const c of new Set(seen)) count(r.signInCountry, c);
+        if (seen.length && m.country && !seen.includes(m.country.toUpperCase())) r.signInCountryDiffers++;
+        if (m.network?.hosting) r.vpnOrHosting++;
+        for (const f of memberFlags(site, m)) count(r.nicheConcerns, f.code);
+        for (const h of autoSuspendReasons(site, m)) count(r.wouldAutoSuspend, h.code);
+      }
+      if (rows.length < 500) break;
+    }
+    r.profileCountry = top(r.profileCountry); r.signInCountry = top(r.signInCountry);
+    const day = (d: Date) => d.toISOString().slice(0, 10);
+    const k = await repo.kpis(day(since), day(since), now.toISOString());
+    r.referrers = k.referrers.slice(0, 15);
+    r.topPages = k.topPages.slice(0, 10);
+    r.views = k.traffic.reduce((a, t) => a + t.views, 0);
+    r.visitors = k.traffic.reduce((a, t) => a + t.visitors, 0);
+    return r;
+  }
+
   /** Niche sites: runs the profile checks (stature vs. height and gender, disability answers, wording) over every
    *  member, e.g. after an import. Raises only new concerns; ones marked "Looks fine" stay closed for the same answers. */
   async adminRunNicheChecks(admin: AdminUser, siteId: string): Promise<{ checked: number; flagged: number; items: ModerationView[] }> {
@@ -2961,6 +3235,7 @@ export class Platform {
       profile, photos, status: m.status, ...this.deletionInfo(m), profileComplete: m.profileComplete, createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, imported: !!m.imported,
       flags: riskFlags(m), network, country: m.country, birthYear: m.birthYear || undefined,
       nicheFlags: memberFlags(site, m),
+      ...(m.nicheReview?.hold?.length ? { limited: true } : {}),
       answers: [...site.fields].sort((x, y) => x.order - y.order)
         .filter((def) => m.fields[def.key] !== undefined && m.fields[def.key] !== '')
         .map((def) => ({ key: def.key, label: def.label, value: this.fieldText(ctx, def, m.fields[def.key]), hidden: def.showOnProfile === false })),
@@ -2968,7 +3243,41 @@ export class Platform {
       ...(m.safetyNoticeAt ? { safetyNoticeAt: m.safetyNoticeAt } : {}),
       ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
       ...(m.risk?.allowCountries?.length ? { allowCountries: m.risk.allowCountries } : {}),
+      ...(m.idCheck && idSettings(site).enabled ? { idCheck: await this.adminIdCheckView(site, repo, m, m.idCheck) } : {}),
     };
+  }
+
+  private async adminIdCheckView(site: Site, repo: SiteRepo, m: Member, c: IdCheck): Promise<NonNullable<AdminMemberProfile['idCheck']>> {
+    const same = c.sameIdAs?.length ? await repo.getMembers(c.sameIdAs) : [];
+    return {
+      status: c.status, verified: isIdVerified(site, m), startedAt: c.startedAt, triesLeft: idTriesLeft(site, m), erased: !c.sessionRef,
+      ...(c.decidedAt ? { decidedAt: c.decidedAt } : {}), ...(c.ageGap !== undefined ? { ageGap: c.ageGap } : {}), ...(c.revokedAt ? { revokedAt: c.revokedAt } : {}),
+      ...(c.sameIdAs?.length ? { sameIdAs: c.sameIdAs.map((id) => ({ id, displayName: same.find((x) => x.id === id)?.displayName || 'A former member' })) } : {}),
+    };
+  }
+
+  /** Admin: allow one more ID check (a blurry photo, an expired ID), or take the badge away. */
+  async adminIdCheckAction(admin: AdminUser, siteId: string, memberId: string, action: 'allow_retry' | 'revoke' | 'restore'): Promise<{ ok: boolean }> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const m = await repo.getMember(memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    const c = m.idCheck;
+    if (action === 'allow_retry') {
+      if (isIdVerified(site, m)) throw new RuleError('already_verified', 'This member is already ID verified.');
+      m.idCheck = c ? { ...c, extra: (c.extra ?? 0) + 1 } : { status: 'expired', provider: idSettings(site).provider, startedAt: this.iso(), used: 0, extra: 1 };
+    } else if (action === 'revoke') {
+      if (c?.status !== 'verified' || c.revokedAt) throw new RuleError('not_verified', 'This member has no ID badge.');
+      m.idCheck = { ...c, revokedAt: this.iso() };
+    } else if (action === 'restore') {
+      if (c?.status !== 'verified' || !c.revokedAt) throw new RuleError('not_revoked', 'Nothing to restore.');
+      const { revokedAt, ...rest } = c; void revokedAt;
+      m.idCheck = rest;
+    } else throw new RuleError('bad_action', 'Unknown action.');
+    await repo.saveMember(m);
+    await this.audit(admin, 'member.id_check.' + action, site.id, m.id);
+    this.changed();
+    return { ok: true };
   }
 
   /** A member's conversations, for a safety review. Read-only: nothing is marked read. Every look is in the audit log. */
@@ -3052,6 +3361,8 @@ export class Platform {
     if (status === 'active' && m.status === 'suspended') {
       // Reinstating someone the country rule suspended means they're genuine: that country is allowed for them from now on.
       const c = m.suspension?.reason === 'country' ? m.suspension.country : undefined;
+      // ...and reinstating someone a niche hard rule suspended keeps them from being suspended again for the same words
+      if (m.suspension?.reason === 'niche' && m.suspension.key) saved.nicheReview = { ...m.nicheReview, allowKey: m.suspension.key };
       saved.suspension = undefined;
       if (c) saved.risk = { ...m.risk, allowCountries: [...new Set([...(m.risk?.allowCountries ?? []), c])] };
     }
@@ -4003,8 +4314,9 @@ export class Platform {
       site.theme = { ...site.theme, ...patch.theme };
     }
     if (patch.settings) {
-      const { membership, mode, googleTags, ...rest } = patch.settings;
+      const { membership, mode, googleTags, idVerification, ...rest } = patch.settings;
       if (googleTags) site.settings.googleTags = validateGoogleTags(googleTags, site.settings.googleTags);
+      if (idVerification) site.settings.idVerification = validateIdSettings(idVerification, site.settings.idVerification);
       if (mode && mode !== site.settings.mode && admin.role !== 'platform') {
         throw new RuleError('forbidden', 'Only WhatBox can change a site mode.', 403);
       }
@@ -4393,6 +4705,18 @@ export async function flagMember(repo: SiteRepo, memberId: string, f: NicheFlag,
     status: 'pending', createdAt: nowIso,
   });
   return true;
+}
+
+function validateIdSettings(p: Partial<IdVerificationSettings>, cur?: IdVerificationSettings): IdVerificationSettings {
+  const base = { ...idSettings({ settings: { idVerification: cur } } as Site) };
+  const tiers = Array.isArray(p.tiers) ? [...new Set(p.tiers.filter((t): t is Tier => t === 'free' || t === 'paid' || t === 'vip'))] : base.tiers;
+  if (p.provider !== undefined && p.provider !== 'didit' && p.provider !== 'stripe') throw new RuleError('bad_provider', 'Choose Didit or Stripe Identity.');
+  const attempts = p.attempts === undefined ? base.attempts : Number(p.attempts);
+  if (!Number.isInteger(attempts) || attempts < 1 || attempts > 5) throw new RuleError('bad_attempts', 'Checks per member must be 1 to 5.');
+  return {
+    enabled: p.enabled ?? base.enabled, provider: p.provider ?? base.provider, tiers, attempts,
+    browseFilter: p.browseFilter ?? base.browseFilter,
+  };
 }
 
 function checkDisplayName(raw: string): string {

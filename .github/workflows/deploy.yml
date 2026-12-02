@@ -35,7 +35,7 @@ jobs:
     # Settings and secrets per GitHub environment (dev, prod):
     # Either environment-level or repository-level values work:
     #   vars:    AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP
-    #   secrets: PG_ADMIN_PASSWORD, PAYPAL_JSON (optional), OAUTH_CLIENTS_JSON (optional), EXPO_ACCESS_TOKEN (optional)
+    #   secrets: PG_ADMIN_PASSWORD, PAYPAL_JSON (optional), ID_VERIFY_JSON (optional), OAUTH_CLIENTS_JSON (optional), EXPO_ACCESS_TOKEN (optional)
     environment: ${{ inputs.environment || 'dev' }}
     env:
       ENV: ${{ inputs.environment || 'dev' }}
@@ -81,7 +81,7 @@ jobs:
             if out=$(az deployment group create -g "$RG" -f infra/main.bicep --name "base-$TAG" \
               -p env="$ENV" ${LOC:+location=$LOC} deployApps=false sharedEnvironmentId="${SHARED_ENV/#none/}" deployerObjectId="$deployer" postgresAdminPassword="$PG_PW" \
                  linkedEmailDomainIds="$email_links" \
-                 paypalJson="$PAYPAL_JSON" oauthClientsJson="$OAUTH_JSON" expoAccessToken="$EXPO_TOKEN" \
+                 paypalJson="$PAYPAL_JSON" idVerifyJson="$IDV_JSON" oauthClientsJson="$OAUTH_JSON" expoAccessToken="$EXPO_TOKEN" \
               --query properties.outputs -o json 2>base-err.txt); then break; fi
             cat base-err.txt
             if ! grep -q ServerIsBusy base-err.txt || [ "$attempt" = 4 ]; then exit 1; fi
@@ -97,6 +97,7 @@ jobs:
         env:
           PG_PW: ${{ secrets.PG_ADMIN_PASSWORD }}
           PAYPAL_JSON: ${{ secrets.PAYPAL_JSON || '{}' }}
+          IDV_JSON: ${{ secrets.ID_VERIFY_JSON || '{}' }}
           OAUTH_JSON: ${{ secrets.OAUTH_CLIENTS_JSON || '{}' }}
           EXPO_TOKEN: ${{ secrets.EXPO_ACCESS_TOKEN }}
 
@@ -135,11 +136,12 @@ jobs:
           echo "email senders: ${email_from:-default}"
           az deployment group create -g "$RG" -f infra/main.bicep --name "apps-$TAG" \
             -p env="$ENV" ${LOC:+location=$LOC} deployApps=true sharedEnvironmentId="${SHARED_ENV/#none/}" imageTag="$TAG" deployerObjectId="${{ steps.base.outputs.deployer }}" postgresAdminPassword="$PG_PW" \
-               paypalJson="$PAYPAL_JSON" oauthClientsJson="$OAUTH_JSON" expoAccessToken="$EXPO_TOKEN" \
+               paypalJson="$PAYPAL_JSON" idVerifyJson="$IDV_JSON" oauthClientsJson="$OAUTH_JSON" expoAccessToken="$EXPO_TOKEN" \
                seedAdminEmail="$ADMIN_EMAIL" linkedEmailDomainIds='${{ steps.base.outputs.email_links }}' emailFromJson="$email_from" webCustomDomains="$web_domains" appCustomDomains="$app_domains" -o none
         env:
           PG_PW: ${{ secrets.PG_ADMIN_PASSWORD }}
           PAYPAL_JSON: ${{ secrets.PAYPAL_JSON || '{}' }}
+          IDV_JSON: ${{ secrets.ID_VERIFY_JSON || '{}' }}
           OAUTH_JSON: ${{ secrets.OAUTH_CLIENTS_JSON || '{}' }}
           EXPO_TOKEN: ${{ secrets.EXPO_ACCESS_TOKEN }}
           ADMIN_EMAIL: ${{ inputs.admin_email }}

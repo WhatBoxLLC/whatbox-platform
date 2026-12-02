@@ -8,6 +8,7 @@ import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { useBilling } from '../../lib/billing';
 import { useSession } from '../../lib/session';
 import { Badge, Btn, Card, Chip, Grid, H, Icon, Loading, Notice, PhotoTile, relTime, Segmented, Silhouette, Txt, useTheme } from '../../ui/kit';
+import { IdBadge } from '../../ui/IdCheck';
 
 type Kind = 'likes' | 'views' | 'mine' | 'favorites';
 type Quick = 'all' | 'vip' | 'fits' | 'serious' | 'new';
@@ -120,6 +121,7 @@ export default function Activity() {
                       <PhotoTile photo={p.mainPhoto} radius={0} style={{ height: 180 }}>
                         <View style={{ position: 'absolute', top: 8, left: 8, gap: 4, alignItems: 'flex-start' }}>
                           {p.vip ? <Badge label="★ VIP" tone="alert" /> : null}
+                          {p.idVerified ? <IdBadge compact /> : null}
                           {p.online ? <Badge label="Online" tone="online" /> : null}
                           {p.isNew ? <Badge label="New" /> : null}
                         </View>

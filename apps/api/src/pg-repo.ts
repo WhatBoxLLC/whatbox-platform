@@ -1,6 +1,6 @@
 // PostgreSQL implementations of the core repositories.
 // PgControlRepo talks to the shared control database; each PgSiteRepo talks to one site's own database.
-import type { OwnerAccount,
+import type { OwnerAccount, AiLesson, SharedPattern,
   Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus,
   AdminChallenge, AdminSession, AdminUser, Block, MemberCredential, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
   Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, KpiDetailRaw, KpiMetric, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
@@ -38,6 +38,11 @@ export class PgControlRepo implements ControlRepo {
     await this.db.query('INSERT INTO owner_accounts (id, doc) VALUES ($1,$2) ON CONFLICT (id) DO UPDATE SET doc=EXCLUDED.doc', [a.id, a]);
   }
   async deleteAccount(id: string) { await this.db.query('DELETE FROM owner_accounts WHERE id=$1', [id]); }
+  async listSharedPatterns() { return docs<SharedPattern>((await this.db.query("SELECT doc FROM shared_ai_patterns ORDER BY doc->>'createdAt' DESC")).rows); }
+  async saveSharedPattern(p: SharedPattern) {
+    await this.db.query('INSERT INTO shared_ai_patterns (id, doc) VALUES ($1,$2) ON CONFLICT (id) DO UPDATE SET doc=EXCLUDED.doc', [p.id, p]);
+  }
+  async deleteSharedPattern(id: string) { await this.db.query('DELETE FROM shared_ai_patterns WHERE id=$1', [id]); }
   async getAdmin(id: string) { return (await this.db.query('SELECT doc FROM admins WHERE id=$1', [id])).rows[0]?.doc ?? null; }
   async getAdminByEmail(email: string) {
     return (await this.db.query('SELECT doc FROM admins WHERE lower(email)=lower($1)', [email])).rows[0]?.doc ?? null;
@@ -147,6 +152,8 @@ export class PgSiteRepo implements SiteRepo {
       await c.query('BEGIN');
       await c.query('DELETE FROM reports WHERE reporter_id=$1 OR target_id=$1', [id]);
       await c.query(`DELETE FROM moderation WHERE doc->>'memberId'=$1`, [id]);
+      // lessons keep the words and the note, not the erased member's example
+      await c.query(`UPDATE ai_lessons SET doc = doc - 'memberId' - 'photoId' - 'messageId' - 'example' WHERE doc->>'memberId'=$1`, [id]);
       await c.query('DELETE FROM members WHERE id=$1', [id]);
       await c.query('COMMIT');
     } catch (e) {
@@ -437,6 +444,14 @@ export class PgSiteRepo implements SiteRepo {
     const r = await this.db.query(`SELECT coalesce(doc->>'confidence', '') c, count(*)::int n FROM moderation WHERE status='pending' AND doc->>'kind'=$1 GROUP BY 1`, [kind]);
     return Object.fromEntries(r.rows.map((x: any) => [x.c as string, x.n as number]));
   }
+
+  // ---- "Missed by WhatBox AI" lessons
+  async listLessons() { return docs<AiLesson>((await this.db.query('SELECT doc FROM ai_lessons ORDER BY created_at DESC LIMIT 1000')).rows); }
+  async getLesson(id: string) { return (await this.db.query('SELECT doc FROM ai_lessons WHERE id=$1', [id])).rows[0]?.doc ?? null; }
+  async saveLesson(l: AiLesson) {
+    await this.db.query('INSERT INTO ai_lessons (id, created_at, doc) VALUES ($1,$2,$3) ON CONFLICT (id) DO UPDATE SET doc=EXCLUDED.doc', [l.id, l.createdAt, l]);
+  }
+  async deleteLesson(id: string) { await this.db.query('DELETE FROM ai_lessons WHERE id=$1', [id]); }
 
   // ---- site news
   async listNews() { return docs<NewsPost>((await this.db.query('SELECT doc FROM news ORDER BY created_at DESC')).rows); }

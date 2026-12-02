@@ -7,6 +7,8 @@ import { countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, ris
 import { OUTREACH_WATCH_DAYS, type OutreachNorm, outreachLimit, photoLook, PRO_PHOTO_SCORE } from './fake-profile';
 import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShowsTo } from './news';
 import { takedownLookups, takedownSpamHints } from './takedown';
+import { type AiLesson, aiExamples, findLessons, findPattern, hitSignal, issueLabel, LESSON_EXAMPLE_MAX, LESSON_ISSUES, LESSON_NOTE_MAX, LESSON_WHERE, type LessonHit, type LessonIssue,
+  type LessonPattern, type LessonWhere, patternProblem, type SharedPattern } from './teach';
 import { autoSuspendKey, autoSuspendReasons, excerpt, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import { normalizeFieldValue } from './seed';
@@ -214,6 +216,8 @@ export class Platform {
   private iso() { return this.now().toISOString(); }
   private changed() { this.deps.onChange?.(); }
   private async repo(site: Site) { return this.deps.siteRepo(site.id); }
+  /** Lessons and shared patterns per site, for the checks that run on every profile save and message. */
+  private lessonCache = new Map<string, { at: number; lessons: AiLesson[]; shared: SharedPattern[] }>();
   crypto(site: Site) { return new SiteCrypto(this.keys, site.id); }
 
   // ---------------- Sites and public content ----------------
@@ -1103,6 +1107,7 @@ export class Platform {
     if (patch.location || patch.postal !== undefined || patch.about !== undefined || patch.displayName !== undefined) await this.checkRisk(ctx.site, ctx.repo, m);
     await ctx.repo.saveMember(m);
     if (nicheCheck && m.profileComplete) await this.nicheCheckMember(ctx.site, ctx.repo, m, { ai: patch.about !== undefined });
+    if (m.profileComplete && (patch.about !== undefined || patch.displayName !== undefined)) await this.taughtCheckMember(ctx.site, ctx.repo, m);
     this.changed();
     return this.myProfile(ctx);
   }
@@ -2630,6 +2635,16 @@ export class Platform {
       if (LIMITING_FLAGS.includes(f.code)) this.holdNiche(ctx.me, f.code);
     }
     if (nicheHits.length) await ctx.repo.saveMember(ctx.me);
+    // Words an admin taught ("Missed by WhatBox AI"): a first message, or contact/scam wording anywhere, waits for an
+    // admin; sexual or gawker wording later in a conversation is only marked for review.
+    const taught = await this.taughtHits(ctx.site, ctx.repo, body);
+    if (taught.length) {
+      screen.flags.push('taught');
+      if (!thread.length || taught.some((h) => h.issues.some((i) => i === 'contact' || i === 'scam' || i === 'underage'))) {
+        screen.hold = true;
+        for (const h of taught) screen.reasons.push(`Matches what you taught WhatBox AI: "${h.found}" (${h.issues.map(issueLabel).join(', ')})`);
+      }
+    }
     if (!thread.length && ctx.me.nicheReview?.hold?.length && !screen.hold) {
       screen.hold = true;
       screen.reasons.push('Sender is waiting for an account review (possible gawker or fetish account)');
@@ -3111,6 +3126,204 @@ export class Platform {
     return { cleared, items: await this.adminModeration(admin, siteId, 'pending') };
   }
 
+  // ---------------- "Missed by WhatBox AI": admins teach the checks (teach.ts) ----------------
+
+  private async lessonsFor(site: Site, repo?: SiteRepo): Promise<{ lessons: AiLesson[]; shared: SharedPattern[] }> {
+    const hit = this.lessonCache.get(site.id);
+    if (hit && this.now().getTime() - hit.at < 60_000) return hit;
+    try {
+      const [lessons, shared] = await Promise.all([(repo ?? await this.repo(site)).listLessons(), this.deps.control.listSharedPatterns()]);
+      const v = { at: this.now().getTime(), lessons, shared };
+      this.lessonCache.set(site.id, v);
+      return v;
+    } catch (e) {
+      console.error('[lessons]', site.id, (e as Error).message); // never block a profile save or a message
+      return { lessons: [], shared: [] };
+    }
+  }
+
+  /** Taught words found in a text. Counts the hits on each lesson (best effort). */
+  private async taughtHits(site: Site, repo: SiteRepo, text: string): Promise<LessonHit[]> {
+    const { lessons, shared } = await this.lessonsFor(site, repo);
+    if (!lessons.length && !shared.length) return [];
+    const hits = findLessons(lessons, shared, text);
+    for (const h of hits.filter((x) => !x.shared)) {
+      try {
+        const l = await repo.getLesson(h.lessonId);
+        if (l) await repo.saveLesson({ ...l, hits: (l.hits ?? 0) + 1, lastHitAt: this.iso() });
+      } catch { /* counting is best effort */ }
+    }
+    return hits;
+  }
+
+  /** Username and About me against the taught words: a match puts the account up for review (never suspends). */
+  private async taughtCheckMember(site: Site, repo: SiteRepo, m: Member, opts: { only?: AiLesson } = {}): Promise<{ hits: LessonHit[]; raised: boolean }> {
+    const texts: [string, string][] = [['Username', m.displayName], ['About me', m.about]];
+    const out: { where: string; h: LessonHit }[] = [];
+    for (const [where, text] of texts) {
+      if (!text) continue;
+      const hits = opts.only ? findLessons([{ ...opts.only, active: true }], [], text) : await this.taughtHits(site, repo, text);
+      for (const h of hits) out.push({ where, h });
+    }
+    let raised = false;
+    if (out.length) {
+      const issues = [...new Set(out.flatMap((x) => x.h.issues))];
+      raised = await flagMember(repo, m.id, {
+        code: 'taught', reason: `Matches what you taught WhatBox AI (${issues.map(issueLabel).join(', ')})`,
+        signals: out.map((x) => hitSignal(x.where, x.h)),
+      }, this.iso());
+    }
+    return { hits: out.map((x) => x.h), raised };
+  }
+
+  private lessonsChanged(site: Site) { this.lessonCache.delete(site.id); }
+
+  private async lessonView(site: Site, repo: SiteRepo, l: AiLesson): Promise<AiLessonView> {
+    const m = l.memberId ? await repo.getMember(l.memberId) : null;
+    const p = l.photoId ? await repo.getPhoto(l.photoId) : null;
+    return {
+      ...l, memberName: m ? m.displayName || 'Unnamed member' : l.memberId ? 'Deleted member' : undefined, memberStatus: m?.status,
+      ...(p ? { photo: { id: p.id, kind: p.kind, rating: p.rating, status: p.status, url: this.fileUrl(site, p), tone: p.tone } } : {}),
+    };
+  }
+
+  /** The site's lessons, newest first, plus the words WhatBox shares with every site. */
+  async adminLessons(admin: AdminUser, siteId: string): Promise<AdminLessons> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const lessons = await repo.listLessons();
+    const views: AiLessonView[] = [];
+    for (const l of lessons) views.push(await this.lessonView(site, repo, l));
+    const mine = new Set(lessons.map((l) => l.id));
+    return {
+      lessons: views,
+      // the site a shared pattern came from is never named to other sites' owners
+      shared: (await this.deps.control.listSharedPatterns()).filter((s) => !mine.has(s.id)).map((s) => ({ id: s.id, pattern: s.pattern, issues: s.issues, createdAt: s.createdAt })),
+      canShare: admin.role === 'platform',
+      aiExamples: !!this.deps.textChecker && !!site.settings.niche,
+    };
+  }
+
+  /**
+   * "Missed by WhatBox AI": saves what the admin reported (a member's username or About me, a photo, a message),
+   * what is wrong with it and, optionally, words to look for from now on.
+   */
+  async adminTeach(admin: AdminUser, siteId: string, input: TeachInput): Promise<{ lesson: AiLessonView; found: LessonScan }> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const where = LESSON_WHERE.some((w) => w.value === input.where) ? input.where : null;
+    if (!where) throw new RuleError('bad_where', 'Choose what was missed: username, About me, photo or message.');
+    const issues = cleanIssues(input.issues);
+    const note = String(input.note ?? '').trim().slice(0, LESSON_NOTE_MAX);
+    if (!note) throw new RuleError('bad_note', 'Say in a sentence what is wrong, so the checks (and the next admin) learn from it.');
+    const m = input.memberId ? await repo.getMember(input.memberId) : null;
+    if (input.memberId && !m) throw new RuleError('not_found', 'Member not found.', 404);
+    let example = String(input.example ?? '').trim();
+    const lesson: AiLesson = { id: randomId('les_'), createdAt: this.iso(), createdBy: admin.email, where, issues, note, active: true, hits: 0 };
+    if (m) lesson.memberId = m.id;
+    if (where === 'photo') {
+      const p = input.photoId ? await repo.getPhoto(input.photoId) : null;
+      if (!p || (m && p.memberId !== m.id)) throw new RuleError('not_found', 'Photo not found.', 404);
+      lesson.photoId = p.id; lesson.memberId = p.memberId;
+    } else if (where === 'message') {
+      const msg = input.messageId ? await repo.getMessage(input.messageId) : null;
+      if (!msg || (m && msg.fromId !== m.id)) throw new RuleError('not_found', 'Message not found.', 404);
+      lesson.messageId = msg.id; lesson.memberId = msg.fromId;
+      example ||= msg.body;
+    } else if (where === 'name') {
+      if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+      example = m.displayName;
+    } else if (where === 'about') {
+      if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+      example ||= m.about;
+    }
+    if (example) lesson.example = example.slice(0, LESSON_EXAMPLE_MAX);
+    if (input.pattern) lesson.pattern = cleanPattern(input.pattern);
+    await repo.saveLesson(lesson);
+    this.lessonsChanged(site);
+    await this.audit(admin, 'ai.teach', site.id, lesson.memberId, `${where}: ${issues.join(',')}${lesson.pattern ? ` · looks for "${lesson.pattern.text}"` : ''}`);
+    // the reported member goes up for review with the admin's words as the reason
+    if (m && lesson.pattern) await this.taughtCheckMember(site, repo, m, { only: lesson });
+    this.changed();
+    return { lesson: await this.lessonView(site, repo, lesson), found: lesson.pattern ? await this.scanPattern(site, repo, lesson.pattern, false) : { checked: 0, count: 0, sample: [] } };
+  }
+
+  async adminUpdateLesson(admin: AdminUser, siteId: string, id: string, patch: LessonPatch): Promise<AiLessonView> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const l = await repo.getLesson(id);
+    if (!l) throw new RuleError('not_found', 'Lesson not found.', 404);
+    if (patch.note !== undefined) {
+      const note = String(patch.note).trim().slice(0, LESSON_NOTE_MAX);
+      if (!note) throw new RuleError('bad_note', 'Keep a short note about what is wrong.');
+      l.note = note;
+    }
+    if (patch.issues !== undefined) l.issues = cleanIssues(patch.issues);
+    if (patch.pattern !== undefined) l.pattern = patch.pattern === null ? undefined : cleanPattern(patch.pattern);
+    if (typeof patch.active === 'boolean') l.active = patch.active;
+    if (patch.shared !== undefined) {
+      if (admin.role !== 'platform') throw new RuleError('forbidden', 'Only WhatBox can share words with every site.', 403);
+      l.shared = !!patch.shared;
+    }
+    if (l.shared && !l.pattern) l.shared = false;
+    l.updatedAt = this.iso();
+    await repo.saveLesson(l);
+    // shared: only the words and their labels leave this site
+    if (l.shared && l.active && l.pattern) await this.deps.control.saveSharedPattern({ id: l.id, pattern: l.pattern, issues: l.issues, createdAt: l.createdAt, createdBy: admin.email });
+    else await this.deps.control.deleteSharedPattern(l.id);
+    for (const s of await this.deps.control.listSites()) this.lessonsChanged(s);
+    await this.audit(admin, 'ai.lesson.update', site.id, undefined, `${id}: ${Object.keys(patch).join(', ')}`);
+    this.changed();
+    return this.lessonView(site, repo, l);
+  }
+
+  async adminDeleteLesson(admin: AdminUser, siteId: string, id: string) {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const l = await repo.getLesson(id);
+    if (!l) throw new RuleError('not_found', 'Lesson not found.', 404);
+    await repo.deleteLesson(id);
+    if (l.shared) await this.deps.control.deleteSharedPattern(id);
+    for (const s of await this.deps.control.listSites()) this.lessonsChanged(s);
+    await this.audit(admin, 'ai.lesson.delete', site.id, undefined, id);
+    this.changed();
+    return { ok: true };
+  }
+
+  /** Who on this site has these words in their username or About me now. apply = put them up for review. */
+  async adminScanLesson(admin: AdminUser, siteId: string, input: { id?: string; pattern?: LessonPattern; apply?: boolean }): Promise<LessonScan> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const l = input.id ? await repo.getLesson(input.id) : null;
+    if (input.id && !l) throw new RuleError('not_found', 'Lesson not found.', 404);
+    const pattern = l?.pattern ?? (input.pattern ? cleanPattern(input.pattern) : null);
+    if (!pattern) throw new RuleError('no_pattern', 'Add words to look for first.');
+    if (input.apply && !l) throw new RuleError('bad_scan', 'Save the lesson before flagging members.');
+    const r = await this.scanPattern(site, repo, pattern, !!input.apply, l ?? undefined);
+    if (input.apply) { await this.audit(admin, 'ai.lesson.scan', site.id, undefined, `${l!.id}: ${r.flagged ?? 0} flagged of ${r.count}`); this.changed(); }
+    return r;
+  }
+
+  private async scanPattern(site: Site, repo: SiteRepo, pattern: LessonPattern, apply: boolean, lesson?: AiLesson): Promise<LessonScan> {
+    const out: LessonScan = { checked: 0, count: 0, sample: [], ...(apply ? { flagged: 0 } : {}) };
+    for (let offset = 0; offset < 200_000; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset, undefined, 'active');
+      if (!rows.length) break;
+      for (const m of rows) {
+        out.checked++;
+        const where = findPattern(pattern, m.displayName).length ? 'Username' : findPattern(pattern, m.about).length ? 'About me' : null;
+        if (!where) continue;
+        out.count++;
+        if (out.sample.length < 12) out.sample.push({ memberId: m.id, name: m.displayName || 'Unnamed member', where, found: findPattern(pattern, where === 'Username' ? m.displayName : m.about)[0] });
+        if (apply && lesson) {
+          if ((await this.taughtCheckMember(site, repo, m, { only: lesson })).raised) out.flagged!++;
+        }
+      }
+      if (rows.length < 500) break;
+    }
+    return out;
+  }
+
   // ---------------- Niche sites: gawker and fetish accounts (niche.ts) ----------------
 
   /** Marks the account as limited by one review concern (hidden from Browse/Discover, first messages held). In place. */
@@ -3125,7 +3338,8 @@ export class Platform {
     const kind = site.settings.niche?.kind;
     if (!kind || !this.deps.textChecker || text.trim().length < 15) return null;
     try {
-      const r = await this.deps.textChecker.gawker(site, text.slice(0, 2000), kind);
+      const examples = aiExamples((await this.lessonsFor(site)).lessons.filter((l) => l.issues.some((i) => i === 'gawker' || i === 'sexual')));
+      const r = await this.deps.textChecker.gawker(site, text.slice(0, 2000), kind, examples);
       await this.deps.control.recordUsage(site.id, 'ai_screen', 1, this.iso()).catch(() => {});
       if (!r || r.score < AI_GAWKER_MIN) return null;
       return {
@@ -4903,4 +5117,41 @@ function checkBirthYear(y: number, year: number) {
   if (!Number.isInteger(y)) throw new RuleError('bad_age', 'Check the birth year.');
   if (year - y < 18) throw new RuleError('too_young', 'You must be 18 or older.');
   if (year - y > 100) throw new RuleError('bad_age', 'Check your birth year.');
+}
+
+// ---------------- "Missed by WhatBox AI" (teach.ts) ----------------
+
+export interface TeachInput {
+  where: LessonWhere;
+  issues: LessonIssue[];
+  note: string;
+  memberId?: string;
+  photoId?: string;
+  messageId?: string;
+  /** About me: the part that was missed. Photo: the words the admin read in it. Name and message come from the record. */
+  example?: string;
+  pattern?: LessonPattern;
+}
+export interface LessonPatch { note?: string; issues?: LessonIssue[]; pattern?: LessonPattern | null; active?: boolean; shared?: boolean }
+export interface AiLessonView extends AiLesson { memberName?: string; memberStatus?: MemberStatus; photo?: PhotoView }
+export interface LessonScan { checked: number; count: number; flagged?: number; sample: { memberId: string; name: string; where: string; found: string }[] }
+export interface AdminLessons {
+  lessons: AiLessonView[];
+  shared: Omit<SharedPattern, 'createdBy'>[];
+  /** Platform admins can share words with every site. */
+  canShare: boolean;
+  /** This site's text lessons are also sent to WhatBox AI's text check as examples. */
+  aiExamples: boolean;
+}
+
+function cleanIssues(raw: unknown): LessonIssue[] {
+  const list = Array.isArray(raw) ? [...new Set(raw.filter((i): i is LessonIssue => LESSON_ISSUES.some((x) => x.value === i)))] : [];
+  if (!list.length) throw new RuleError('bad_issue', 'Choose what is wrong (contact info, sexual wording, gawker, scammer...).');
+  return list;
+}
+function cleanPattern(raw: LessonPattern): LessonPattern {
+  const p: LessonPattern = { text: String(raw?.text ?? '').trim(), mode: raw?.mode === 'shape' ? 'shape' : 'words' };
+  const problem = patternProblem(p);
+  if (problem) throw new RuleError('bad_pattern', problem);
+  return p;
 }

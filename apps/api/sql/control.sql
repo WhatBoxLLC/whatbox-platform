@@ -90,3 +90,10 @@ CREATE TABLE IF NOT EXISTS owner_accounts (
   id   text PRIMARY KEY,
   doc  jsonb NOT NULL
 );
+
+-- Words to look for that a platform admin shared with every site. Only the words and their labels: never an
+-- example, a member or the site it came from.
+CREATE TABLE IF NOT EXISTS shared_ai_patterns (
+  id   text PRIMARY KEY,
+  doc  jsonb NOT NULL
+);

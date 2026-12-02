@@ -3,7 +3,7 @@
 // neither keeps the image. QR codes are decoded locally (see check.ts), so they cost nothing.
 // The "professional photo" score uses an Azure OpenAI vision model in WhatBox's own Azure account
 // (not used for training; the image is sent at low detail and not stored by us).
-import type { Engines, GawkerLook } from './types';
+import type { Engines, GawkerLook, TextExample } from './types';
 
 const TIMEOUT_MS = 15_000;
 
@@ -68,7 +68,7 @@ export class AzureEngines implements Engines {
     return parseProLook(out.choices?.[0]?.message?.content ?? '');
   }
 
-  async gawkerLook(text: string, niche: 'dwarfism' | 'disability') {
+  async gawkerLook(text: string, niche: 'dwarfism' | 'disability', examples: TextExample[] = []) {
     if (!this.openai?.endpoint || !this.openai.key) return null;
     const url = `${this.openai.endpoint.replace(/\/$/, '')}/openai/deployments/${encodeURIComponent(this.openai.deployment)}/chat/completions?api-version=2024-10-21`;
     const out = (await call(url, {
@@ -76,7 +76,7 @@ export class AzureEngines implements Engines {
       headers: { 'Content-Type': 'application/json', 'api-key': this.openai.key },
       body: JSON.stringify({
         temperature: 0, max_tokens: 120, response_format: { type: 'json_object' },
-        messages: [{ role: 'system', content: GAWKER_PROMPT(niche) }, { role: 'user', content: text }],
+        messages: [{ role: 'system', content: GAWKER_PROMPT(niche) + examplesPrompt(examples) }, { role: 'user', content: text }],
       }),
     })) as { choices?: { message?: { content?: string } }[] };
     return parseGawkerLook(out.choices?.[0]?.message?.content ?? '');
@@ -108,6 +108,15 @@ export class StubEngines implements Engines {
   async readText() { return ''; }
   async proLook() { return null; }
   async gawkerLook() { return null; }
+}
+
+/** The site's moderators' "Missed by WhatBox AI" examples, added to the system prompt as things to score high. */
+export function examplesPrompt(examples: TextExample[]): string {
+  if (!examples.length) return '';
+  const lines = examples.map((e) => `- ${JSON.stringify(e.text)}${e.label ? ` [${e.label}]` : ''}${e.note ? `. Moderator's note: ${e.note.replace(/\s+/g, ' ')}` : ''}`);
+  return `\n\nThis site's moderators flagged these texts after earlier checks missed them. Treat the same wording, codes and
+intent (including spelling tricks, spacing and numbers standing in for letters) as strong signs, and score them high:
+${lines.join('\n')}`;
 }
 
 const CATEGORIES = new Set(['none', 'gawker', 'fetish', 'slur', 'couple_third']);

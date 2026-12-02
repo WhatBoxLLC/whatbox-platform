@@ -6,7 +6,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { fingerprint, normalizeImage } from './photos';
 import { safeReturnUrl } from './payments';
-import { type ActivityKind, type GroupPagePatch, type Campaign, type MemberStatus, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type NewsPost, type Tier, type Group, type GroupRole } from '@whatbox/core';
+import { type ActivityKind, type GroupPagePatch, type Campaign, type MemberStatus, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type NewsPost, type Tier, type Group, type GroupRole, type TeachInput, type LessonPatch, type LessonPattern } from '@whatbox/core';
 import type { Request, Response } from 'express';
 
 export const PLATFORM = 'PLATFORM';
@@ -383,6 +383,20 @@ export class AdminController {
   }
   @Post('sites/:site/niche-checks') async nicheChecks(@Headers('authorization') a: string, @Param('site') s: string) {
     return this.p.adminRunNicheChecks(await this.admin(a), s);
+  }
+  // "Missed by WhatBox AI": what admins teach the checks
+  @Get('sites/:site/ai-lessons') async lessons(@Headers('authorization') a: string, @Param('site') s: string) { return this.p.adminLessons(await this.admin(a), s); }
+  @Post('sites/:site/ai-lessons') async teach(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: TeachInput) {
+    return this.p.adminTeach(await this.admin(a), s, b ?? ({} as TeachInput));
+  }
+  @Patch('sites/:site/ai-lessons/:id') async updateLesson(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: LessonPatch) {
+    return this.p.adminUpdateLesson(await this.admin(a), s, id, b ?? {});
+  }
+  @Delete('sites/:site/ai-lessons/:id') async deleteLesson(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminDeleteLesson(await this.admin(a), s, id);
+  }
+  @Post('sites/:site/ai-lessons-scan') async scanLesson(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: { id?: string; pattern?: LessonPattern; apply?: boolean }) {
+    return this.p.adminScanLesson(await this.admin(a), s, { id: b?.id, pattern: b?.pattern, apply: b?.apply === true });
   }
   @Get('sites/:site/members/:id') async memberProfile(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
     return this.p.adminMemberProfile(await this.admin(a), s, id);

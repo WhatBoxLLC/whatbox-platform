@@ -7,13 +7,14 @@ import {
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
 } from '@whatbox/core';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Image, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Image, Modal, Platform, Pressable, ScrollView, type ScrollViewInstance, Text, TextInput, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { adminApi, IS_PREVIEW } from '../../lib/backend';
 import { storage } from '../../lib/storage';
 import { PlatformPanel, WhatBoxAiPanel } from '../../ui/PlatformPanel';
 import { AuditList } from '../../ui/AuditList';
+import { TeachAiForm, TeachAiPage, type TeachTarget } from '../../ui/TeachAi';
 import { NewsList } from '../../ui/HomeExtras';
 import { NetworkDashboardView, SiteDashboardView, type OpenConversation } from '../../ui/Dashboard';
 import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
@@ -27,10 +28,11 @@ const ADMIN_THEME: SiteTheme = {
   accentSoft: '#E3ECEA', second: '#D98A5F', alert: '#9A4A2E', headingFont: 'Bricolage Grotesque', bodyFont: 'Figtree', radius: 10,
 };
 const TOKEN_KEY = 'whatbox.admin.token';
-type Tab = 'overview' | 'moderation' | 'members' | 'email' | 'news' | 'fields' | 'events' | 'groups' | 'pages' | 'settings';
+type Tab = 'overview' | 'moderation' | 'teach' | 'members' | 'email' | 'news' | 'fields' | 'events' | 'groups' | 'pages' | 'settings';
 const TABS: { key: Tab; label: string; icon: IconName }[] = [
   { key: 'overview', label: 'Dashboard', icon: 'grid' },
   { key: 'moderation', label: 'Moderation', icon: 'shield' },
+  { key: 'teach', label: 'Teach WhatBox AI', icon: 'flag' },
   { key: 'members', label: 'Members', icon: 'users' },
   { key: 'email', label: 'Email members', icon: 'send' },
   { key: 'news', label: 'Site news', icon: 'file' },
@@ -239,6 +241,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
                 <ConversationPanel api={api} convo={dashMember ? null : convo} onClose={() => setConvo(null)} onOpenMember={(_, member) => setDashMember(member)} />
                 <MemberProfilePanel api={api} siteId={siteId} memberId={dashMember} onClose={() => setDashMember(null)} /><Overview stats={stats} site={site} go={pickTab} /><AuditList api={api} siteId={siteId} refreshKey={site} /></> : null}
               {tab === 'moderation' ? <Moderation api={api} siteId={siteId} niche={!!site.settings.niche} onChange={reloadStats} /> : null}
+              {tab === 'teach' ? <TeachTab api={api} siteId={siteId} /> : null}
               {tab === 'members' ? <Members api={api} siteId={siteId} /> : null}
               {tab === 'email' ? <EmailMembers api={api} site={site} go={pickTab} /> : null}
               {tab === 'news' ? <News api={api} site={site} /> : null}
@@ -650,6 +653,18 @@ function PhotoLightbox({ photo, onClose }: { photo: PhotoView | null; onClose: (
   );
 }
 
+/** Everything taught to WhatBox AI on this site; a member's name opens their profile. */
+function TeachTab({ api, siteId }: { api: AdminApi; siteId: string }) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [key, setKey] = useState(0);
+  return (
+    <>
+      <TeachAiPage key={key} api={api} siteId={siteId} onOpenMember={setOpenId} />
+      <MemberProfilePanel api={api} siteId={siteId} memberId={openId} onClose={() => { setOpenId(null); setKey(key + 1); }} />
+    </>
+  );
+}
+
 function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
   const t = useTheme();
   const [search, setSearch] = useState('');
@@ -781,12 +796,16 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
   const [done, setDone] = useState<string | null>(null);
   const [showMessages, setShowMessages] = useState(false);
   const [editingBasics, setEditingBasics] = useState(false);
+  const [teach, setTeach] = useState<TeachTarget | null>(null);
+  // the report form and its result sit at the top of the panel; a photo or message report starts further down
+  const scroller = useRef<ScrollViewInstance>(null);
+  useEffect(() => { if (teach || done) scroller.current?.scrollTo({ y: 0, animated: true }); }, [teach, done]);
   const reload = useCallback(() => {
     if (!memberId) return;
     api.memberProfile(siteId, memberId).then(setData, (e) => setError(e instanceof ApiError ? e.message : 'Could not load the profile.'));
   }, [api, siteId, memberId]);
   useEffect(() => {
-    setData(null); setError(null); setDone(null); setShowMessages(false); setEditingBasics(false); setSuspending(!!startSuspend);
+    setData(null); setError(null); setDone(null); setShowMessages(false); setEditingBasics(false); setTeach(null); setSuspending(!!startSuspend);
     reload();
   }, [reload, startSuspend]);
   const p = data?.profile;
@@ -801,7 +820,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
               <Icon name="x" />
             </Pressable>
           </View>
-          <ScrollView contentContainerStyle={{ padding: 20, gap: 16 }}>
+          <ScrollView ref={scroller} contentContainerStyle={{ padding: 20, gap: 16 }}>
             {error ? <Notice tone="error">{error}</Notice> : !data || !p ? <Loading /> : (
               <>
                 <View style={{ flexDirection: 'row', gap: 16, flexWrap: 'wrap' }}>
@@ -842,13 +861,19 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                       : <Btn size="sm" kind="secondary" label="Reinstate" onPress={async () => { await api.setMemberStatus(siteId, data.profile.id, 'active'); setDone(`${p.displayName} is active again.`); reload(); onChanged?.(); }} />}
                     <Btn size="sm" kind="secondary" icon="chat" label={showMessages ? 'Hide messages' : 'Review messages'} onPress={() => setShowMessages(!showMessages)} />
                     <Btn size="sm" kind="secondary" label={editingBasics ? 'Cancel edit' : 'Fix name or birth year'} onPress={() => setEditingBasics(!editingBasics)} />
+                    <Btn size="sm" kind="soft" icon="flag" label="Missed by WhatBox AI…" onPress={() => setTeach({ where: 'name', memberId: data.profile.id, memberName: p.displayName })} />
                   </View>
                 )}
+                {teach ? (
+                  <TeachAiForm api={api} siteId={siteId} target={teach} onCancel={() => setTeach(null)} onSaved={() => scroller.current?.scrollTo({ y: 0, animated: true })}
+                    onDone={(msg) => { setTeach(null); setDone(msg); onChanged?.(); }} />
+                ) : null}
                 {editingBasics ? (
                   <BasicsForm api={api} siteId={siteId} memberId={data.profile.id} name={p.displayName} birthYear={data.birthYear}
                     onDone={(msg) => { setEditingBasics(false); setDone(msg); reload(); onChanged?.(); }} />
                 ) : null}
-                {showMessages ? <MessageReview api={api} siteId={siteId} memberId={data.profile.id} name={p.displayName} /> : null}
+                {showMessages ? <MessageReview api={api} siteId={siteId} memberId={data.profile.id} name={p.displayName}
+                  onTeach={(m) => setTeach({ where: 'message', memberId: data.profile.id, memberName: p.displayName, messageId: m.id, text: m.body })} /> : null}
                 <View style={{ gap: 6 }}>
                   <Txt bold>Reports from members ({data.reports.count})</Txt>
                   {data.reports.count === 0 ? <Txt sub size={14}>Nobody has reported {p.displayName}.</Txt> : data.reports.recent.map((r, idx) => (
@@ -901,10 +926,15 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                   <Txt sub size={13}>Includes private, pending and rejected photos, which members don't see. Click one to enlarge.</Txt>
                   <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
                     {data.photos.map((ph) => (
-                      <Pressable key={ph.id} onPress={() => setBig(ph)} accessibilityRole="button" accessibilityLabel={`View ${photoStatus(ph)} photo larger`} style={{ gap: 4 }}>
-                        <PhotoTile photo={ph} style={{ width: 120, height: 120 }} />
-                        <Txt sub size={12}>{photoStatus(ph)}</Txt>
-                      </Pressable>
+                      <View key={ph.id} style={{ gap: 4, width: 120 }}>
+                        <Pressable onPress={() => setBig(ph)} accessibilityRole="button" accessibilityLabel={`View ${photoStatus(ph)} photo larger`} style={{ gap: 4 }}>
+                          <PhotoTile photo={ph} style={{ width: 120, height: 120 }} />
+                          <Txt sub size={12}>{photoStatus(ph)}</Txt>
+                        </Pressable>
+                        <Pressable onPress={() => setTeach({ where: 'photo', memberId: data.profile.id, memberName: p.displayName, photo: ph })} accessibilityRole="button" accessibilityLabel="Report this photo as missed by WhatBox AI">
+                          <Txt size={12} bold color={t.accent}>Missed by AI</Txt>
+                        </Pressable>
+                      </View>
                     ))}
                   </View>
                 </View>
@@ -962,7 +992,7 @@ function SuspendForm({ api, siteId, memberId, name, alreadyNotified, onDone, onC
 }
 
 /** Read-only view of a member's conversations for a safety review. Opening the list or a conversation is logged. */
-function MessageReview({ api, siteId, memberId, name }: { api: AdminApi; siteId: string; memberId: string; name: string }) {
+function MessageReview({ api, siteId, memberId, name, onTeach }: { api: AdminApi; siteId: string; memberId: string; name: string; onTeach?: (m: AdminMessageRow) => void }) {
   const t = useTheme();
   const [rows, setRows] = useState<AdminConversationRow[] | null>(null);
   const [open, setOpen] = useState<AdminConversationRow | null>(null);
@@ -981,7 +1011,7 @@ function MessageReview({ api, siteId, memberId, name }: { api: AdminApi; siteId:
       {open ? (
         <>
           <Pressable onPress={() => setOpen(null)} accessibilityRole="button"><Txt bold size={14} color={t.accent}>← All conversations</Txt></Pressable>
-          {!msgs ? <Loading /> : <Thread msgs={msgs} memberId={memberId} name={name} otherName={open.otherName} />}
+          {!msgs ? <Loading /> : <Thread msgs={msgs} memberId={memberId} name={name} otherName={open.otherName} onTeach={onTeach} />}
         </>
       ) : !rows ? <Loading /> : rows.length === 0 ? <Txt sub size={14}>No messages.</Txt> : rows.map((r) => (
         <Pressable key={r.otherId} onPress={() => setOpen(r)} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, borderTopWidth: 1, borderColor: t.line }}>
@@ -998,7 +1028,7 @@ function MessageReview({ api, siteId, memberId, name }: { api: AdminApi; siteId:
 }
 
 /** Message bubbles of one conversation, oldest first: flags, held messages and contact info highlighted. */
-function Thread({ msgs, memberId, name, otherName }: { msgs: AdminMessageRow[]; memberId: string; name: string; otherName: string }) {
+function Thread({ msgs, memberId, name, otherName, onTeach }: { msgs: AdminMessageRow[]; memberId: string; name: string; otherName: string; onTeach?: (m: AdminMessageRow) => void }) {
   const t = useTheme();
   if (!msgs.length) return <Txt sub size={14}>No messages.</Txt>;
   return (
@@ -1012,10 +1042,15 @@ function Thread({ msgs, memberId, name, otherName }: { msgs: AdminMessageRow[]; 
               <Txt sub size={12}>{mine ? name : otherName} · {new Date(m.at).toLocaleString()}</Txt>
               <Highlighted text={m.body} matches={contact} />
             </View>
-            {m.held || m.flags.length ? (
-              <View style={{ flexDirection: 'row', gap: 4, flexWrap: 'wrap', alignSelf: mine ? 'flex-start' : 'flex-end' }}>
+            {m.held || m.flags.length || (mine && onTeach) ? (
+              <View style={{ flexDirection: 'row', gap: 4, flexWrap: 'wrap', alignItems: 'center', alignSelf: mine ? 'flex-start' : 'flex-end' }}>
                 {m.held ? <Badge label="held, not delivered" tone="dark" /> : null}
-                {m.flags.map((f) => <Badge key={f} label={f.replace('_', ' ')} tone="alert" />)}
+                {m.flags.map((f) => <Badge key={f} label={f === 'taught' ? 'matches what you taught' : f.replace('_', ' ')} tone="alert" />)}
+                {mine && onTeach ? (
+                  <Pressable onPress={() => onTeach(m)} accessibilityRole="button" accessibilityLabel="Report this message as missed by WhatBox AI" style={{ paddingHorizontal: 6 }}>
+                    <Txt size={12} bold color={t.accent}>Missed by AI</Txt>
+                  </Pressable>
+                ) : null}
               </View>
             ) : null}
           </View>

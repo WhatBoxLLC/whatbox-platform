@@ -4,11 +4,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { awayLabel } from '../../../lib/distance';
 import { useSession } from '../../../lib/session';
+import { IdBadge } from '../../../ui/IdCheck';
 import { Badge, Btn, Card, Chip, ErrorText, Field, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide } from '../../../ui/kit';
 
 export default function ProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { api, me } = useSession();
+  const { api, me, site } = useSession();
   const t = useTheme();
   const wide = useWide(900);
   const [p, setP] = useState<MemberProfile | null>(null);
@@ -119,7 +120,8 @@ export default function ProfileScreen() {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <H size={40}>{p.displayName}, {agesLabel(p)}</H>
                 {p.tier === 'vip' ? <Badge label="★ VIP" tone="alert" /> : null}
-                {p.verified ? (
+                {p.idVerified ? <IdBadge /> : null}
+                {p.verified && !site.idVerification ? (
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: t.accentSoft, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}>
                     <Icon name="check" size={14} color={t.accent} stroke={2.6} />
                     <Txt bold size={13} color={t.accent}>Verified</Txt>

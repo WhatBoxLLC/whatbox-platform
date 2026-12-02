@@ -8,6 +8,7 @@ import { tabStorage } from '../../lib/storage';
 import {
   Badge, Btn, Card, Check, ChipPicker, Field, Grid, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide,
 } from '../../ui/kit';
+import { IdBadge } from '../../ui/IdCheck';
 
 const SORTS: { label: string; value: NonNullable<SearchFilters['sort']> }[] = [
   { label: 'Recently active', value: 'recent' }, { label: 'Closest', value: 'closest' }, { label: 'New members', value: 'newest' },
@@ -118,6 +119,7 @@ export default function Browse() {
           <Txt bold size={14}>Show only</Txt>
           <Check label="With a photo" value={!!draft.withPhoto} onChange={(v) => setDraft({ ...draft, withPhoto: v })} />
           <Check label="Online now" value={!!draft.onlineNow} onChange={(v) => setDraft({ ...draft, onlineNow: v })} />
+          {site.idVerification?.browseFilter ? <Check label="ID verified" value={!!draft.idVerified} onChange={(v) => setDraft({ ...draft, idVerified: v })} /> : null}
         </View>
         {site.nicheIncludeLabel ? (
           <View style={{ gap: 4 }}>
@@ -224,8 +226,9 @@ function PersonCard({ p, width, onOpen, onLiked }: { p: MemberCard; width: any; 
       </Pressable>
       <View style={{ padding: 14, paddingTop: 12, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <Pressable onPress={() => onOpen(p.id)} style={{ flex: 1 }}>
+          <Pressable onPress={() => onOpen(p.id)} style={{ flex: 1, gap: 4 }}>
             <Txt bold size={18}>{p.displayName}, {agesLabel(p)}</Txt>
+            {p.idVerified ? <IdBadge compact /> : null}
           </Pressable>
           <Pressable
             role="button" accessibilityLabel={p.likedByMe ? `Unlike ${p.displayName}` : `Like ${p.displayName}`}

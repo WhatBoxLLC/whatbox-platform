@@ -73,6 +73,24 @@ one monthly plan per paid level and a webhook pointing at
 `https://<api>/v1/webhooks/paypal/<slug>` (subscription and sale events). The owner pastes the
 plan IDs into Owner Admin → Site settings → Payments.
 
+## ID verified badge
+
+WhatBox holds one account with the ID company and every site uses it (each check is counted in the
+site's usage as `id_check`). Didit is the default (about $0.33 a check, no monthly fee); Stripe
+Identity is the alternative (about $1.50). Put the credentials in the `ID_VERIFY_JSON` GitHub secret
+and run the deploy:
+`{"didit":{"apiKey":"…","workflowId":"…","webhookSecret":"…"}}` and/or
+`{"stripe":{"secretKey":"rk_live_…","webhookSecret":"whsec_…"}}`.
+
+- Didit: Business Console → create a KYC workflow with ID verification, passive liveness and face
+  match; copy its workflow ID and the API key. Add a webhook to `https://<api>/v1/idv/didit` and copy
+  its secret. Set data retention to the shortest allowed: WhatBox deletes each session once decided.
+- Stripe: a restricted key with Identity write access, and a webhook to `https://<api>/v1/idv/stripe`
+  for the `identity.verification_session.*` events.
+
+Then an owner turns it on in Owner Admin → Site settings → ID verified badge. Locally, set
+`ID_VERIFY_STUB=true` for a pretend vendor page at `/dev/id-check`.
+
 ## Before production
 
 - Move Postgres and the Container Apps environment into a VNet with private endpoints, and turn

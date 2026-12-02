@@ -8,6 +8,7 @@ import { awayLabel } from '../../lib/distance';
 import { useSession } from '../../lib/session';
 import { MyStatsCard, NewsList, ProfileCard } from '../../ui/HomeExtras';
 import { Badge, Btn, Card, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide, type IconName } from '../../ui/kit';
+import { IdBadge } from '../../ui/IdCheck';
 
 const SWIPE_AT = 110;
 
@@ -144,6 +145,7 @@ export default function Discover() {
                     <View style={{ position: 'absolute', top: 22, left: 12, flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                       {top.stretch ? <Badge label={top.stretch} tone="dark" /> : null}
                       {top.vipLikedMe ? <Badge label="★ VIP liked you" tone="alert" /> : null}
+                      {top.idVerified ? <IdBadge compact /> : null}
                       {top.isNew ? <Badge label="New" tone="accent" /> : null}
                       {top.online ? <Badge label="Online" tone="online" /> : null}
                     </View>

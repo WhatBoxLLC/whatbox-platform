@@ -2,6 +2,7 @@
 // Control-plane records (sites, admins) live in the shared control database.
 // Everything under "Per-site records" lives in that site's own database.
 import type { MemberNetwork, RiskFlag, Suspension } from './network-risk';
+import type { IdCheck, IdCheckView, IdVerificationSettings } from './id-check';
 
 export type SiteMode = 'standard' | 'sensitive' | 'adult';
 export type ClientPlatform = 'web' | 'ios' | 'android';
@@ -88,6 +89,8 @@ export interface SiteSettings {
   couples?: boolean;
   /** Regional groups (e.g. AfterH's DFW Friends). Off unless set. */
   groups?: GroupSettings;
+  /** "ID verified" badge (photo ID + selfie with an outside vendor, see id-check.ts). Off unless set. */
+  idVerification?: IdVerificationSettings;
 }
 
 export interface GroupSettings {
@@ -181,14 +184,14 @@ export interface Site {
 }
 
 export type SiteStatus = 'active' | 'suspended';
-export type UsageKind = 'email' | 'sms' | 'storage_mb' | 'push' | 'ai_screen' | 'ai_photo';
+export type UsageKind = 'email' | 'sms' | 'storage_mb' | 'push' | 'ai_screen' | 'ai_photo' | 'id_check';
 // WhatBox's own sites are free. Third-party sites pay a base fee plus metered usage.
 export interface SiteLicensing {
   owned: boolean;
   baseMonthlyCents: number;
   ratesCents: Partial<Record<UsageKind, number>>; // per unit, may be fractional (e.g. 0.2 per email)
 }
-export const DEFAULT_LICENSING: SiteLicensing = { owned: false, baseMonthlyCents: 9900, ratesCents: { email: 0.2, sms: 2, storage_mb: 0.05, ai_screen: 0.5, ai_photo: 0.5 } };
+export const DEFAULT_LICENSING: SiteLicensing = { owned: false, baseMonthlyCents: 9900, ratesCents: { email: 0.2, sms: 2, storage_mb: 0.05, ai_screen: 0.5, ai_photo: 0.5, id_check: 60 } };
 
 // An owner account is the business that owns one or more sites (WhatBox LLC, or a customer).
 // Its owner logins can only ever reach sites in this account. WhatBox's own account is built in and free.
@@ -356,6 +359,8 @@ export interface Member {
   };
   /** Why the account is suspended: the high-risk country rule or an admin. Cleared on reinstate. */
   suspension?: Suspension;
+  /** ID check (photo ID + selfie). Results only: no images, names, numbers or birth dates. */
+  idCheck?: IdCheck;
   createdAt: string;
   lastActiveAt: string;
   /** When contacts were last sent a safety notice about this member (sent once). */
@@ -746,6 +751,8 @@ export interface MemberCard {
   likedByMe: boolean;
   isNew: boolean; // joined recently
   vip: boolean; // on the VIP tier: marked so they stand out in Browse
+  /** Proved who they are with a photo ID and a selfie (only on sites that offer it). */
+  idVerified: boolean;
   /** Set on couples: e.g. { mix: 'mf', ages: [38, 35] }. age is the first person's. */
   couple?: { mix: CoupleMix; genders: [Gender, Gender]; ages: [number, number] };
 }
@@ -794,6 +801,7 @@ export interface MemberProfile extends MemberCard {
   canRequestPrivate: boolean;
   upgradeHint?: string;
   tier: Tier; // their tier, shown as a VIP badge
+  /** Confirmed an email or phone number (every member). See idVerified for the ID badge. */
   verified: boolean;
   blockedByMe: boolean;
   favoritedByMe: boolean;
@@ -804,7 +812,7 @@ export interface MemberProfile extends MemberCard {
 export interface CheckoutStart { checkoutUrl: string; subscriptionId: string }
 
 export interface MyProfile {
-  member: Omit<Member, 'emailHash' | 'emailEnc' | 'phoneHash' | 'phoneEnc' | 'network' | 'risk'> & { contact: string; unitsResolved: Units };
+  member: Omit<Member, 'emailHash' | 'emailEnc' | 'phoneHash' | 'phoneEnc' | 'network' | 'risk' | 'idCheck'> & { contact: string; unitsResolved: Units };
   perms: TierPerms; // what I can do right now (full access while the paywall is off)
   paywallEnabled: boolean;
   subscription?: { tier: 'paid' | 'vip'; status: SubscriptionStatus; currentPeriodEnd?: string; provider: string };
@@ -812,6 +820,8 @@ export interface MyProfile {
   limits: { main: number; public: number; private: number };
   /** How finished the profile is (home page tile), and required questions still unanswered (asked at sign-in). */
   completion: import('./completion').ProfileCompletion;
+  /** "Get ID verified" in Settings. Absent when the site doesn't offer it. */
+  idCheck?: IdCheckView;
 }
 
 export interface ConversationSummary {
@@ -906,6 +916,8 @@ export interface PublicSite {
   couples: boolean;
   /** Regional groups are on. */
   groups: boolean;
+  /** ID verified badges are on; browseFilter: Browse can show only ID-verified members. */
+  idVerification?: { browseFilter: boolean };
   /** Present only when the owner turned Google tags on. restricted: sensitive site, no ad personalization or Google signals. */
   googleTags?: { ga4Id?: string; adsId?: string; adsJoinLabel?: string; restricted: boolean };
   /** Sign-in options besides the emailed code. Passkeys need server support (not in the preview). */
@@ -921,6 +933,8 @@ export interface SearchFilters {
   withinMiles?: number | null;
   withPhoto?: boolean;
   onlineNow?: boolean;
+  /** Only members who verified their ID (sites that offer it). */
+  idVerified?: boolean;
   /** Niche sites: also show members outside the niche. Defaults to the member's showEveryone choice. */
   everyone?: boolean;
   fields?: Record<string, string[]>; // field key -> any of these values
@@ -1097,6 +1111,8 @@ export interface AdminMemberProfile {
   country?: string;
   /** Admin only, so an admin can correct it. Members never see each other's birth year. */
   birthYear?: number;
+  /** ID check result, when the site offers it and the member started one. */
+  idCheck?: { status: IdCheck['status']; verified: boolean; startedAt: string; decidedAt?: string; triesLeft: number; ageGap?: number; sameIdAs?: { id: string; displayName: string }[]; revokedAt?: string; erased: boolean };
 }
 
 /** A request to remove content, from the public "Report content" form. */

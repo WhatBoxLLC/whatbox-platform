@@ -219,6 +219,12 @@ export class MeController extends SiteScoped {
     return this.p.startCheckout(c, b.tier === 'vip' ? 'vip' : 'paid', { returnUrl, cancelUrl });
   }
   @Post('subscription/cancel') async cancelSub(@Req() r: Request) { return this.p.cancelSubscription(await this.ctx(r)); }
+  @Post('id-check') async idCheck(@Req() r: Request, @Body() b: { returnUrl?: string }) {
+    const c = await this.ctx(r);
+    const returnUrl = safeReturnUrl(c.site, b.returnUrl);
+    if (!returnUrl) throw new RuleError('bad_return', 'Return address is not allowed.');
+    return this.p.startIdCheck(c, returnUrl);
+  }
   @Get('private-access') async access(@Req() r: Request) { return this.p.accessLists(await this.ctx(r)); }
   @Post('private-access/:viewerId') async decide(@Req() r: Request, @Param('viewerId') v: string, @Body() b: { action: 'grant' | 'deny' | 'revoke' }) {
     return this.p.decideAccess(await this.ctx(r), v, b.action);
@@ -272,6 +278,16 @@ export class WebhookController {
   @Post(':provider/:site') async hook(@Req() r: Request, @Param('provider') provider: string, @Param('site') slug: string, @Body() b: unknown) {
     const site = await this.p.resolveSite(slug, { allowSuspended: true }); // cancellations still apply
     return this.p.handlePaymentWebhook(site, provider, r.headers as Record<string, string | undefined>, b, JSON.stringify(b ?? null));
+  }
+}
+
+// ID verification vendors call this. The verifier checks the vendor's signature; the site comes from the session's reference.
+@Controller('v1/idv')
+export class IdWebhookController {
+  constructor(@Inject(PLATFORM) private p: Platform) {}
+  @Post(':provider') async hook(@Req() r: Request, @Param('provider') provider: string, @Body() b: unknown) {
+    const raw = (r as Request & { rawBody?: string }).rawBody ?? '';
+    return this.p.handleIdWebhook(provider, r.headers as Record<string, string | undefined>, b, raw);
   }
 }
 
@@ -377,6 +393,11 @@ export class AdminController {
   @Patch('sites/:site/members/:id/tier') async memberTier(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { tier: Tier }) {
     return this.p.adminSetMemberTier(await this.admin(a), s, id, b.tier);
   }
+  @Post('sites/:site/members/:id/id-check') async memberIdCheck(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { action?: string }) {
+    const action = b?.action === 'allow_retry' || b?.action === 'revoke' || b?.action === 'restore' ? b.action : undefined;
+    if (!action) throw new RuleError('bad_action', 'Unknown action.');
+    return this.p.adminIdCheckAction(await this.admin(a), s, id, action);
+  }
   @Patch('sites/:site/members/:id/basics') async memberBasics(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { displayName?: string; birthYear?: number }) {
     return this.p.adminUpdateMemberBasics(await this.admin(a), s, id, {
       ...(typeof b.displayName === 'string' ? { displayName: b.displayName } : {}),
@@ -422,7 +443,7 @@ export class AdminController {
 export function buildModule(platform: Platform) {
   @Global()
   @Module({
-    controllers: [PublicController, EventsController, GroupsController, GeoController, MeController, MembersController, SocialController, WebhookController, AdminController],
+    controllers: [PublicController, EventsController, GroupsController, GeoController, MeController, MembersController, SocialController, WebhookController, IdWebhookController, AdminController],
     providers: [{ provide: PLATFORM, useValue: platform }],
   })
   class AppModule {}

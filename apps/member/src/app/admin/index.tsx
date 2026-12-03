@@ -428,6 +428,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
               ) : (
                 <>
                   {i.kind !== 'member' ? <Txt size={15}>{i.summary}</Txt> : null}
+                  {i.photoGone ? <Notice tone="info">The member deleted this photo before anyone reviewed it, so there is nothing left to approve or reject.</Notice> : null}
                   <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                     {i.reasons.map((r) => <Badge key={r} label={r} tone={/money|gift|crypto|scam|transfer|payment|fetish|third/.test(r) ? 'alert' : 'accent'} />)}
                   </View>
@@ -439,7 +440,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                   {i.status === 'pending' && suspendFor === i.id ? (
                     <SuspendForm api={api} siteId={siteId} memberId={i.memberId} name={i.memberName} onCancel={() => setSuspendFor(null)}
                       onDone={async (msg) => { setSuspendFor(null); setRecheck({ busy: false, note: msg }); await decide(i.id, 'approve'); }} />
-                  ) : i.status === 'pending' ? (
+                  ) : i.status === 'pending' && !i.photoGone ? (
                     <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
                       <Btn size="sm" label={i.kind === 'report' ? 'Suspend member…' : labels[i.kind][1]} kind={i.kind === 'report' ? 'danger' : 'primary'}
                         onPress={() => (i.kind === 'report' ? setSuspendFor(i.id) : decide(i.id, 'approve'))} />
@@ -450,7 +451,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                   ) : i.kind === 'member' ? <Btn size="sm" label="See profile" kind="secondary" style={{ alignSelf: 'flex-start' }} onPress={() => setOpenId(i.memberId)} /> : null}
                 </>
               )}
-            {i.status !== 'pending' ? <Txt sub size={13}>Decided by {i.decidedBy} {i.decidedAt ? relTime(i.decidedAt) : ''}</Txt> : null}
+            {i.status !== 'pending' && !i.photoGone ? <Txt sub size={13}>Decided by {i.decidedBy} {i.decidedAt ? relTime(i.decidedAt) : ''}</Txt> : null}
           </View>
         </Card>
       ))}

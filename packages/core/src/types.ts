@@ -1221,6 +1221,8 @@ export interface ModerationView extends ModerationItem {
   /** takedown items: the members (and their photos) the request names or links to. */
   takedownMatches?: TakedownMatch[];
   photo?: PhotoView;
+  /** photo items: the photo no longer exists (the member deleted it), so there is nothing to review. */
+  photoGone?: boolean;
   messageBody?: string;
   /** Profile items: the member's whole About me as it is now (the summary is cut at 280 characters). */
   profileText?: string;

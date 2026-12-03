@@ -72,6 +72,7 @@ export interface PlatformDeps {
 export interface MailLimits { hourly: number; reserve: number; perMinute: number }
 export const DEFAULT_MAIL_LIMITS: MailLimits = { hourly: 100, reserve: 30, perMinute: 20 };
 const MAIL_MAX_ATTEMPTS = 3;
+const PHOTO_GONE_BY = 'automatic: the member deleted the photo';
 /** WhatBox AI gawker/fetish score (0-1) at which a profile or first message goes to review and the account is limited. */
 export const AI_GAWKER_MIN = 0.7;
 const BOUNCE_PAUSE_RATE = 0.08; // pause a campaign when more than 8% hard-bounce (Azure may block senders with high bounce rates)
@@ -1215,7 +1216,10 @@ export class Platform {
     if (input.kind === 'main') {
       const oldMain = existing.find((p) => p.kind === 'main');
       if (oldMain) {
-        if (existing.filter((p) => p.kind === 'public').length >= PHOTO_LIMITS.public) await ctx.repo.deletePhoto(oldMain.id);
+        if (existing.filter((p) => p.kind === 'public').length >= PHOTO_LIMITS.public) {
+          await ctx.repo.deletePhoto(oldMain.id);
+          await this.closePhotoItems(ctx.repo, oldMain.id);
+        }
         else await ctx.repo.savePhoto({ ...oldMain, kind: 'public', sort: Date.now() });
       }
     }
@@ -1289,10 +1293,18 @@ export class Platform {
     return { at: this.iso(), statement: PHOTO_CONSENT_STATEMENT };
   }
 
+  /** A deleted photo has nothing left to review: close its waiting queue items so they don't sit there with no photo. */
+  private async closePhotoItems(repo: SiteRepo, photoId: string) {
+    for (const it of await repo.listModeration('pending', { kind: 'photo', limit: 1000 })) {
+      if (it.refId === photoId) await repo.saveModeration({ ...it, status: 'rejected', decidedAt: this.iso(), decidedBy: PHOTO_GONE_BY });
+    }
+  }
+
   async deletePhoto(ctx: MemberCtx, id: string) {
     const p = await ctx.repo.getPhoto(id);
     if (!p || p.memberId !== ctx.me.id) throw new RuleError('not_found', 'Photo not found.', 404);
     await ctx.repo.deletePhoto(id);
+    await this.closePhotoItems(ctx.repo, id);
     if (p.blobKey) await this.deps.photos?.delete(ctx.site, p.blobKey);
     await this.fakeHintsAfterPhotoChange(ctx, p.fingerprint);
     this.changed();
@@ -2941,6 +2953,15 @@ export class Platform {
       if (i.kind === 'photo') {
         const p = await repo.getPhoto(i.refId);
         if (p) v.photo = { id: p.id, kind: p.kind, rating: p.rating, status: p.status, url: this.fileUrl(site, p), tone: p.tone };
+        else {
+          // The member deleted it (or a new main photo pushed it out) before anyone decided: nothing left to review.
+          v.photoGone = true;
+          if (i.status === 'pending') {
+            await repo.saveModeration({ ...i, status: 'rejected', decidedAt: this.iso(), decidedBy: PHOTO_GONE_BY });
+            if (status === 'pending') continue;
+            Object.assign(v, { status: 'rejected', decidedAt: this.iso(), decidedBy: PHOTO_GONE_BY });
+          }
+        }
       }
       if (i.kind === 'message') v.messageBody = (await repo.getMessage(i.refId))?.body;
       if (i.kind === 'email') { delete v.emailChange; if (!i.memberId) v.memberName = 'someone with no matching account'; } // never send the new address' ciphertext

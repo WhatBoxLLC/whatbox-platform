@@ -243,7 +243,9 @@ describe('HTTP API', () => {
 
     assert.equal((await t({})).status, 400);
     assert.equal((await t({ name: 'x', niche: 'dwarfism' })).status, 400);
-    assert.ok(!logs.some((l) => /jacket|867|jessfit|brunch|7in19|airport/i.test(l)));
+    // random check ids and timings ("chk_…867…", "867ms") are not member text
+    const scrub = (l: string) => l.replace(/\b[a-z]+_[0-9a-f]{16}\b/g, '').replace(/\b\d+ms\b/g, '');
+    assert.ok(!logs.some((l) => /jacket|867|jessfit|brunch|7in19|airport/i.test(scrub(l))));
   });
 
   it('never logs photo text', () => {

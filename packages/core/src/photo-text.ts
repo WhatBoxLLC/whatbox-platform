@@ -108,7 +108,10 @@ function matches(patterns: Pattern[], text: string): SexualMatch[] {
   for (const [re, label, skip] of patterns) {
     const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
     for (const m of text.matchAll(g)) {
-      const before = text.slice(Math.max(0, m.index - 30), m.index).split(/[.!?;\n]/).pop() ?? '';
+      // the negation can sit before a whole list: "not looking for any drama,hed games,one night stands,or flings".
+      // It covers the rest of its sentence, up to a "but" that turns it around ("not shy, but want a hookup").
+      const clause = text.slice(Math.max(0, m.index - 160), m.index).split(/[.!?;\n]/).pop() ?? '';
+      const before = clause.split(/\b(?:but|however|though|although|yet|except)\b/i).pop() ?? '';
       if (NEGATION.test(before)) continue;
       if (skip) {
         const start = Math.max(text.lastIndexOf('.', m.index), text.lastIndexOf('!', m.index), text.lastIndexOf('?', m.index)) + 1;

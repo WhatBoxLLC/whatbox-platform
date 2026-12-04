@@ -178,3 +178,11 @@ test('"want" is not a negation ("I want FWB" is a request)', () => {
   assert.deepEqual(sexualWordingIn('I dont want FWB'), []);
   assert.deepEqual(sexualWordingIn("I don't want FWB"), []);
 });
+
+test('a negation covers a whole list, even without spaces after commas', () => {
+  const about = "im a single parent who is honest,caring,down to earth,and a great listener.im looking for someone to enjoy life with ,not sweating the small stuff.im not looking for any drama,hed games,one night stands,bs,or flings.i want something real.";
+  assert.deepEqual(sexualWordingIn(about), []);
+  assert.deepEqual(sexualWordingIn('Not looking for drama, games, liars, cheaters, players or hookups'), []);
+  assert.deepEqual(sexualWordingIn("I'm not shy, but I want a hookup"), ['hookup'], 'a "but" ends the negation');
+  assert.deepEqual(sexualWordingIn('No drama. Looking for a hookup'), ['hookup'], 'a new sentence ends it');
+});

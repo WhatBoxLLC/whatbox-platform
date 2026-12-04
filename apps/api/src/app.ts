@@ -408,6 +408,9 @@ export class AdminController {
   @Get('sites/:site/members/:id/conversations') async memberConversations(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
     return this.p.adminMemberConversations(await this.admin(a), s, id);
   }
+  @Get('sites/:site/members/:id/likes') async memberLikes(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminMemberLikes(await this.admin(a), s, id);
+  }
   @Get('sites/:site/members/:id/conversations/:other') async memberConversation(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Param('other') o: string) {
     return this.p.adminMemberConversation(await this.admin(a), s, id, o);
   }

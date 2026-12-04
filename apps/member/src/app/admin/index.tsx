@@ -3,7 +3,7 @@
 import {
   ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
-  type AdminConversationRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
+  type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
 } from '@whatbox/core';
 import { router } from 'expo-router';
@@ -915,6 +915,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                 ) : null}
                 {showMessages ? <MessageReview api={api} siteId={siteId} memberId={data.profile.id} name={p.displayName}
                   onTeach={(m) => setTeach({ where: 'message', memberId: data.profile.id, memberName: p.displayName, messageId: m.id, text: m.body })} /> : null}
+                <LikesReview api={api} siteId={siteId} memberId={data.profile.id} name={p.displayName} />
                 <View style={{ gap: 6 }}>
                   <Txt bold>Reports from members ({data.reports.count})</Txt>
                   {data.reports.count === 0 ? <Txt sub size={14}>Nobody has reported {p.displayName}.</Txt> : data.reports.recent.map((r, idx) => (
@@ -1037,6 +1038,56 @@ function SuspendForm({ api, siteId, memberId, name, alreadyNotified, onDone, onC
         <Btn size="sm" kind="danger" busy={busy} label={notify && !alreadyNotified ? 'Suspend and send notice' : 'Suspend'} onPress={go} />
         <Btn size="sm" kind="secondary" label="Cancel" onPress={onCancel} />
       </View>
+    </View>
+  );
+}
+
+/** Everyone a member liked, newest first, loaded on request (each load is in the audit log). Shows how many
+ *  were in the last 24 hours, so a mass-liking flag can be checked against the actual likes. */
+function LikesReview({ api, siteId, memberId, name }: { api: AdminApi; siteId: string; memberId: string; name: string }) {
+  const t = useTheme();
+  const [rows, setRows] = useState<AdminLikeRow[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [all, setAll] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => {
+    setLoading(true);
+    api.memberLikes(siteId, memberId).then(setRows, (e) => setError(e instanceof ApiError ? e.message : 'Could not load likes.')).finally(() => setLoading(false));
+  };
+  const SHOW = 25;
+  const first = rows?.filter((r) => !r.likedBack).length ?? 0;
+  const byDay = new Map<string, number>();
+  for (const r of rows ?? []) byDay.set(r.at.slice(0, 10), (byDay.get(r.at.slice(0, 10)) ?? 0) + 1);
+  const busiest = [...byDay].sort((a, b) => b[1] - a[1])[0];
+  const gender = (g?: Gender) => GENDERS.find((x) => x.value === g)?.label.toLowerCase();
+  return (
+    <View style={{ gap: 10, borderWidth: 1, borderColor: t.line, borderRadius: 12, padding: 14 }}>
+      <Txt bold>{rows ? `Who ${name} liked (${rows.length})` : `Who ${name} liked`}</Txt>
+      <ErrorText error={error} />
+      {!rows ? (
+        <View style={{ alignItems: 'flex-start' }}>
+          <Btn size="sm" kind="secondary" label={loading ? 'Loading…' : 'Show likes'} onPress={load} disabled={loading} />
+        </View>
+      ) : rows.length === 0 ? <Txt sub size={14}>{name} hasn't liked anyone.</Txt> : (
+        <>
+          <Txt sub size={13}>
+            {first} liked first{rows.length - first ? `, ${rows.length - first} liked back someone who liked them first` : ''}.
+            {busiest ? ` Most in one day: ${busiest[1]} on ${new Date(busiest[0] + 'T12:00:00Z').toLocaleDateString()}.` : ''}
+          </Txt>
+          {(all ? rows : rows.slice(0, SHOW)).map((r) => (
+            <View key={r.otherId} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4, borderTopWidth: 1, borderColor: t.line }}>
+              <View style={{ flex: 1 }}>
+                <Txt size={15}>{r.otherName}{gender(r.otherGender) ? <Txt sub size={13}> · {gender(r.otherGender)}</Txt> : null}</Txt>
+                <Txt sub size={13}>{new Date(r.at).toLocaleString()}</Txt>
+              </View>
+              {r.likedBack ? <Badge label="liked back" tone="dark" /> : r.mutual ? <Badge label="match" tone="accent" /> : null}
+            </View>
+          ))}
+          {!all && rows.length > SHOW ? (
+            <Pressable onPress={() => setAll(true)} accessibilityRole="button"><Txt bold size={14} color={t.accent}>Show all {rows.length}</Txt></Pressable>
+          ) : null}
+        </>
+      )}
     </View>
   );
 }

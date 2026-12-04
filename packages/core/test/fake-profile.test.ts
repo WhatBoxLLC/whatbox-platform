@@ -91,7 +91,7 @@ test('a new woman with all-professional photos who likes many men goes to the to
   assert.equal(items.length, 1, 'the same item is updated, not a second one');
   assert.equal(items[0].confidence, 'high');
   assert.ok(items[0].reasons.includes('fake-profile pattern'));
-  assert.match(items[0].summary, /Liked or messaged 15 people within 24 hours on day 1/);
+  assert.match(items[0].summary, /Liked 15 people within 24 hours on day 1/);
   assert.match(items[0].summary, /women usually reach out to 8 or fewer/);
 });
 
@@ -143,4 +143,27 @@ test('scoring photos already on the site queues the all-professional profiles', 
   assert.equal((await t.repo.listPhotos(her.id))[0].fingerprint, 'a1b2c3d4e5f60718');
   const again = await t.mp.platform.scorePhotosOnSite(site, { dryRun: true, fetchPhoto, fingerprintOf: async () => 'x' });
   assert.equal(again.photos['to score now'], undefined, 'nothing left to do');
+});
+
+test('mass-liking: likes and first messages are counted separately, old records are filled in, admins can see who was liked', async () => {
+  const t = await setup({ score: 0.1, cues: [] });
+  const her = await t.join('liker@example.com', 'woman', 'Paula');
+  for (const id of t.men.slice(0, 14)) await her.api.like(id, true);
+  await her.api.send(t.men[14], 'Hi there, how is your week going?');
+  let items = await t.risk();
+  assert.match(items[0].summary, /Liked 14 people and sent first messages to 1 person \(15 different people\)/);
+
+  // a burst recorded before the split: no likes/messages counts
+  const m = (await t.repo.getMember(her.id))!;
+  const { likes: _l, messages: _m, ...old } = m.risk!.outreach!;
+  await t.repo.saveMember({ ...m, risk: { ...m.risk, outreach: old } });
+  await t.repo.saveModeration({ ...items[0], summary: 'Liked or messaged 15 people within 24 hours on day 1 of their account.' });
+  items = await t.risk(); // opening the queue fills the counts in
+  assert.match(items[0].summary, /Liked 14 people and sent first messages to 1 person/);
+  assert.equal((await t.repo.getMember(her.id))!.risk!.outreach!.likes, 14);
+
+  const likes = await t.admin.memberLikes('site_afterh', her.id);
+  assert.equal(likes.length, 14);
+  assert.ok(likes.every((l) => l.otherName && l.otherGender === 'man' && !l.likedBack));
+  assert.ok(likes[0].at >= likes[13].at, 'newest first');
 });

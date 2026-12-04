@@ -30,6 +30,10 @@ export interface OutreachBurst {
   at: string;
   /** Different people liked or sent a first message within 24 hours. */
   people: number;
+  /** Of those: people they liked, and people they sent a first message (someone can be in both).
+   *  Missing on bursts recorded before Dec 4 2026 until an admin opens them (then filled in). */
+  likes?: number;
+  messages?: number;
   /** What is normal for one day on this site for members of the same gender (95th percentile). */
   usual: number;
   /** The count at which it is flagged. */
@@ -109,7 +113,12 @@ export function fakeFlags(m: FakeInput): { code: FakeCode; text: string }[] {
   const o = m.risk?.outreach;
   if (o) {
     const who = GENDER_WORD[o.gender] ?? 'members of the same gender';
-    out.push({ code: 'outreach_burst', text: `Liked or messaged ${o.people} people within 24 hours on day ${o.accountDay} of their account. On this site ${who} usually reach out to ${o.usual} or fewer in a day.` });
+    const liked = `Liked ${plural(o.likes ?? 0, 'person', 'people')}`, wrote = `sent first messages to ${plural(o.messages ?? 0, 'person', 'people')}`;
+    const what = o.likes === undefined ? `Liked or messaged ${o.people} people`
+      : !o.messages ? liked
+      : !o.likes ? wrote[0].toUpperCase() + wrote.slice(1)
+      : `${liked} and ${wrote} (${o.people} different people)`;
+    out.push({ code: 'outreach_burst', text: `${what} within 24 hours on day ${o.accountDay} of their account. On this site ${who} usually reach out to ${o.usual} or fewer in a day.` });
   }
   if (o && photoHint) {
     out.push({ code: 'fake_pattern', text: o.gender === 'woman'

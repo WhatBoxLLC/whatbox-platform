@@ -21,6 +21,9 @@
 //   score-photos  one-time (Dec 2026): professional-photo score and picture fingerprint for photos uploaded
 //     before the fake-profile checks, then queues members who now look fake. Try --dry-run first (counts + cost).
 //     npm run import -w @whatbox/api -- score-photos --site afterh [--dry-run]
+//   recheck-flags  re-runs today's possible-scammer hints on every active member (e.g. after a new scam
+//     phrase is added) and queues the ones that now qualify. No AI calls. Try --dry-run first.
+//     npm run import -w @whatbox/api -- recheck-flags --site afterh [--dry-run]
 //   niche-rules  DateALittle/HFriends (Dec 2026): where recent sign-ups come from (counts only), then the gawker
 //     rules over every active member: hard rules suspend ("midget", devotee wording, a height far above the stated
 //     condition); review flags queue and limit the account. --ai true also scores each About me with WhatBox AI
@@ -121,7 +124,7 @@ async function argsFromBlob(): Promise<string[]> {
   const blob = importsContainer().getBlockBlobClient('jobs/next.json');
   const task = JSON.parse((await blob.downloadToBuffer()).toString('utf8')) as { args: string[] };
   await blob.delete(); // single use
-  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules', 'setup-groups', 'score-photos', 'niche-rules', 'check-content', 'member-dates'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules" | "setup-groups" | "score-photos" | "niche-rules" | "check-content" | "member-dates", ...]}');
+  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules', 'setup-groups', 'score-photos', 'niche-rules', 'check-content', 'member-dates', 'recheck-flags'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules" | "setup-groups" | "score-photos" | "niche-rules" | "check-content" | "member-dates" | "recheck-flags", ...]}');
   return task.args.map(String);
 }
 
@@ -266,8 +269,11 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
       const signups = await platform.signupReport(site, 30);
       const rules = await platform.applyNicheRules(site, { dryRun, ai: a.ai?.[0] === 'true' });
       await output({ signups, rules });
+    } else if (cmd === 'recheck-flags') {
+      const { platform } = createPlatform();
+      await output(await platform.recheckRiskFlags(site, { dryRun }));
     } else {
-      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules | setup-groups | score-photos | niche-rules | check-content | member-dates (see the top of scripts/import.ts)');
+      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules | setup-groups | score-photos | recheck-flags | niche-rules | check-content | member-dates (see the top of scripts/import.ts)');
     }
   } finally {
     if (tmp) await rm(tmp, { recursive: true, force: true }); // the downloaded bundle holds member data

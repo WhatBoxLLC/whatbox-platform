@@ -167,3 +167,23 @@ test('mass-liking: likes and first messages are counted separately, old records 
   assert.ok(likes.every((l) => l.otherName && l.otherGender === 'man' && !l.likedBack));
   assert.ok(likes[0].at >= likes[13].at, 'newest first');
 });
+
+test('re-checking flags queues profiles that a new rule now catches, and respects "Looks fine"', async () => {
+  const t = await setup({ score: 0.1, cues: [] });
+  const her = await t.join('seeker@example.com', 'woman', 'Grace');
+  const m = (await t.repo.getMember(her.id))!;
+  // written before the rule: saved straight to the database, so nothing was checked
+  await t.repo.saveMember({ ...m, about: 'Am seeking for a God fearing man', network: { countries: [{ code: 'NG', count: 1, lastAt: new Date().toISOString() }] }, country: 'US' });
+  const site = await t.mp.platform.resolveSite('afterh');
+  const dry = await t.mp.platform.recheckRiskFlags(site, { dryRun: true });
+  assert.equal(dry.members['with scam wording'], 1);
+  assert.equal((await t.risk()).length, 0);
+  await t.mp.platform.recheckRiskFlags(site, { dryRun: false });
+  const items = await t.risk();
+  assert.equal(items.length, 1);
+  assert.match(items[0].summary + JSON.stringify(items[0].flags), /seeking for/);
+  await t.admin.decide('site_afterh', items[0].id, 'approve');
+  const again = await t.mp.platform.recheckRiskFlags(site, { dryRun: false });
+  assert.equal(again.members['with scam wording'], undefined, 'Looks fine is respected');
+  assert.equal((await t.risk()).length, 0);
+});

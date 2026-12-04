@@ -145,3 +145,44 @@ test('clean-up: imported live photos never checked by WhatBox AI are checked; a 
   const again = await t.mp.platform.checkContentOnSite(t.site, { dryRun: true, fetchPhoto });
   assert.equal(again.photos['to check now'], undefined, 'nothing left to check');
 });
+
+test('"hook up with" in a romantic sentence is not a request; the flag quotes the words it matched', () => {
+  const about = 'Looking forward to a good Man to hook up with me and to show each other the beauty of love and life... I like camping.';
+  assert.deepEqual(sexualWordingIn(about), []);
+  assert.deepEqual(sexualWordingIn('I am looking for long term companionship. Want to hook up with someone this weekend.'), ['hookup'], 'romance in another sentence does not excuse it');
+  assert.deepEqual(sexualWordingIn('Just want to hook up tonight'), ['hookup']);
+  assert.deepEqual(sexualWordingIn('Looking for a hookup'), ['hookup']);
+  assert.deepEqual(sexualWordingIn('Looking for love, not a hookup'), []);
+  const f = riskFlags({ displayName: 'Dave', about: 'Just want to hook up tonight' });
+  assert.match(f[0].text, /hookup \("hook up"\)/);
+});
+
+test('clean-up: a sexual-wording queue item that no longer applies is cleared', async () => {
+  const t = await setup({ rating: 'safe', contactKinds: [], sexualText: [] });
+  await t.api.updateMe({ displayName: 'Passion', birthYear: 1981, gender: 'man', seeking: ['man'], postal: '80202', fields: { hsv_status: ['HSV-1'] }, about: 'Looking for a good man to hook up with me and show each other the beauty of love.' });
+  const me = (await t.api.me()).member as { id: string };
+  // as if raised by the earlier, blunter rule
+  await t.repo.saveModeration({ id: 'mod_old', kind: 'risk', refId: me.id, memberId: me.id, summary: 'About me asks for sex or uses sexual code words (hookup).', reasons: ['sexual wording'], confidence: 'low', status: 'pending', createdAt: new Date().toISOString() });
+  const m = (await t.repo.getMember(me.id))!;
+  await t.repo.saveMember({ ...m, risk: { ...m.risk, openItemId: 'mod_old' } });
+  const fetchPhoto = async () => null;
+  const dry = await t.mp.platform.checkContentOnSite(t.site, { dryRun: true, fetchPhoto });
+  assert.equal(dry.members['sexual flag no longer applies: would clear from the queue'], 1);
+  await t.mp.platform.checkContentOnSite(t.site, { dryRun: false, fetchPhoto });
+  assert.equal((await t.repo.getModeration('mod_old'))!.status, 'approved');
+  assert.equal((await t.repo.getMember(me.id))!.risk?.openItemId, undefined);
+});
+
+test('"want" is not a negation ("I want FWB" is a request)', () => {
+  assert.deepEqual(sexualWordingIn('I want FWB'), ['FWB']);
+  assert.deepEqual(sexualWordingIn('I dont want FWB'), []);
+  assert.deepEqual(sexualWordingIn("I don't want FWB"), []);
+});
+
+test('a negation covers a whole list, even without spaces after commas', () => {
+  const about = "im a single parent who is honest,caring,down to earth,and a great listener.im looking for someone to enjoy life with ,not sweating the small stuff.im not looking for any drama,hed games,one night stands,bs,or flings.i want something real.";
+  assert.deepEqual(sexualWordingIn(about), []);
+  assert.deepEqual(sexualWordingIn('Not looking for drama, games, liars, cheaters, players or hookups'), []);
+  assert.deepEqual(sexualWordingIn("I'm not shy, but I want a hookup"), ['hookup'], 'a "but" ends the negation');
+  assert.deepEqual(sexualWordingIn('No drama. Looking for a hookup'), ['hookup'], 'a new sentence ends it');
+});

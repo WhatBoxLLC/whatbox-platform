@@ -7,7 +7,7 @@
 // whether the network is Tor or a hosting provider. The IP itself is never stored.
 // Flags are hints for a person to review in Owner Admin. The one exception is countryRule() below: a
 // sign-in from a country on the site's high-risk list suspends the account at once (Jeff, Dec 1 2026).
-import { sexualName, sexualWordingIn } from './photo-text';
+import { sexualName, sexualWordingMatches } from './photo-text';
 import { fakeFlags, type FakeInput } from './fake-profile';
 import { countryName } from './geo';
 import type { Member } from './types';
@@ -275,8 +275,8 @@ export function writingFlags(about: string, country?: string): RiskFlag[] {
   }
   const hits = SCAM_PHRASES.filter(([re]) => re.test(text)).map(([, label]) => label);
   if (hits.length) out.push({ code: 'scam_phrases', review: false, text: `Wording common in scam profiles: ${hits.join(', ')}.` });
-  const sexual = sexualWordingIn(text);
-  if (sexual.length) out.push({ code: 'sexual_text', review: true, text: `About me asks for sex or uses sexual code words (${sexual.join(', ')}).` });
+  const sexual = sexualWordingMatches(text);
+  if (sexual.length) out.push({ code: 'sexual_text', review: true, text: `About me asks for sex or uses sexual code words: ${sexual.map((x) => `${x.label} ("${x.text.slice(0, 40)}")`).join(', ')}.` });
   return out;
 }
 

@@ -308,12 +308,15 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
   const [suspendFor, setSuspendFor] = useState<string | null>(null);
   const [nicheRun, setNicheRun] = useState<{ busy: boolean; note?: string }>({ busy: false });
   const [openId, setOpenId] = useState<string | null>(null);
-  // Possible scammers can run into the hundreds after the old-site check, so they get their own view by confidence
+  // Every item has a risk level, so the whole queue can be narrowed to High, Medium or Low.
+  // Possible scammers at the chosen level can also be decided all at once (they run into the hundreds after the old-site check).
   const [bucket, setBucket] = useState<'' | Bucket>('');
+  const [levels, setLevels] = useState<Record<Bucket, number> | null>(null);
   const [buckets, setBuckets] = useState<Record<Bucket | 'unsorted', number> | null>(null);
   const load = useCallback(() => {
     setItems(null);
-    api.moderation(siteId, status, bucket ? { kind: 'risk', confidence: bucket } : undefined).then(setItems);
+    api.moderation(siteId, status, bucket ? { level: bucket } : undefined).then(setItems);
+    api.moderationLevels(siteId).then(setLevels, () => setLevels(null));
     api.riskBuckets(siteId).then(setBuckets, () => setBuckets(null));
   }, [api, siteId, status, bucket]);
   useEffect(() => { load(); }, [load]);
@@ -351,8 +354,14 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
         <Chip label="Waiting" selected={status === 'pending'} onPress={() => setStatus('pending')} />
         <Chip label="All" selected={status === 'all'} onPress={() => setStatus('all')} />
       </View>
-      {buckets && (buckets.high + buckets.medium + buckets.low + buckets.unsorted) > 0 ? (
-        <ScamBuckets api={api} siteId={siteId} buckets={buckets} bucket={bucket} setBucket={setBucket} onDone={() => { load(); onChange(); }} />
+      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Txt sub size={14}>Risk:</Txt>
+        <Chip label={levels ? `All levels (${levels.high + levels.medium + levels.low})` : 'All levels'} selected={!bucket} onPress={() => setBucket('')} />
+        {(['high', 'medium', 'low'] as Bucket[]).map((b) => <Chip key={b} label={levels ? `${BUCKET_LABEL[b]} (${levels[b]})` : BUCKET_LABEL[b]} selected={bucket === b} onPress={() => setBucket(b)} />)}
+        {levels ? <Txt sub size={12}>Counts are items waiting.</Txt> : null}
+      </View>
+      {bucket && buckets && buckets[bucket] > 0 ? (
+        <ScamBuckets api={api} siteId={siteId} buckets={buckets} bucket={bucket} onDone={() => { load(); onChange(); }} />
       ) : null}
       {stale ? (
         <Notice tone="info" title={stale === 1 ? '1 "contact info" flag no longer holds up' : `${stale}${items && items.length >= 200 ? '+' : ''} "contact info" flags no longer hold up`}>
@@ -385,7 +394,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
               <Txt bold>{labels[i.kind][0]}</Txt>
               <Txt sub size={14}>{i.kind === 'report' || i.kind === 'member' ? 'about' : i.kind === 'email' ? 'for' : 'from'} {i.memberName} · {relTime(i.createdAt)}</Txt>
               {i.status !== 'pending' ? <Badge label={i.status} tone="dark" /> : null}
-              {i.kind === 'risk' && i.confidence ? <Badge label={`${BUCKET_LABEL[i.confidence]} confidence`} tone={i.confidence === 'high' ? 'alert' : i.confidence === 'medium' ? 'accent' : 'dark'} /> : null}
+              {i.level ? <Badge label={`${BUCKET_LABEL[i.level]} risk`} tone={i.level === 'high' ? 'alert' : i.level === 'medium' ? 'accent' : 'dark'} /> : null}
             </View>
             {i.messageBody ? <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Txt size={15}>"{i.messageBody}"</Txt></View> : null}
             {i.kind === 'profile' && i.profileText !== undefined
@@ -469,17 +478,16 @@ const BUCKET_HELP: Record<Bucket, string> = {
   low: 'One sign on its own, e.g. only another country or only a random-looking username. Most likely to be honest members.',
 };
 
-/** Possible scammers grouped by how sure the scoring is, with one-click decisions for a whole group. */
-function ScamBuckets({ api, siteId, buckets, bucket, setBucket, onDone }: {
-  api: AdminApi; siteId: string; buckets: Record<Bucket | 'unsorted', number>; bucket: '' | Bucket; setBucket: (b: '' | Bucket) => void; onDone: () => void;
+/** One-click decisions for all possible scammers at the risk level picked at the top of Moderation. */
+function ScamBuckets({ api, siteId, buckets, bucket, onDone }: {
+  api: AdminApi; siteId: string; buckets: Record<Bucket | 'unsorted', number>; bucket: Bucket; onDone: () => void;
 }) {
   const [confirm, setConfirm] = useState<'approve' | 'reject' | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   useEffect(() => { setConfirm(null); }, [bucket]);
-  const n = bucket ? buckets[bucket] : 0;
+  const n = buckets[bucket];
   const run = async (d: 'approve' | 'reject') => {
-    if (!bucket) return;
     setBusy(true); setNote(null);
     try {
       const r = await api.bulkRisk(siteId, bucket, d, n);
@@ -490,30 +498,22 @@ function ScamBuckets({ api, siteId, buckets, bucket, setBucket, onDone }: {
   };
   return (
     <Card style={{ gap: 10 }}>
-      <Txt bold>Possible scammers: {buckets.high + buckets.medium + buckets.low + buckets.unsorted} waiting</Txt>
-      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-        <Chip label="Show everything" selected={!bucket} onPress={() => setBucket('')} />
-        {(['high', 'medium', 'low'] as Bucket[]).map((b) => <Chip key={b} label={`${BUCKET_LABEL[b]} (${buckets[b]})`} selected={bucket === b} onPress={() => setBucket(b)} />)}
-      </View>
-      {bucket ? (
-        <>
-          <Txt sub size={14}>{BUCKET_HELP[bucket]} Look through some of them first; the buttons act on all {n}.</Txt>
-          {n > 0 ? (
-            confirm ? (
-              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <Txt size={15}>{confirm === 'approve' ? (n === 1 ? 'Mark this 1 as fine?' : `Mark all ${n} as fine?`) : `${n === 1 ? 'Suspend this 1 account' : `Suspend all ${n} accounts`}? They can't sign in until reinstated.`}</Txt>
-                <Btn size="sm" kind={confirm === 'reject' ? 'danger' : 'primary'} busy={busy} label={confirm === 'approve' ? `Yes, all ${n} look fine` : `Yes, suspend ${n}`} onPress={() => run(confirm)} />
-                <Btn size="sm" kind="secondary" label="Cancel" onPress={() => setConfirm(null)} />
-              </View>
-            ) : (
-              <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-                <Btn size="sm" label={`All ${n} look fine`} onPress={() => setConfirm('approve')} />
-                <Btn size="sm" kind="danger" label={`Suspend all ${n}`} onPress={() => setConfirm('reject')} />
-              </View>
-            )
-          ) : null}
-        </>
-      ) : <Txt sub size={14}>Pick a group to see only those members and decide them together.</Txt>}
+      <Txt bold>{BUCKET_LABEL[bucket]}-risk possible scammers: {n} waiting</Txt>
+      <Txt sub size={14}>{BUCKET_HELP[bucket]} Look through some of them first; the buttons act on all {n} possible scammers at this level, not on other kinds of items.</Txt>
+      {n > 0 ? (
+        confirm ? (
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Txt size={15}>{confirm === 'approve' ? (n === 1 ? 'Mark this 1 as fine?' : `Mark all ${n} as fine?`) : `${n === 1 ? 'Suspend this 1 account' : `Suspend all ${n} accounts`}? They can't sign in until reinstated.`}</Txt>
+            <Btn size="sm" kind={confirm === 'reject' ? 'danger' : 'primary'} busy={busy} label={confirm === 'approve' ? `Yes, all ${n} look fine` : `Yes, suspend ${n}`} onPress={() => run(confirm)} />
+            <Btn size="sm" kind="secondary" label="Cancel" onPress={() => setConfirm(null)} />
+          </View>
+        ) : (
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <Btn size="sm" label={`All ${n} look fine`} onPress={() => setConfirm('approve')} />
+            <Btn size="sm" kind="danger" label={`Suspend all ${n}`} onPress={() => setConfirm('reject')} />
+          </View>
+        )
+      ) : null}
       {note ? <Notice tone={note.tone} icon={note.tone === 'success' ? 'check' : 'shield'}>{note.text}</Notice> : null}
     </Card>
   );

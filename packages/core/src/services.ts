@@ -3,6 +3,7 @@
 import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, placeLabel, unitsForCountry } from './geo';
+import { moderationLevel, MODERATION_LEVELS, type ModerationLevel } from './moderation-level';
 import { countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
 import { OUTREACH_WATCH_DAYS, type OutreachNorm, outreachLimit, photoLook, PRO_PHOTO_SCORE } from './fake-profile';
 import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShowsTo } from './news';
@@ -2967,14 +2968,18 @@ export class Platform {
     }
   }
 
-  async adminModeration(admin: AdminUser, siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts: { kind?: string; confidence?: string } = {}): Promise<ModerationView[]> {
+  async adminModeration(admin: AdminUser, siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts: { kind?: string; confidence?: string; level?: string } = {}): Promise<ModerationView[]> {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
-    const items = await repo.listModeration(status, { kind: opts.kind || undefined, confidence: opts.confidence || undefined });
+    const level = MODERATION_LEVELS.find((l) => l === opts.level);
+    if (opts.level && !level) throw new RuleError('bad_level', 'Choose high, medium or low.');
+    // A level is worked out from each item, so look further back and keep the newest 200 at that level.
+    const items = (await repo.listModeration(status, { kind: opts.kind || undefined, confidence: opts.confidence || undefined, ...(level ? { limit: 1000 } : {}) }))
+      .filter((i) => !level || moderationLevel(i) === level).slice(0, 200);
     const members = new Map((await repo.getMembers(items.map((i) => i.memberId))).map((m) => [m.id, m]));
     const out: ModerationView[] = [];
     for (const i of items) {
-      const v: ModerationView = { ...i, memberName: members.get(i.memberId)?.displayName || 'New member' };
+      const v: ModerationView = { ...i, memberName: members.get(i.memberId)?.displayName || 'New member', level: moderationLevel(i) };
       if (i.kind === 'photo') {
         const p = await repo.getPhoto(i.refId);
         if (p) v.photo = { id: p.id, kind: p.kind, rating: p.rating, status: p.status, url: this.fileUrl(site, p), tone: p.tone };
@@ -3008,6 +3013,7 @@ export class Platform {
         }
         v.flags = m ? riskFlags(m) : [];
         v.confidence ??= riskConfidence(v.flags) ?? 'low';
+        v.level = v.confidence;
       }
       if (i.kind === 'takedown' && i.takedown) {
         v.memberName = i.takedown.name || 'someone using the public form';
@@ -3121,6 +3127,14 @@ export class Platform {
     await this.audit(admin, `moderation.${decision}`, site.id, item.memberId, item.kind);
     this.changed();
     return this.adminModeration(admin, siteId, 'pending');
+  }
+
+  /** Waiting items of every kind by risk level, for the High / Medium / Low filter at the top of Moderation. */
+  async adminModerationLevels(admin: AdminUser, siteId: string): Promise<Record<ModerationLevel, number>> {
+    const site = await this.adminSite(admin, siteId);
+    const out: Record<ModerationLevel, number> = { high: 0, medium: 0, low: 0 };
+    for (const i of await (await this.repo(site)).listModeration('pending', { limit: 1000 })) out[moderationLevel(i)]++;
+    return out;
   }
 
   /** Waiting possible-scammer items by confidence, for the bucket chips. */

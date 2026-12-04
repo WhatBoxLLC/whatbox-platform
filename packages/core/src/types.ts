@@ -291,8 +291,18 @@ export const DELETED_RETENTION_DAYS = 183; // about 6 months
 export const GROUP_MOD_NUDGE_DAYS = 30;
 /** ...and stepped down to member after this many. Organizers are never stepped down automatically. */
 export const GROUP_MOD_STEP_DOWN_DAYS = 60;
-/** 'inactive': an imported member who never signed in during the come-back window after the relaunch email. */
-export type DeletedReason = 'member' | 'bounced' | 'admin' | 'inactive';
+/** 'inactive': an imported member who never signed in during the come-back window after the relaunch email.
+ *  'no_about': a new account still without an About me NO_ABOUT_DAYS after joining. */
+export type DeletedReason = 'member' | 'bounced' | 'admin' | 'inactive' | 'no_about';
+/** About me is required on every site, at least this many characters (Jeff, Dec 4 2026). */
+export const ABOUT_MIN = 25;
+/** New accounts with an empty About me this many days after joining come off the site (soft delete). */
+export const NO_ABOUT_DAYS = 2;
+/** ...and not seen in the last this many hours, so nobody is taken off while they're writing it. */
+export const NO_ABOUT_QUIET_HOURS = 24;
+/** Housekeeping only applies that rule to accounts that joined from this date. Older ones are handled once,
+ *  after an admin checks a dry run (import task "no-about"). */
+export const NO_ABOUT_RULE_FROM = '2026-12-05T00:00:00.000Z';
 /** Imported members get this long after a site's relaunch email starts to sign in once; then they come off the site. */
 export const IMPORTED_COMEBACK_DAYS = 183; // about 6 months
 
@@ -353,6 +363,8 @@ export interface Member {
   imported?: { sources: string[]; at: string };
   /** An admin restored this imported member after they were taken off for not coming back: never taken off again for that. */
   keepImported?: boolean;
+  /** An admin restored this member after they were taken off for an empty About me: never taken off again for that. */
+  keepNoAbout?: boolean;
   /** When the account was deleted (status 'deleted') and why. Purged DELETED_RETENTION_DAYS later. */
   deletedAt?: string;
   deletedReason?: DeletedReason;

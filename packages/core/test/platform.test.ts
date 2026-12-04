@@ -1034,7 +1034,7 @@ test('display name and birth year are locked once set; an admin can still fix th
   await api.updateMe({ displayName: 'Jordan', birthYear: 1990, gender: 'man', seeking: ['woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
   assert.equal((await api.me()).member.profileComplete, true);
   // Re-sending the same values (the profile form does) is fine.
-  await api.updateMe({ displayName: 'Jordan', birthYear: 1990, about: 'Hi' });
+  await api.updateMe({ displayName: 'Jordan', birthYear: 1990, about: 'Hi there, I like long walks.' });
   await assert.rejects(api.updateMe({ displayName: 'Someone Else' }), /can't be changed/);
   await assert.rejects(api.updateMe({ birthYear: 1995 }), /can't be changed/);
   const me = await api.me();

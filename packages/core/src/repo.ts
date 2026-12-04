@@ -103,8 +103,10 @@ export interface SiteRepo {
   deleteMember(id: string): Promise<void>; // the member and everything that references them
   saveMember(m: Member): Promise<void>;
   queryMembers(q: MemberQuery): Promise<Member[]>;
-  /** Newest join date first. notBack: only imported members who are active and haven't signed in since the import. */
-  listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts?: { notBack?: boolean }): Promise<{ total: number; rows: Member[] }>;
+  /** Newest join date first. notBack: only imported members who are active and haven't signed in since the import.
+   *  noAbout: only members who joined here (not imported, unless includeImported) with an empty About me, joined before joinedBefore (and
+   *  from joinedFrom), not seen since quietSince, and not kept by an admin (keepNoAbout). */
+  listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts?: ListMembersOpts): Promise<{ total: number; rows: Member[] }>;
   listDeletedBefore(beforeIso: string): Promise<string[]>; // ids of deleted accounts due to be erased
   /** Imported members: active and not back since the import, signed in since, and taken off for not coming back. */
   importedComeback(): Promise<{ waiting: number; cameBack: number; removed: number }>;
@@ -351,3 +353,8 @@ export interface PasskeyVerifier {
 
 export interface Clock { now(): Date }
 export const systemClock: Clock = { now: () => new Date() };
+
+export interface ListMembersOpts {
+  notBack?: boolean;
+  noAbout?: { joinedBefore: string; joinedFrom?: string; quietSince: string; includeImported?: boolean };
+}

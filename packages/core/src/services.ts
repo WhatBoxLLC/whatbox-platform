@@ -3782,6 +3782,37 @@ export class Platform {
     return { ok: true, notified, noEmail };
   }
 
+  // ---------------- Re-check the possible-scammer hints of members already here ----------------
+
+  /**
+   * Runs today's possible-scammer hints (riskFlags) over every active member, so a new rule (a new scam
+   * phrase, say) reaches profiles written before it. Queues the ones that now qualify and refreshes the
+   * wording of waiting items. Respects "Looks fine". No AI calls. A dry run only counts. Clean-up job task recheck-flags.
+   */
+  async recheckRiskFlags(site: Site, opts: { dryRun: boolean }): Promise<{ site: string; dryRun: boolean; members: Record<string, number> }> {
+    const repo = await this.repo(site);
+    const members: Record<string, number> = {};
+    const bump = (k: string) => { members[k] = (members[k] ?? 0) + 1; };
+    for (let offset = 0; ; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset);
+      for (const m of rows) {
+        if (m.status !== 'active') continue;
+        bump('active members checked');
+        const key = riskReviewKey(m);
+        if (!key || key === m.risk?.clearedKey) continue;
+        const open = m.risk?.openItemId ? await repo.getModeration(m.risk.openItemId) : null;
+        if (open?.status === 'pending') { bump('already waiting in the queue'); if (!opts.dryRun) await this.checkRisk(site, repo, m); continue; }
+        const all = riskFlags(m);
+        bump(`newly queued (${riskConfidence(all) ?? 'low'})`);
+        for (const f of all) if (f.code === 'scam_phrases') bump('with scam wording');
+        if (!opts.dryRun) { await this.checkRisk(site, repo, m); await repo.saveMember(m); }
+      }
+      if (rows.length < 500) break;
+    }
+    if (!opts.dryRun) this.changed();
+    return { site: site.slug, dryRun: opts.dryRun, members };
+  }
+
   // ---------------- One-time clean-up: professional-photo score and fingerprints for photos already here ----------------
 
   /**

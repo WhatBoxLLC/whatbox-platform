@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   countryRule, createLocalAdminApi, createLocalMemberApi, createMemoryPlatform, DEFAULT_HIGH_RISK_COUNTRIES, DEMO_OWNER_EMAIL, DEMO_PLATFORM_EMAIL, type IpIntel, type NetworkInfo,
-  isHostingNetwork, isRelayNetwork, noteSignIn, pruneNetwork, randomName, riskConfidence, riskFlags, riskKey,
+  isHostingNetwork, isRelayNetwork, writingFlags, noteSignIn, pruneNetwork, randomName, riskConfidence, riskFlags, riskKey,
 } from '../src/index';
 
 const NETS: Record<string, NetworkInfo> = {
@@ -356,4 +356,12 @@ test('clean-up: today\'s rules on members already here (dry run first, admin dec
   // safe to repeat
   const again = await mp.platform.applyRulesToExisting(site, { dryRun: false, profileCountry: true });
   assert.deepEqual(again.suspendedFrom, {});
+});
+
+test('"seeking for" is scam wording; "seeking for now" and "seeking a man" are not', () => {
+  const label = (t: string) => writingFlags(t, 'US').find((f) => f.code === 'scam_phrases')?.text ?? '';
+  assert.match(label('Am seeking for a honest man'), /"seeking for"/);
+  assert.match(label('I am Seeking  for my soulmate'), /"seeking for"/);
+  assert.equal(label('Seeking a kind man to share life with'), '');
+  assert.equal(label('Not seeking for now, just friends'), '');
 });

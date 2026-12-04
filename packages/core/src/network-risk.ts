@@ -259,6 +259,8 @@ const SCAM_PHRASES: [RegExp, string][] = [
   [/\b(honest|caring|loving|god|serious)[\s,]+(and\s+)?(caring|loving|honest|understanding|romantic)\s+(man|woman|lady|gentleman)\b/i, 'stock self-description'],
   [/\bi am (a )?(new|newbie) (here|on this site)\b/i, '"new here" opener'],
   [/\b(age|distance|colou?r|race) (is|does) not (a )?matter\b|\bage is just a number\b/i, '"age doesn\'t matter"'],
+  // Jeff, Dec 4 2026: native English speakers say "seeking a ..." or "looking for", rarely "seeking for"
+  [/\bseeking\s+for\b(?!\s+now\b)/i, '"seeking for"'],
 ];
 
 export function writingFlags(about: string, country?: string): RiskFlag[] {

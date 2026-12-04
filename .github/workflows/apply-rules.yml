@@ -33,7 +33,7 @@ on:
       task:
         description: Which clean-up
         type: choice
-        options: [rules, score-photos, niche, check-content, member-dates]
+        options: [rules, score-photos, niche, check-content, member-dates, recheck-flags]
         default: rules
       mode:
         description: What to do

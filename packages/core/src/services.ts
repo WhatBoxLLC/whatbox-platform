@@ -31,7 +31,7 @@ import {
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals,
 } from './rules';
 import type {
-  AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
+  AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminLikeRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
   ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
   PhotoKind, PhotoRating, PhotoView, TakedownInput, TakedownMatch, TakedownRequest, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
@@ -450,24 +450,49 @@ export class Platform {
       const likes = (await ctx.repo.listLikesFrom(ctx.me.id)).filter((l) => l.at >= since);
       const sent = await ctx.repo.listMessagesFromSince(ctx.me.id, since);
       if (likes.length + new Set(sent.map((m) => m.toId)).size < limit) return; // cheap way out for nearly everyone
-      const likedMeAt = new Map((await ctx.repo.listLikesTo(ctx.me.id)).map((l) => [l.fromId, l.at]));
-      const people = new Set(likes.filter((l) => !(likedMeAt.has(l.toId) && likedMeAt.get(l.toId)! <= l.at)).map((l) => l.toId));
-      // first messages: conversations whose earliest message is theirs, sent in the last 24 hours
-      const first = new Map<string, { fromMe: boolean; at: string }>();
-      for (const m of (await ctx.repo.listMessagesInvolving(ctx.me.id)).sort((a, b) => a.at.localeCompare(b.at))) {
-        const other = m.fromId === ctx.me.id ? m.toId : m.fromId;
-        if (!first.has(other)) first.set(other, { fromMe: m.fromId === ctx.me.id, at: m.at });
-      }
-      for (const [other, f] of first) if (f.fromMe && f.at >= since) people.add(other);
+      const { likeIds, msgIds } = await this.outreachIn(ctx.repo, ctx.me.id, since, this.iso());
+      const people = new Set([...likeIds, ...msgIds]);
       const prev = ctx.me.risk?.outreach;
       if (people.size < limit || (prev && prev.people >= people.size)) return;
       const m = await ctx.repo.getMember(ctx.me.id);
       if (!m) return;
-      m.risk = { ...m.risk, outreach: { at: this.iso(), people: people.size, usual, limit, gender: m.gender, accountDay: Math.floor(age / 86_400_000) + 1 } };
+      m.risk = { ...m.risk, outreach: { at: this.iso(), people: people.size, likes: likeIds.size, messages: msgIds.size, usual, limit, gender: m.gender, accountDay: Math.floor(age / 86_400_000) + 1 } };
       await this.checkRisk(ctx.site, ctx.repo, m);
       await ctx.repo.saveMember(m);
       ctx.me.risk = m.risk;
     } catch (e) { console.error('[outreach]', ctx.site.id, (e as Error).message); }
+  }
+
+  /** Who a member reached out to first between two times: people they liked (not liking back someone who
+   *  liked them first) and people they sent the first message of a conversation. */
+  private async outreachIn(repo: SiteRepo, memberId: string, sinceIso: string, untilIso: string) {
+    const inWindow = (at: string) => at >= sinceIso && at <= untilIso;
+    const likedMeAt = new Map((await repo.listLikesTo(memberId)).map((l) => [l.fromId, l.at]));
+    const likeIds = new Set((await repo.listLikesFrom(memberId))
+      .filter((l) => inWindow(l.at) && !(likedMeAt.has(l.toId) && likedMeAt.get(l.toId)! <= l.at)).map((l) => l.toId));
+    const first = new Map<string, { fromMe: boolean; at: string }>();
+    for (const m of (await repo.listMessagesInvolving(memberId)).sort((a, b) => a.at.localeCompare(b.at))) {
+      const other = m.fromId === memberId ? m.toId : m.fromId;
+      if (!first.has(other)) first.set(other, { fromMe: m.fromId === memberId, at: m.at });
+    }
+    const msgIds = new Set([...first].filter(([, f]) => f.fromMe && inWindow(f.at)).map(([id]) => id));
+    return { likeIds, msgIds };
+  }
+
+  /** Bursts recorded before likes and messages were counted separately: count them now from the 24 hours
+   *  before the burst, and update the waiting queue item's wording. Changes `m` in place. */
+  private async fillOutreachBreakdown(site: Site, repo: SiteRepo, m: Member) {
+    const o = m.risk?.outreach;
+    if (!o || o.likes !== undefined) return;
+    try {
+      const since = new Date(Date.parse(o.at) - 86_400_000).toISOString();
+      const { likeIds, msgIds } = await this.outreachIn(repo, m.id, since, o.at);
+      // likes they took back since are gone, so whatever is missing from the total counts as likes
+      const likes = Math.max(likeIds.size, o.people - msgIds.size);
+      m.risk = { ...m.risk, outreach: { ...o, likes, messages: msgIds.size } };
+      await this.checkRisk(site, repo, m);
+      await repo.saveMember(m);
+    } catch (e) { console.error('[outreach]', site.id, (e as Error).message); }
   }
 
   /** Re-reads a member's photos: how many look professional, and how many other accounts here use one of them.
@@ -2977,6 +3002,10 @@ export class Platform {
       }
       if (i.kind === 'risk') {
         const m = members.get(i.memberId);
+        if (m?.risk?.outreach && m.risk.outreach.likes === undefined) {
+          await this.fillOutreachBreakdown(site, repo, m);
+          if (i.status === 'pending') { const fresh = await repo.getModeration(i.id); if (fresh) { v.summary = fresh.summary; v.reasons = fresh.reasons; } }
+        }
         v.flags = m ? riskFlags(m) : [];
         v.confidence ??= riskConfidence(v.flags) ?? 'low';
       }
@@ -3553,6 +3582,7 @@ export class Platform {
     const repo = await this.repo(site);
     const m = await repo.getMember(memberId);
     if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    await this.fillOutreachBreakdown(site, repo, m);
     const ctx: MemberCtx = { site, repo, me: m, platform: 'web' };
     const profile = await this.buildProfile(ctx, m, true);
     const photos = (await repo.listPhotos(m.id)).map((p) => this.photoView(ctx, p, { owner: true }));
@@ -3635,6 +3665,28 @@ export class Platform {
     const names = new Map((await repo.getMembers([...rows.keys()])).map((x) => [x.id, x.displayName]));
     await this.audit(admin, 'member.messages.list', site.id, m.id, `${rows.size} conversations`);
     return [...rows.values()].map((r) => ({ ...r, otherName: names.get(r.otherId) || 'A former member' })).sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+  }
+
+  /** Everyone a member liked, newest first, for the admin (mass-liking reviews). Recorded in the audit log. */
+  async adminMemberLikes(admin: AdminUser, siteId: string, memberId: string): Promise<AdminLikeRow[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const m = await repo.getMember(memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    const likes = (await repo.listLikesFrom(m.id)).sort((a, b) => b.at.localeCompare(a.at));
+    const likedMe = new Map((await repo.listLikesTo(m.id)).map((l) => [l.fromId, l.at]));
+    const others = new Map((await repo.getMembers(likes.map((l) => l.toId))).map((x) => [x.id, x]));
+    await this.audit(admin, 'member.likes.list', site.id, m.id, `${likes.length} likes`);
+    return likes.map((l) => {
+      const o = others.get(l.toId);
+      const theirs = likedMe.get(l.toId);
+      return {
+        otherId: l.toId, otherName: o?.displayName || 'A former member', at: l.at,
+        ...(o?.gender ? { otherGender: o.gender } : {}),
+        // who went first: liking back someone who liked them first isn't reaching out
+        ...(theirs ? { mutual: true, likedBack: theirs <= l.at } : {}),
+      };
+    });
   }
 
   async adminMemberConversation(admin: AdminUser, siteId: string, memberId: string, otherId: string): Promise<AdminMessageRow[]> {

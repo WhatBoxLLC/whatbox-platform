@@ -7,7 +7,7 @@ import type { LessonPattern } from './teach';
 import type { RenderedMail } from './mail';
 import type { SecurityInfo, SignInOptions } from './signin';
 import type { OwnerAccount,
-  ActivityKind, ActivityList, AdminConversationRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
+  ActivityKind, ActivityList, AdminConversationRow, AdminLikeRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
   Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, MemberHome, NewsItem, NewsPost, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard, KpiDetail, KpiMetric,
   AiCallerPatch, AiCallerRow, AiOverview,
@@ -168,6 +168,8 @@ export interface AdminApi {
   setMemberStatus(siteId: string, memberId: string, status: MemberStatus, opts?: { reason?: SuspendReason; notifyContacts?: boolean }): Promise<SuspendResult>;
   /** Read-only safety review of a member's messages. Every call is written to the audit log. */
   memberConversations(siteId: string, memberId: string): Promise<AdminConversationRow[]>;
+  /** Everyone the member liked, newest first. Written to the audit log. */
+  memberLikes(siteId: string, memberId: string): Promise<AdminLikeRow[]>;
   memberConversation(siteId: string, memberId: string, otherId: string): Promise<AdminMessageRow[]>;
   setMemberTier(siteId: string, memberId: string, tier: Tier): Promise<{ ok: boolean }>;
   /** ID badge: allow one more check, take the badge away, or give it back. */
@@ -356,6 +358,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     pauseCampaign: (s, id) => wrap(async () => platform.adminCampaignPause(await admin(), s, id)),
     setMemberStatus: (s, m, st, o) => wrap(async () => platform.adminSetMemberStatus(await admin(), s, m, st, o)),
     memberConversations: (s, m) => wrap(async () => platform.adminMemberConversations(await admin(), s, m)),
+    memberLikes: (s, m) => wrap(async () => platform.adminMemberLikes(await admin(), s, m)),
     memberConversation: (s, m, o) => wrap(async () => platform.adminMemberConversation(await admin(), s, m, o)),
     setMemberTier: (s, m, t) => wrap(async () => platform.adminSetMemberTier(await admin(), s, m, t)),
     memberIdCheck: (s, m, a) => wrap(async () => platform.adminIdCheckAction(await admin(), s, m, a)),

@@ -1244,6 +1244,10 @@ export interface SuspendResult { ok: boolean; notified: number; noEmail: number 
 export interface AdminConversationRow {
   otherId: string; otherName: string; sent: number; received: number; held: number; flagged: number; lastAt: string;
 }
+/** One like a member sent, for the admin. likedBack: the other person liked them first. */
+export interface AdminLikeRow {
+  otherId: string; otherName: string; otherGender?: Gender; at: string; mutual?: boolean; likedBack?: boolean;
+}
 export interface AdminMessageRow {
   id: string; fromId: string; body: string; at: string; flags: MessageFlag[]; held: boolean; readAt?: string;
 }

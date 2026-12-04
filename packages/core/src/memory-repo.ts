@@ -5,7 +5,7 @@ import { sameFingerprint } from './fake-profile';
 import type { AiLesson, SharedPattern } from './teach';
 import { pruneNetwork } from './network-risk';
 import { addDays, reportDay, reportDayStart } from './analytics';
-import type { AdminChallenge, AdminSession, ControlRepo, MailKind, MailLogEntry, MemberCredential, MemberQuery, MemberSession, SiteRepo } from './repo';
+import type { AdminChallenge, AdminSession, ControlRepo, MailKind, MailLogEntry, MemberCredential, MemberQuery, MemberSession, SiteRepo, ListMembersOpts } from './repo';
 import type { Campaign, MailSend, MailSendStatus, MemberStatus, UsageKind, AuditEntry, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost,
   AdminUser, OwnerAccount, Block, Favorite, Pass, ContactOptIn, ContentPage, Like, Member, Message, ModerationItem, Photo,
   PrivateAccess, SiteKpiRaw, TrafficDay, TrafficHit, KpiDetailRaw, KpiMetric, PushToken, Report, Subscription, ReviewStatus, Site, VerificationChallenge, View,
@@ -253,10 +253,13 @@ export class MemorySiteRepo implements SiteRepo {
     for (const r of this.d.mailSends ?? []) if (r.campaignId === campaignId) out[r.status] = (out[r.status] ?? 0) + 1;
     return out;
   }
-  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts: { notBack?: boolean } = {}) {
+  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts: ListMembersOpts = {}) {
     let rows = [...this.d.members].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     if (status) rows = rows.filter((m) => m.status === status);
     if (opts.notBack) rows = rows.filter(notBack);
+    const na = opts.noAbout;
+    if (na) rows = rows.filter((m) => !m.imported && !m.keepNoAbout && !(m.about ?? '').trim() && m.createdAt < na.joinedBefore
+      && (!na.joinedFrom || m.createdAt >= na.joinedFrom) && m.lastActiveAt < na.quietSince);
     if (search) {
       const s = search.toLowerCase();
       rows = rows.filter((m) => m.displayName.toLowerCase().includes(s) || m.city.toLowerCase().includes(s));

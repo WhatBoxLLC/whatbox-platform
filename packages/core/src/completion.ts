@@ -3,7 +3,7 @@
 //    a short "finish your profile" step when they sign in.
 // 2. Everything else they skipped counts against a completion percentage for the home page tile.
 import { isCouple } from './couples';
-import type { Member, ProfileFieldDef, Site } from './types';
+import { ABOUT_MIN, type Member, type ProfileFieldDef, type Site } from './types';
 
 export interface CompletionItem { key: string; label: string; required: boolean; partner?: boolean }
 export interface ProfileCompletion {
@@ -27,7 +27,7 @@ export function profileCompletion(
   const items: (CompletionItem & { ok: boolean })[] = [
     { key: 'displayName', label: 'Display name', required: true, ok: !!m.displayName },
     { key: 'mainPhoto', label: 'Main photo', required: false, ok: opts.hasMainPhoto },
-    { key: 'about', label: 'About me', required: false, ok: !!m.about?.trim() },
+    { key: 'about', label: 'About me', required: true, ok: (m.about?.trim().length ?? 0) >= ABOUT_MIN },
   ];
   const couple = isCouple(m);
   for (const f of [...site.fields].sort((a, b) => a.order - b.order) as ProfileFieldDef[]) {

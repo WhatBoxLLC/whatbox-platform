@@ -25,7 +25,7 @@ import {
 } from './signin';
 import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
 import { systemClock } from './repo';
-import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, IMPORTED_COMEBACK_DAYS, GROUP_COLORS, type GroupPagePatch, type AdminGroupPost, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
+import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, IMPORTED_COMEBACK_DAYS, ABOUT_MIN, NO_ABOUT_DAYS, NO_ABOUT_QUIET_HOURS, NO_ABOUT_RULE_FROM, GROUP_COLORS, type GroupPagePatch, type AdminGroupPost, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals,
@@ -1102,7 +1102,9 @@ export class Platform {
     if (patch.maxMiles !== undefined) m.maxMiles = patch.maxMiles === null ? null : Math.min(500, Math.max(5, Math.round(patch.maxMiles)));
     if (patch.about !== undefined) {
       if (patch.about.length > ABOUT_MAX) throw new RuleError('about_long', `Keep it under ${ABOUT_MAX} characters.`);
-      m.about = patch.about.trim();
+      const about = patch.about.trim();
+      if (about.length < ABOUT_MIN) throw new RuleError('about_short', `Write at least ${ABOUT_MIN} characters in About me so people know a little about you.`);
+      m.about = about;
       if (m.profileComplete && m.about) await this.flagProfileText(ctx, m.about);
     }
     const nicheCheck = patch.about !== undefined || patch.fields !== undefined || patch.gender !== undefined;
@@ -3748,7 +3750,7 @@ export class Platform {
     let saved: Member = status === 'deleted'
       ? { ...m, status, deletedAt: m.deletedAt ?? this.iso(), deletedReason: m.deletedReason ?? 'admin' }
       // restoring someone taken off for not coming back keeps them on the site from now on
-      : { ...m, status, deletedAt: undefined, deletedReason: undefined, ...(m.deletedReason === 'inactive' ? { keepImported: true } : {}) };
+      : { ...m, status, deletedAt: undefined, deletedReason: undefined, ...(m.deletedReason === 'inactive' ? { keepImported: true } : {}), ...(m.deletedReason === 'no_about' ? { keepNoAbout: true } : {}) };
     if (status === 'suspended' && m.status !== 'suspended') {
       const label = { scam: 'possible scammer', safety: 'safety', other: 'other' }[opts.reason ?? 'other'] ?? 'other';
       saved.suspension = this.adminSuspension(admin, opts.reason ?? 'other', `Suspended by an admin (${label}).`);
@@ -4502,7 +4504,7 @@ export class Platform {
   async cleanup() {
     const now = this.iso();
     await this.deps.control.cleanup(now);
-    let lapsed = 0, purged = 0, steppedDown = 0, retired = 0;
+    let lapsed = 0, purged = 0, steppedDown = 0, retired = 0, noAbout = 0;
     for (const site of await this.deps.control.listSites()) {
       try {
         const repo = await this.repo(site);
@@ -4512,11 +4514,53 @@ export class Platform {
         const cutoff = new Date(this.now().getTime() - DELETED_RETENTION_DAYS * 86_400_000).toISOString();
         for (const id of await repo.listDeletedBefore(cutoff)) { await this.eraseMember(site, repo, id); purged++; }
         retired += await this.retireImportedNotBack(repo);
+        noAbout += await this.removeNoAbout(repo, { from: NO_ABOUT_RULE_FROM }).then((r) => r.removed);
         steppedDown += await this.stepDownQuietModerators(site, repo);
       } catch (e) { console.error('[cleanup]', site.id, (e as Error).message); }
     }
-    if (lapsed || purged || steppedDown || retired) this.changed();
-    return { lapsed, purged, steppedDown, retired };
+    if (lapsed || purged || steppedDown || retired || noAbout) this.changed();
+    return { lapsed, purged, steppedDown, retired, noAbout };
+  }
+
+  /**
+   * New accounts (not imported from an old site) with an empty About me NO_ABOUT_DAYS after joining come off the
+   * site: a soft delete (reason 'no_about'), erased DELETED_RETENTION_DAYS later, and signing in brings them back,
+   * where they're asked for an About me before anything else. Anyone seen in the last NO_ABOUT_QUIET_HOURS is left
+   * alone for now. `from` limits it to accounts that joined since then (housekeeping); a dry run only counts.
+   */
+  async removeNoAbout(repo: SiteRepo, opts: { from?: string; dryRun?: boolean } = {}) {
+    const now = this.now().getTime();
+    const filter = {
+      joinedBefore: new Date(now - NO_ABOUT_DAYS * 86_400_000).toISOString(),
+      quietSince: new Date(now - NO_ABOUT_QUIET_HOURS * 3_600_000).toISOString(),
+      ...(opts.from ? { joinedFrom: opts.from } : {}),
+    };
+    const at = this.iso();
+    let removed = 0, finishedSignUp = 0;
+    const joinedByMonth: Record<string, number> = {};
+    for (;;) {
+      // A dry run changes nothing, so it pages; a real run takes the first page again each time.
+      const { rows } = await repo.listAllMembers(500, opts.dryRun ? removed : 0, undefined, 'active', { noAbout: filter });
+      if (!rows.length) break;
+      for (const m of rows) {
+        removed++;
+        if (m.profileComplete) finishedSignUp++;
+        const month = m.createdAt.slice(0, 7);
+        joinedByMonth[month] = (joinedByMonth[month] ?? 0) + 1;
+        if (opts.dryRun) continue;
+        await repo.saveMember({ ...m, status: 'deleted', deletedAt: at, deletedReason: 'no_about' });
+        await repo.deleteSessionsOf(m.id);
+      }
+      if (rows.length < 500) break;
+    }
+    return { removed, finishedSignUp, joinedByMonth, dryRun: !!opts.dryRun };
+  }
+
+  /** The "no-about" import task: every new account on the site with no About me, whenever it joined. */
+  async removeNoAboutOnSite(site: Site, opts: { dryRun: boolean }) {
+    const r = await this.removeNoAbout(await this.repo(site), { dryRun: opts.dryRun });
+    if (r.removed && !opts.dryRun) this.changed();
+    return { site: site.slug, ...r };
   }
 
   /**

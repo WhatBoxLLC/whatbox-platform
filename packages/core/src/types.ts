@@ -1230,6 +1230,8 @@ export interface ModerationView extends ModerationItem {
   contactMatches?: { start: number; end: number; kind: 'email' | 'url' | 'phone' | 'handle' }[];
   /** Risk items: today's hints for the member (they can change after the item was raised). */
   flags?: RiskFlag[];
+  /** Every item: how risky it is (moderation-level.ts), for sorting the queue. */
+  level: 'high' | 'medium' | 'low';
 }
 
 /** approve/reject as before; redact removes only the contact details; edit saves the admin's corrected text. */

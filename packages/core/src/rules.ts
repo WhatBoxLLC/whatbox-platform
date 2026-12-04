@@ -199,7 +199,7 @@ export function maskContactInfo(text: string): string {
   return out + text.slice(pos);
 }
 
-const SCAM_PATTERNS: [RegExp, string][] = [
+export const SCAM_PATTERNS: [RegExp, string][] = [
   [/\b(gift\s?cards?|itunes\s?cards?|steam\s?cards?|google\s?play\s?cards?)\b/i, 'gift cards'],
   [/\b(western\s?union|money\s?gram|wire\s?(me|the)?\s?money|bank\s?transfer)\b/i, 'money transfer'],
   [/\b(bitcoin|crypto|usdt|binance|forex|trading\s?platform|investment\s?opportunity)\b/i, 'crypto or investment'],

@@ -398,7 +398,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
             </View>
             {i.messageBody ? <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Txt size={15}>"{i.messageBody}"</Txt></View> : null}
             {i.kind === 'profile' && i.profileText !== undefined
-              ? <ProfileTextReview item={i} onDecide={(d, text) => decide(i.id, d, text)} rejectLabel={labels.profile[2]} approveLabel={labels.profile[1]} />
+              ? <ProfileTextReview item={i} onProfile={() => setOpenId(i.memberId)} onDecide={(d, text) => decide(i.id, d, text)} rejectLabel={labels.profile[2]} approveLabel={labels.profile[1]} />
               : i.kind === 'risk' ? (
                 <>
                   {/* what raised it (saved then), plus today's hints when they add something */}
@@ -406,11 +406,12 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                   <RiskNotes flags={(i.flags ?? []).filter((f) => !i.summary.includes(f.text))} />
                   <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>{i.reasons.map((r) => <Badge key={r} label={r} tone="accent" />)}</View>
                   {i.status === 'pending' ? (
-                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
-                      <Btn size="sm" label="See profile" kind="secondary" onPress={() => setOpenId(i.memberId)} />
-                      <Btn size="sm" label={labels.risk[1]} onPress={() => decide(i.id, 'approve')} />
-                      <Btn size="sm" label={labels.risk[2]} kind="danger" onPress={() => decide(i.id, 'reject')} />
-                    </View>
+                    <ActionRow
+                      left={<Btn size="sm" label="See profile" kind="secondary" onPress={() => setOpenId(i.memberId)} />}
+                      right={<>
+                        <Btn size="sm" label={labels.risk[2]} kind="danger" onPress={() => decide(i.id, 'reject')} />
+                        <Btn size="sm" label={labels.risk[1]} onPress={() => decide(i.id, 'approve')} />
+                      </>} />
                   ) : null}
                 </>
               ) : i.kind === 'takedown' && i.takedown ? (
@@ -428,10 +429,10 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                     onEnlarge={setBig} onProfile={setOpenId} onRemove={(photoId) => decide(i.id, 'remove_photo', photoId)} />
                   <Txt sub size={13}>Remove the content while you look into it. Anything showing someone under 18 must also be reported to the authorities (in the US, the NCMEC CyberTipline).</Txt>
                   {i.status === 'pending' ? (
-                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
-                      <Btn size="sm" label={labels.takedown[1]} onPress={() => decide(i.id, 'approve')} />
+                    <ActionRow right={<>
                       <Btn size="sm" label={labels.takedown[2]} kind="secondary" onPress={() => decide(i.id, 'reject')} />
-                    </View>
+                      <Btn size="sm" label={labels.takedown[1]} onPress={() => decide(i.id, 'approve')} />
+                    </>} />
                   ) : null}
                 </>
               ) : (
@@ -450,13 +451,17 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                     <SuspendForm api={api} siteId={siteId} memberId={i.memberId} name={i.memberName} onCancel={() => setSuspendFor(null)}
                       onDone={async (msg) => { setSuspendFor(null); setRecheck({ busy: false, note: msg }); await decide(i.id, 'approve'); }} />
                   ) : i.status === 'pending' && !i.photoGone ? (
-                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
-                      <Btn size="sm" label={i.kind === 'report' ? 'Suspend member…' : labels[i.kind][1]} kind={i.kind === 'report' ? 'danger' : 'primary'}
-                        onPress={() => (i.kind === 'report' ? setSuspendFor(i.id) : decide(i.id, 'approve'))} />
-                      {i.kind === 'report' && i.photoId ? <Btn size="sm" kind="secondary" label="Remove photo" onPress={() => decide(i.id, 'remove_photo')} /> : null}
-                      <Btn size="sm" label={labels[i.kind][2]} kind={i.kind === 'member' ? 'danger' : 'secondary'} onPress={() => decide(i.id, 'reject')} />
-                      <Btn size="sm" label="See profile" kind={i.kind === 'member' ? 'secondary' : 'ghost'} onPress={() => setOpenId(i.memberId)} />
-                    </View>
+                    // See profile on the left; the stern choice, then the easy one, on the right (Jeff, Dec 4).
+                    <ActionRow
+                      left={i.memberId ? <Btn size="sm" label="See profile" kind="secondary" onPress={() => setOpenId(i.memberId)} /> : null}
+                      right={i.kind === 'report' ? <>
+                        <Btn size="sm" label="Suspend member…" kind="danger" onPress={() => setSuspendFor(i.id)} />
+                        {i.photoId ? <Btn size="sm" kind="secondary" label="Remove photo" onPress={() => decide(i.id, 'remove_photo')} /> : null}
+                        <Btn size="sm" label={labels.report[2]} kind="secondary" onPress={() => decide(i.id, 'reject')} />
+                      </> : <>
+                        <Btn size="sm" label={labels[i.kind][2]} kind={i.kind === 'member' ? 'danger' : 'secondary'} onPress={() => decide(i.id, 'reject')} />
+                        <Btn size="sm" label={labels[i.kind][1]} onPress={() => decide(i.id, 'approve')} />
+                      </>} />
                   ) : i.kind === 'member' ? <Btn size="sm" label="See profile" kind="secondary" style={{ alignSelf: 'flex-start' }} onPress={() => setOpenId(i.memberId)} /> : null}
                 </>
               )}
@@ -560,8 +565,18 @@ function Highlighted({ text, matches }: { text: string; matches: ContactMatch[] 
 
 const COLLAPSE_AT = 600;
 
-function ProfileTextReview({ item, onDecide, approveLabel, rejectLabel }: {
-  item: ModerationView; onDecide: (d: ModerationDecision, text?: string) => Promise<void>; approveLabel: string; rejectLabel: string;
+/** Moderation buttons: looking (See profile) on the far left, decisions on the far right, so a fast click can't hit the wrong one. */
+function ActionRow({ left, right }: { left?: ReactNode; right: ReactNode }) {
+  return (
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16, marginTop: 6, flexWrap: 'wrap' }}>
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>{left}</View>
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginLeft: 'auto' }}>{right}</View>
+    </View>
+  );
+}
+
+function ProfileTextReview({ item, onDecide, onProfile, approveLabel, rejectLabel }: {
+  item: ModerationView; onDecide: (d: ModerationDecision, text?: string) => Promise<void>; onProfile?: () => void; approveLabel: string; rejectLabel: string;
 }) {
   const t = useTheme();
   const text = item.profileText ?? '';
@@ -628,12 +643,16 @@ function ProfileTextReview({ item, onDecide, approveLabel, rejectLabel }: {
       ) : null}
       <ErrorText error={error} />
       {pending ? (
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
-          <Btn size="sm" label={approveLabel} busy={busy} onPress={() => run('approve')} />
-          {matches.length ? <Btn size="sm" kind="secondary" label="Remove only the contact info" onPress={() => run('redact')} /> : null}
-          <Btn size="sm" kind="secondary" label="Edit text" onPress={() => { setDraft(text); setError(null); }} />
-          <Btn size="sm" kind="ghost" label={rejectLabel} onPress={() => run('reject')} />
-        </View>
+        <ActionRow
+          left={<>
+            {onProfile ? <Btn size="sm" kind="secondary" label="See profile" onPress={onProfile} /> : null}
+            {matches.length ? <Btn size="sm" kind="secondary" label="Remove only the contact info" onPress={() => run('redact')} /> : null}
+            <Btn size="sm" kind="secondary" label="Edit text" onPress={() => { setDraft(text); setError(null); }} />
+          </>}
+          right={<>
+            <Btn size="sm" kind="danger" label={rejectLabel} onPress={() => run('reject')} />
+            <Btn size="sm" label={approveLabel} busy={busy} onPress={() => run('approve')} />
+          </>} />
       ) : null}
     </View>
   );

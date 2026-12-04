@@ -77,51 +77,76 @@ export function contactInPhotoText(text: string): PhotoTextMatch[] {
 
 // Sexual solicitation slang: asking for sex, not talking about it. "sex", "STD", "herpes", "HSV", "intimacy"
 // and "hookup culture"-style discussion are deliberately absent, since AfterH members talk about them openly.
-const SEXUAL_PATTERNS: [RegExp, string][] = [
+type Pattern = [RegExp, string, ((sentence: string) => boolean)?];
+// Words that put "hook up" in a romantic or long-term setting: "a good man to hook up with me and show each other the
+// beauty of love" is about getting together, not a one-night stand.
+const ROMANTIC = /\b(?:love|loving|relationships?|long[\s-]?term|companion(?:ship)?|partner|marriage|marry|married|soul\s?mate|friendship|settle|commit(?:ted|ment)?|serious|future|family|romance|romantic|forever|life\s?time|share\s+(?:my|our)\s+life)\b/i;
+const SEXUAL_PATTERNS: Pattern[] = [
   // DTF; OCR often runs the next letter into it ("DTFu"), so only the start needs a word edge
   [/\bd\.?\s?t\.?\s?f(?![a-z]{2})/i, 'DTF'],
   [/\bdown\s+to\s+(?:f[u*@#]+c?k|bang|smash)/i, 'DTF'],
   [/\bf[u*]ck\s?(?:buddy|buddies|me|you)\b|\bf\s?buddy\b|\b(?:wanna|let'?s|want\s+to)\s+f[u*]ck\b/i, 'asks for sex'],
   [/\bfwb\b|\bfriends?\s+with\s+benefits\b/i, 'FWB'],
   [/\bnsa\s+(?:fun|sex|hook\s?ups?|only|meets?)\b|\bno\s+strings\s+attached\b/i, 'NSA'],
-  [/\bhook\s?ups?\b|\bbooty\s+call\b|\bone\s+night\s+stands?\b|\bquickie\b|\bnetflix\s+(?:and|&|n)\s+chill\b/i, 'hookup'],
+  // "a hookup", "hookups": the noun is the casual-sex sense
+  [/\bhook-?ups?\b|\bbooty\s+call\b|\bone\s+night\s+stands?\b|\bquickie\b|\bnetflix\s+(?:and|&|n)\s+chill\b/i, 'hookup'],
+  // the verb "hook up (with)" also means getting together; only counted when the sentence isn't about love or the long term
+  [/\bhook(?:ing)?\s+up\b/i, 'hookup', (sentence) => ROMANTIC.test(sentence)],
   [/\bsend\s+(?:me\s+)?nudes?\b|\bnude\s+pics?\b|\bpics?\s+for\s+pics?\b|\bsext(?:ing)?\b|\bdick\s?pics?\b/i, 'nudes or sexting'],
   [/\bhorny\b|\bblow\s?jobs?\b|\bcum\b(?!\s+laude)/i, 'explicit wording'],
   [/\bescort\b|\bin\s?call\b|\bout\s?call\b|\bonly\s?fans\b|\bsugar\s?(?:daddy|baby|mommy)\b/i, 'paid sex or promotion'],
 ];
 
+/** What a sexual-wording rule matched: its label and the words it matched (for admins, so they can see why). */
+export interface SexualMatch { label: string; text: string }
+
 // "no hookups", "not DTF", "don't want FWB": a boundary, not a request
-const NEGATION = /\b(?:no|not|never|nothing|without|zero|nor|neither)\b|n['’]?t\b/i;
-function hits(patterns: [RegExp, string][], text: string): string[] {
-  const out = new Set<string>();
-  for (const [re, label] of patterns) {
+// ("want", "meant" and "hunt" end in -nt too, so the apostrophe-less forms are listed rather than matched)
+const NEGATION = /\b(?:no|not|never|nothing|without|zero|nor|neither|dont|cant|wont|isnt|arent|doesnt|didnt|wouldnt|aint)\b|n['’]t\b/i;
+function matches(patterns: Pattern[], text: string): SexualMatch[] {
+  const out: SexualMatch[] = [];
+  for (const [re, label, skip] of patterns) {
     const g = new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g');
     for (const m of text.matchAll(g)) {
       const before = text.slice(Math.max(0, m.index - 30), m.index).split(/[.!?;\n]/).pop() ?? '';
-      if (!NEGATION.test(before)) { out.add(label); break; }
+      if (NEGATION.test(before)) continue;
+      if (skip) {
+        const start = Math.max(text.lastIndexOf('.', m.index), text.lastIndexOf('!', m.index), text.lastIndexOf('?', m.index)) + 1;
+        const ends = ['.', '!', '?'].map((c) => text.indexOf(c, m.index + m[0].length)).filter((i) => i >= 0);
+        if (skip(text.slice(start, ends.length ? Math.min(...ends) : text.length))) continue;
+      }
+      if (!out.some((o) => o.label === label)) out.push({ label, text: m[0].trim() });
+      break;
     }
   }
-  return [...out];
+  return out;
 }
+const labels = (ms: SexualMatch[]) => [...new Set(ms.map((m) => m.label))];
 
 /** Sexual solicitation in text read off a photo. Returns short labels ("DTF", "FWB"), never the text itself. */
 export function sexualSolicitationIn(text: string): string[] {
   if (!text.trim()) return [];
-  return hits(SEXUAL_PATTERNS, text.replace(/\s*\n\s*/g, ' '));
+  return labels(matches(SEXUAL_PATTERNS, text.replace(/\s*\n\s*/g, ' ')));
 }
 
 // Penis size: "7 inches thick", "8in cut", "9\" bbc". A number of inches needs a sexual word right after it,
 // so "5 inches taller than me" and heights (5'7") stay clean.
-const SIZE_IN_TEXT: [RegExp, string][] = [
+const SIZE_IN_TEXT: Pattern[] = [
   [/(?<![\d'’.])(?:[6-9]|1[0-4])\s?(?:inch(?:es)?|in\b|")\s*(?:(?:and|&|of)\s+)?(?:thick|long|hung|cut|uncut|bbc|bwc|dick|cock|package|meat|pleasure|fun)\b/i, 'penis size'],
   [/\bwell[\s-]?(?:hung|endowed)\b|\b(?:nicely|very)\s+hung\b|\bhung\s+like\b/i, 'penis size'],
 ];
 
-/** Sexual solicitation or coded sexual wording in a profile's About me (or any member-written text). Labels only. */
-export function sexualWordingIn(text: string): string[] {
+/** Sexual solicitation or coded sexual wording in a profile's About me (or any member-written text), with the
+ *  words each rule matched. */
+export function sexualWordingMatches(text: string): SexualMatch[] {
   if (!text.trim()) return [];
   const t = text.replace(/\s*\n\s*/g, ' ');
-  return [...new Set([...hits(SEXUAL_PATTERNS, t), ...hits(SIZE_IN_TEXT, t)])];
+  return [...matches(SEXUAL_PATTERNS, t), ...matches(SIZE_IN_TEXT, t)].filter((m, i, a) => a.findIndex((o) => o.label === m.label) === i);
+}
+
+/** Labels only ("DTF", "hookup"). */
+export function sexualWordingIn(text: string): string[] {
+  return labels(sexualWordingMatches(text));
 }
 
 // Whole words in a username that are sexual on their own. Matched against the name's parts ("BigCock69" ->

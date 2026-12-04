@@ -3921,6 +3921,31 @@ export class Platform {
       if (rows.length < 500) break;
     }
     bump(members, 'active members', all.length);
+    // Queue items raised by sexual-wording rules that have since been made smarter (Dec 2026: "hook up with ... the
+    // beauty of love" is romantic, not a request). Drop the stale reason; close the item if nothing else is left.
+    const byId = new Map(all.map((m) => [m.id, m]));
+    for (const item of await repo.listModeration('pending', { kind: 'risk', limit: 100_000 })) {
+      if (!item.reasons.some((r) => r === 'sexual wording' || r === 'sexual username')) continue;
+      const m = byId.get(item.memberId);
+      if (!m) continue;
+      const all2 = riskFlags(m), codes = all2.map((f) => f.code);
+      const stale = (item.reasons.includes('sexual wording') && !codes.includes('sexual_text')) || (item.reasons.includes('sexual username') && !codes.includes('sexual_name'));
+      if (!stale) continue;
+      const review = all2.filter((f) => f.review);
+      if (!review.length && !m.risk?.countryReview) {
+        bump(members, opts.dryRun ? 'sexual flag no longer applies: would clear from the queue' : 'sexual flag no longer applies: cleared from the queue');
+        if (!opts.dryRun) {
+          await repo.saveModeration({ ...item, status: 'approved', decidedAt: this.iso(), decidedBy: 'automatic re-check' });
+          if (m.risk?.openItemId === item.id) { m.risk = { ...m.risk, openItemId: undefined }; await repo.saveMember(m); }
+        }
+      } else {
+        bump(members, opts.dryRun ? 'sexual flag no longer applies: would update (other hints remain)' : 'sexual flag no longer applies: updated (other hints remain)');
+        if (!opts.dryRun) {
+          const cr = m.risk?.countryReview;
+          await repo.saveModeration({ ...item, reasons: [...new Set([...(cr?.reasons ?? []), ...riskReasons(all2)])], summary: [cr?.text, ...review.map((f) => f.text)].filter(Boolean).join(' '), confidence: cr ? 'high' : riskConfidence(all2) ?? 'low' });
+        }
+      }
+    }
     for (const m of all) {
       const codes = riskFlags(m).map((f) => f.code);
       const name = codes.includes('sexual_name'), text = codes.includes('sexual_text');

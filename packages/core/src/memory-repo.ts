@@ -258,7 +258,7 @@ export class MemorySiteRepo implements SiteRepo {
     if (status) rows = rows.filter((m) => m.status === status);
     if (opts.notBack) rows = rows.filter(notBack);
     const na = opts.noAbout;
-    if (na) rows = rows.filter((m) => !m.imported && !m.keepNoAbout && !(m.about ?? '').trim() && m.createdAt < na.joinedBefore
+    if (na) rows = rows.filter((m) => (na.includeImported || !m.imported) && !m.keepNoAbout && !(m.about ?? '').trim() && m.createdAt < na.joinedBefore
       && (!na.joinedFrom || m.createdAt >= na.joinedFrom) && m.lastActiveAt < na.quietSince);
     if (search) {
       const s = search.toLowerCase();

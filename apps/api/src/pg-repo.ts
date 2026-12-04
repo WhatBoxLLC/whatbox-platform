@@ -197,7 +197,8 @@ export class PgSiteRepo implements SiteRepo {
     const conds: string[] = opts.notBack ? [NOT_BACK] : [];
     if (opts.noAbout) {
       const na = opts.noAbout;
-      conds.push("NOT doc ? 'imported'", "coalesce(doc->>'keepNoAbout', '') <> 'true'", "btrim(coalesce(doc->>'about', '')) = ''");
+      if (!na.includeImported) conds.push("NOT doc ? 'imported'");
+      conds.push("coalesce(doc->>'keepNoAbout', '') <> 'true'", "btrim(coalesce(doc->>'about', '')) = ''");
       args.push(na.joinedBefore); conds.push(`created_at < $${args.length}::timestamptz`);
       args.push(na.quietSince); conds.push(`last_active_at < $${args.length}::timestamptz`);
       if (na.joinedFrom) { args.push(na.joinedFrom); conds.push(`created_at >= $${args.length}::timestamptz`); }

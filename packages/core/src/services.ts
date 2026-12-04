@@ -4528,15 +4528,16 @@ export class Platform {
    * where they're asked for an About me before anything else. Anyone seen in the last NO_ABOUT_QUIET_HOURS is left
    * alone for now. `from` limits it to accounts that joined since then (housekeeping); a dry run only counts.
    */
-  async removeNoAbout(repo: SiteRepo, opts: { from?: string; dryRun?: boolean } = {}) {
+  async removeNoAbout(repo: SiteRepo, opts: { from?: string; dryRun?: boolean; includeImported?: boolean } = {}) {
     const now = this.now().getTime();
     const filter = {
       joinedBefore: new Date(now - NO_ABOUT_DAYS * 86_400_000).toISOString(),
       quietSince: new Date(now - NO_ABOUT_QUIET_HOURS * 3_600_000).toISOString(),
       ...(opts.from ? { joinedFrom: opts.from } : {}),
+      ...(opts.includeImported ? { includeImported: true } : {}),
     };
     const at = this.iso();
-    let removed = 0, finishedSignUp = 0;
+    let removed = 0, finishedSignUp = 0, imported = 0;
     const joinedByMonth: Record<string, number> = {};
     for (;;) {
       // A dry run changes nothing, so it pages; a real run takes the first page again each time.
@@ -4545,6 +4546,7 @@ export class Platform {
       for (const m of rows) {
         removed++;
         if (m.profileComplete) finishedSignUp++;
+        if (m.imported) imported++;
         const month = m.createdAt.slice(0, 7);
         joinedByMonth[month] = (joinedByMonth[month] ?? 0) + 1;
         if (opts.dryRun) continue;
@@ -4553,12 +4555,13 @@ export class Platform {
       }
       if (rows.length < 500) break;
     }
-    return { removed, finishedSignUp, joinedByMonth, dryRun: !!opts.dryRun };
+    return { removed, finishedSignUp, imported, joinedByMonth, dryRun: !!opts.dryRun };
   }
 
-  /** The "no-about" import task: every new account on the site with no About me, whenever it joined. */
-  async removeNoAboutOnSite(site: Site, opts: { dryRun: boolean }) {
-    const r = await this.removeNoAbout(await this.repo(site), { dryRun: opts.dryRun });
+  /** The "no-about" import task: every account on the site with no About me, whenever it joined; imported ones too
+   *  with includeImported (Jeff, Dec 4: clean up prior members as well). */
+  async removeNoAboutOnSite(site: Site, opts: { dryRun: boolean; includeImported?: boolean }) {
+    const r = await this.removeNoAbout(await this.repo(site), { dryRun: opts.dryRun, includeImported: opts.includeImported });
     if (r.removed && !opts.dryRun) this.changed();
     return { site: site.slug, ...r };
   }

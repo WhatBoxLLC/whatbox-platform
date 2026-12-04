@@ -40,7 +40,8 @@
 //   no-about  (Dec 2026): About me is required. New accounts (not imported) with an empty About me 2+ days after joining,
 //     not seen in the last day, come off the site (soft delete; signing in brings them back and asks for one).
 //     Housekeeping does this by itself for accounts from NO_ABOUT_RULE_FROM on; this is for older ones. Counts only.
-//     npm run import -w @whatbox/api -- no-about --site afterh [--dry-run]
+//     --imported true also covers members imported from the old sites (Jeff, Dec 4).
+//     npm run import -w @whatbox/api -- no-about --site afterh [--imported true] [--dry-run]
 //   setup-groups  turns regional groups on for a site and creates the groups in scripts/groups/<site>.json
 //     (skips any that already exist, so Owner Admin edits are kept). --emails lists a Platform Admin's email
 //     (who the change is recorded as) and the organizer's member email(s); the first active member found
@@ -270,7 +271,7 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
       await output(await platform.fixImportedJoinDates(site, { dryRun }));
     } else if (cmd === 'no-about') {
       const { platform } = createPlatform();
-      await output(await platform.removeNoAboutOnSite(site, { dryRun }));
+      await output(await platform.removeNoAboutOnSite(site, { dryRun, includeImported: a.imported?.[0] === 'true' }));
     } else if (cmd === 'niche-rules') {
       const { platform } = createPlatform();
       const signups = await platform.signupReport(site, 30);

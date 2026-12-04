@@ -72,6 +72,11 @@ test('new accounts with no About me come off the site 2 days after joining; impo
   assert.equal((await mp.platform.removeNoAboutOnSite(site, { dryRun: false })).removed, 1);
   assert.equal((await repo.getMember(older.id))!.deletedReason, 'no_about');
   assert.equal((await repo.getMember(imp.id))!.status, 'active');
+  // Prior members imported from the old sites too, when asked.
+  const withImp = await mp.platform.removeNoAboutOnSite(site, { dryRun: true, includeImported: true });
+  assert.equal(withImp.imported, 1);
+  assert.equal((await mp.platform.removeNoAboutOnSite(site, { dryRun: false, includeImported: true })).removed, 1);
+  assert.equal((await repo.getMember(imp.id))!.deletedReason, 'no_about');
 
   // An admin restores one: kept, and not taken off again.
   await signIn();

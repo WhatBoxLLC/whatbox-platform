@@ -15,7 +15,7 @@ const scamWording = (reasons: string[]) => reasons.some((r) => SCAM_LABELS.has(r
  *    an ID that says under 18 or was used on another account, fetish/"third"/gawker accounts, several member reports,
  *    and removal requests (a real person asking for content to come down).
  *  - medium: contact info in text, sexual wording, answers that don't add up, a single member report.
- *  - low: an ordinary new upload, a spam removal request, an email move with no matching account.
+ *  - low: an ordinary new upload, a height just past the medical dwarfism cutoff (4' 10") on DateALittle, a spam removal request, an email move with no matching account.
  * Derived from the item each time, so old items get a level too and rule changes apply everywhere.
  */
 export function moderationLevel(i: Pick<ModerationItem, 'kind' | 'reasons' | 'confidence' | 'memberId' | 'summary'>): ModerationLevel {
@@ -40,6 +40,7 @@ export function moderationLevel(i: Pick<ModerationItem, 'kind' | 'reasons' | 'co
     case 'member': {
       const text = [i.summary, ...r].join(' ');
       if (/under 18|same ID|fetish|gawker|"third"|scam/i.test(text)) return 'high';
+      if (/medical (range|cutoff) for dwarfism/i.test(text)) return 'low';
       return 'medium';
     }
     case 'email': return i.memberId ? 'medium' : 'low';

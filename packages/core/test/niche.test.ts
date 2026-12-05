@@ -18,7 +18,7 @@ test('stature vs. height and gender', () => {
   assert.deepEqual(codes(s, { stature: 'Little person', dwarfism_type: 'Achondroplasia', height: 178 }), ['stature_tall'], 'claims dwarfism, average height');
   // women and men have their own limits
   assert.deepEqual(codes(s, { stature: 'Little person', height: 160 }, 'woman'), ['stature_tall']);
-  assert.deepEqual(codes(s, { stature: 'Little person', height: 160 }, 'man'), []);
+  assert.deepEqual(codes(s, { stature: 'Little person', height: 160 }, 'man'), ['stature_borderline'], 'past the medical cutoff (147 cm), under the men\'s limit');
   assert.deepEqual(codes(s, { stature: 'Short stature', height: 160 }, 'man'), []);
   assert.deepEqual(codes(s, { stature: 'Short stature', height: 180 }, 'man'), ['stature_tall']);
   assert.deepEqual(codes(s, { stature: 'Average height', dwarfism_type: 'Achondroplasia', height: 170 }), ['stature_mixed']);

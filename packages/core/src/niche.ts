@@ -94,7 +94,7 @@ export function outsideNiche(site: Site, m: Pick<Member, 'fields'>): boolean {
 
 export interface NicheFlag {
   /** Stable code, so the same concern isn't raised twice. */
-  code: 'stature_short' | 'stature_tall' | 'stature_mixed' | 'disability_mixed' | 'disability_all' | 'couple_third' | 'fetish' | 'ai_gawker' | 'group_chat_contact' | 'group_chat_scam' | 'id_age' | 'id_reuse' | 'taught';
+  code: 'stature_short' | 'stature_tall' | 'stature_borderline' | 'stature_mixed' | 'disability_mixed' | 'disability_all' | 'couple_third' | 'fetish' | 'ai_gawker' | 'group_chat_contact' | 'group_chat_scam' | 'id_age' | 'id_reuse' | 'taught';
   reason: string;
   signals: string[];
 }
@@ -110,6 +110,9 @@ export const STATURE_LIMITS = {
   littleMin: { woman: 157, man: 163, other: 160 },
   /** Says short stature (no dwarfism), but at least: women 5'5", men 5'9", everyone else 5'7". */
   shortMin: { woman: 165, man: 175, other: 170 },
+  /** The medical cutoff for adult dwarfism, the same for men and women (4' 10"). Little people a little above it, and
+   *  "average height" members at or below it, are a low-risk second look (Jeff, Dec 5 2026). */
+  dwarfismMax: 147,
 };
 const forGender = (g: Gender, t: { woman: number; man: number; other: number }) => (isWomanish(g) ? t.woman : isManish(g) ? t.man : t.other);
 
@@ -128,8 +131,14 @@ export function profileFlags(site: Site, m: Pick<Member, 'fields' | 'gender'>): 
     if (stature === 'Average height' && h !== undefined && h <= STATURE_LIMITS.averageMax) {
       out.push({ code: 'stature_short', reason: 'Says average height, but is very short', signals: facts });
     }
-    if ((stature === 'Little person' || (namesType && stature !== 'Average height')) && h !== undefined && h >= forGender(m.gender, STATURE_LIMITS.littleMin)) {
+    if (stature === 'Average height' && h !== undefined && h > STATURE_LIMITS.averageMax && h <= STATURE_LIMITS.dwarfismMax) {
+      out.push({ code: 'stature_borderline', reason: 'Says average height, but is within the medical range for dwarfism (4′ 10″ or shorter)', signals: facts });
+    }
+    const little = stature === 'Little person' || (namesType && stature !== 'Average height');
+    if (little && h !== undefined && h >= forGender(m.gender, STATURE_LIMITS.littleMin)) {
       out.push({ code: 'stature_tall', reason: 'Says little person, but height is average', signals: facts });
+    } else if (little && h !== undefined && h > STATURE_LIMITS.dwarfismMax) {
+      out.push({ code: 'stature_borderline', reason: 'Says little person, but is a little taller than the medical cutoff for dwarfism (4′ 10″, 147 cm)', signals: facts });
     } else if (stature === 'Short stature' && h !== undefined && h >= forGender(m.gender, STATURE_LIMITS.shortMin)) {
       out.push({ code: 'stature_tall', reason: 'Says short stature, but height is average', signals: facts });
     }

@@ -1,5 +1,5 @@
 // Renders the custom profile fields each site defines in Owner Admin.
-import { cmToFeetInches, feetInchesToCm, normalizeFieldValue, type Member, type ProfileFieldDef } from '@whatbox/core';
+import { cmToFeetInches, feetInchesToCm, HEIGHT_MAX_CM, HEIGHT_MIN_CM, normalizeFieldValue, type Member, type ProfileFieldDef } from '@whatbox/core';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { useSession } from '../lib/session';
@@ -67,21 +67,25 @@ function HeightInput({ label, cm, onChange }: { label: string; cm?: number; onCh
     if (units === 'metric') return;
     const f = Number(ft), i = Number(inch || 0);
     if (ft === '') onChange(undefined);
-    else if (f >= 2 && f <= 8 && i >= 0 && i < 12) onChange(feetInchesToCm(f, i));
+    else if (f >= 2 && f <= 8 && i >= 0 && i < 12 && feetInchesToCm(f, i) >= HEIGHT_MIN_CM) onChange(feetInchesToCm(f, i));
   }, [ft, inch]); // eslint-disable-line react-hooks/exhaustive-deps
   const other = cm ? (units === 'metric' ? `${fi!.ft}′ ${fi!.inch}″` : `${cm} cm`) : '';
+  // What was typed, before the limits: nobody alive is under 2' 7" (63 cm) or over 8' 2" (250 cm here).
+  const typed = units === 'metric' ? (metric === '' ? undefined : Number(metric)) : ft === '' ? undefined : feetInchesToCm(Number(ft), Number(inch || 0));
+  const outOfRange = typed !== undefined && Number.isFinite(typed) && typed > 30 && (typed < HEIGHT_MIN_CM || typed > HEIGHT_MAX_CM);
   return (
     <View style={{ gap: 4 }}>
       {units === 'metric' ? (
         <Field label={`${label}, cm`} keyboardType="number-pad" value={metric} placeholder="170"
-          onChangeText={(v) => { setMetric(v); const n = Number(v); onChange(v === '' ? undefined : n >= 60 && n <= 250 ? n : cm); }} />
+          onChangeText={(v) => { setMetric(v); const n = Number(v); onChange(v === '' ? undefined : n >= HEIGHT_MIN_CM && n <= HEIGHT_MAX_CM ? n : cm); }} />
       ) : (
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <View style={{ flex: 1 }}><Field label={`${label}, feet`} keyboardType="number-pad" value={ft} placeholder="5" onChangeText={setFt} /></View>
           <View style={{ flex: 1 }}><Field label="inches" keyboardType="number-pad" value={inch} placeholder="8" onChangeText={setInch} /></View>
         </View>
       )}
-      {other ? <Txt sub size={12}>{`That's ${other}.`}</Txt> : null}
+      {outOfRange ? <Txt size={12} color="#B42318">Check this height: the shortest adult in the world is 2′ 7″ (63 cm) and the tallest 8′ 3″ (251 cm).</Txt>
+        : other ? <Txt sub size={12}>{`That's ${other}.`}</Txt> : null}
     </View>
   );
 }

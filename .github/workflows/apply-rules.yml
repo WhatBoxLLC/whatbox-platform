@@ -7,7 +7,7 @@ name: Apply moderation rules
 #   - photos waiting for review that pass WhatBox AI are approved; never-checked ones are checked now
 # Task score-photos (Dec 2026): professional-photo score + picture fingerprint for photos uploaded before the
 #   fake-profile checks, then members who now look fake go to the Possible scammer queue. Dry run shows the cost.
-# Task recheck-flags: re-runs today's possible-scammer hints (e.g. a new scam phrase) on every active member.
+# Task recheck-flags: re-runs today's possible-scammer hints (e.g. a new scam phrase, or impossible heights) on every active member.
 # Task niche (Dec 2026, DateALittle and HFriends): where the last 30 days of sign-ups came from, then the gawker and
 #   fetish rules over every member (hard rules suspend, the rest queue and limit). "ai" also scores each About me
 #   with WhatBox AI. Choose site datealittle or hfriends.

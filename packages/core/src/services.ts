@@ -4,6 +4,7 @@ import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, placeLabel, unitsForCountry } from './geo';
 import { moderationLevel, MODERATION_LEVELS, type ModerationLevel } from './moderation-level';
+import { HEIGHT_MAX_CM, HEIGHT_MIN_CM } from './height-check';
 import { countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
 import { OUTREACH_WATCH_DAYS, type OutreachNorm, outreachLimit, photoLook, PRO_PHOTO_SCORE } from './fake-profile';
 import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShowsTo } from './news';
@@ -1114,7 +1115,8 @@ export class Platform {
         if (raw === undefined || raw === null) { delete m.fields[key]; continue; } // a cleared answer
         // A field that became multi-select (e.g. "Here for") may come back as the older single answer.
         const value = normalizeFieldValue(def, raw) as typeof raw;
-        validateField(def, value);
+        // an unchanged height from the old sites (2' 0" was their lowest choice) doesn't block saving other answers
+        if (!(def.type === 'height' && value === m.fields[key])) validateField(def, value);
         // Short answers (favorite games, details) can't hold contact details or gamer tags: refused, not queued,
         // so nothing leaks while it waits. About me is longer and goes to the moderation queue instead.
         if (def.type === 'text' && findContactInfo(value as string).length) {
@@ -1134,7 +1136,9 @@ export class Platform {
       if (m.displayName && m.city && !missing.length && !partnerMissing && seeksSomeone && (m.kind !== 'couple' || isCouple(m))) m.profileComplete = true;
     }
     // Sign-up sets the country after the first sign-in, so compare again whenever it or the profile text changes.
-    if (patch.location || patch.postal !== undefined || patch.about !== undefined || patch.displayName !== undefined) await this.checkRisk(ctx.site, ctx.repo, m);
+    // A changed height (or gender, which sets the height records it is compared with) is checked too.
+    if (patch.location || patch.postal !== undefined || patch.about !== undefined || patch.displayName !== undefined
+      || patch.fields?.height !== undefined || patch.gender !== undefined || patch.partner !== undefined) await this.checkRisk(ctx.site, ctx.repo, m);
     await ctx.repo.saveMember(m);
     if (nicheCheck && m.profileComplete) await this.nicheCheckMember(ctx.site, ctx.repo, m, { ai: patch.about !== undefined });
     if (m.profileComplete && (patch.about !== undefined || patch.displayName !== undefined)) await this.taughtCheckMember(ctx.site, ctx.repo, m);
@@ -1177,7 +1181,7 @@ export class Platform {
         const def = ctx.site.fields.find((f) => f.key === key && f.perPerson);
         if (!def) throw new RuleError('bad_field', `Unknown field ${key}.`);
         if (value === undefined || value === null) { delete cur.fields![key]; continue; } // a cleared answer
-        validateField(def, value);
+        if (!(def.type === 'height' && value === cur.fields?.[key])) validateField(def, value);
         cur.fields![key] = value;
       }
       if (!cur.gender || !cur.birthYear) throw new RuleError('bad_partner', "Add your partner's gender and birth year.");
@@ -3819,6 +3823,7 @@ export class Platform {
         const all = riskFlags(m);
         bump(`newly queued (${riskConfidence(all) ?? 'low'})`);
         for (const f of all) if (f.code === 'scam_phrases') bump('with scam wording');
+        for (const f of all) if (f.code === 'impossible_height' || f.code === 'rare_height') bump(`with ${f.code === 'impossible_height' ? 'an impossible' : 'an extremely rare'} height`);
         if (!opts.dryRun) { await this.checkRisk(site, repo, m); await repo.saveMember(m); }
       }
       if (rows.length < 500) break;
@@ -5322,8 +5327,11 @@ function validateField(def: ProfileFieldDef, value: unknown) {
     case 'number': if (typeof value !== 'number' || !Number.isFinite(value)) bad(); break;
     case 'boolean': if (typeof value !== 'boolean') bad(); break;
     case 'text': if (typeof value !== 'string' || value.length > (def.maxLength ?? 200)) bad(); break;
-    // DateALittle members can be under 3 feet
-    case 'height': if (typeof value !== 'number' || value < 60 || value > 250) bad(); break;
+    // DateALittle members can be under 3 feet, but nobody alive is under 2' 1" (63 cm, the shortest woman: height-check.ts)
+    case 'height':
+      if (typeof value !== 'number' || value > HEIGHT_MAX_CM) bad();
+      if ((value as number) < HEIGHT_MIN_CM) throw new RuleError('bad_field', `Check your ${def.label.toLowerCase()}: the shortest adult in the world is 2′ 7″ (63 cm).`);
+      break;
   }
 }
 

@@ -11,7 +11,7 @@ import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShows
 import { takedownLookups, takedownSpamHints } from './takedown';
 import { type AiLesson, aiExamples, findLessons, findPattern, hitSignal, issueLabel, LESSON_EXAMPLE_MAX, LESSON_ISSUES, LESSON_NOTE_MAX, LESSON_WHERE, type LessonHit, type LessonIssue,
   type LessonPattern, type LessonWhere, patternProblem, type SharedPattern } from './teach';
-import { autoSuspendKey, autoSuspendReasons, excerpt, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
+import { autoSuspendKey, autoSuspendReasons, excerpt, inactiveKeep, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import { normalizeFieldValue } from './seed';
 import { profileCompletion } from './completion';
@@ -4007,6 +4007,73 @@ export class Platform {
       }
     }
     return { site: site.slug, dryRun: opts.dryRun, members, joinYears: Object.fromEntries(Object.entries(joinYears).sort()) };
+  }
+
+  /**
+   * One-time clean-up (Jeff, Dec 6 2026): active members who haven't used the site for `months` come off it, the same
+   * soft delete as imported members who never came back (reason 'inactive': hidden, never emailed, erased for good
+   * DELETED_RETENTION_DAYS later, signing in again brings them back). Their waiting queue items close.
+   * "Last used" is lastActiveAt: for members brought over from the old site that is the old site's last-online date
+   * (else its last sign-in, else its join date); here it moves every day the member uses the site.
+   * Kept: paid/VIP members; on DateALittle, members who state dwarfism or short stature and are 5'6" or shorter
+   * (inactiveKeep); those who state it but gave no height unless removeNoHeight. Suspended members are left alone
+   * (signing in brings a deleted account back, so deleting would undo the suspension). Counts only.
+   */
+  async removeInactiveMembers(site: Site, opts: { dryRun: boolean; months: number; removeNoHeight?: boolean }): Promise<{
+    site: string; dryRun: boolean; cutoff: string; members: Record<string, number>; lastUsedYears: Record<string, number>; queueItems: Record<string, number>;
+  }> {
+    if (!(opts.months >= 1)) throw new Error('months must be 1 or more');
+    const repo = await this.repo(site);
+    const members: Record<string, number> = {}, lastUsedYears: Record<string, number> = {}, queueItems: Record<string, number> = {};
+    const bump = (o: Record<string, number>, k: string, n = 1) => { o[k] = (o[k] ?? 0) + n; };
+    const now = this.now();
+    const cutoffDate = new Date(now.getTime()); cutoffDate.setUTCMonth(cutoffDate.getUTCMonth() - opts.months);
+    const cutoff = cutoffDate.toISOString();
+    const all: Member[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset);
+      all.push(...rows);
+      if (rows.length < 500) break;
+    }
+    const lastUsed = (m: Member) => { const t = Date.parse(m.lastActiveAt); return Number.isFinite(t) && t >= Date.UTC(1996, 0, 1) ? t : undefined; };
+    const inactive = (m: Member) => { const t = lastUsed(m); return t === undefined || t < cutoffDate.getTime(); };
+    const remove: Member[] = [];
+    for (const m of all) {
+      if (m.status === 'deleted') { bump(members, 'already deleted (not counted below)'); continue; }
+      if (!inactive(m)) { bump(members, m.status === 'active' ? 'active: used the site since the cutoff (kept)' : 'suspended: used the site since the cutoff'); continue; }
+      if (m.status !== 'active') { bump(members, 'inactive but suspended (left suspended)'); continue; }
+      bump(members, 'inactive (not used since the cutoff)');
+      if (this.tierOf(m) !== 'free') { bump(members, 'kept: paid or VIP member'); continue; }
+      const keep = inactiveKeep(site, m);
+      if (keep === 'short') { bump(members, `kept: states dwarfism or short stature, 5'6" or shorter`); continue; }
+      if (keep === 'short_no_height') {
+        bump(members, 'states dwarfism or short stature but gave no height');
+        if (!opts.removeNoHeight) { bump(members, 'kept: states dwarfism or short stature, no height'); continue; }
+      }
+      remove.push(m);
+      bump(members, opts.dryRun ? 'would be removed' : 'removed');
+      bump(members, m.imported ? 'of those removed: came over from the old site' : 'of those removed: joined on the new site');
+      const t = lastUsed(m);
+      if (t === undefined) bump(members, 'of those removed: no last-used date at all (old site had none)');
+      bump(lastUsedYears, t === undefined ? 'none' : new Date(t).getUTCFullYear().toString());
+    }
+    const ids = new Set(remove.map((m) => m.id));
+    for (const x of await repo.listModeration('pending', { limit: 100_000 })) {
+      bump(queueItems, 'waiting items on the site (all members)');
+      if (MEMBER_ITEM_KINDS.has(x.kind) && ids.has(x.memberId)) { bump(queueItems, `${opts.dryRun ? 'would close' : 'closed'}: ${x.kind}`); bump(queueItems, `${opts.dryRun ? 'would close' : 'closed'}: total`); }
+    }
+    if (!opts.dryRun && remove.length) {
+      const at = this.iso();
+      for (const m of remove) {
+        const cur = await repo.getMember(m.id); // re-read: someone signing in right now stays
+        if (!cur || cur.status !== 'active' || !inactive(cur)) { bump(members, 'skipped: used the site during the run'); continue; }
+        await repo.saveMember({ ...cur, status: 'deleted', deletedAt: at, deletedReason: 'inactive' });
+        await repo.deleteSessionsOf(cur.id);
+      }
+      await this.closeItemsOfGoneMembers(repo);
+      this.changed();
+    }
+    return { site: site.slug, dryRun: opts.dryRun, cutoff, members, lastUsedYears: Object.fromEntries(Object.entries(lastUsedYears).sort()), queueItems };
   }
 
   async checkContentOnSite(site: Site, opts: {

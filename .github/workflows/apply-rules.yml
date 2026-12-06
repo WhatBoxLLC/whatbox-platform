@@ -16,6 +16,10 @@ name: Apply moderation rules
 #   phone number, handle or sexual text written on one hides it for review. "recheck" re-checks every live photo.
 # Task member-dates (Dec 2026): imported members' join dates should be when they joined the old site, so they never
 #   count or show as new sign-ups. The dry run reports how they look (counts and join years); apply repairs them.
+# Task no-about (Dec 2026): About me is required. New accounts (not imported) still without one 2+ days after joining
+#   and not seen in the last day come off the site (soft delete, erased after 6 months, signing in brings them back).
+#   Housekeeping does this by itself for accounts that joined from Dec 5 2026; this handles the ones from before.
+#   "imported" also covers members imported from the old sites.
 # Task inactive-members (Dec 2026): active members who haven't used the site for 24+ months come off it (soft delete,
 #   erased 6 months later, signing in brings them back); their waiting queue items close. Paid/VIP kept; on DateALittle
 #   members who state dwarfism or short stature and are 5'6" or shorter are kept; on HFriends, members who select a disability.
@@ -38,7 +42,7 @@ on:
       task:
         description: Which clean-up
         type: choice
-        options: [rules, score-photos, niche, check-content, member-dates, recheck-flags, inactive-members, profile-gaps]
+        options: [rules, score-photos, niche, check-content, member-dates, recheck-flags, inactive-members, profile-gaps, no-about]
         default: rules
       mode:
         description: What to do
@@ -59,6 +63,10 @@ on:
         default: false
       recheck:
         description: "Task check-content: also re-check photos WhatBox AI already passed"
+        type: boolean
+        default: false
+      imported:
+        description: "Task no-about: also members imported from the old sites"
         type: boolean
         default: false
 
@@ -84,6 +92,7 @@ jobs:
       TASK: ${{ inputs.task }}
       AI: ${{ inputs.ai }}
       RECHECK: ${{ inputs.recheck }}
+      IMPORTED: ${{ inputs.imported }}
       REMOVE_NO_HEIGHT: ${{ inputs.remove_no_height }}
     steps:
       - uses: azure/login@v2
@@ -116,6 +125,8 @@ jobs:
             args=(profile-gaps --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = member-dates ]; then
             args=(member-dates --site "$SITE" --report-blob "$report")
+          elif [ "$TASK" = no-about ]; then
+            args=(no-about --site "$SITE" --imported "$IMPORTED" --report-blob "$report")
           elif [ "$TASK" = niche ]; then
             args=(niche-rules --site "$SITE" --ai "$AI" --report-blob "$report")
           else

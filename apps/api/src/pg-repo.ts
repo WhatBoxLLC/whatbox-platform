@@ -1,7 +1,7 @@
 // PostgreSQL implementations of the core repositories.
 // PgControlRepo talks to the shared control database; each PgSiteRepo talks to one site's own database.
 import type { CachedTranslation, OwnerAccount, AiLesson, SharedPattern,
-  Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus,
+  Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus, ListMembersOpts,
   AdminChallenge, AdminSession, AdminUser, Block, MemberCredential, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
   Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, KpiDetailRaw, KpiMetric, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
 } from '@whatbox/core';
@@ -192,9 +192,17 @@ export class PgSiteRepo implements SiteRepo {
     const sql = `SELECT doc FROM members WHERE ${where.join(' AND ')} ORDER BY last_active_at DESC LIMIT 2000`;
     return docs<Member>((await this.db.query(sql, args)).rows);
   }
-  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts: { notBack?: boolean } = {}) {
+  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts: ListMembersOpts = {}) {
     const args: unknown[] = [limit, offset];
     const conds: string[] = opts.notBack ? [NOT_BACK] : [];
+    if (opts.noAbout) {
+      const na = opts.noAbout;
+      if (!na.includeImported) conds.push("NOT doc ? 'imported'");
+      conds.push("coalesce(doc->>'keepNoAbout', '') <> 'true'", "btrim(coalesce(doc->>'about', '')) = ''");
+      args.push(na.joinedBefore); conds.push(`created_at < $${args.length}::timestamptz`);
+      args.push(na.quietSince); conds.push(`last_active_at < $${args.length}::timestamptz`);
+      if (na.joinedFrom) { args.push(na.joinedFrom); conds.push(`created_at >= $${args.length}::timestamptz`); }
+    }
     if (search) { args.push('%' + search.toLowerCase() + '%'); conds.push(`(lower(display_name) LIKE $${args.length} OR lower(city) LIKE $${args.length})`); }
     if (status) { args.push(status); conds.push(`status = $${args.length}`); }
     const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';

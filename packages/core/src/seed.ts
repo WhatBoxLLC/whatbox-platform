@@ -7,6 +7,7 @@ import { DEFAULT_LICENSING, WHATBOX_ACCOUNT_ID } from './types';
 import { lifestyleFields } from './couples';
 import { DEMO_GAMES, gamingFields } from './gaming';
 import { goalField, MARITAL_KEY, maritalField, upgradeGoalField, upgradeMaritalField } from './goals';
+import { DEMO_SPANISH_ABOUT } from './language';
 import type {
   AdminUser, ContentPage, Gender, Member, Message, ModerationItem, Photo, PrivateAccess, ProfileFieldDef, Site,
   SiteSettings, Tier, View, Like, SiteEvent, NewsPost, EventRsvp, Group, GroupMembership, GroupPost,
@@ -309,6 +310,11 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
       m.about = "Weekend hiker, weekday baker. I was diagnosed a few years ago and it took a while to feel like myself again. Now I'm ready to meet someone kind, curious and up for a sunrise trail now and then.";
       m.fields = { ...m.fields, hsv_status: ['HSV-2'], relationship_goal: ['Long-term'], height: 168, kids: 'None, open to it', smoking: 'Never', drinking: 'Socially', interests: ['Hiking', 'Baking', 'Dogs', 'Podcasts', 'Camping'] };
       m.ageMin = 34; m.ageMax = 45; m.lastActiveAt = t(3); m.tier = 'paid';
+    }
+    // One demo member writes in Spanish, to show "See translation" (no random draws, so the rest stays the same).
+    if (name === 'Carla' && big) {
+      m.about = DEMO_SPANISH_ABOUT;
+      m.languages = ['es', 'en'];
     }
     members.push(m);
     const tone = TONES[i % TONES.length];

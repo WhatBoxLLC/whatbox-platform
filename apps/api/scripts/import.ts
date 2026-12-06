@@ -39,7 +39,7 @@
 //     npm run import -w @whatbox/api -- member-dates --site afterh [--dry-run]
 //   inactive-members  (Dec 2026): active members who haven't used the site for --months (default 24) come off it
 //     (soft delete, reason 'inactive'; their waiting queue items close). Paid/VIP members are kept; on DateALittle so are
-//     members who state dwarfism or short stature and are 5'6" or shorter, on HFriends members who select a disability (--remove-no-height true also removes those
+//     members who state dwarfism or short stature and are 5'6" or shorter, on HFriends members who select a specific disability (not 8+ boxes) (--remove-no-height true also removes those
 //     who state it but gave no height). Suspended members are left alone. Try --dry-run first (counts only).
 //     npm run import -w @whatbox/api -- inactive-members --site datealittle [--months 24] [--remove-no-height true] [--dry-run]
 //   setup-groups  turns regional groups on for a site and creates the groups in scripts/groups/<site>.json

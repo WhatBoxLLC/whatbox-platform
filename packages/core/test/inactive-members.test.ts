@@ -62,6 +62,10 @@ test('HFriends: inactive members are kept only when they select a disability', a
   assert.equal(inactiveKeep(hf, { fields: { accessibility: ['No disability'] } }), null);
   assert.equal(inactiveKeep(hf, { fields: { accessibility: ['Prefer not to say'] } }), null);
   assert.equal(inactiveKeep(hf, { fields: {} }), null);
+  const eight = ['Wheelchair user', 'Uses a mobility aid', 'Other physical disability', 'Limb difference or amputee', 'Deaf or hard of hearing', 'Blind or low vision', 'Speech or communication', 'Neurodivergent'];
+  assert.equal(inactiveKeep(hf, { fields: { accessibility: eight } }), null, 'ticked 8+ boxes: gawker pattern');
+  assert.equal(inactiveKeep(hf, { fields: { accessibility: eight.slice(0, 7) } }), 'disability');
+  assert.equal(inactiveKeep(hf, { fields: { accessibility: ['No disability', 'Wheelchair user'] } }), null);
 
   const repo = mp.sites.get('site_hfriends') as MemorySiteRepo;
   const active = repo.d.members.filter((m) => m.status === 'active');

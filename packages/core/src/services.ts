@@ -11,7 +11,7 @@ import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShows
 import { takedownLookups, takedownSpamHints } from './takedown';
 import { type AiLesson, aiExamples, findLessons, findPattern, hitSignal, issueLabel, LESSON_EXAMPLE_MAX, LESSON_ISSUES, LESSON_NOTE_MAX, LESSON_WHERE, type LessonHit, type LessonIssue,
   type LessonPattern, type LessonWhere, patternProblem, type SharedPattern } from './teach';
-import { autoSuspendKey, autoSuspendReasons, excerpt, inactiveKeep, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
+import { autoSuspendKey, autoSuspendReasons, disabilityPick, excerpt, inactiveKeep, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import { normalizeFieldValue } from './seed';
 import { profileCompletion } from './completion';
@@ -4016,7 +4016,7 @@ export class Platform {
    * "Last used" is lastActiveAt: for members brought over from the old site that is the old site's last-online date
    * (else its last sign-in, else its join date); here it moves every day the member uses the site.
    * Kept: paid/VIP members; on DateALittle, members who state dwarfism or short stature and are 5'6" or shorter,
-   * on HFriends members who select a disability (inactiveKeep); those who state it but gave no height unless removeNoHeight. Suspended members are left alone
+   * on HFriends members who select a specific disability, not the 8+ boxes gawker pattern (inactiveKeep); those who state it but gave no height unless removeNoHeight. Suspended members are left alone
    * (signing in brings a deleted account back, so deleting would undo the suspension). Counts only.
    */
   async removeInactiveMembers(site: Site, opts: { dryRun: boolean; months: number; removeNoHeight?: boolean }): Promise<{
@@ -4055,8 +4055,8 @@ export class Platform {
       bump(members, opts.dryRun ? 'would be removed' : 'removed');
       bump(members, m.imported ? 'of those removed: came over from the old site' : 'of those removed: joined on the new site');
       if (site.settings.niche?.kind === 'disability') {
-        const v = Array.isArray(m.fields.accessibility) ? (m.fields.accessibility as string[]) : [];
-        bump(members, `of those removed: ${!v.length ? 'selected nothing' : v.includes('No disability') ? 'said no disability' : 'only prefer not to say'}`);
+        const pick = disabilityPick(m);
+        bump(members, `of those removed: ${({ nothing: 'selected nothing', no_disability: 'said no disability', prefer_not: 'only prefer not to say', gawker_all: 'ticked 8+ disability boxes (gawker pattern)', gawker_mixed: 'no disability plus others (gawker pattern)', specific: 'selects a disability' } as const)[pick]}`);
       }
       const t = lastUsed(m);
       if (t === undefined) bump(members, 'of those removed: no last-used date at all (old site had none)');

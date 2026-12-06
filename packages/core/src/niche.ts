@@ -338,19 +338,28 @@ export const INACTIVE_KEEP_MAX_INCHES = 66;
 
 const NOT_A_DISABILITY = new Set<string>(['No disability', 'Prefer not to say']);
 
+/** How an HFriends member answered "About my disability", for the inactive clean-up. Gawker patterns as in profileFlags. */
+export function disabilityPick(m: Pick<Member, 'fields'>): 'specific' | 'gawker_all' | 'gawker_mixed' | 'no_disability' | 'prefer_not' | 'nothing' {
+  const a = m.fields.accessibility;
+  const v = Array.isArray(a) ? (a as string[]) : typeof a === 'string' ? [a] : [];
+  const real = v.filter((c) => !NOT_A_DISABILITY.has(c));
+  if (!v.length) return 'nothing';
+  if (v.includes('No disability') && real.length) return 'gawker_mixed';
+  if (real.length >= DISABILITY_ALL_MIN) return 'gawker_all';
+  if (real.length) return 'specific';
+  return v.includes('No disability') ? 'no_disability' : 'prefer_not';
+}
+
 /**
  * Whether an inactive member is kept by the niche exception.
  * DateALittle: 'short' when they say little person or short stature, or name a type of dwarfism, and the height shows
  * as 5'6" or less; 'short_no_height' when they say so but gave no height.
- * HFriends (Jeff, Dec 6 2026): 'disability' when they select at least one disability category ("No disability" and
- * "Prefer not to say" are not one). Otherwise null; other sites have no exception.
+ * HFriends (Jeff, Dec 6 2026): 'disability' when they select a specific disability (disabilityPick 'specific'); the
+ * gawker patterns (8+ boxes, or "No disability" plus others), "Prefer not to say" and nothing selected are not kept. Otherwise null; other sites have no exception.
  */
 export function inactiveKeep(site: Site, m: Pick<Member, 'fields'>, maxInches = INACTIVE_KEEP_MAX_INCHES): 'short' | 'short_no_height' | 'disability' | null {
   const kind = site.settings.niche?.kind;
-  if (kind === 'disability') {
-    const v = Array.isArray(m.fields.accessibility) ? (m.fields.accessibility as string[]) : typeof m.fields.accessibility === 'string' ? [m.fields.accessibility] : [];
-    return v.some((c) => !NOT_A_DISABILITY.has(c)) ? 'disability' : null;
-  }
+  if (kind === 'disability') return disabilityPick(m) === 'specific' ? 'disability' : null;
   if (kind !== 'dwarfism') return null;
   const stature = typeof m.fields.stature === 'string' ? m.fields.stature : undefined;
   const type = typeof m.fields.dwarfism_type === 'string' ? m.fields.dwarfism_type : undefined;

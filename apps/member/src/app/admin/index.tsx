@@ -14,6 +14,7 @@ import { adminApi, IS_PREVIEW } from '../../lib/backend';
 import { storage } from '../../lib/storage';
 import { PlatformPanel, WhatBoxAiPanel } from '../../ui/PlatformPanel';
 import { AuditList } from '../../ui/AuditList';
+import { PhotoViewer } from '../../ui/PhotoViewer';
 import { TeachAiForm, TeachAiPage, type TeachTarget } from '../../ui/TeachAi';
 import { NewsList } from '../../ui/HomeExtras';
 import { NetworkDashboardView, SiteDashboardView, type OpenConversation } from '../../ui/Dashboard';
@@ -671,19 +672,9 @@ function ProfileTextReview({ item, onDecide, onProfile, approveLabel, rejectLabe
   );
 }
 
-function PhotoLightbox({ photo, onClose }: { photo: PhotoView | null; onClose: () => void }) {
-  return (
-    <Modal visible={!!photo} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable onPress={onClose} accessibilityLabel="Close photo" style={{ flex: 1, backgroundColor: 'rgba(10,14,13,0.88)', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-        {photo?.url
-          ? <Image source={{ uri: photo.url }} resizeMode="contain" style={{ width: '100%', height: '100%', maxWidth: 1100 }} accessibilityIgnoresInvertColors />
-          : photo ? <PhotoTile photo={photo} style={{ width: 320, height: 320 }} /> : null}
-        <View style={{ position: 'absolute', top: 18, right: 18, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="x" color="#1C2321" />
-        </View>
-      </Pressable>
-    </Modal>
-  );
+/** Full-size photo; with `photos`, < > (and swipe / arrow keys) step through all of them. */
+function PhotoLightbox({ photo, photos, caption, onClose }: { photo: PhotoView | null; photos?: PhotoView[]; caption?: (p: PhotoView) => string; onClose: () => void }) {
+  return <PhotoViewer photo={photo} photos={photos} caption={caption} onClose={onClose} />;
 }
 
 /** Everything taught to WhatBox AI on this site; a member's name opens their profile. */
@@ -1026,7 +1017,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
           </ScrollView>
         </View>
       </View>
-      <PhotoLightbox photo={big} onClose={() => setBig(null)} />
+      <PhotoLightbox photo={big} photos={data?.photos} caption={photoStatus} onClose={() => setBig(null)} />
     </Modal>
   );
 }

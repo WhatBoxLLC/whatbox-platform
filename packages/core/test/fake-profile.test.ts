@@ -56,7 +56,7 @@ async function setup(pro: { score: number; cues: string[] }) {
     const s = await api.startVerification('email', email);
     const { token } = await api.verify(s.challengeId, s.devCode!);
     api.setToken(token);
-    const me = await api.updateMe({ displayName: name, birthYear: 1990, gender, seeking: [gender === 'woman' ? 'man' : 'woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
+    const me = await api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: name, birthYear: 1990, gender, seeking: [gender === 'woman' ? 'man' : 'woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
     const ctx = () => mp.platform.memberCtx(site, token, 'web');
     const add = async (fingerprint?: string) => mp.platform.addPhoto(await ctx(), { kind: 'public', file: { data: new Uint8Array([1]), contentType: 'image/jpeg' }, fingerprint });
     return { api, id: me.member.id, add, ctx };

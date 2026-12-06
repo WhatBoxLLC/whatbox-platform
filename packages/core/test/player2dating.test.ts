@@ -14,6 +14,7 @@ async function member(mp: MP, email: string) {
   const st = await m.startVerification('email', email);
   m.setToken((await m.verify(st.challengeId, st.devCode!)).token);
   await m.updateMe({
+    about: "Easygoing, kind and always up for a good chat.",
     displayName: email.split('@')[0], birthYear: year - 29, gender: 'woman', seeking: ['man'], location: { country: 'US', postal: '80202' },
     fields: { gaming_platforms: ['PC', 'Nintendo Switch'], game_genres: ['RPGs', 'Cozy and farming'] },
   });
@@ -67,7 +68,7 @@ test('favorite games can\'t carry a gamer tag; About me with a tag goes to the m
   const me = await a.updateMe({ fields: { favorite_games: 'Long RPGs, cozy farming games, Halo 3' } });
   assert.equal(me.member.fields.favorite_games, 'Long RPGs, cozy farming games, Halo 3');
   await assert.rejects(a.updateMe({ fields: { favorite_games: 'RPGs. Add me on xbox: Night_Owl87' } }), (e: ApiError) => e.code === 'contact_in_field');
-  await assert.rejects(a.updateMe({ displayName: 'Owl#1234' }), (e: ApiError) => e.code === 'bad_name');
+  await assert.rejects(a.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Owl#1234' }), (e: ApiError) => e.code === 'bad_name');
 
   await a.updateMe({ about: 'Looking for my player 2. My gamertag is NightOwl if you want to squad up.' });
   const adm = createLocalAdminApi(mp.platform);

@@ -111,7 +111,7 @@ test('sexual text alone holds a photo; adult sites ignore sexual text but not co
 
 test('clean-up: imported live photos never checked by WhatBox AI are checked; a hit hides the photo for review', async () => {
   const t = await setup({ rating: 'safe', contactKinds: [], sexualText: [] });
-  await t.api.updateMe({ displayName: '7in19YO', birthYear: 2007, gender: 'man', seeking: ['woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
+  await t.api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: '7in19YO', birthYear: 2007, gender: 'man', seeking: ['woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
   const me = await t.add();
   const id = me.member.id;
   // as if it came over from the old site: approved, never checked

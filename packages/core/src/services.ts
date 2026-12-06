@@ -14,7 +14,7 @@ import { type AiLesson, aiExamples, findLessons, findPattern, hitSignal, issueLa
 import { autoSuspendKey, autoSuspendReasons, disabilityPick, excerpt, inactiveKeep, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import { normalizeFieldValue } from './seed';
-import { profileCompletion } from './completion';
+import { profileCompletion, requiredGaps } from './completion';
 import { reachSettings, reachStats, reachStyleOf, reachStyleView, REACH_WINDOW_DAYS, validateReachSettings, type ReachStats } from './reach-style';
 import { idCheckView, idRef, idSettings, idTriesLeft, isIdVerified, parseIdRef, type IdCheck, type IdResult, type IdVerifier, type IdVerificationSettings } from './id-check';
 import {
@@ -29,7 +29,7 @@ import {
 } from './signin';
 import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
 import { systemClock } from './repo';
-import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, IMPORTED_COMEBACK_DAYS, GROUP_COLORS, type GroupPagePatch, type AdminGroupPost, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
+import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, IMPORTED_COMEBACK_DAYS, ABOUT_MIN, GROUP_COLORS, type GroupPagePatch, type AdminGroupPost, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals,
@@ -969,6 +969,10 @@ export class Platform {
 
   private requireComplete(ctx: MemberCtx) {
     if (!ctx.me.profileComplete) throw new RuleError('profile_incomplete', 'Finish your profile first.', 403);
+    // Something required is missing or no longer valid (e.g. About me too short, a new required question): the app
+    // shows the "Quick update" screen; this stops older app versions and direct calls from skipping it.
+    const gaps = requiredGaps(ctx.site, ctx.me).filter((i) => !i.partner);
+    if (gaps.length) throw new RuleError('profile_update_needed', `Please update your profile first: ${gaps.map((i) => i.label).join(', ')}.`, 403);
   }
 
   // ---------------- Views ----------------
@@ -1122,7 +1126,9 @@ export class Platform {
     if (patch.maxMiles !== undefined) m.maxMiles = patch.maxMiles === null ? null : Math.min(500, Math.max(5, Math.round(patch.maxMiles)));
     if (patch.about !== undefined) {
       if (patch.about.length > ABOUT_MAX) throw new RuleError('about_long', `Keep it under ${ABOUT_MAX} characters.`);
-      m.about = patch.about.trim();
+      const about = patch.about.trim();
+      if (about.length < ABOUT_MIN) throw new RuleError('about_short', `Write at least ${ABOUT_MIN} characters in About me so people know a little about you.`);
+      m.about = about;
       if (m.profileComplete && m.about) await this.flagProfileText(ctx, m.about);
     }
     const nicheCheck = patch.about !== undefined || patch.fields !== undefined || patch.gender !== undefined;
@@ -4068,6 +4074,36 @@ export class Platform {
    * dryRun, repairs any that look new or were never known: the earliest old-site date we have for them (photo dates,
    * their last visit on the old site). Saving also brings the database's join-date column in line with the profile.
    */
+  /**
+   * Who would be stopped on the "Quick update" screen at their next sign-in, and why (counts only, changes nothing).
+   * Active members who finished sign-up; those who never did already go to sign-up's steps instead.
+   */
+  async profileGapsReport(site: Site): Promise<{ site: string; activeMembers: number; wouldBeStopped: number; byReason: Record<string, number>; stoppedImported: number; stoppedSeenLast90Days: number; signUpNotFinished: number }> {
+    const repo = await this.repo(site);
+    const byReason: Record<string, number> = {};
+    let active = 0, stopped = 0, imported = 0, recent = 0, unfinished = 0;
+    const since = this.now().getTime() - 90 * 86_400_000;
+    for (let offset = 0; ; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset);
+      for (const m of rows) {
+        if (m.status !== 'active') continue;
+        active++;
+        if (!m.profileComplete) { unfinished++; continue; }
+        const gaps = requiredGaps(site, m).filter((i) => !i.partner);
+        if (!gaps.length) continue;
+        stopped++;
+        if (m.imported) imported++;
+        if (Date.parse(m.lastActiveAt) >= since) recent++;
+        for (const g of gaps) {
+          const why = g.key === 'about' ? (m.about?.trim() ? 'About me under 25 characters' : 'About me empty') : `${g.label}: ${g.problem ? 'answer no longer a choice' : 'missing'}`;
+          byReason[why] = (byReason[why] ?? 0) + 1;
+        }
+      }
+      if (rows.length < 500) break;
+    }
+    return { site: site.slug, activeMembers: active, wouldBeStopped: stopped, byReason, stoppedImported: imported, stoppedSeenLast90Days: recent, signUpNotFinished: unfinished };
+  }
+
   async fixImportedJoinDates(site: Site, opts: { dryRun: boolean }): Promise<{ site: string; dryRun: boolean; members: Record<string, number>; joinYears: Record<string, number> }> {
     const repo = await this.repo(site);
     const members: Record<string, number> = {}, joinYears: Record<string, number> = {};

@@ -30,6 +30,7 @@ test('a couple signs up with details for each partner, and singles find them in 
   const c = await join(mp, 'swingandscore', 'couple@example.com');
   await assert.rejects(c.updateMe({ kind: 'couple', partner: { gender: 'woman', birthYear: year - 17 } }), (e: ApiError) => e.code === 'too_young');
   const me = await c.updateMe({
+    about: "Easygoing, kind and always up for a good chat.",
     displayName: 'SunAndMoon', birthYear: year - 40, gender: 'man', kind: 'couple',
     partner: { name: 'Jo', gender: 'woman', birthYear: year - 36, fields: { height: 165, body_type: 'Curvy' } },
     seeking: ['woman'], seekingCouples: ['mf'], location: { country: 'US', postal: '80202' },
@@ -41,7 +42,7 @@ test('a couple signs up with details for each partner, and singles find them in 
 
   // A single woman looking for MF couples, aged 30-38: the couple fits because one partner is 36.
   const w = await join(mp, 'swingandscore', 'single@example.com');
-  await w.updateMe({ displayName: 'Skye', birthYear: year - 33, gender: 'woman', kind: 'single', seeking: [], seekingCouples: ['mf'], ageMin: 30, ageMax: 38, location: { country: 'US', postal: '80202' } });
+  await w.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Skye', birthYear: year - 33, gender: 'woman', kind: 'single', seeking: [], seekingCouples: ['mf'], ageMin: 30, ageMax: 38, location: { country: 'US', postal: '80202' } });
   const found = await w.search({ withinMiles: 25 });
   const card = found.people.find((p) => p.displayName === 'SunAndMoon');
   assert.ok(card?.couple);

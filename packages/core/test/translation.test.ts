@@ -37,7 +37,7 @@ test('end to end: links, translations for the reader only, cache, privacy and ad
     const api = createLocalMemberApi(mp.platform, 'afterh', 'web');
     const s = await api.startVerification('email', email);
     api.setToken((await api.verify(s.challengeId, s.devCode!)).token);
-    const me = await api.updateMe({ displayName: name, birthYear: 1988, gender, seeking: [gender === 'man' ? 'woman' : 'man'], postal: '80202', fields: { hsv_status: ['HSV-1'] }, ...(languages ? { languages } : {}) });
+    const me = await api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: name, birthYear: 1988, gender, seeking: [gender === 'man' ? 'woman' : 'man'], postal: '80202', fields: { hsv_status: ['HSV-1'] }, ...(languages ? { languages } : {}) });
     await api.setTier('vip');
     return { api, id: me.member.id };
   };
@@ -92,7 +92,7 @@ test('no translation service: no links anywhere', async () => {
   const api = createLocalMemberApi(mp.platform, 'afterh', 'web');
   const s = await api.startVerification('email', 'x@example.com');
   api.setToken((await api.verify(s.challengeId, s.devCode!)).token);
-  await api.updateMe({ displayName: 'Xan', birthYear: 1985, gender: 'man', seeking: ['woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
+  await api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Xan', birthYear: 1985, gender: 'man', seeking: ['woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
   assert.equal((await api.profile(rosa.id)).aboutLang, undefined);
   await assert.rejects(api.translate({ memberId: rosa.id, field: 'about' }), /isn't available/);
 });

@@ -71,6 +71,7 @@ async function member(mp: MP, email: string, goal: string | string[] | undefined
   const fields: Record<string, string | string[]> = { gaming_platforms: ['PC'] };
   if (goal !== undefined) fields[GOAL_KEY] = goal;
   await m.updateMe({
+    about: "Easygoing, kind and always up for a good chat.",
     displayName: email.split('@')[0], birthYear: year - 29, gender: 'woman', seeking: ['woman'], location: { country: 'US', postal: '80202' }, fields,
   });
   return m;
@@ -101,9 +102,9 @@ test('profile completion: percent for the home tile, and required questions aske
   const site = seedSites(new Date()).find((x) => x.slug === 'player2dating')!;
   const blank = profileCompletion(site, { displayName: 'Jo', about: '', fields: {} }, { hasMainPhoto: false });
   assert.ok(blank.percent < 20);
-  assert.deepEqual(blank.missingRequired.map((i) => i.key), ['gaming_platforms']);
+  assert.deepEqual(blank.missingRequired.map((i) => i.key).sort(), ['about', 'gaming_platforms']);
   assert.ok(blank.missing.some((i) => i.key === MARITAL_KEY && !i.required));
-  const full = profileCompletion(site, { displayName: 'Jo', about: 'Hi', fields: Object.fromEntries(site.fields.map((f) => [f.key, f.type === 'multiselect' ? [f.options![0]] : f.type === 'select' ? f.options![0] : f.type === 'height' ? 170 : 'x'])) }, { hasMainPhoto: true });
+  const full = profileCompletion(site, { displayName: 'Jo', about: 'Weekend raider, weeknight cook.', fields: Object.fromEntries(site.fields.map((f) => [f.key, f.type === 'multiselect' ? [f.options![0]] : f.type === 'select' ? f.options![0] : f.type === 'height' ? 170 : 'x'])) }, { hasMainPhoto: true });
   assert.equal(full.percent, 100);
 
   // An admin makes "Here for" required after people joined: they are asked for it, and answering clears it.

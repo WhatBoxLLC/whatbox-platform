@@ -10,6 +10,7 @@ async function member(mp: MP, site: string, email: string) {
   const st = await m.startVerification('email', email);
   m.setToken((await m.verify(st.challengeId, st.devCode!)).token);
   await m.updateMe({
+    about: "Easygoing, kind and always up for a good chat.",
     displayName: email.split('@')[0], birthYear: year - 35, gender: 'woman', location: { country: 'US', postal: '80202' },
     ...(site === 'swingandscore' ? { kind: 'single' as const, seeking: ['man' as const], seekingCouples: ['mf' as const] } : { seeking: ['man' as const] }),
   });
@@ -80,7 +81,7 @@ test('a removal request shows the photos of the member it names or links to, and
   const mp = await createMemoryPlatform();
   const site = await mp.platform.resolveSite('afterh');
   const m = await member(mp, 'afterh', 'sunandmoon@example.com');
-  await m.updateMe({ displayName: 'SunAndMoon' });
+  await m.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'SunAndMoon' });
   let me = await m.addPhoto({ kind: 'main', tone: ['#111111', '#222222'] });
   me = await m.addPhoto({ kind: 'public', tone: ['#333333', '#444444'] });
   const [main, extra] = me.photos;

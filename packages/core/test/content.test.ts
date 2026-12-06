@@ -139,3 +139,55 @@ test('AfterH local pages: 50 states, 25 metros and a hub, all linked, unique and
   assert.match(tx.body, /\[Dallas\]\(\/herpes-dating-dallas\)/);
   assert.match(tx.body, /DFW Friends/);
 });
+
+for (const [slug, prefix, hub, words] of [
+  ['hfriends', 'disability-dating-', 'disability-dating-near-me', /disab/i],
+  ['datealittle', 'little-people-dating-', 'little-people-dating-near-me', /little people/i],
+] as const) {
+  test(`${slug} local and search pages: 50 states, 25 metros, hub, keyword pages, all linked and unique`, async () => {
+    const { US_STATES, US_METROS } = await import('../src/articles/us-places');
+    const site = seedSites(now).find((s) => s.slug === slug)!;
+    const pages = starterPages(site, now);
+    const slugs = new Set(pages.map((p) => p.slug));
+    assert.equal(slugs.size, pages.length, 'no duplicate slugs');
+    const local = pages.filter((p) => p.placement === 'local');
+    const landing = pages.filter((p) => p.placement === 'landing');
+    assert.equal(local.length, 75);
+    assert.ok(landing.length >= 5);
+    assert.ok(landing.some((p) => p.slug === hub));
+    for (const st of US_STATES) assert.ok(slugs.has(prefix + st.slug), st.name);
+    for (const mt of US_METROS) assert.ok(slugs.has(prefix + mt.slug), mt.name);
+    const all = [...local, ...landing];
+    assert.equal(new Set(all.map((p) => p.seoTitle)).size, all.length, 'unique titles');
+    assert.equal(new Set(all.map((p) => p.seoDescription)).size, all.length, 'unique descriptions');
+    assert.equal(new Set(local.map((p) => p.body)).size, local.length);
+    for (const p of all) {
+      assert.match(p.slug, /^[a-z0-9][a-z0-9-]{0,60}$/, p.slug);
+      assert.ok(p.seoTitle!.length <= 70, `${p.slug} title ${p.seoTitle!.length}: ${p.seoTitle}`);
+      assert.ok(p.seoDescription!.length <= 170, `${p.slug} description ${p.seoDescription!.length}`);
+      assert.match(p.body, words, p.slug);
+      assert.doesNotMatch(p.body, /midget|suffer|wheelchair-bound|confined to/i, p.slug);
+      assert.ok(faqPairs(p).length >= 3, p.slug);
+      for (const r of p.related ?? []) assert.ok(slugs.has(r), `${p.slug} related ${r}`);
+      for (const b of parseBody(p.body)) {
+        const texts = b.type === 'list' ? b.items : b.type === 'titled' ? [b.title, b.text] : [b.text];
+        for (const t of texts) for (const r of parseInline(t)) {
+          if (r.type === 'link' && r.href.startsWith('/')) assert.ok(slugs.has(r.href.slice(1)), `${p.slug} -> ${r.href}`);
+          if (r.type === 'link' && !r.href.startsWith('/')) assert.match(r.href, /^https:\/\//);
+        }
+      }
+    }
+  });
+}
+
+test('local facts: HFriends Texas names its ADA center and CIL list; DateALittle Texas names LPA District 8', () => {
+  const by = (s: string) => starterPages(seedSites(now).find((x) => x.slug === s)!, now);
+  const hf = by('hfriends').find((p) => p.slug === 'disability-dating-texas')!;
+  assert.match(hf.body, /Southwest ADA Center/);
+  assert.match(hf.body, /ilru\.org\/cil-directory\/tx/);
+  assert.match(hf.body, /\[Dallas\]\(\/disability-dating-dallas\)/);
+  assert.match(by('hfriends').find((p) => p.slug === 'disability-dating-houston')!.body, /METROLift/);
+  const dl = by('datealittle').find((p) => p.slug === 'little-people-dating-texas')!;
+  assert.match(dl.body, /District 8, which covers Louisiana and Texas \(El Paso is part of District 10\)/);
+  assert.doesNotMatch(by('afterh').map((p) => p.slug).join(' '), /disability-dating-|little-people-dating-/);
+});

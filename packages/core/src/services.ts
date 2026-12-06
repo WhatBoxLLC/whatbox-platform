@@ -75,6 +75,14 @@ export interface MailLimits { hourly: number; reserve: number; perMinute: number
 export const DEFAULT_MAIL_LIMITS: MailLimits = { hourly: 100, reserve: 30, perMinute: 20 };
 const MAIL_MAX_ATTEMPTS = 3;
 const PHOTO_GONE_BY = 'automatic: the member deleted the photo';
+/** Waiting items about a member who is off the site (suspended or deleted) need no decision: they're closed with these. */
+const MEMBER_GONE_BY = { suspended: 'automatic: the member is suspended', deleted: 'automatic: the member\'s account was deleted' } as const;
+/** Item kinds that are only about the member, so they close once the member is off the site. Removal requests
+ *  and lost-email requests still need a person. */
+const MEMBER_ITEM_KINDS = new Set(['photo', 'message', 'profile', 'risk', 'member', 'report']);
+/** Kinds reopened if the member is reinstated: their photos, held messages and profile text still need a decision.
+ *  Scam and account-review items are settled by the reinstatement itself. */
+const REOPEN_KINDS = new Set(['photo', 'message', 'profile']);
 /** WhatBox AI gawker/fetish score (0-1) at which a profile or first message goes to review and the account is limited. */
 export const AI_GAWKER_MIN = 0.7;
 const BOUNCE_PAUSE_RATE = 0.08; // pause a campaign when more than 8% hard-bounce (Azure may block senders with high bounce rates)
@@ -1321,6 +1329,45 @@ export class Platform {
     if (ctx.site.settings.mode !== 'adult') return undefined;
     if (given !== true) throw new RuleError('consent_required', 'Confirm that everyone in the photo is 18 or older and agreed to it being posted.');
     return { at: this.iso(), statement: PHOTO_CONSENT_STATEMENT };
+  }
+
+  /**
+   * Closes waiting queue items about members who are suspended or deleted, whichever way that happened (Suspend
+   * on a profile or queue item, the country rule, niche rules, the clean-up job). Runs when the queue or its count
+   * loads, so existing items for members suspended earlier are cleaned up too. A report counts as acted on
+   * (approved); everything else is closed as rejected, which changes no photo, message or profile text.
+   */
+  private async closeItemsOfGoneMembers(repo: SiteRepo, onlyIds?: string[]): Promise<number> {
+    const waiting = (await repo.pendingModerationMembers()).filter((x) => MEMBER_ITEM_KINDS.has(x.kind) && (!onlyIds || onlyIds.includes(x.memberId)));
+    if (!waiting.length) return 0;
+    const gone = new Map<string, 'suspended' | 'deleted'>();
+    for (const m of await repo.getMembers([...new Set(waiting.map((x) => x.memberId))])) {
+      if (m.status === 'suspended' || m.status === 'deleted') gone.set(m.id, m.status);
+    }
+    if (!gone.size) return 0;
+    let n = 0;
+    for (const kind of new Set(waiting.filter((x) => gone.has(x.memberId)).map((x) => x.kind))) {
+      for (const it of await repo.listModeration('pending', { kind, limit: 1000 })) {
+        const st = gone.get(it.memberId);
+        if (!st) continue;
+        await repo.saveModeration({ ...it, status: it.kind === 'report' ? 'approved' : 'rejected', decidedAt: this.iso(), decidedBy: MEMBER_GONE_BY[st] });
+        n++;
+      }
+    }
+    if (n) this.changed();
+    return n;
+  }
+
+  /** Reinstated: put back the member's photos, held messages and profile text that were closed only because they were away. */
+  private async reopenItemsOf(repo: SiteRepo, memberId: string) {
+    const auto = new Set<string>(Object.values(MEMBER_GONE_BY));
+    for (const kind of REOPEN_KINDS) {
+      for (const it of await repo.listModeration('rejected', { kind, limit: 1000 })) {
+        if (it.memberId !== memberId || !auto.has(it.decidedBy ?? '')) continue;
+        if (kind === 'photo' && !(await repo.getPhoto(it.refId))) continue;
+        await repo.saveModeration({ ...it, status: 'pending', decidedAt: undefined, decidedBy: undefined });
+      }
+    }
   }
 
   /** A deleted photo has nothing left to review: close its waiting queue items so they don't sit there with no photo. */
@@ -2862,6 +2909,7 @@ export class Platform {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     const base = await repo.stats(this.iso());
+    await this.closeItemsOfGoneMembers(repo);
     return { ...base, openModeration: (await repo.listModeration('pending')).length };
   }
 
@@ -2975,6 +3023,7 @@ export class Platform {
   async adminModeration(admin: AdminUser, siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts: { kind?: string; confidence?: string; level?: string } = {}): Promise<ModerationView[]> {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
+    await this.closeItemsOfGoneMembers(repo);
     const level = MODERATION_LEVELS.find((l) => l === opts.level);
     if (opts.level && !level) throw new RuleError('bad_level', 'Choose high, medium or low.');
     // A level is worked out from each item, so look further back and keep the newest 200 at that level.
@@ -3795,6 +3844,9 @@ export class Platform {
     }
     await repo.saveMember(saved);
     if (status !== 'active') await repo.deleteSessionsOf(m.id);
+    // off the site: their waiting queue items need no decision. Back: their photos etc. wait for one again.
+    if (status !== 'active') await this.closeItemsOfGoneMembers(repo, [m.id]);
+    else if (m.status !== 'active') await this.reopenItemsOf(repo, m.id);
     await this.audit(admin, 'member.status', site.id, memberId, [status, opts.reason, m.suspension?.reason === 'country' && status === 'active' ? `allowed ${m.suspension.country}` : '', opts.notifyContacts ? `notice sent to ${notified}, ${noEmail} without email` : ''].filter(Boolean).join(', '));
     this.changed();
     return { ok: true, notified, noEmail };

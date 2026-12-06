@@ -18,7 +18,7 @@ name: Apply moderation rules
 #   count or show as new sign-ups. The dry run reports how they look (counts and join years); apply repairs them.
 # Task inactive-members (Dec 2026): active members who haven't used the site for 24+ months come off it (soft delete,
 #   erased 6 months later, signing in brings them back); their waiting queue items close. Paid/VIP kept; on DateALittle
-#   members who state dwarfism or short stature and are 5'6" or shorter are kept.
+#   members who state dwarfism or short stature and are 5'6" or shorter are kept; on HFriends, members who select a disability.
 # dry-run changes nothing and reports what would happen (counts only). Uses the import job's container.
 on:
   workflow_dispatch:

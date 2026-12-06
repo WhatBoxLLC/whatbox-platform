@@ -42,6 +42,11 @@
 //     Housekeeping does this by itself for accounts from NO_ABOUT_RULE_FROM on; this is for older ones. Counts only.
 //     --imported true also covers members imported from the old sites (Jeff, Dec 4).
 //     npm run import -w @whatbox/api -- no-about --site afterh [--imported true] [--dry-run]
+//   inactive-members  (Dec 2026): active members who haven't used the site for --months (default 24) come off it
+//     (soft delete, reason 'inactive'; their waiting queue items close). Paid/VIP members are kept; on DateALittle so are
+//     members who state dwarfism or short stature and are 5'6" or shorter, on HFriends members who select a specific disability (not 8+ boxes) (--remove-no-height true also removes those
+//     who state it but gave no height). Suspended members are left alone. Try --dry-run first (counts only).
+//     npm run import -w @whatbox/api -- inactive-members --site datealittle [--months 24] [--remove-no-height true] [--dry-run]
 //   setup-groups  turns regional groups on for a site and creates the groups in scripts/groups/<site>.json
 //     (skips any that already exist, so Owner Admin edits are kept). --emails lists a Platform Admin's email
 //     (who the change is recorded as) and the organizer's member email(s); the first active member found
@@ -129,7 +134,7 @@ async function argsFromBlob(): Promise<string[]> {
   const blob = importsContainer().getBlockBlobClient('jobs/next.json');
   const task = JSON.parse((await blob.downloadToBuffer()).toString('utf8')) as { args: string[] };
   await blob.delete(); // single use
-  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules', 'setup-groups', 'score-photos', 'niche-rules', 'check-content', 'member-dates', 'recheck-flags', 'no-about'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules" | "setup-groups" | "score-photos" | "niche-rules" | "check-content" | "member-dates" | "recheck-flags" | "no-about", ...]}');
+  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules', 'setup-groups', 'score-photos', 'niche-rules', 'check-content', 'member-dates', 'recheck-flags', 'inactive-members', 'no-about'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules" | "setup-groups" | "score-photos" | "niche-rules" | "check-content" | "member-dates" | "recheck-flags" | "inactive-members" | "no-about", ...]}');
   return task.args.map(String);
 }
 
@@ -272,6 +277,11 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
     } else if (cmd === 'no-about') {
       const { platform } = createPlatform();
       await output(await platform.removeNoAboutOnSite(site, { dryRun, includeImported: a.imported?.[0] === 'true' }));
+    } else if (cmd === 'inactive-members') {
+      const { platform } = createPlatform();
+      const months = Number(a.months?.[0] ?? 24);
+      if (!Number.isInteger(months) || months < 1) throw new Error('--months must be a whole number, 1 or more');
+      await output(await platform.removeInactiveMembers(site, { dryRun, months, removeNoHeight: a['remove-no-height']?.[0] === 'true' }));
     } else if (cmd === 'niche-rules') {
       const { platform } = createPlatform();
       const signups = await platform.signupReport(site, 30);
@@ -281,7 +291,7 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
       const { platform } = createPlatform();
       await output(await platform.recheckRiskFlags(site, { dryRun }));
     } else {
-      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules | setup-groups | score-photos | recheck-flags | niche-rules | check-content | member-dates | no-about (see the top of scripts/import.ts)');
+      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules | setup-groups | score-photos | recheck-flags | niche-rules | check-content | member-dates | inactive-members | no-about (see the top of scripts/import.ts)');
     }
   } finally {
     if (tmp) await rm(tmp, { recursive: true, force: true }); // the downloaded bundle holds member data

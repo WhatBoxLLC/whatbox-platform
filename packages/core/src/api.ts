@@ -10,7 +10,7 @@ import type { OwnerAccount,
   ActivityKind, ActivityList, AdminConversationRow, AdminLikeRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
   Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, MemberHome, NewsItem, NewsPost, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard, KpiDetail, KpiMetric,
-  AiCallerPatch, AiCallerRow, AiOverview,
+  AiCallerPatch, AiCallerRow, AiOverview, TranslateRef, Translation,
   AdminGroupRow, Group, GroupChat, GroupPagePatch, AdminGroupPost, GroupJoinRequest, GroupMembership, GroupRole, GroupRosterRow, GroupSummary, GroupView,
 } from './types';
 
@@ -107,6 +107,8 @@ export interface MemberApi {
   block(id: string, on: boolean): Promise<{ blocked: boolean }>;
   /** Report a member, or one message they sent you, or one of their photos. */
   report(id: string, reason: string, about?: { messageId?: string; photoId?: string }): Promise<{ ok: boolean }>;
+  /** "See translation": a profile's About me / answer, or a message, in my main language. Changes nothing stored. */
+  translate(ref: TranslateRef): Promise<Translation>;
   activity(kind: ActivityKind): Promise<ActivityList>;
   // Live updates while the app is open. Returns an unsubscribe function.
   subscribe(onEvent: (ev: MemberEvent) => void): () => void;
@@ -140,7 +142,9 @@ export interface AdminApi {
   dashboardAll(days: number): Promise<NetworkDashboard>;
   /** The rows behind one number: one day (from) or a range (from..to), one site. */
   dashboardDetail(siteId: string, metric: KpiMetric, from: string, to?: string): Promise<KpiDetail>;
-  moderation(siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts?: { kind?: string; confidence?: string }): Promise<ModerationView[]>;
+  moderation(siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts?: { kind?: string; confidence?: string; level?: string }): Promise<ModerationView[]>;
+  /** Waiting items of every kind by risk level. */
+  moderationLevels(siteId: string): Promise<Record<'high' | 'medium' | 'low', number>>;
   /** Waiting possible-scammer items by confidence. */
   riskBuckets(siteId: string): Promise<Record<'high' | 'medium' | 'low' | 'unsorted', number>>;
   /** Looks fine (approve) or suspend (reject) every waiting possible-scammer item in one bucket. expected = the count the admin saw. */
@@ -171,6 +175,8 @@ export interface AdminApi {
   /** Everyone the member liked, newest first. Written to the audit log. */
   memberLikes(siteId: string, memberId: string): Promise<AdminLikeRow[]>;
   memberConversation(siteId: string, memberId: string, otherId: string): Promise<AdminMessageRow[]>;
+  /** "See translation" in the admin's profile and message views (into English). */
+  translate(siteId: string, ref: TranslateRef): Promise<Translation>;
   setMemberTier(siteId: string, memberId: string, tier: Tier): Promise<{ ok: boolean }>;
   /** ID badge: allow one more check, take the badge away, or give it back. */
   memberIdCheck(siteId: string, memberId: string, action: 'allow_retry' | 'revoke' | 'restore'): Promise<{ ok: boolean }>;
@@ -293,6 +299,7 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     discover: () => wrap(async () => platform.discover(await ctx())),
     block: (id, on) => wrap(async () => platform.block(await ctx(), id, on)),
     report: (id, r, about) => wrap(async () => platform.report(await ctx(), id, r, about)),
+    translate: (ref) => wrap(async () => platform.translate(await ctx(), ref)),
     activity: (k) => wrap(async () => platform.activity(await ctx(), k)),
     favorite: (id, on) => wrap(async () => platform.favorite(await ctx(), id, on)),
     subscribe: (onEvent) => {
@@ -339,6 +346,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     dashboardDetail: (s, m, f, t) => wrap(async () => platform.adminKpiDetail(await admin(), s, m, f, t)),
     moderation: (s, st, o) => wrap(async () => platform.adminModeration(await admin(), s, st, o)),
     riskBuckets: (s) => wrap(async () => platform.adminRiskBuckets(await admin(), s)),
+    moderationLevels: (s) => wrap(async () => platform.adminModerationLevels(await admin(), s)),
     bulkRisk: (s, c, d, n) => wrap(async () => platform.adminBulkRisk(await admin(), s, c, d, n)),
     decide: (s, i, d, text) => wrap(async () => platform.adminDecide(await admin(), s, i, d, text)),
     recheckModeration: (s) => wrap(async () => platform.adminRecheckModeration(await admin(), s)),
@@ -360,6 +368,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     memberConversations: (s, m) => wrap(async () => platform.adminMemberConversations(await admin(), s, m)),
     memberLikes: (s, m) => wrap(async () => platform.adminMemberLikes(await admin(), s, m)),
     memberConversation: (s, m, o) => wrap(async () => platform.adminMemberConversation(await admin(), s, m, o)),
+    translate: (s, ref) => wrap(async () => platform.adminTranslate(await admin(), s, ref)),
     setMemberTier: (s, m, t) => wrap(async () => platform.adminSetMemberTier(await admin(), s, m, t)),
     memberIdCheck: (s, m, a) => wrap(async () => platform.adminIdCheckAction(await admin(), s, m, a)),
     updateMemberBasics: (s, m, p) => wrap(async () => platform.adminUpdateMemberBasics(await admin(), s, m, p)),

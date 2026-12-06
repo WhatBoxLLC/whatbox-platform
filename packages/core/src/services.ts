@@ -3,13 +3,15 @@
 import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, placeLabel, unitsForCountry } from './geo';
+import { moderationLevel, MODERATION_LEVELS, type ModerationLevel } from './moderation-level';
+import { HEIGHT_MAX_CM, HEIGHT_MIN_CM } from './height-check';
 import { countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
 import { OUTREACH_WATCH_DAYS, type OutreachNorm, outreachLimit, photoLook, PRO_PHOTO_SCORE } from './fake-profile';
 import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShowsTo } from './news';
 import { takedownLookups, takedownSpamHints } from './takedown';
 import { type AiLesson, aiExamples, findLessons, findPattern, hitSignal, issueLabel, LESSON_EXAMPLE_MAX, LESSON_ISSUES, LESSON_NOTE_MAX, LESSON_WHERE, type LessonHit, type LessonIssue,
   type LessonPattern, type LessonWhere, patternProblem, type SharedPattern } from './teach';
-import { autoSuspendKey, autoSuspendReasons, excerpt, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
+import { autoSuspendKey, autoSuspendReasons, disabilityPick, excerpt, inactiveKeep, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import { normalizeFieldValue } from './seed';
 import { profileCompletion } from './completion';
@@ -18,7 +20,9 @@ import { idCheckView, idRef, idSettings, idTriesLeft, isIdVerified, parseIdRef, 
 import {
   buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
 } from './analytics';
-import type { AiAdmin, ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoCheck, PhotoChecker, PhotoStore, SecurityChange, TextChecker, SignInMethod, SiteProvisioner, SiteRepo } from './repo';
+import type { AiAdmin, ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoCheck, PhotoChecker, PhotoStore, SecurityChange, TextChecker, SignInMethod, SiteProvisioner, SiteRepo, Translator } from './repo';
+import { checkLanguages, languageName, type LanguageDetector, memberLanguages, normalizeLanguage, offerTranslation, simpleDetector } from './language';
+import type { TranslateRef, Translation } from './types';
 import {
   ADMIN_SESSION_IDLE_MS, checkPasswordStrength, deviceLabel, MAX_SESSIONS, MEMBER_SESSION_IDLE_MS, PASSWORD_LOCK_AFTER, passwordLockMs,
   Pbkdf2Hasher, REAUTH_WINDOW_MS, SESSION_TOUCH_MS, SHORT_SESSION_MS, type SecurityInfo,
@@ -47,6 +51,8 @@ export interface PlatformDeps {
   notifier: Notifier;
   photos?: PhotoStore; // absent in the preview, which keeps data URIs
   textChecker?: TextChecker; // WhatBox AI gawker/fetish text check (niche sites); absent where not configured
+  translator?: Translator; // "See translation" (Azure AI Translator); absent where not set up, which hides the links
+  languageDetector?: LanguageDetector; // which language a text is in; the small built-in one when absent
   photoChecker?: PhotoChecker; // WhatBox AI; absent where not configured (then photos are reviewed by people only)
   aiAdmin?: AiAdmin; // Platform Admin's view of WhatBox AI callers and usage
   idTokens?: IdTokenVerifier; // Apple and Google sign-in; absent where not configured
@@ -73,6 +79,14 @@ export interface MailLimits { hourly: number; reserve: number; perMinute: number
 export const DEFAULT_MAIL_LIMITS: MailLimits = { hourly: 100, reserve: 30, perMinute: 20 };
 const MAIL_MAX_ATTEMPTS = 3;
 const PHOTO_GONE_BY = 'automatic: the member deleted the photo';
+/** Waiting items about a member who is off the site (suspended or deleted) need no decision: they're closed with these. */
+const MEMBER_GONE_BY = { suspended: 'automatic: the member is suspended', deleted: 'automatic: the member\'s account was deleted' } as const;
+/** Item kinds that are only about the member, so they close once the member is off the site. Removal requests
+ *  and lost-email requests still need a person. */
+const MEMBER_ITEM_KINDS = new Set(['photo', 'message', 'profile', 'risk', 'member', 'report']);
+/** Kinds reopened if the member is reinstated: their photos, held messages and profile text still need a decision.
+ *  Scam and account-review items are settled by the reinstatement itself. */
+const REOPEN_KINDS = new Set(['photo', 'message', 'profile']);
 /** WhatBox AI gawker/fetish score (0-1) at which a profile or first message goes to review and the account is limited. */
 export const AI_GAWKER_MIN = 0.7;
 const BOUNCE_PAUSE_RATE = 0.08; // pause a campaign when more than 8% hard-bounce (Azure may block senders with high bounce rates)
@@ -120,6 +134,8 @@ export interface ProfilePatch {
   seekingCouples?: CoupleMix[];
   /** News and announcement emails from the site. Sign-in codes go out either way. */
   emailNews?: boolean;
+  /** Languages they read: main first, optional second. Decides when "See translation" shows. */
+  languages?: string[];
 }
 
 export interface AccessRow { member: MemberCard; status: AccessStatus; updatedAt: string }
@@ -127,6 +143,10 @@ export interface AccessRow { member: MemberCard; status: AccessStatus; updatedAt
 const NAME_MAX = 24;
 const ABOUT_MAX = 2000;
 const MESSAGE_MAX = 2000;
+const TRANSLATE_MAX = 5000; // longer than any profile text or message
+const TRANSLATE_PER_HOUR = 60; // per reader, for texts not yet translated
+/** Admins read profiles and messages in English for now (no per-admin language setting yet). */
+const ADMIN_READS = ['en'];
 const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 const RATING_RANK: Record<PhotoRating, number> = { safe: 0, suggestive: 1, explicit: 2 };
 const AI_FLAG_LABEL: Record<string, string> = {
@@ -1115,7 +1135,8 @@ export class Platform {
         if (raw === undefined || raw === null) { delete m.fields[key]; continue; } // a cleared answer
         // A field that became multi-select (e.g. "Here for") may come back as the older single answer.
         const value = normalizeFieldValue(def, raw) as typeof raw;
-        validateField(def, value);
+        // an unchanged height from the old sites (2' 0" was their lowest choice) doesn't block saving other answers
+        if (!(def.type === 'height' && value === m.fields[key])) validateField(def, value);
         // Short answers (favorite games, details) can't hold contact details or gamer tags: refused, not queued,
         // so nothing leaks while it waits. About me is longer and goes to the moderation queue instead.
         if (def.type === 'text' && findContactInfo(value as string).length) {
@@ -1127,6 +1148,7 @@ export class Platform {
     if (patch.hideExplicit !== undefined) m.hideExplicit = patch.hideExplicit;
     if (patch.emailNews !== undefined) m.marketingOptOutAt = patch.emailNews ? undefined : (m.marketingOptOutAt ?? this.iso());
     if (patch.units === 'imperial' || patch.units === 'metric') m.units = patch.units;
+    if (patch.languages !== undefined) m.languages = checkLanguages(patch.languages);
 
     if (!m.profileComplete) {
       const missing = ctx.site.fields.filter((f) => f.required && (m.fields[f.key] === undefined || m.fields[f.key] === ''));
@@ -1135,7 +1157,9 @@ export class Platform {
       if (m.displayName && m.city && !missing.length && !partnerMissing && seeksSomeone && (m.kind !== 'couple' || isCouple(m))) m.profileComplete = true;
     }
     // Sign-up sets the country after the first sign-in, so compare again whenever it or the profile text changes.
-    if (patch.location || patch.postal !== undefined || patch.about !== undefined || patch.displayName !== undefined) await this.checkRisk(ctx.site, ctx.repo, m);
+    // A changed height (or gender, which sets the height records it is compared with) is checked too.
+    if (patch.location || patch.postal !== undefined || patch.about !== undefined || patch.displayName !== undefined
+      || patch.fields?.height !== undefined || patch.gender !== undefined || patch.partner !== undefined) await this.checkRisk(ctx.site, ctx.repo, m);
     await ctx.repo.saveMember(m);
     if (nicheCheck && m.profileComplete) await this.nicheCheckMember(ctx.site, ctx.repo, m, { ai: patch.about !== undefined });
     if (m.profileComplete && (patch.about !== undefined || patch.displayName !== undefined)) await this.taughtCheckMember(ctx.site, ctx.repo, m);
@@ -1178,7 +1202,7 @@ export class Platform {
         const def = ctx.site.fields.find((f) => f.key === key && f.perPerson);
         if (!def) throw new RuleError('bad_field', `Unknown field ${key}.`);
         if (value === undefined || value === null) { delete cur.fields![key]; continue; } // a cleared answer
-        validateField(def, value);
+        if (!(def.type === 'height' && value === cur.fields?.[key])) validateField(def, value);
         cur.fields![key] = value;
       }
       if (!cur.gender || !cur.birthYear) throw new RuleError('bad_partner', "Add your partner's gender and birth year.");
@@ -1318,6 +1342,45 @@ export class Platform {
     if (ctx.site.settings.mode !== 'adult') return undefined;
     if (given !== true) throw new RuleError('consent_required', 'Confirm that everyone in the photo is 18 or older and agreed to it being posted.');
     return { at: this.iso(), statement: PHOTO_CONSENT_STATEMENT };
+  }
+
+  /**
+   * Closes waiting queue items about members who are suspended or deleted, whichever way that happened (Suspend
+   * on a profile or queue item, the country rule, niche rules, the clean-up job). Runs when the queue or its count
+   * loads, so existing items for members suspended earlier are cleaned up too. A report counts as acted on
+   * (approved); everything else is closed as rejected, which changes no photo, message or profile text.
+   */
+  private async closeItemsOfGoneMembers(repo: SiteRepo, onlyIds?: string[]): Promise<number> {
+    const waiting = (await repo.pendingModerationMembers()).filter((x) => MEMBER_ITEM_KINDS.has(x.kind) && (!onlyIds || onlyIds.includes(x.memberId)));
+    if (!waiting.length) return 0;
+    const gone = new Map<string, 'suspended' | 'deleted'>();
+    for (const m of await repo.getMembers([...new Set(waiting.map((x) => x.memberId))])) {
+      if (m.status === 'suspended' || m.status === 'deleted') gone.set(m.id, m.status);
+    }
+    if (!gone.size) return 0;
+    let n = 0;
+    for (const kind of new Set(waiting.filter((x) => gone.has(x.memberId)).map((x) => x.kind))) {
+      for (const it of await repo.listModeration('pending', { kind, limit: 1000 })) {
+        const st = gone.get(it.memberId);
+        if (!st) continue;
+        await repo.saveModeration({ ...it, status: it.kind === 'report' ? 'approved' : 'rejected', decidedAt: this.iso(), decidedBy: MEMBER_GONE_BY[st] });
+        n++;
+      }
+    }
+    if (n) this.changed();
+    return n;
+  }
+
+  /** Reinstated: put back the member's photos, held messages and profile text that were closed only because they were away. */
+  private async reopenItemsOf(repo: SiteRepo, memberId: string) {
+    const auto = new Set<string>(Object.values(MEMBER_GONE_BY));
+    for (const kind of REOPEN_KINDS) {
+      for (const it of await repo.listModeration('rejected', { kind, limit: 1000 })) {
+        if (it.memberId !== memberId || !auto.has(it.decidedBy ?? '')) continue;
+        if (kind === 'photo' && !(await repo.getPhoto(it.refId))) continue;
+        await repo.saveModeration({ ...it, status: 'pending', decidedAt: undefined, decidedBy: undefined });
+      }
+    }
   }
 
   /** A deleted photo has nothing left to review: close its waiting queue items so they don't sit there with no photo. */
@@ -1487,7 +1550,9 @@ export class Platform {
     return this.buildProfile(ctx, ctx.me, true);
   }
 
-  private async buildProfile(ctx: MemberCtx, m: Member, preview: boolean): Promise<MemberProfile> {
+  /** reads: the viewer's languages, for "See translation" (default: the signed-in member's). */
+  private async buildProfile(ctx: MemberCtx, m: Member, preview: boolean, reads = memberLanguages(ctx.me)): Promise<MemberProfile> {
+    const lang = (def: ProfileFieldDef, v: unknown) => (def.type === 'text' && typeof v === 'string' ? this.translationOffer(v, reads) : undefined);
     const card = { ...(await this.card(ctx, m)), ...(preview ? { miles: null } : {}) };
     const photos = (await ctx.repo.listPhotos(m.id)).filter((p) => this.visibleToOthers(ctx.site, p));
     const access = preview ? null : await ctx.repo.getAccess(m.id, ctx.me.id);
@@ -1506,7 +1571,7 @@ export class Platform {
           if (!def.perPerson || def.showOnProfile === false) continue;
           const v = who.fields[def.key];
           if (v === undefined || v === '') continue;
-          pd.push({ key: def.key, label: def.label, value: this.fieldText(ctx, def, v) });
+          pd.push({ key: def.key, label: def.label, value: this.fieldText(ctx, def, v), ...this.langOf(lang(def, v)) });
         }
         people.push({ ...(i === 1 && who.name ? { name: who.name } : {}), gender: who.gender, age: ageFromBirthYear(who.birthYear, now), details: pd });
       }
@@ -1518,7 +1583,7 @@ export class Platform {
       if (def.caution && (Array.isArray(v) ? v.includes(def.caution.option) : v === def.caution.option)) cautions.push(def.caution.message);
       if (def.showOnProfile === false) continue;
       if (def.section === 'interests' && Array.isArray(v)) { interests = interests.concat(v); continue; }
-      details.push({ key: def.key, label: def.label, value: this.fieldText(ctx, def, v) });
+      details.push({ key: def.key, label: def.label, value: this.fieldText(ctx, def, v), ...this.langOf(lang(def, v)) });
     }
     const lock = preview ? 'This is a preview of your own profile.' : await this.messageLock(ctx, m.id);
     const privatePhotos = photos.filter((p) => p.kind === 'private');
@@ -1530,7 +1595,7 @@ export class Platform {
     this.changed();
     return {
       ...card,
-      about: m.about, gender: m.gender,
+      about: m.about, gender: m.gender, ...(() => { const l = this.translationOffer(m.about, reads); return l ? { aboutLang: l } : {}; })(),
       ...(m.hiddenPrefs?.seeking ? {} : { seeking: m.seeking, ...(couplesOn(ctx.site) ? { seekingCouples: m.seekingCouples ?? [] } : {}) }),
       ...(couple ? { people } : {}),
       ...(m.hiddenPrefs?.ages ? {} : { ageMin: m.ageMin, ageMax: m.ageMax }),
@@ -2212,6 +2277,87 @@ export class Platform {
     return ctx.me.units ?? ctx.site.settings.units;
   }
 
+  // ---------------- "See translation" (language.ts) ----------------
+
+  /** The language to offer a translation from, when the text isn't in one the reader reads. Never offered
+   *  where translation isn't set up. Detection runs locally; nothing is sent anywhere until someone taps. */
+  private translationOffer(text: string | undefined, reads: string[]): string | undefined {
+    if (!this.deps.translator) return undefined;
+    return offerTranslation(this.deps.languageDetector ?? simpleDetector, text, reads);
+  }
+  private langOf(lang: string | undefined) { return lang ? { lang } : {}; }
+
+  /** A profile's text as the reader may see it: About me, or an answer shown on the profile (admins: any answer). */
+  private profileText(site: Site, m: Member, field: string, admin: boolean): string {
+    if (field === 'about') return m.about;
+    const partner = field.startsWith('partner.');
+    const key = partner ? field.slice(8) : field;
+    const def = site.fields.find((f) => f.key === key);
+    if (!def || def.type !== 'text' || (!admin && def.showOnProfile === false)) throw new RuleError('not_found', 'Nothing to translate.', 404);
+    const v = (partner ? m.partner?.fields : m.fields)?.[key];
+    if (typeof v !== 'string' || !v) throw new RuleError('not_found', 'Nothing to translate.', 404);
+    return v;
+  }
+
+  /** Translates a profile's text or a message for the signed-in member, into their main language. */
+  async translate(ctx: MemberCtx, ref: TranslateRef): Promise<Translation> {
+    this.requireComplete(ctx);
+    const to = memberLanguages(ctx.me)[0];
+    if ('messageId' in ref) {
+      const msg = await ctx.repo.getMessage(String(ref.messageId));
+      const mine = msg?.fromId === ctx.me.id;
+      if (!msg || (!mine && msg.toId !== ctx.me.id) || (msg.held && !mine)) throw new RuleError('not_found', 'Message not found.', 404);
+      const otherId = mine ? msg.toId : msg.fromId;
+      await this.other(ctx, otherId);
+      if (!mine && !this.canRead(ctx, msg)) throw new RuleError('sealed', 'Upgrade to read this message first.', 403);
+      // The reader's own view of it: contact details stay hidden unless both chose to share.
+      const shared = await this.contactShared(ctx, otherId);
+      const body = mine ? msg.body : this.renderBody(msg.body, shared.me && shared.them);
+      return this.translateText(ctx.site, ctx.repo, msg.fromId, body, to, ctx.me.id);
+    }
+    const m = ref.memberId === ctx.me.id ? ctx.me : await this.other(ctx, String(ref.memberId));
+    return this.translateText(ctx.site, ctx.repo, m.id, this.profileText(ctx.site, m, String(ref.field), false), to, ctx.me.id);
+  }
+
+  /** Admin profile and message views: translates into English. */
+  async adminTranslate(admin: AdminUser, siteId: string, ref: TranslateRef): Promise<Translation> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    if ('messageId' in ref) {
+      const msg = await repo.getMessage(String(ref.messageId));
+      if (!msg) throw new RuleError('not_found', 'Message not found.', 404);
+      return this.translateText(site, repo, msg.fromId, msg.body, ADMIN_READS[0], 'admin:' + admin.id);
+    }
+    const m = await repo.getMember(String(ref.memberId));
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    return this.translateText(site, repo, m.id, this.profileText(site, m, String(ref.field), true), ADMIN_READS[0], 'admin:' + admin.id);
+  }
+
+  /** Each text is translated once per language and kept in the site's own database (erased with its writer). */
+  private async translateText(site: Site, repo: SiteRepo, writerId: string, text: string, to: string, readerKey: string): Promise<Translation> {
+    const translator = this.deps.translator;
+    if (!translator) throw new RuleError('no_translation', "Translation isn't available here yet.", 503);
+    const trimmed = text.trim().slice(0, TRANSLATE_MAX);
+    if (!trimmed) throw new RuleError('not_found', 'Nothing to translate.', 404);
+    const id = 'tr_' + (await hmacHex(await this.keys.siteKey(site.id), `translate:${to}:${trimmed}`)).slice(0, 48);
+    const view = (t: { text: string; from: string }): Translation => ({ text: t.text, from: t.from, fromName: languageName(t.from), to, toName: languageName(to) });
+    const hit = await repo.getTranslation(id);
+    if (hit) return view(hit);
+    await this.limit(`translate:${site.id}:${readerKey}`, 3600, TRANSLATE_PER_HOUR, "You've translated a lot in the last hour. Please try again a little later.");
+    let r: { text: string; from: string };
+    try { r = await translator.translate(trimmed, to); }
+    catch (e) {
+      if (e instanceof RuleError) throw e;
+      console.error('[translate]', (e as Error).message);
+      throw new RuleError('translate_failed', "Translation isn't available right now. Please try again later.", 503);
+    }
+    const from = normalizeLanguage(r.from) ?? 'und';
+    // Already in the reader's language: show the original as it is.
+    const out = { text: from === to ? trimmed : r.text, from };
+    await repo.saveTranslation({ id, memberId: writerId, at: this.iso(), from: out.from, to, text: out.text });
+    return view(out);
+  }
+
   private fieldText(ctx: MemberCtx, def: ProfileFieldDef, v: Member['fields'][string]): string {
     if (def.type === 'height' && typeof v === 'number') return formatHeight(v, this.units(ctx));
     return Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v);
@@ -2650,6 +2796,7 @@ export class Platform {
     const shared = await this.contactShared(ctx, otherId);
     const both = shared.me && shared.them;
     const lock = await this.messageLock(ctx, otherId);
+    const reads = memberLanguages(ctx.me);
     this.changed();
     return {
       other: await this.card(ctx, other),
@@ -2663,9 +2810,10 @@ export class Platform {
           if (m.held) notice = 'Delivery is paused while our safety team takes a look.';
           else if (mine && !both && m.flags.includes('contact_info')) notice = `Contact details are hidden from ${other.displayName} until you both choose to share.`;
           else if (fromVip && !this.perms(ctx).startConversations) notice = `${other.displayName} is a VIP member, so you can read and reply free.`;
+          const body = mine ? m.body : sealed ? this.sealedText(ctx) : this.renderBody(m.body, both);
           return {
-            id: m.id, fromMe: mine, at: m.at, readAt: m.readAt, held: m.held, notice, sealed, fromVip,
-            body: mine ? m.body : sealed ? this.sealedText(ctx) : this.renderBody(m.body, both),
+            id: m.id, fromMe: mine, at: m.at, readAt: m.readAt, held: m.held, notice, sealed, fromVip, body,
+            ...this.langOf(mine || sealed ? undefined : this.translationOffer(body, reads)),
           };
         }),
       contactShared: shared,
@@ -2859,6 +3007,7 @@ export class Platform {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     const base = await repo.stats(this.iso());
+    await this.closeItemsOfGoneMembers(repo);
     return { ...base, openModeration: (await repo.listModeration('pending')).length };
   }
 
@@ -2969,14 +3118,19 @@ export class Platform {
     }
   }
 
-  async adminModeration(admin: AdminUser, siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts: { kind?: string; confidence?: string } = {}): Promise<ModerationView[]> {
+  async adminModeration(admin: AdminUser, siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts: { kind?: string; confidence?: string; level?: string } = {}): Promise<ModerationView[]> {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
-    const items = await repo.listModeration(status, { kind: opts.kind || undefined, confidence: opts.confidence || undefined });
+    await this.closeItemsOfGoneMembers(repo);
+    const level = MODERATION_LEVELS.find((l) => l === opts.level);
+    if (opts.level && !level) throw new RuleError('bad_level', 'Choose high, medium or low.');
+    // A level is worked out from each item, so look further back and keep the newest 200 at that level.
+    const items = (await repo.listModeration(status, { kind: opts.kind || undefined, confidence: opts.confidence || undefined, ...(level ? { limit: 1000 } : {}) }))
+      .filter((i) => !level || moderationLevel(i) === level).slice(0, 200);
     const members = new Map((await repo.getMembers(items.map((i) => i.memberId))).map((m) => [m.id, m]));
     const out: ModerationView[] = [];
     for (const i of items) {
-      const v: ModerationView = { ...i, memberName: members.get(i.memberId)?.displayName || 'New member' };
+      const v: ModerationView = { ...i, memberName: members.get(i.memberId)?.displayName || 'New member', level: moderationLevel(i) };
       if (i.kind === 'photo') {
         const p = await repo.getPhoto(i.refId);
         if (p) v.photo = { id: p.id, kind: p.kind, rating: p.rating, status: p.status, url: this.fileUrl(site, p), tone: p.tone };
@@ -3010,6 +3164,7 @@ export class Platform {
         }
         v.flags = m ? riskFlags(m) : [];
         v.confidence ??= riskConfidence(v.flags) ?? 'low';
+        v.level = v.confidence;
       }
       if (i.kind === 'takedown' && i.takedown) {
         v.memberName = i.takedown.name || 'someone using the public form';
@@ -3123,6 +3278,14 @@ export class Platform {
     await this.audit(admin, `moderation.${decision}`, site.id, item.memberId, item.kind);
     this.changed();
     return this.adminModeration(admin, siteId, 'pending');
+  }
+
+  /** Waiting items of every kind by risk level, for the High / Medium / Low filter at the top of Moderation. */
+  async adminModerationLevels(admin: AdminUser, siteId: string): Promise<Record<ModerationLevel, number>> {
+    const site = await this.adminSite(admin, siteId);
+    const out: Record<ModerationLevel, number> = { high: 0, medium: 0, low: 0 };
+    for (const i of await (await this.repo(site)).listModeration('pending', { limit: 1000 })) out[moderationLevel(i)]++;
+    return out;
   }
 
   /** Waiting possible-scammer items by confidence, for the bucket chips. */
@@ -3586,7 +3749,7 @@ export class Platform {
     if (!m) throw new RuleError('not_found', 'Member not found.', 404);
     await this.fillOutreachBreakdown(site, repo, m);
     const ctx: MemberCtx = { site, repo, me: m, platform: 'web' };
-    const profile = await this.buildProfile(ctx, m, true);
+    const profile = await this.buildProfile(ctx, m, true, ADMIN_READS);
     const photos = (await repo.listPhotos(m.id)).map((p) => this.photoView(ctx, p, { owner: true }));
     const reports = await repo.listReportsAbout(m.id);
     const reporters = new Map((await repo.getMembers([...new Set(reports.map((r) => r.reporterId))])).map((x) => [x.id, x.displayName]));
@@ -3604,7 +3767,11 @@ export class Platform {
       ...(m.nicheReview?.hold?.length ? { limited: true } : {}),
       answers: [...site.fields].sort((x, y) => x.order - y.order)
         .filter((def) => m.fields[def.key] !== undefined && m.fields[def.key] !== '')
-        .map((def) => ({ key: def.key, label: def.label, value: this.fieldText(ctx, def, m.fields[def.key]), hidden: def.showOnProfile === false })),
+        .map((def) => {
+          const v = m.fields[def.key];
+          return { key: def.key, label: def.label, value: this.fieldText(ctx, def, v), hidden: def.showOnProfile === false, ...this.langOf(def.type === 'text' && typeof v === 'string' ? this.translationOffer(v, ADMIN_READS) : undefined) };
+        }),
+      ...(profile.aboutLang ? { aboutLang: profile.aboutLang } : {}),
       reports: { count: await repo.countReports(m.id), recent },
       ...(m.safetyNoticeAt ? { safetyNoticeAt: m.safetyNoticeAt } : {}),
       ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
@@ -3698,7 +3865,7 @@ export class Platform {
     if (!m) throw new RuleError('not_found', 'Member not found.', 404);
     const msgs = await repo.listMessagesBetween(m.id, otherId);
     await this.audit(admin, 'member.messages.view', site.id, m.id, `with ${otherId}, ${msgs.length} messages`);
-    return msgs.map((x) => ({ id: x.id, fromId: x.fromId, body: x.body, at: x.at, flags: x.flags, held: x.held, ...(x.readAt ? { readAt: x.readAt } : {}) }));
+    return msgs.map((x) => ({ id: x.id, fromId: x.fromId, body: x.body, at: x.at, flags: x.flags, held: x.held, ...(x.readAt ? { readAt: x.readAt } : {}), ...this.langOf(this.translationOffer(x.body, ADMIN_READS)) }));
   }
 
   private deletionInfo(m: Member) {
@@ -3779,6 +3946,9 @@ export class Platform {
     }
     await repo.saveMember(saved);
     if (status !== 'active') await repo.deleteSessionsOf(m.id);
+    // off the site: their waiting queue items need no decision. Back: their photos etc. wait for one again.
+    if (status !== 'active') await this.closeItemsOfGoneMembers(repo, [m.id]);
+    else if (m.status !== 'active') await this.reopenItemsOf(repo, m.id);
     await this.audit(admin, 'member.status', site.id, memberId, [status, opts.reason, m.suspension?.reason === 'country' && status === 'active' ? `allowed ${m.suspension.country}` : '', opts.notifyContacts ? `notice sent to ${notified}, ${noEmail} without email` : ''].filter(Boolean).join(', '));
     this.changed();
     return { ok: true, notified, noEmail };
@@ -3807,6 +3977,7 @@ export class Platform {
         const all = riskFlags(m);
         bump(`newly queued (${riskConfidence(all) ?? 'low'})`);
         for (const f of all) if (f.code === 'scam_phrases') bump('with scam wording');
+        for (const f of all) if (f.code === 'impossible_height' || f.code === 'rare_height') bump(`with ${f.code === 'impossible_height' ? 'an impossible' : 'an extremely rare'} height`);
         if (!opts.dryRun) { await this.checkRisk(site, repo, m); await repo.saveMember(m); }
       }
       if (rows.length < 500) break;
@@ -3938,6 +4109,78 @@ export class Platform {
       }
     }
     return { site: site.slug, dryRun: opts.dryRun, members, joinYears: Object.fromEntries(Object.entries(joinYears).sort()) };
+  }
+
+  /**
+   * One-time clean-up (Jeff, Dec 6 2026): active members who haven't used the site for `months` come off it, the same
+   * soft delete as imported members who never came back (reason 'inactive': hidden, never emailed, erased for good
+   * DELETED_RETENTION_DAYS later, signing in again brings them back). Their waiting queue items close.
+   * "Last used" is lastActiveAt: for members brought over from the old site that is the old site's last-online date
+   * (else its last sign-in, else its join date); here it moves every day the member uses the site.
+   * Kept: paid/VIP members; on DateALittle, members who state dwarfism or short stature and are 5'6" or shorter,
+   * on HFriends members who select a specific disability, not the 8+ boxes gawker pattern (inactiveKeep); those who state it but gave no height unless removeNoHeight. Suspended members are left alone
+   * (signing in brings a deleted account back, so deleting would undo the suspension). Counts only.
+   */
+  async removeInactiveMembers(site: Site, opts: { dryRun: boolean; months: number; removeNoHeight?: boolean }): Promise<{
+    site: string; dryRun: boolean; cutoff: string; members: Record<string, number>; lastUsedYears: Record<string, number>; queueItems: Record<string, number>;
+  }> {
+    if (!(opts.months >= 1)) throw new Error('months must be 1 or more');
+    const repo = await this.repo(site);
+    const members: Record<string, number> = {}, lastUsedYears: Record<string, number> = {}, queueItems: Record<string, number> = {};
+    const bump = (o: Record<string, number>, k: string, n = 1) => { o[k] = (o[k] ?? 0) + n; };
+    const now = this.now();
+    const cutoffDate = new Date(now.getTime()); cutoffDate.setUTCMonth(cutoffDate.getUTCMonth() - opts.months);
+    const cutoff = cutoffDate.toISOString();
+    const all: Member[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset);
+      all.push(...rows);
+      if (rows.length < 500) break;
+    }
+    const lastUsed = (m: Member) => { const t = Date.parse(m.lastActiveAt); return Number.isFinite(t) && t >= Date.UTC(1996, 0, 1) ? t : undefined; };
+    const inactive = (m: Member) => { const t = lastUsed(m); return t === undefined || t < cutoffDate.getTime(); };
+    const remove: Member[] = [];
+    for (const m of all) {
+      if (m.status === 'deleted') { bump(members, 'already deleted (not counted below)'); continue; }
+      if (!inactive(m)) { bump(members, m.status === 'active' ? 'active: used the site since the cutoff (kept)' : 'suspended: used the site since the cutoff'); continue; }
+      if (m.status !== 'active') { bump(members, 'inactive but suspended (left suspended)'); continue; }
+      bump(members, 'inactive (not used since the cutoff)');
+      if (this.tierOf(m) !== 'free') { bump(members, 'kept: paid or VIP member'); continue; }
+      const keep = inactiveKeep(site, m);
+      if (keep === 'short') { bump(members, `kept: states dwarfism or short stature, 5'6" or shorter`); continue; }
+      if (keep === 'disability') { bump(members, 'kept: selects a disability'); continue; }
+      if (keep === 'short_no_height') {
+        bump(members, 'states dwarfism or short stature but gave no height');
+        if (!opts.removeNoHeight) { bump(members, 'kept: states dwarfism or short stature, no height'); continue; }
+      }
+      remove.push(m);
+      bump(members, opts.dryRun ? 'would be removed' : 'removed');
+      bump(members, m.imported ? 'of those removed: came over from the old site' : 'of those removed: joined on the new site');
+      if (site.settings.niche?.kind === 'disability') {
+        const pick = disabilityPick(m);
+        bump(members, `of those removed: ${({ nothing: 'selected nothing', no_disability: 'said no disability', prefer_not: 'only prefer not to say', gawker_all: 'ticked 8+ disability boxes (gawker pattern)', gawker_mixed: 'no disability plus others (gawker pattern)', specific: 'selects a disability' } as const)[pick]}`);
+      }
+      const t = lastUsed(m);
+      if (t === undefined) bump(members, 'of those removed: no last-used date at all (old site had none)');
+      bump(lastUsedYears, t === undefined ? 'none' : new Date(t).getUTCFullYear().toString());
+    }
+    const ids = new Set(remove.map((m) => m.id));
+    for (const x of await repo.listModeration('pending', { limit: 100_000 })) {
+      bump(queueItems, 'waiting items on the site (all members)');
+      if (MEMBER_ITEM_KINDS.has(x.kind) && ids.has(x.memberId)) { bump(queueItems, `${opts.dryRun ? 'would close' : 'closed'}: ${x.kind}`); bump(queueItems, `${opts.dryRun ? 'would close' : 'closed'}: total`); }
+    }
+    if (!opts.dryRun && remove.length) {
+      const at = this.iso();
+      for (const m of remove) {
+        const cur = await repo.getMember(m.id); // re-read: someone signing in right now stays
+        if (!cur || cur.status !== 'active' || !inactive(cur)) { bump(members, 'skipped: used the site during the run'); continue; }
+        await repo.saveMember({ ...cur, status: 'deleted', deletedAt: at, deletedReason: 'inactive' });
+        await repo.deleteSessionsOf(cur.id);
+      }
+      await this.closeItemsOfGoneMembers(repo);
+      this.changed();
+    }
+    return { site: site.slug, dryRun: opts.dryRun, cutoff, members, lastUsedYears: Object.fromEntries(Object.entries(lastUsedYears).sort()), queueItems };
   }
 
   async checkContentOnSite(site: Site, opts: {
@@ -5355,8 +5598,11 @@ function validateField(def: ProfileFieldDef, value: unknown) {
     case 'number': if (typeof value !== 'number' || !Number.isFinite(value)) bad(); break;
     case 'boolean': if (typeof value !== 'boolean') bad(); break;
     case 'text': if (typeof value !== 'string' || value.length > (def.maxLength ?? 200)) bad(); break;
-    // DateALittle members can be under 3 feet
-    case 'height': if (typeof value !== 'number' || value < 60 || value > 250) bad(); break;
+    // DateALittle members can be under 3 feet, but nobody alive is under 2' 1" (63 cm, the shortest woman: height-check.ts)
+    case 'height':
+      if (typeof value !== 'number' || value > HEIGHT_MAX_CM) bad();
+      if ((value as number) < HEIGHT_MIN_CM) throw new RuleError('bad_field', `Check your ${def.label.toLowerCase()}: the shortest adult in the world is 2′ 7″ (63 cm).`);
+      break;
   }
 }
 

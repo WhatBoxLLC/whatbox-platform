@@ -62,6 +62,9 @@ param seedAdminEmail string = ''
 @description('Region for the WhatBox AI photo check accounts (Content Safety, Vision).')
 param aiLocation string = 'eastus'
 
+@description('Azure AI Translator tier for "See translation". F0 is free (2 million characters a month, one per subscription, so dev takes it); S1 is pay as you go, about $10 per million characters.')
+param translatorSku string = env == 'prod' ? 'S1' : 'F0'
+
 var prod = env == 'prod'
 var suffix = uniqueString(resourceGroup().id)
 var name = '${prefix}-${env}'
@@ -323,6 +326,23 @@ module whatboxAi 'modules/ai.bicep' = {
   dependsOn: [acrPull, kvRead]
 }
 
+// ---------- "See translation" on profiles and messages (apps/api/src/translate.ts) ----------
+// Global resource: one endpoint for every region. Each text is translated once and cached in the site's database.
+resource translator 'Microsoft.CognitiveServices/accounts@2024-10-01' = {
+  name: '${name}-translator-${suffix}'
+  location: 'global'
+  tags: tags
+  kind: 'TextTranslation'
+  sku: { name: translatorSku }
+  properties: { publicNetworkAccess: 'Enabled' }
+}
+
+resource translatorKey 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
+  parent: kv
+  name: 'translator-key'
+  properties: { value: translator.listKeys().key1 }
+}
+
 var registries = [ { server: acr.properties.loginServer, identity: identity.id } ]
 var kvUri = kv.properties.vaultUri
 var apiSecrets = [
@@ -337,6 +357,7 @@ var apiSecrets = [
   { name: 'mail-events-key', keyVaultUrl: '${kvUri}secrets/mail-events-key', identity: identity.id }
   { name: 'ai-platform-key', keyVaultUrl: '${kvUri}secrets/ai-platform-key', identity: identity.id }
   { name: 'ai-admin-key', keyVaultUrl: '${kvUri}secrets/ai-admin-key', identity: identity.id }
+  { name: 'translator-key', keyVaultUrl: '${kvUri}secrets/translator-key', identity: identity.id }
 ]
 var apiHost = '${name}-api.${caeDomain}'
 var memberHost = '${name}-app.${caeDomain}'
@@ -374,6 +395,7 @@ var apiEnv = [
   { name: 'AI_URL', value: whatboxAi.outputs.url }
   { name: 'AI_API_KEY', secretRef: 'ai-platform-key' }
   { name: 'AI_ADMIN_KEY', secretRef: 'ai-admin-key' }
+  { name: 'TRANSLATOR_KEY', secretRef: 'translator-key' }
 ]
 
 resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApps) {

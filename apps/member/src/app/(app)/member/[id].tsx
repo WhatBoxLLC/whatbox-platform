@@ -1,4 +1,4 @@
-import { agesLabel, ApiError, COUPLE_MIXES, coupleLabel, GENDERS, type MemberProfile, type PhotoView } from '@whatbox/core';
+import { agesLabel, ApiError, COUPLE_MIXES, coupleLabel, GENDERS, type MemberProfile, type PhotoView, type Translation } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
@@ -6,6 +6,8 @@ import { awayLabel } from '../../../lib/distance';
 import { useSession } from '../../../lib/session';
 import { IdBadge } from '../../../ui/IdCheck';
 import { Badge, Btn, Card, Chip, ErrorText, Field, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide } from '../../../ui/kit';
+import { PhotoArrows, PhotoViewer, useArrowKeys, useSwipe, viewablePhotos } from '../../../ui/PhotoViewer';
+import { Translatable } from '../../../ui/Translatable';
 
 export default function ProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -19,6 +21,15 @@ export default function ProfileScreen() {
   const [reportPhoto, setReportPhoto] = useState<PhotoView | null>(null);
   const [reason, setReason] = useState('');
   const [note, setNote] = useState<string | null>(null);
+  const [full, setFull] = useState<PhotoView | null>(null);
+
+  // < > cycle through every photo this member may see: main, public, then private ones shared with them.
+  // Locked, explicit-filtered and app-safe stand-ins never come up.
+  const cycle = p ? viewablePhotos([p.mainPhoto, ...p.publicPhotos, ...p.privatePhotos]) : [];
+  const at = cycle.findIndex((x) => x.id === big?.id);
+  const step = (d: number) => { if (cycle.length > 1) setBig(cycle[at < 0 ? 0 : (at + d + cycle.length) % cycle.length]); };
+  useArrowKeys(!!p && !full && !safety, () => step(-1), () => step(1));
+  const swipe = useSwipe(() => step(-1), () => step(1));
 
   const load = useCallback(async () => {
     try { const r = id === 'me' ? await api.previewProfile() : await api.profile(id); setP(r); setBig(r.mainPhoto); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not load.'); }
@@ -62,9 +73,15 @@ export default function ProfileScreen() {
 
         <View style={{ flexDirection: wide ? 'row' : 'column', gap: 32, marginTop: 8, alignItems: 'flex-start' }}>
           <View style={{ flex: 1, width: '100%', gap: 14 }}>
-            <PhotoTile photo={big} radius={22} style={{ height: wide ? 520 : 400 }} silhouette="80%">
-              {big?.id === p.mainPhoto?.id ? <View style={{ position: 'absolute', left: 16, top: 16 }}><Badge label="Main photo" tone="online" /></View> : null}
-            </PhotoTile>
+            <View {...swipe}>
+              <Pressable onPress={() => big && !big.placeholder && setFull(big)} disabled={!big || !!big.placeholder} accessibilityRole="button" accessibilityLabel="View photo full size">
+                <PhotoTile photo={big} radius={22} style={{ height: wide ? 520 : 400 }} silhouette="80%">
+                  {big?.id === p.mainPhoto?.id ? <View style={{ position: 'absolute', left: 16, top: 16 }}><Badge label="Main photo" tone="online" /></View> : null}
+                  {big && p.privatePhotos.some((x) => x.id === big.id) ? <View style={{ position: 'absolute', left: 16, top: 16 }}><Badge label="Private photo" tone="accent" /></View> : null}
+                </PhotoTile>
+              </Pressable>
+              <PhotoArrows index={Math.max(0, at)} count={cycle.length} onPrev={() => step(-1)} onNext={() => step(1)} />
+            </View>
             {!preview && big && !big.placeholder ? (
               <Pressable accessibilityRole="button" onPress={() => { setReportPhoto(big); setReason(''); setSafety(true); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-end', minHeight: 36 }}>
                 <Icon name="flag" size={15} color={t.sub} />
@@ -107,7 +124,7 @@ export default function ProfileScreen() {
                 <View style={{ flexDirection: 'row', gap: 8 }}>
                   {p.privatePhotos.map((ph) => (
                     <Pressable key={ph.id} disabled={!!ph.placeholder} onPress={() => setBig(ph)} style={{ flex: 1, aspectRatio: 1, maxWidth: 90 }}>
-                      <PhotoTile photo={ph} style={{ flex: 1 }} />
+                      <PhotoTile photo={ph} style={{ flex: 1, borderWidth: big?.id === ph.id ? 3 : 0, borderColor: t.accent }} />
                     </Pressable>
                   ))}
                 </View>
@@ -191,7 +208,9 @@ export default function ProfileScreen() {
 
             <Card>
               <H size={18} level={2} style={{ marginBottom: 8 }}>About me</H>
-              <Txt>{p.about || `${p.displayName} hasn't written anything yet.`}</Txt>
+              <Translatable text={p.about} lang={p.aboutLang} load={() => api.translate({ memberId: p.id, field: 'about' })}>
+                {(about) => <Txt>{about || `${p.displayName} hasn't written anything yet.`}</Txt>}
+              </Translatable>
             </Card>
 
             {p.details.length || lookingFor ? (
@@ -199,7 +218,7 @@ export default function ProfileScreen() {
                 <H size={18} level={2} style={{ marginBottom: 14 }}>Details</H>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 14 }}>
                   {lookingFor ? <Detail label="Looking for" value={lookingFor} /> : null}
-                  {p.details.map((d) => <Detail key={d.key} label={d.label} value={d.value} />)}
+                  {p.details.map((d) => <Detail key={d.key} label={d.label} value={d.value} lang={d.lang} load={() => api.translate({ memberId: p.id, field: d.key })} />)}
                 </View>
               </Card>
             ) : null}
@@ -210,7 +229,7 @@ export default function ProfileScreen() {
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 14 }}>
                   <Detail label="Age" value={String(who.age)} />
                   <Detail label="Gender" value={GENDERS.find((g) => g.value === who.gender)?.label ?? who.gender} />
-                  {who.details.map((d) => <Detail key={d.key} label={d.label} value={d.value} />)}
+                  {who.details.map((d) => <Detail key={d.key} label={d.label} value={d.value} lang={d.lang} load={() => api.translate({ memberId: p.id, field: (i === 1 ? 'partner.' : '') + d.key })} />)}
                 </View>
               </Card>
             ))}
@@ -243,15 +262,17 @@ export default function ProfileScreen() {
           </View>
         </View>
       </View>
+      <PhotoViewer photo={full} photos={cycle} onChange={setBig} onClose={() => setFull(null)} />
     </ScrollView>
   );
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
+function Detail({ label, value, lang, load }: { label: string; value: string; lang?: string; load?: () => Promise<Translation> }) {
+  // A long answer in another language takes the full width, with its own "See translation".
   return (
-    <View style={{ width: '50%', paddingRight: 12 }}>
+    <View style={{ width: lang ? '100%' : '50%', paddingRight: 12 }}>
       <Txt sub size={13}>{label}</Txt>
-      <Txt bold>{value}</Txt>
+      {lang && load ? <Translatable text={value} lang={lang} load={load}>{(v) => <Txt bold>{v}</Txt>}</Translatable> : <Txt bold>{value}</Txt>}
     </View>
   );
 }

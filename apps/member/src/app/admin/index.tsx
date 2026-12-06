@@ -4,7 +4,7 @@ import {
   ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
-  type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
+  type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse, languageName, type Translation,
 } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -14,10 +14,12 @@ import { adminApi, IS_PREVIEW } from '../../lib/backend';
 import { storage } from '../../lib/storage';
 import { PlatformPanel, WhatBoxAiPanel } from '../../ui/PlatformPanel';
 import { AuditList } from '../../ui/AuditList';
+import { PhotoViewer } from '../../ui/PhotoViewer';
 import { TeachAiForm, TeachAiPage, type TeachTarget } from '../../ui/TeachAi';
 import { NewsList } from '../../ui/HomeExtras';
 import { NetworkDashboardView, SiteDashboardView, type OpenConversation } from '../../ui/Dashboard';
 import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
+import { Translatable } from '../../ui/Translatable';
 import {
   Avatar, Badge, Btn, Card, Check, Chip, ChipPicker, ErrorText, Field, fonts, H, Icon, Loading, Notice, PhotoTile,
   relTime, Segmented, ThemeOverrideProvider, Toggle, Txt, useTheme, useWide, type IconName,
@@ -308,16 +310,24 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
   const [suspendFor, setSuspendFor] = useState<string | null>(null);
   const [nicheRun, setNicheRun] = useState<{ busy: boolean; note?: string }>({ busy: false });
   const [openId, setOpenId] = useState<string | null>(null);
-  // Possible scammers can run into the hundreds after the old-site check, so they get their own view by confidence
+  // Every item has a risk level, so the whole queue can be narrowed to High, Medium or Low.
+  // Possible scammers at the chosen level can also be decided all at once (they run into the hundreds after the old-site check).
   const [bucket, setBucket] = useState<'' | Bucket>('');
+  const [levels, setLevels] = useState<Record<Bucket, number> | null>(null);
   const [buckets, setBuckets] = useState<Record<Bucket | 'unsorted', number> | null>(null);
   const load = useCallback(() => {
     setItems(null);
-    api.moderation(siteId, status, bucket ? { kind: 'risk', confidence: bucket } : undefined).then(setItems);
+    api.moderation(siteId, status, bucket ? { level: bucket } : undefined).then(setItems);
+    api.moderationLevels(siteId).then(setLevels, () => setLevels(null));
     api.riskBuckets(siteId).then(setBuckets, () => setBuckets(null));
   }, [api, siteId, status, bucket]);
   useEffect(() => { load(); }, [load]);
   const decide = async (id: string, d: ModerationDecision, text?: string) => { await api.decide(siteId, id, d, text); load(); onChange(); };
+  // Suspending closes all of the member's waiting items on the server (a report counts as acted on), so just reload.
+  const suspendForm = (i: ModerationView) => (
+    <SuspendForm api={api} siteId={siteId} memberId={i.memberId} name={i.memberName} onCancel={() => setSuspendFor(null)}
+      onDone={(msg) => { setSuspendFor(null); setRecheck({ busy: false, note: `${msg} Their other waiting items were closed.` }); load(); onChange(); }} />
+  );
   const labels: Record<ModerationView['kind'], [string, string, string]> = {
     photo: ['Photo', 'Approve', 'Reject photo'],
     message: ['Held message', 'Release to recipient', 'Keep blocked'],
@@ -351,8 +361,14 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
         <Chip label="Waiting" selected={status === 'pending'} onPress={() => setStatus('pending')} />
         <Chip label="All" selected={status === 'all'} onPress={() => setStatus('all')} />
       </View>
-      {buckets && (buckets.high + buckets.medium + buckets.low + buckets.unsorted) > 0 ? (
-        <ScamBuckets api={api} siteId={siteId} buckets={buckets} bucket={bucket} setBucket={setBucket} onDone={() => { load(); onChange(); }} />
+      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <Txt sub size={14}>Risk:</Txt>
+        <Chip label={levels ? `All levels (${levels.high + levels.medium + levels.low})` : 'All levels'} selected={!bucket} onPress={() => setBucket('')} />
+        {(['high', 'medium', 'low'] as Bucket[]).map((b) => <Chip key={b} label={levels ? `${BUCKET_LABEL[b]} (${levels[b]})` : BUCKET_LABEL[b]} selected={bucket === b} onPress={() => setBucket(b)} />)}
+        {levels ? <Txt sub size={12}>Counts are items waiting.</Txt> : null}
+      </View>
+      {bucket && buckets && buckets[bucket] > 0 ? (
+        <ScamBuckets api={api} siteId={siteId} buckets={buckets} bucket={bucket} onDone={() => { load(); onChange(); }} />
       ) : null}
       {stale ? (
         <Notice tone="info" title={stale === 1 ? '1 "contact info" flag no longer holds up' : `${stale}${items && items.length >= 200 ? '+' : ''} "contact info" flags no longer hold up`}>
@@ -385,11 +401,18 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
               <Txt bold>{labels[i.kind][0]}</Txt>
               <Txt sub size={14}>{i.kind === 'report' || i.kind === 'member' ? 'about' : i.kind === 'email' ? 'for' : 'from'} {i.memberName} · {relTime(i.createdAt)}</Txt>
               {i.status !== 'pending' ? <Badge label={i.status} tone="dark" /> : null}
-              {i.kind === 'risk' && i.confidence ? <Badge label={`${BUCKET_LABEL[i.confidence]} confidence`} tone={i.confidence === 'high' ? 'alert' : i.confidence === 'medium' ? 'accent' : 'dark'} /> : null}
+              {i.level ? <Badge label={`${BUCKET_LABEL[i.level]} risk`} tone={i.level === 'high' ? 'alert' : i.level === 'medium' ? 'accent' : 'dark'} /> : null}
             </View>
             {i.messageBody ? <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Txt size={15}>"{i.messageBody}"</Txt></View> : null}
             {i.kind === 'profile' && i.profileText !== undefined
-              ? <ProfileTextReview item={i} onDecide={(d, text) => decide(i.id, d, text)} rejectLabel={labels.profile[2]} approveLabel={labels.profile[1]} />
+              ? (
+                <>
+                  <ProfileTextReview item={i} onProfile={() => setOpenId(i.memberId)} onDecide={(d, text) => decide(i.id, d, text)} rejectLabel={labels.profile[2]} approveLabel={labels.profile[1]} />
+                  {i.status !== 'pending' ? null : suspendFor === i.id ? suspendForm(i) : (
+                    <Btn size="sm" label="Suspend member…" kind="secondary" style={{ alignSelf: 'flex-start' }} onPress={() => setSuspendFor(i.id)} />
+                  )}
+                </>
+              )
               : i.kind === 'risk' ? (
                 <>
                   {/* what raised it (saved then), plus today's hints when they add something */}
@@ -397,11 +420,12 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                   <RiskNotes flags={(i.flags ?? []).filter((f) => !i.summary.includes(f.text))} />
                   <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>{i.reasons.map((r) => <Badge key={r} label={r} tone="accent" />)}</View>
                   {i.status === 'pending' ? (
-                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
-                      <Btn size="sm" label="See profile" kind="secondary" onPress={() => setOpenId(i.memberId)} />
-                      <Btn size="sm" label={labels.risk[1]} onPress={() => decide(i.id, 'approve')} />
-                      <Btn size="sm" label={labels.risk[2]} kind="danger" onPress={() => decide(i.id, 'reject')} />
-                    </View>
+                    <ActionRow
+                      left={<Btn size="sm" label="See profile" kind="secondary" onPress={() => setOpenId(i.memberId)} />}
+                      right={<>
+                        <Btn size="sm" label={labels.risk[2]} kind="danger" onPress={() => decide(i.id, 'reject')} />
+                        <Btn size="sm" label={labels.risk[1]} onPress={() => decide(i.id, 'approve')} />
+                      </>} />
                   ) : null}
                 </>
               ) : i.kind === 'takedown' && i.takedown ? (
@@ -419,10 +443,10 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                     onEnlarge={setBig} onProfile={setOpenId} onRemove={(photoId) => decide(i.id, 'remove_photo', photoId)} />
                   <Txt sub size={13}>Remove the content while you look into it. Anything showing someone under 18 must also be reported to the authorities (in the US, the NCMEC CyberTipline).</Txt>
                   {i.status === 'pending' ? (
-                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
-                      <Btn size="sm" label={labels.takedown[1]} onPress={() => decide(i.id, 'approve')} />
+                    <ActionRow right={<>
                       <Btn size="sm" label={labels.takedown[2]} kind="secondary" onPress={() => decide(i.id, 'reject')} />
-                    </View>
+                      <Btn size="sm" label={labels.takedown[1]} onPress={() => decide(i.id, 'approve')} />
+                    </>} />
                   ) : null}
                 </>
               ) : (
@@ -437,17 +461,21 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                       {i.signals.map((sig) => <Txt key={sig} size={14}>{sig}</Txt>)}
                     </View>
                   ) : null}
-                  {i.status === 'pending' && suspendFor === i.id ? (
-                    <SuspendForm api={api} siteId={siteId} memberId={i.memberId} name={i.memberName} onCancel={() => setSuspendFor(null)}
-                      onDone={async (msg) => { setSuspendFor(null); setRecheck({ busy: false, note: msg }); await decide(i.id, 'approve'); }} />
-                  ) : i.status === 'pending' && !i.photoGone ? (
-                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
-                      <Btn size="sm" label={i.kind === 'report' ? 'Suspend member…' : labels[i.kind][1]} kind={i.kind === 'report' ? 'danger' : 'primary'}
-                        onPress={() => (i.kind === 'report' ? setSuspendFor(i.id) : decide(i.id, 'approve'))} />
-                      {i.kind === 'report' && i.photoId ? <Btn size="sm" kind="secondary" label="Remove photo" onPress={() => decide(i.id, 'remove_photo')} /> : null}
-                      <Btn size="sm" label={labels[i.kind][2]} kind={i.kind === 'member' ? 'danger' : 'secondary'} onPress={() => decide(i.id, 'reject')} />
-                      <Btn size="sm" label="See profile" kind={i.kind === 'member' ? 'secondary' : 'ghost'} onPress={() => setOpenId(i.memberId)} />
-                    </View>
+                  {i.status === 'pending' && suspendFor === i.id ? suspendForm(i) : i.status === 'pending' && !i.photoGone ? (
+                    // See profile on the left; the stern choice, then the easy one, on the right (Jeff, Dec 4).
+                    <ActionRow
+                      left={i.memberId ? <>
+                        <Btn size="sm" label="See profile" kind="secondary" onPress={() => setOpenId(i.memberId)} />
+                        {i.kind === 'photo' || i.kind === 'message' ? <Btn size="sm" label="Suspend member…" kind="secondary" onPress={() => setSuspendFor(i.id)} /> : null}
+                      </> : null}
+                      right={i.kind === 'report' ? <>
+                        <Btn size="sm" label="Suspend member…" kind="danger" onPress={() => setSuspendFor(i.id)} />
+                        {i.photoId ? <Btn size="sm" kind="secondary" label="Remove photo" onPress={() => decide(i.id, 'remove_photo')} /> : null}
+                        <Btn size="sm" label={labels.report[2]} kind="secondary" onPress={() => decide(i.id, 'reject')} />
+                      </> : <>
+                        <Btn size="sm" label={labels[i.kind][2]} kind={i.kind === 'member' ? 'danger' : 'secondary'} onPress={() => decide(i.id, 'reject')} />
+                        <Btn size="sm" label={labels[i.kind][1]} onPress={() => decide(i.id, 'approve')} />
+                      </>} />
                   ) : i.kind === 'member' ? <Btn size="sm" label="See profile" kind="secondary" style={{ alignSelf: 'flex-start' }} onPress={() => setOpenId(i.memberId)} /> : null}
                 </>
               )}
@@ -456,7 +484,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
         </Card>
       ))}
       <PhotoLightbox photo={big} onClose={() => setBig(null)} />
-      <MemberProfilePanel api={api} siteId={siteId} memberId={openId} onClose={() => setOpenId(null)} onChanged={load} />
+      <MemberProfilePanel api={api} siteId={siteId} memberId={openId} onClose={() => setOpenId(null)} onChanged={() => { load(); onChange(); }} />
     </View>
   );
 }
@@ -469,17 +497,16 @@ const BUCKET_HELP: Record<Bucket, string> = {
   low: 'One sign on its own, e.g. only another country or only a random-looking username. Most likely to be honest members.',
 };
 
-/** Possible scammers grouped by how sure the scoring is, with one-click decisions for a whole group. */
-function ScamBuckets({ api, siteId, buckets, bucket, setBucket, onDone }: {
-  api: AdminApi; siteId: string; buckets: Record<Bucket | 'unsorted', number>; bucket: '' | Bucket; setBucket: (b: '' | Bucket) => void; onDone: () => void;
+/** One-click decisions for all possible scammers at the risk level picked at the top of Moderation. */
+function ScamBuckets({ api, siteId, buckets, bucket, onDone }: {
+  api: AdminApi; siteId: string; buckets: Record<Bucket | 'unsorted', number>; bucket: Bucket; onDone: () => void;
 }) {
   const [confirm, setConfirm] = useState<'approve' | 'reject' | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   useEffect(() => { setConfirm(null); }, [bucket]);
-  const n = bucket ? buckets[bucket] : 0;
+  const n = buckets[bucket];
   const run = async (d: 'approve' | 'reject') => {
-    if (!bucket) return;
     setBusy(true); setNote(null);
     try {
       const r = await api.bulkRisk(siteId, bucket, d, n);
@@ -490,30 +517,22 @@ function ScamBuckets({ api, siteId, buckets, bucket, setBucket, onDone }: {
   };
   return (
     <Card style={{ gap: 10 }}>
-      <Txt bold>Possible scammers: {buckets.high + buckets.medium + buckets.low + buckets.unsorted} waiting</Txt>
-      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-        <Chip label="Show everything" selected={!bucket} onPress={() => setBucket('')} />
-        {(['high', 'medium', 'low'] as Bucket[]).map((b) => <Chip key={b} label={`${BUCKET_LABEL[b]} (${buckets[b]})`} selected={bucket === b} onPress={() => setBucket(b)} />)}
-      </View>
-      {bucket ? (
-        <>
-          <Txt sub size={14}>{BUCKET_HELP[bucket]} Look through some of them first; the buttons act on all {n}.</Txt>
-          {n > 0 ? (
-            confirm ? (
-              <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <Txt size={15}>{confirm === 'approve' ? (n === 1 ? 'Mark this 1 as fine?' : `Mark all ${n} as fine?`) : `${n === 1 ? 'Suspend this 1 account' : `Suspend all ${n} accounts`}? They can't sign in until reinstated.`}</Txt>
-                <Btn size="sm" kind={confirm === 'reject' ? 'danger' : 'primary'} busy={busy} label={confirm === 'approve' ? `Yes, all ${n} look fine` : `Yes, suspend ${n}`} onPress={() => run(confirm)} />
-                <Btn size="sm" kind="secondary" label="Cancel" onPress={() => setConfirm(null)} />
-              </View>
-            ) : (
-              <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-                <Btn size="sm" label={`All ${n} look fine`} onPress={() => setConfirm('approve')} />
-                <Btn size="sm" kind="danger" label={`Suspend all ${n}`} onPress={() => setConfirm('reject')} />
-              </View>
-            )
-          ) : null}
-        </>
-      ) : <Txt sub size={14}>Pick a group to see only those members and decide them together.</Txt>}
+      <Txt bold>{BUCKET_LABEL[bucket]}-risk possible scammers: {n} waiting</Txt>
+      <Txt sub size={14}>{BUCKET_HELP[bucket]} Look through some of them first; the buttons act on all {n} possible scammers at this level, not on other kinds of items.</Txt>
+      {n > 0 ? (
+        confirm ? (
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Txt size={15}>{confirm === 'approve' ? (n === 1 ? 'Mark this 1 as fine?' : `Mark all ${n} as fine?`) : `${n === 1 ? 'Suspend this 1 account' : `Suspend all ${n} accounts`}? They can't sign in until reinstated.`}</Txt>
+            <Btn size="sm" kind={confirm === 'reject' ? 'danger' : 'primary'} busy={busy} label={confirm === 'approve' ? `Yes, all ${n} look fine` : `Yes, suspend ${n}`} onPress={() => run(confirm)} />
+            <Btn size="sm" kind="secondary" label="Cancel" onPress={() => setConfirm(null)} />
+          </View>
+        ) : (
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <Btn size="sm" label={`All ${n} look fine`} onPress={() => setConfirm('approve')} />
+            <Btn size="sm" kind="danger" label={`Suspend all ${n}`} onPress={() => setConfirm('reject')} />
+          </View>
+        )
+      ) : null}
       {note ? <Notice tone={note.tone} icon={note.tone === 'success' ? 'check' : 'shield'}>{note.text}</Notice> : null}
     </Card>
   );
@@ -522,6 +541,7 @@ function ScamBuckets({ api, siteId, buckets, bucket, setBucket, onDone }: {
 const RISK_BADGE: Record<RiskFlag['code'], string> = {
   country_mismatch: 'Location mismatch', scam_hub: 'Scam-hub country', shared_signup: 'Shared sign-up address', random_name: 'Random username', tor: 'Tor', hosting: 'VPN or hosting', dropped_i: 'Dropped "I"', spelling: 'British spelling', scam_phrases: 'Scam wording',
   pro_photos: 'All photos professional', some_pro_photos: 'Professional photos', outreach_burst: 'Mass liking', fake_pattern: 'Fake-profile pattern', photo_reused: 'Photo on another account', sexual_name: 'Sexual username', sexual_text: 'Sexual wording',
+  impossible_height: 'Impossible height', rare_height: 'Extremely rare height',
 };
 
 /** Hints from where a member signs in. They are for a person to judge; nothing is blocked automatically. */
@@ -560,8 +580,18 @@ function Highlighted({ text, matches }: { text: string; matches: ContactMatch[] 
 
 const COLLAPSE_AT = 600;
 
-function ProfileTextReview({ item, onDecide, approveLabel, rejectLabel }: {
-  item: ModerationView; onDecide: (d: ModerationDecision, text?: string) => Promise<void>; approveLabel: string; rejectLabel: string;
+/** Moderation buttons: looking (See profile) on the far left, decisions on the far right, so a fast click can't hit the wrong one. */
+function ActionRow({ left, right }: { left?: ReactNode; right: ReactNode }) {
+  return (
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16, marginTop: 6, flexWrap: 'wrap' }}>
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', flexShrink: 1 }}>{left}</View>
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginLeft: 'auto', flexShrink: 1, justifyContent: 'flex-end' }}>{right}</View>
+    </View>
+  );
+}
+
+function ProfileTextReview({ item, onDecide, onProfile, approveLabel, rejectLabel }: {
+  item: ModerationView; onDecide: (d: ModerationDecision, text?: string) => Promise<void>; onProfile?: () => void; approveLabel: string; rejectLabel: string;
 }) {
   const t = useTheme();
   const text = item.profileText ?? '';
@@ -628,30 +658,24 @@ function ProfileTextReview({ item, onDecide, approveLabel, rejectLabel }: {
       ) : null}
       <ErrorText error={error} />
       {pending ? (
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
-          <Btn size="sm" label={approveLabel} busy={busy} onPress={() => run('approve')} />
-          {matches.length ? <Btn size="sm" kind="secondary" label="Remove only the contact info" onPress={() => run('redact')} /> : null}
-          <Btn size="sm" kind="secondary" label="Edit text" onPress={() => { setDraft(text); setError(null); }} />
-          <Btn size="sm" kind="ghost" label={rejectLabel} onPress={() => run('reject')} />
-        </View>
+        <ActionRow
+          left={<>
+            {onProfile ? <Btn size="sm" kind="secondary" label="See profile" onPress={onProfile} /> : null}
+            {matches.length ? <Btn size="sm" kind="secondary" label="Remove only the contact info" onPress={() => run('redact')} /> : null}
+            <Btn size="sm" kind="secondary" label="Edit text" onPress={() => { setDraft(text); setError(null); }} />
+          </>}
+          right={<>
+            <Btn size="sm" kind="danger" label={rejectLabel} onPress={() => run('reject')} />
+            <Btn size="sm" label={approveLabel} busy={busy} onPress={() => run('approve')} />
+          </>} />
       ) : null}
     </View>
   );
 }
 
-function PhotoLightbox({ photo, onClose }: { photo: PhotoView | null; onClose: () => void }) {
-  return (
-    <Modal visible={!!photo} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable onPress={onClose} accessibilityLabel="Close photo" style={{ flex: 1, backgroundColor: 'rgba(10,14,13,0.88)', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-        {photo?.url
-          ? <Image source={{ uri: photo.url }} resizeMode="contain" style={{ width: '100%', height: '100%', maxWidth: 1100 }} accessibilityIgnoresInvertColors />
-          : photo ? <PhotoTile photo={photo} style={{ width: 320, height: 320 }} /> : null}
-        <View style={{ position: 'absolute', top: 18, right: 18, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center' }}>
-          <Icon name="x" color="#1C2321" />
-        </View>
-      </Pressable>
-    </Modal>
-  );
+/** Full-size photo; with `photos`, < > (and swipe / arrow keys) step through all of them. */
+function PhotoLightbox({ photo, photos, caption, onClose }: { photo: PhotoView | null; photos?: PhotoView[]; caption?: (p: PhotoView) => string; onClose: () => void }) {
+  return <PhotoViewer photo={photo} photos={photos} caption={caption} onClose={onClose} />;
 }
 
 /** Everything taught to WhatBox AI on this site; a member's name opens their profile. */
@@ -956,13 +980,22 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                 ) : null}
                 <View style={{ gap: 6 }}>
                   <Txt bold>About me</Txt>
-                  {p.about ? <Highlighted text={p.about} matches={findContactInfo(p.about)} /> : <Txt sub size={15}>Empty.</Txt>}
+                  {p.about ? (
+                    <Translatable text={p.about} lang={data.aboutLang} load={() => api.translate(siteId, { memberId: data.profile.id, field: 'about' })}>
+                      {(text) => <Highlighted text={text} matches={findContactInfo(text)} />}
+                    </Translatable>
+                  ) : <Txt sub size={15}>Empty.</Txt>}
+                  {data.aboutLang ? <Txt sub size={13}>{`Written in ${languageName(data.aboutLang)}. Checks and flags always use the original words.`}</Txt> : null}
                 </View>
                 {data.answers.length ? (
                   <View style={{ gap: 4 }}>
                     <Txt bold>Profile answers</Txt>
                     {data.answers.map((d) => (
-                      <Txt key={d.key} size={15}><Text style={{ color: t.sub }}>{d.label}: </Text>{d.value}{d.hidden ? <Text style={{ color: t.sub, fontSize: 13 }}>  (not shown on profile)</Text> : null}</Txt>
+                      <View key={d.key}>
+                        <Translatable text={d.value} lang={d.lang} load={() => api.translate(siteId, { memberId: data.profile.id, field: d.key })}>
+                          {(value) => <Txt size={15}><Text style={{ color: t.sub }}>{d.label}: </Text>{value}{d.hidden ? <Text style={{ color: t.sub, fontSize: 13 }}>  (not shown on profile)</Text> : null}</Txt>}
+                        </Translatable>
+                      </View>
                     ))}
                   </View>
                 ) : null}
@@ -994,7 +1027,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
           </ScrollView>
         </View>
       </View>
-      <PhotoLightbox photo={big} onClose={() => setBig(null)} />
+      <PhotoLightbox photo={big} photos={data?.photos} caption={photoStatus} onClose={() => setBig(null)} />
     </Modal>
   );
 }
@@ -1112,7 +1145,7 @@ function MessageReview({ api, siteId, memberId, name, onTeach }: { api: AdminApi
       {open ? (
         <>
           <Pressable onPress={() => setOpen(null)} accessibilityRole="button"><Txt bold size={14} color={t.accent}>← All conversations</Txt></Pressable>
-          {!msgs ? <Loading /> : <Thread msgs={msgs} memberId={memberId} name={name} otherName={open.otherName} onTeach={onTeach} />}
+          {!msgs ? <Loading /> : <Thread msgs={msgs} memberId={memberId} name={name} otherName={open.otherName} onTeach={onTeach} translate={(id) => api.translate(siteId, { messageId: id })} />}
         </>
       ) : !rows ? <Loading /> : rows.length === 0 ? <Txt sub size={14}>No messages.</Txt> : rows.map((r) => (
         <Pressable key={r.otherId} onPress={() => setOpen(r)} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, borderTopWidth: 1, borderColor: t.line }}>
@@ -1129,7 +1162,7 @@ function MessageReview({ api, siteId, memberId, name, onTeach }: { api: AdminApi
 }
 
 /** Message bubbles of one conversation, oldest first: flags, held messages and contact info highlighted. */
-function Thread({ msgs, memberId, name, otherName, onTeach }: { msgs: AdminMessageRow[]; memberId: string; name: string; otherName: string; onTeach?: (m: AdminMessageRow) => void }) {
+function Thread({ msgs, memberId, name, otherName, onTeach, translate }: { msgs: AdminMessageRow[]; memberId: string; name: string; otherName: string; onTeach?: (m: AdminMessageRow) => void; translate: (messageId: string) => Promise<Translation> }) {
   const t = useTheme();
   if (!msgs.length) return <Txt sub size={14}>No messages.</Txt>;
   return (
@@ -1141,7 +1174,9 @@ function Thread({ msgs, memberId, name, otherName, onTeach }: { msgs: AdminMessa
           <View key={m.id} style={{ alignSelf: mine ? 'flex-start' : 'flex-end', maxWidth: '85%', gap: 2 }}>
             <View style={{ backgroundColor: mine ? '#FFF4E5' : t.surface, borderRadius: 12, padding: 10, borderWidth: m.flags.length ? 1.5 : 1, borderColor: m.flags.length ? t.alert : t.line }}>
               <Txt sub size={12}>{mine ? name : otherName} · {new Date(m.at).toLocaleString()}</Txt>
-              <Highlighted text={m.body} matches={contact} />
+              <Translatable text={m.body} lang={m.lang} load={() => translate(m.id)}>
+                {(text) => <Highlighted text={text} matches={text === m.body ? contact : findContactInfo(text)} />}
+              </Translatable>
             </View>
             {m.held || m.flags.length || (mine && onTeach) ? (
               <View style={{ flexDirection: 'row', gap: 4, flexWrap: 'wrap', alignItems: 'center', alignSelf: mine ? 'flex-start' : 'flex-end' }}>
@@ -1197,7 +1232,7 @@ function ConversationPanel({ api, convo, onClose, onOpenMember }: { api: AdminAp
           <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
             <Txt sub size={13}>Read-only, for safety reviews. Nothing is marked as read, and opening this conversation is recorded in the audit log.</Txt>
             <ErrorText error={error} />
-            {error ? null : !msgs ? <Loading /> : <Thread msgs={msgs} memberId={convo.fromId} name={convo.fromName} otherName={convo.toName} />}
+            {error ? null : !msgs ? <Loading /> : <Thread msgs={msgs} memberId={convo.fromId} name={convo.fromName} otherName={convo.toName} translate={(id) => api.translate(convo.siteId, { messageId: id })} />}
           </ScrollView>
         </View>
       </View>

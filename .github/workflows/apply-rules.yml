@@ -7,7 +7,7 @@ name: Apply moderation rules
 #   - photos waiting for review that pass WhatBox AI are approved; never-checked ones are checked now
 # Task score-photos (Dec 2026): professional-photo score + picture fingerprint for photos uploaded before the
 #   fake-profile checks, then members who now look fake go to the Possible scammer queue. Dry run shows the cost.
-# Task recheck-flags: re-runs today's possible-scammer hints (e.g. a new scam phrase) on every active member.
+# Task recheck-flags: re-runs today's possible-scammer hints (e.g. a new scam phrase, or impossible heights) on every active member.
 # Task niche (Dec 2026, DateALittle and HFriends): where the last 30 days of sign-ups came from, then the gawker and
 #   fetish rules over every member (hard rules suspend, the rest queue and limit). "ai" also scores each About me
 #   with WhatBox AI. Choose site datealittle or hfriends.
@@ -20,6 +20,9 @@ name: Apply moderation rules
 #   and not seen in the last day come off the site (soft delete, erased after 6 months, signing in brings them back).
 #   Housekeeping does this by itself for accounts that joined from Dec 5 2026; this handles the ones from before.
 #   "imported" also covers members imported from the old sites.
+# Task inactive-members (Dec 2026): active members who haven't used the site for 24+ months come off it (soft delete,
+#   erased 6 months later, signing in brings them back); their waiting queue items close. Paid/VIP kept; on DateALittle
+#   members who state dwarfism or short stature and are 5'6" or shorter are kept; on HFriends, members who select a disability.
 # dry-run changes nothing and reports what would happen (counts only). Uses the import job's container.
 on:
   workflow_dispatch:
@@ -37,7 +40,7 @@ on:
       task:
         description: Which clean-up
         type: choice
-        options: [rules, score-photos, niche, check-content, member-dates, no-about]
+        options: [rules, score-photos, niche, check-content, member-dates, recheck-flags, inactive-members, no-about]
         default: rules
       mode:
         description: What to do
@@ -50,6 +53,10 @@ on:
         default: true
       ai:
         description: "Task niche: also score each About me with WhatBox AI"
+        type: boolean
+        default: false
+      remove_no_height:
+        description: "Task inactive-members: also remove those who state dwarfism or short stature but gave no height"
         type: boolean
         default: false
       recheck:
@@ -84,6 +91,7 @@ jobs:
       AI: ${{ inputs.ai }}
       RECHECK: ${{ inputs.recheck }}
       IMPORTED: ${{ inputs.imported }}
+      REMOVE_NO_HEIGHT: ${{ inputs.remove_no_height }}
     steps:
       - uses: azure/login@v2
         with:
@@ -109,6 +117,8 @@ jobs:
             args=("$TASK" --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = check-content ]; then
             args=(check-content --site "$SITE" --recheck "$RECHECK" --report-blob "$report")
+          elif [ "$TASK" = inactive-members ]; then
+            args=(inactive-members --site "$SITE" --months 24 --remove-no-height "$REMOVE_NO_HEIGHT" --report-blob "$report")
           elif [ "$TASK" = member-dates ]; then
             args=(member-dates --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = no-about ]; then

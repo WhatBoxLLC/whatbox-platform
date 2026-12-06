@@ -12,6 +12,7 @@ import { Btn, ChipPicker, ErrorText, Eyebrow, Field, H, Notice, Txt } from '../u
 import { PhotoManager } from '../ui/PhotoManager';
 import { LocationPicker, type PickedLocation } from '../ui/LocationPicker';
 import { AboutField, ABOUT_SHORT_ERROR, aboutShort } from '../ui/AboutField';
+import { deviceLanguage, LanguagePicker } from '../ui/LanguagePicker';
 
 const DISTANCES: { label: string; value: number | null }[] = [
   { label: '10 mi / 15 km', value: 10 }, { label: '25 mi / 40 km', value: 25 }, { label: '50 mi / 80 km', value: 50 }, { label: '100 mi / 160 km', value: 100 }, { label: 'Anywhere', value: null },
@@ -34,6 +35,7 @@ export default function Onboarding() {
   const [ageMin, setAgeMin] = useState('');
   const [ageMax, setAgeMax] = useState('');
   const [miles, setMiles] = useState<number | null>(50);
+  const [languages, setLanguages] = useState<string[]>(() => me?.member.languages?.length ? me.member.languages : [deviceLanguage()]);
   const [fields, setFields] = useState<Member['fields']>(me?.member.fields ?? {});
   const [about, setAbout] = useState(me?.member.about ?? '');
   // Couple sites only
@@ -88,6 +90,7 @@ export default function Onboarding() {
           <LocationPicker onChange={setLoc} />
           <ChipPicker label="How far away?" options={DISTANCES.map((d) => d.label)} value={DISTANCES.find((d) => d.value === miles)?.label} onChange={(l: string) => setMiles(DISTANCES.find((d) => d.label === l)!.value)} />
           <Txt sub size={13} style={{ marginTop: -8 }}>Browse and Discover start from these choices. You can change them any time.</Txt>
+          <LanguagePicker value={languages} onChange={setLanguages} />
           <ErrorText error={error} />
           <Btn label="Continue" size="lg" busy={busy} onPress={() => {
             if (!gender || !(seeking.length || (site.couples && seekingCouples.length))) { setError('Choose who you are and who you want to meet.'); return; }
@@ -95,7 +98,7 @@ export default function Onboarding() {
             if (!loc) { setError('Tell us where you live so we can show people near you.'); return; }
             const [dMin, dMax] = defaultAges(year);
             const couple = site.couples ? { kind, seekingCouples, ...(kind === 'couple' ? { partner: partnerPatch(partner) } : {}) } : {};
-            save(3, { displayName: name, birthYear: Number(year), gender, seeking, ...couple, location: loc.input, ageMin: Number(ageMin) || dMin, ageMax: Number(ageMax) || dMax, maxMiles: miles });
+            save(3, { displayName: name, birthYear: Number(year), gender, seeking, ...couple, location: loc.input, ageMin: Number(ageMin) || dMin, ageMax: Number(ageMax) || dMax, maxMiles: miles, languages });
           }} />
         </View>
       ) : null}

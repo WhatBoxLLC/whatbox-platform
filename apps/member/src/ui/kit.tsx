@@ -340,7 +340,7 @@ export function ErrorText({ error }: { error: string | null | undefined }) {
 export function Segmented<T extends string>({ options, value, onChange }: { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void }) {
   const t = useTheme();
   return (
-    <View role="tablist" style={{ flexDirection: 'row', backgroundColor: '#EAE4DB', padding: 5, borderRadius: 999, gap: 6 }}>
+    <View role="tablist" style={{ flexDirection: 'row', flexWrap: 'wrap', backgroundColor: '#EAE4DB', padding: 5, borderRadius: 26, gap: 6 }}>
       {options.map((o) => {
         const on = o.value === value;
         return (

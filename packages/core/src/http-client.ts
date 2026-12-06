@@ -152,6 +152,7 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     discover: () => req('GET', '/v1/discover'),
     block: (id, on) => req(on ? 'POST' : 'DELETE', `/v1/members/${id}/block`),
     report: (id, reason, about) => req('POST', `/v1/members/${id}/report`, { reason, ...about }),
+    translate: (ref) => req('POST', '/v1/translate', ref),
     activity: (kind) => req('GET', '/v1/activity/' + kind),
     subscribe: (onEvent) => {
       if (typeof XMLHttpRequest === 'undefined' || !token) return () => {};
@@ -189,7 +190,8 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     dashboard: (id, days) => req('GET', s(id) + '/dashboard?days=' + days),
     dashboardAll: (days) => req('GET', '/v1/admin/dashboard?days=' + days),
     dashboardDetail: (id, metric, from, to) => req('GET', s(id) + '/dashboard/detail?metric=' + metric + '&from=' + from + (to ? '&to=' + to : '')),
-    moderation: (id, status, o) => req('GET', s(id) + '/moderation?status=' + status + (o?.kind ? '&kind=' + encodeURIComponent(o.kind) : '') + (o?.confidence ? '&confidence=' + encodeURIComponent(o.confidence) : '')),
+    moderation: (id, status, o) => req('GET', s(id) + '/moderation?status=' + status + (o?.kind ? '&kind=' + encodeURIComponent(o.kind) : '') + (o?.confidence ? '&confidence=' + encodeURIComponent(o.confidence) : '') + (o?.level ? '&level=' + encodeURIComponent(o.level) : '')),
+    moderationLevels: (id) => req('GET', s(id) + '/moderation-levels'),
     riskBuckets: (id) => req('GET', s(id) + '/moderation-risk'),
     bulkRisk: (id, confidence, decision, expected) => req('POST', s(id) + '/moderation-risk', { confidence, decision, expected }),
     decide: (id, item, decision, text) => req('POST', s(id) + '/moderation/' + item, { decision, text }),
@@ -212,6 +214,7 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     memberConversations: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/conversations'),
     memberLikes: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/likes'),
     memberConversation: (id, m, o) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/conversations/' + encodeURIComponent(o)),
+    translate: (id, ref) => req('POST', s(id) + '/translate', ref),
     setMemberTier: (id, m, tier) => req('PATCH', s(id) + '/members/' + m + '/tier', { tier }),
     memberIdCheck: (id, m, action) => req('POST', s(id) + '/members/' + m + '/id-check', { action }),
     updateMemberBasics: (id, m, p) => req('PATCH', s(id) + '/members/' + encodeURIComponent(m) + '/basics', p),

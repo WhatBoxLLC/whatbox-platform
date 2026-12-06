@@ -318,6 +318,11 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
   }, [api, siteId, status, bucket]);
   useEffect(() => { load(); }, [load]);
   const decide = async (id: string, d: ModerationDecision, text?: string) => { await api.decide(siteId, id, d, text); load(); onChange(); };
+  // Suspending closes all of the member's waiting items on the server (a report counts as acted on), so just reload.
+  const suspendForm = (i: ModerationView) => (
+    <SuspendForm api={api} siteId={siteId} memberId={i.memberId} name={i.memberName} onCancel={() => setSuspendFor(null)}
+      onDone={(msg) => { setSuspendFor(null); setRecheck({ busy: false, note: `${msg} Their other waiting items were closed.` }); load(); onChange(); }} />
+  );
   const labels: Record<ModerationView['kind'], [string, string, string]> = {
     photo: ['Photo', 'Approve', 'Reject photo'],
     message: ['Held message', 'Release to recipient', 'Keep blocked'],
@@ -389,7 +394,17 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
             </View>
             {i.messageBody ? <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Txt size={15}>"{i.messageBody}"</Txt></View> : null}
             {i.kind === 'profile' && i.profileText !== undefined
-              ? <ProfileTextReview item={i} onDecide={(d, text) => decide(i.id, d, text)} rejectLabel={labels.profile[2]} approveLabel={labels.profile[1]} />
+              ? (
+                <>
+                  <ProfileTextReview item={i} onDecide={(d, text) => decide(i.id, d, text)} rejectLabel={labels.profile[2]} approveLabel={labels.profile[1]} />
+                  {i.status !== 'pending' ? null : suspendFor === i.id ? suspendForm(i) : (
+                    <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                      <Btn size="sm" label="Suspend member…" kind="secondary" onPress={() => setSuspendFor(i.id)} />
+                      <Btn size="sm" label="See profile" kind="ghost" onPress={() => setOpenId(i.memberId)} />
+                    </View>
+                  )}
+                </>
+              )
               : i.kind === 'risk' ? (
                 <>
                   {/* what raised it (saved then), plus today's hints when they add something */}
@@ -437,15 +452,13 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                       {i.signals.map((sig) => <Txt key={sig} size={14}>{sig}</Txt>)}
                     </View>
                   ) : null}
-                  {i.status === 'pending' && suspendFor === i.id ? (
-                    <SuspendForm api={api} siteId={siteId} memberId={i.memberId} name={i.memberName} onCancel={() => setSuspendFor(null)}
-                      onDone={async (msg) => { setSuspendFor(null); setRecheck({ busy: false, note: msg }); await decide(i.id, 'approve'); }} />
-                  ) : i.status === 'pending' && !i.photoGone ? (
+                  {i.status === 'pending' && suspendFor === i.id ? suspendForm(i) : i.status === 'pending' && !i.photoGone ? (
                     <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
                       <Btn size="sm" label={i.kind === 'report' ? 'Suspend member…' : labels[i.kind][1]} kind={i.kind === 'report' ? 'danger' : 'primary'}
                         onPress={() => (i.kind === 'report' ? setSuspendFor(i.id) : decide(i.id, 'approve'))} />
                       {i.kind === 'report' && i.photoId ? <Btn size="sm" kind="secondary" label="Remove photo" onPress={() => decide(i.id, 'remove_photo')} /> : null}
                       <Btn size="sm" label={labels[i.kind][2]} kind={i.kind === 'member' ? 'danger' : 'secondary'} onPress={() => decide(i.id, 'reject')} />
+                      {i.kind === 'photo' || i.kind === 'message' ? <Btn size="sm" label="Suspend member…" kind="secondary" onPress={() => setSuspendFor(i.id)} /> : null}
                       <Btn size="sm" label="See profile" kind={i.kind === 'member' ? 'secondary' : 'ghost'} onPress={() => setOpenId(i.memberId)} />
                     </View>
                   ) : i.kind === 'member' ? <Btn size="sm" label="See profile" kind="secondary" style={{ alignSelf: 'flex-start' }} onPress={() => setOpenId(i.memberId)} /> : null}
@@ -456,7 +469,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
         </Card>
       ))}
       <PhotoLightbox photo={big} onClose={() => setBig(null)} />
-      <MemberProfilePanel api={api} siteId={siteId} memberId={openId} onClose={() => setOpenId(null)} onChanged={load} />
+      <MemberProfilePanel api={api} siteId={siteId} memberId={openId} onClose={() => setOpenId(null)} onChanged={() => { load(); onChange(); }} />
     </View>
   );
 }

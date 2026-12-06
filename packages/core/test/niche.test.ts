@@ -88,7 +88,7 @@ test('older site definitions are upgraded, keeping options an admin added', () =
   assert.equal(upgradeNicheFields(sites()[0]), false);
 });
 
-async function dalMember(mp: Awaited<ReturnType<typeof createMemoryPlatform>>, email: string, fields: Record<string, any>, gender: any = 'man', about = '') {
+async function dalMember(mp: Awaited<ReturnType<typeof createMemoryPlatform>>, email: string, fields: Record<string, any>, gender: any = 'man', about = 'Easygoing, kind and always up for a good chat.') {
   const api = createLocalMemberApi(mp.platform, 'datealittle', 'web');
   const st = await api.startVerification('email', email);
   const { token } = await api.verify(st.challengeId, st.devCode!);

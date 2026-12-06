@@ -45,7 +45,7 @@ test('verification creates a session; wrong code is rejected', async () => {
   const me = await api.me();
   assert.equal(me.member.profileComplete, false);
   await assert.rejects(api.search({}), /Finish your profile/);
-  await api.updateMe({ displayName: 'Jordan', birthYear: 1990, gender: 'man', seeking: ['woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
+  await api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Jordan', birthYear: 1990, gender: 'man', seeking: ['woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
   const res = await api.search({});
   assert.ok(res.total > 0);
 });
@@ -458,7 +458,7 @@ test('isolation: ids and admin rights never cross sites', async () => {
   const h = createLocalMemberApi(mp.platform, 'hfriends', 'web');
   const st2 = await h.startVerification('email', 'someone.new@example.com');
   h.setToken((await h.verify(st2.challengeId, st2.devCode!)).token);
-  await h.updateMe({ displayName: 'Sam', birthYear: 1990, gender: 'man', seeking: ['woman'], postal: '80202' });
+  await h.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Sam', birthYear: 1990, gender: 'man', seeking: ['woman'], postal: '80202' });
   await assert.rejects(h.profile(afterhPerson.id), (e: ApiError) => e.status === 404);
   await assert.rejects(h.like(afterhPerson.id, true), (e: ApiError) => e.status === 404);
 
@@ -504,7 +504,7 @@ test('genders, multi-select status, exclusive choices and the Other caution', as
   a.setToken((await a.verify(s.challengeId, s.devCode!)).token);
   await assert.rejects(a.updateMe({ gender: 'robot' as any }), /listed options/);
   await assert.rejects(a.updateMe({ fields: { hsv_status: ['HSV-1', 'None'] } }), /can't be combined/);
-  await a.updateMe({ displayName: 'Riley', birthYear: 1988, gender: 'trans_mtf', seeking: ['man', 'trans_ftm'], postal: '80202', fields: { hsv_status: ['HSV-2', 'HPV', 'Other'] } });
+  await a.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Riley', birthYear: 1988, gender: 'trans_mtf', seeking: ['man', 'trans_ftm'], postal: '80202', fields: { hsv_status: ['HSV-2', 'HPV', 'Other'] } });
   const b = createLocalMemberApi(mp.platform, 'afterh', 'web');
   const t = await b.startVerification('email', DEMO_MEMBER_EMAIL);
   b.setToken((await b.verify(t.challengeId, t.devCode!)).token);
@@ -563,7 +563,7 @@ test('WhatBox AI: suggestive rating sticks; contact info holds the photo for rev
   const other = createLocalMemberApi(t.mp.platform, 'afterh', 'web');
   const s = await other.startVerification('email', 'viewer@example.com');
   other.setToken((await other.verify(s.challengeId, s.devCode!)).token);
-  await other.updateMe({ displayName: 'Viewer', birthYear: 1990, gender: 'woman', seeking: ['man'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
+  await other.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Viewer', birthYear: 1990, gender: 'woman', seeking: ['man'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
   const alexId = me.member.id;
   assert.ok(!(await other.profile(alexId)).publicPhotos.some((x) => x.id === p.id));
 
@@ -643,7 +643,7 @@ test('worldwide location: city search, postal, device position snapped to a town
   a.setToken((await a.verify(s.challengeId, s.devCode!)).token);
   const hits = await a.geoSearch('GB', 'lon');
   assert.equal(hits[0].name, 'London');
-  let me = await a.updateMe({ displayName: 'Sam', birthYear: 1990, gender: 'man', seeking: ['woman'], location: { country: 'GB', placeId: hits[0].id }, fields: { hsv_status: ['HSV-1'] } });
+  let me = await a.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Sam', birthYear: 1990, gender: 'man', seeking: ['woman'], location: { country: 'GB', placeId: hits[0].id }, fields: { hsv_status: ['HSV-1'] } });
   assert.equal(me.member.city, 'London');
   assert.equal(me.member.country, 'GB');
   assert.equal(me.member.unitsResolved, 'imperial');
@@ -691,7 +691,7 @@ test('preview my profile as others see it; private preferences hidden but still 
   const a = createLocalMemberApi(mp.platform, 'afterh', 'web');
   const s = await a.startVerification('email', 'private.prefs@example.com');
   a.setToken((await a.verify(s.challengeId, s.devCode!)).token);
-  await a.updateMe({ displayName: 'Quinn', birthYear: 1985, gender: 'woman', seeking: ['man'], ageMin: 35, ageMax: 50, postal: '80202', fields: { hsv_status: ['HSV-1'] } });
+  await a.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Quinn', birthYear: 1985, gender: 'woman', seeking: ['man'], ageMin: 35, ageMax: 50, postal: '80202', fields: { hsv_status: ['HSV-1'] } });
   let pv = await a.previewProfile();
   assert.equal(pv.preview, true);
   assert.deepEqual(pv.seeking, ['man']);
@@ -742,7 +742,7 @@ test('events: admins create and cancel, members RSVP, profiles show events only 
   const b = createLocalMemberApi(mp.platform, 'afterh', 'web');
   const t = await b.startVerification('email', 'events.viewer@example.com');
   b.setToken((await b.verify(t.challengeId, t.devCode!)).token);
-  await b.updateMe({ displayName: 'Viewer', birthYear: 1985, gender: 'woman', seeking: ['man'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
+  await b.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Viewer', birthYear: 1985, gender: 'woman', seeking: ['man'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
   const me = await a.me();
   v = await b.event(ev.id);
   assert.equal(v.goingCount, 1);
@@ -1030,12 +1030,12 @@ test('display name and birth year are locked once set; an admin can still fix th
   const st = await api.startVerification('email', 'locked.name@example.com');
   api.setToken((await api.verify(st.challengeId, st.devCode!)).token);
   // Before the profile is finished they can pick and re-pick.
-  await api.updateMe({ displayName: 'Jo' });
-  await api.updateMe({ displayName: 'Jordan', birthYear: 1990, gender: 'man', seeking: ['woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
+  await api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Jo' });
+  await api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Jordan', birthYear: 1990, gender: 'man', seeking: ['woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
   assert.equal((await api.me()).member.profileComplete, true);
   // Re-sending the same values (the profile form does) is fine.
-  await api.updateMe({ displayName: 'Jordan', birthYear: 1990, about: 'Hi there, I like long walks.' });
-  await assert.rejects(api.updateMe({ displayName: 'Someone Else' }), /can't be changed/);
+  await api.updateMe({ displayName: 'Jordan', birthYear: 1990, about: "Hi there, I like long walks." });
+  await assert.rejects(api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Someone Else' }), /can't be changed/);
   await assert.rejects(api.updateMe({ birthYear: 1995 }), /can't be changed/);
   const me = await api.me();
   assert.equal(me.member.displayName, 'Jordan');

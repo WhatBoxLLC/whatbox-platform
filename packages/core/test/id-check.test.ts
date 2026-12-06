@@ -15,7 +15,7 @@ async function setup() {
     const s = await api.startVerification('email', email);
     const v = await api.verify(s.challengeId, s.devCode!);
     api.setToken(v.token);
-    if (v.isNew) await api.updateMe({ displayName: name, birthYear, gender: 'woman', seeking: ['man', 'woman'], postal: '80202', fields: { hsv_status: ['HSV-2'] } });
+    if (v.isNew) await api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: name, birthYear, gender: 'woman', seeking: ['man', 'woman'], postal: '80202', fields: { hsv_status: ['HSV-2'] } });
     return { api, id: (await api.me()).member.id };
   };
   /** Starts a check and answers it the way the vendor's webhook would. */

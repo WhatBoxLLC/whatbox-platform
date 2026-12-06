@@ -37,7 +37,7 @@ test('a US profile signing in from Nigeria is flagged for review; the IP is not 
   api.setToken(token);
   // no flag before they say where they live
   assert.equal((await admin.moderation('site_afterh', 'pending')).filter((i) => i.kind === 'risk').length, 0);
-  await api.updateMe({ displayName: 'Brenda', birthYear: 1985, gender: 'woman', seeking: ['man'], location: { country: 'US', postal: '80202' }, fields: { hsv_status: ['HSV-1'] } });
+  await api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Brenda', birthYear: 1985, gender: 'woman', seeking: ['man'], location: { country: 'US', postal: '80202' }, fields: { hsv_status: ['HSV-1'] } });
   const items = (await admin.moderation('site_afterh', 'pending')).filter((i) => i.kind === 'risk');
   assert.equal(items.length, 1);
   assert.match(items[0].summary, /Signs in from Nigeria, but their profile says United States/);
@@ -79,7 +79,7 @@ test('a member who has signed in from home is not flagged when travelling; Tor i
   const { token } = await signIn('traveller@example.com', '73.0.0.1');
   const api = createLocalMemberApi(mp.platform, 'afterh', 'web');
   api.setToken(token);
-  await api.updateMe({ displayName: 'Sam', birthYear: 1980, gender: 'man', seeking: ['woman'], location: { country: 'US', postal: '80202' }, fields: { hsv_status: ['HSV-1'] } });
+  await api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Sam', birthYear: 1980, gender: 'man', seeking: ['woman'], location: { country: 'US', postal: '80202' }, fields: { hsv_status: ['HSV-1'] } });
   await signIn('traveller@example.com', '102.89.0.1');
   assert.equal((await admin.moderation('site_afterh', 'pending')).filter((i) => i.kind === 'risk').length, 0);
   await signIn('traveller@example.com', '185.220.101.1');
@@ -172,7 +172,7 @@ test('bulk decisions act on one confidence bucket only, and refuse if it grew si
     const { token } = await signIn(email, ip);
     const api = createLocalMemberApi(mp.platform, 'afterh', 'web');
     api.setToken(token);
-    await api.updateMe({ displayName: name, birthYear: 1985, gender: 'woman', seeking: ['man'], location: { country: 'US', postal: '80202' }, fields: { hsv_status: ['HSV-1'] } });
+    await api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: name, birthYear: 1985, gender: 'woman', seeking: ['man'], location: { country: 'US', postal: '80202' }, fields: { hsv_status: ['HSV-1'] } });
   };
   await mk('a1@example.com', '41.58.0.1', 'Anna'); // Ghana: mismatch + hub = medium
   await mk('a2@example.com', '102.89.0.1', 'Bea'); // Nigeria: medium
@@ -250,7 +250,7 @@ test('VPN and possible travelers go to the top of the queue instead; Tor and rel
   const { token } = await signIn('trip@example.com', '73.0.0.1');
   const api = createLocalMemberApi(mp.platform, 'afterh', 'web');
   api.setToken(token);
-  await api.updateMe({ displayName: 'Traveler', birthYear: 1980, gender: 'man', seeking: ['woman'], location: { country: 'US', postal: '80202' }, fields: { hsv_status: ['HSV-1'] } });
+  await api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Traveler', birthYear: 1980, gender: 'man', seeking: ['woman'], location: { country: 'US', postal: '80202' }, fields: { hsv_status: ['HSV-1'] } });
   const id = (await api.me()).member.id;
   const m = (await repo.getMember(id))!;
   await repo.saveMember({ ...m, createdAt: new Date(Date.now() - 30 * 86_400_000).toISOString() });
@@ -276,7 +276,7 @@ test('a brand-new account with a home country is not a traveler; the list is per
   const { token } = await signIn('fresh@example.com', '73.0.0.1');
   const api = createLocalMemberApi(mp.platform, 'afterh', 'web');
   api.setToken(token);
-  await api.updateMe({ displayName: 'Fresh', birthYear: 1980, gender: 'man', seeking: ['woman'], location: { country: 'US', postal: '80202' }, fields: { hsv_status: ['HSV-1'] } });
+  await api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Fresh', birthYear: 1980, gender: 'man', seeking: ['woman'], location: { country: 'US', postal: '80202' }, fields: { hsv_status: ['HSV-1'] } });
   const id = (await api.me()).member.id;
   await assert.rejects(signIn('fresh@example.com', '102.89.0.1'), /suspended/);
   assert.equal((await repo.getMember(id))!.status, 'suspended');

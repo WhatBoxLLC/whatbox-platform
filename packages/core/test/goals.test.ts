@@ -71,8 +71,8 @@ async function member(mp: MP, email: string, goal: string | string[] | undefined
   const fields: Record<string, string | string[]> = { gaming_platforms: ['PC'] };
   if (goal !== undefined) fields[GOAL_KEY] = goal;
   await m.updateMe({
+    about: "Easygoing, kind and always up for a good chat.",
     displayName: email.split('@')[0], birthYear: year - 29, gender: 'woman', seeking: ['woman'], location: { country: 'US', postal: '80202' }, fields,
-    about: 'Weekend raider, weeknight cook, always up for co-op.',
   });
   return m;
 }

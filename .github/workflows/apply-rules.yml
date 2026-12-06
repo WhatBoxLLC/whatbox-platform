@@ -23,6 +23,8 @@ name: Apply moderation rules
 # Task inactive-members (Dec 2026): active members who haven't used the site for 24+ months come off it (soft delete,
 #   erased 6 months later, signing in brings them back); their waiting queue items close. Paid/VIP kept; on DateALittle
 #   members who state dwarfism or short stature and are 5'6" or shorter are kept; on HFriends, members who select a disability.
+# Task profile-gaps (Dec 2026): counts only, changes nothing in either mode. Members who'd be stopped on the "Quick update"
+#   screen at their next sign-in (About me under 25 characters, missing gender/birth year/location, required questions), by reason.
 # dry-run changes nothing and reports what would happen (counts only). Uses the import job's container.
 on:
   workflow_dispatch:
@@ -40,7 +42,7 @@ on:
       task:
         description: Which clean-up
         type: choice
-        options: [rules, score-photos, niche, check-content, member-dates, recheck-flags, inactive-members, no-about]
+        options: [rules, score-photos, niche, check-content, member-dates, recheck-flags, inactive-members, profile-gaps, no-about]
         default: rules
       mode:
         description: What to do
@@ -119,6 +121,8 @@ jobs:
             args=(check-content --site "$SITE" --recheck "$RECHECK" --report-blob "$report")
           elif [ "$TASK" = inactive-members ]; then
             args=(inactive-members --site "$SITE" --months 24 --remove-no-height "$REMOVE_NO_HEIGHT" --report-blob "$report")
+          elif [ "$TASK" = profile-gaps ]; then
+            args=(profile-gaps --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = member-dates ]; then
             args=(member-dates --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = no-about ]; then

@@ -65,7 +65,7 @@ test('the form refuses impossible heights; an unchanged imported one does not bl
   const api = createLocalMemberApi(mp.platform, 'afterh', 'web');
   const s = await api.startVerification('email', 'tiny@example.com');
   api.setToken((await api.verify(s.challengeId, s.devCode!)).token);
-  const me = await api.updateMe({ displayName: 'Tina', birthYear: 1990, gender: 'woman', seeking: ['man'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
+  const me = await api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: 'Tina', birthYear: 1990, gender: 'woman', seeking: ['man'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
   await assert.rejects(api.updateMe({ fields: { height: 61 } }), /shortest adult in the world is 2′ 7″/);
   await assert.rejects(api.updateMe({ fields: { height: 260 } }), /Check the value for Height/);
 

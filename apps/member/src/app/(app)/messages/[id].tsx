@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useSession } from '../../../lib/session';
 import { Avatar, Btn, clockTime, ErrorText, fonts, Icon, Loading, Notice, Txt, useTheme } from '../../../ui/kit';
+import { Translatable } from '../../../ui/Translatable';
 
 export default function Conversation() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -73,7 +74,9 @@ export default function Conversation() {
                 borderRadius: 18, borderBottomRightRadius: m.fromMe ? 6 : 18, borderBottomLeftRadius: m.fromMe ? 18 : 6, paddingHorizontal: 14, paddingVertical: 10,
               }}>
                 {m.fromVip ? <Txt size={11} bold color="#A8740F">★ VIP MEMBER</Txt> : null}
-                <Txt size={15} color={m.fromMe ? '#FFFFFF' : m.sealed ? t.sub : t.ink}>{m.sealed ? '🔒 ' : ''}{m.body}</Txt>
+                <Translatable text={m.body} lang={m.lang} load={() => api.translate({ messageId: m.id })}>
+                  {(body) => <Txt size={15} color={m.fromMe ? '#FFFFFF' : m.sealed ? t.sub : t.ink}>{m.sealed ? '🔒 ' : ''}{body}</Txt>}
+                </Translatable>
               </View>
               {m.notice ? <Txt size={12} sub style={{ textAlign: m.fromMe ? 'right' : 'left' }}>{m.notice}</Txt> : null}
               <View style={{ flexDirection: 'row', gap: 10, alignSelf: m.fromMe ? 'flex-end' : 'flex-start', alignItems: 'center' }}>

@@ -56,6 +56,10 @@ export const config = {
   aiUrl: (process.env.AI_URL ?? '').replace(/\/$/, ''),
   aiApiKey: process.env.AI_API_KEY ?? '', // this platform's caller key (wbai_...)
   aiAdminKey: process.env.AI_ADMIN_KEY ?? '', // lets Platform Admin list and add callers
+  // "See translation" (Azure AI Translator). Unset: no translation links anywhere.
+  translatorKey: process.env.TRANSLATOR_KEY ?? '',
+  translatorRegion: process.env.TRANSLATOR_REGION ?? '', // the resource's region, e.g. centralus (not needed for 'global')
+  translatorEndpoint: (process.env.TRANSLATOR_ENDPOINT ?? 'https://api.cognitive.microsofttranslator.com').replace(/\/$/, ''),
 };
 
 export function dbUrl(dbName: string) {

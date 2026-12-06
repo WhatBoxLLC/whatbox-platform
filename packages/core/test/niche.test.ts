@@ -88,13 +88,13 @@ test('older site definitions are upgraded, keeping options an admin added', () =
   assert.equal(upgradeNicheFields(sites()[0]), false);
 });
 
-async function dalMember(mp: Awaited<ReturnType<typeof createMemoryPlatform>>, email: string, fields: Record<string, any>, gender: any = 'man', about = '') {
+async function dalMember(mp: Awaited<ReturnType<typeof createMemoryPlatform>>, email: string, fields: Record<string, any>, gender: any = 'man', about = 'Easygoing, kind and always up for a good chat.') {
   const api = createLocalMemberApi(mp.platform, 'datealittle', 'web');
   const st = await api.startVerification('email', email);
   const { token } = await api.verify(st.challengeId, st.devCode!);
   api.setToken(token);
   (api as any).token = token;
-  await api.updateMe({ displayName: email.split('@')[0], birthYear: 1990, gender, seeking: ['woman', 'man'], postal: '80202', fields, about });
+  await api.updateMe({ displayName: email.split('@')[0], birthYear: 1990, gender, seeking: ['woman', 'man'], postal: '80202', fields, ...(about ? { about } : {}) });
   return api;
 }
 
@@ -140,7 +140,7 @@ test('suspicious accounts land in review once; Looks fine sticks; Suspend is the
   assert.ok(items[0].signals!.some((s) => s.startsWith('Height: 3′ 4″')));
   assert.equal((await sus.me()).member.status, 'active', 'flagging never suspends');
 
-  await sus.updateMe({ about: 'Hello!' }); // a second save doesn't duplicate it
+  await sus.updateMe({ about: 'Hello! Short and sweet, nothing more.' }); // a second save doesn't duplicate it
   assert.equal((await mine()).length, 1);
   await admin.decide('site_datealittle', items[0].id, 'approve');
   assert.equal((await mine()).length, 0);

@@ -59,7 +59,7 @@ test('end to end: other members see the label, the member never sees their own, 
     const api = createLocalMemberApi(mp.platform, 'afterh', 'web');
     const s = await api.startVerification('email', email);
     api.setToken((await api.verify(s.challengeId, s.devCode!)).token);
-    const me = await api.updateMe({ displayName: name, birthYear: 1988, gender: 'man', seeking: ['woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
+    const me = await api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: name, birthYear: 1988, gender: 'man', seeking: ['woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
     return { api, id: me.member.id };
   };
   const eager = await join('eager@example.com', 'Eager');

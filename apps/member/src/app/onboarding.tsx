@@ -11,6 +11,7 @@ import { FieldsEditor } from '../ui/FieldsEditor';
 import { Btn, ChipPicker, ErrorText, Eyebrow, Field, H, Notice, Txt } from '../ui/kit';
 import { PhotoManager } from '../ui/PhotoManager';
 import { LocationPicker, type PickedLocation } from '../ui/LocationPicker';
+import { AboutField, ABOUT_SHORT_ERROR, aboutShort } from '../ui/AboutField';
 
 const DISTANCES: { label: string; value: number | null }[] = [
   { label: '10 mi / 15 km', value: 10 }, { label: '25 mi / 40 km', value: 25 }, { label: '50 mi / 80 km', value: 50 }, { label: '100 mi / 160 km', value: 100 }, { label: 'Anywhere', value: null },
@@ -34,7 +35,7 @@ export default function Onboarding() {
   const [ageMax, setAgeMax] = useState('');
   const [miles, setMiles] = useState<number | null>(50);
   const [fields, setFields] = useState<Member['fields']>(me?.member.fields ?? {});
-  const [about, setAbout] = useState('');
+  const [about, setAbout] = useState(me?.member.about ?? '');
   // Couple sites only
   const [kind, setKind] = useState<'single' | 'couple'>(me?.member.kind ?? 'couple');
   const [partner, setPartner] = useState<PartnerDraft>(partnerDraft(me?.member.partner));
@@ -104,12 +105,12 @@ export default function Onboarding() {
           <View style={{ gap: 8 }}>
             <Eyebrow>Step 3 of 4</Eyebrow>
             <H size={32}>{site.couples && kind === 'couple' ? 'About you two' : 'About you'}</H>
-            <Txt sub>Share as much or as little as you like. You can change this later.</Txt>
+            <Txt sub>About me is required. The rest is up to you, and you can change it all later.</Txt>
           </View>
           {site.couples ? <CoupleFields fields={site.fields} value={fields} onChange={setFields} kind={kind} partner={partner} onPartner={setPartner} /> : <FieldsEditor fields={site.fields} value={fields} onChange={setFields} />}
-          <Field label={site.couples && kind === 'couple' ? 'About us' : 'About me'} value={about} onChangeText={setAbout} multiline numberOfLines={5} style={{ minHeight: 120, textAlignVertical: 'top' }} placeholder="What should people know about you?" hint="Phone numbers, emails and links are not allowed here." />
+          <AboutField label={site.couples && kind === 'couple' ? 'About us' : 'About me'} value={about} onChange={setAbout} note="Phone numbers, emails and links are not allowed here." />
           <ErrorText error={error} />
-          <Btn label="Continue" size="lg" busy={busy} onPress={() => save(4, { fields, about, ...(site.couples && kind === 'couple' ? { partner: partnerPatch(partner) } : {}) })} />
+          <Btn label="Continue" size="lg" busy={busy} onPress={() => aboutShort(about) ? setError(ABOUT_SHORT_ERROR) : save(4, { fields, about, ...(site.couples && kind === 'couple' ? { partner: partnerPatch(partner) } : {}) })} />
         </View>
       ) : null}
 

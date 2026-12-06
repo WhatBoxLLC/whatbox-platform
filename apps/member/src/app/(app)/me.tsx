@@ -8,6 +8,7 @@ import { FieldsEditor } from '../../ui/FieldsEditor';
 import { CoupleBasics, CoupleFields, partnerDraft, partnerPatch, SeekingBoth, type PartnerDraft } from '../../ui/CoupleEditor';
 import { Avatar, Badge, Btn, Card, ChipPicker, ErrorText, Field, H, Notice, relTime, Segmented, Toggle, Txt, useTheme } from '../../ui/kit';
 import { LocationPicker, type PickedLocation } from '../../ui/LocationPicker';
+import { AboutField, ABOUT_SHORT_ERROR, aboutShort } from '../../ui/AboutField';
 import { DISTANCE_STEPS, distanceLabel } from '../../lib/distance';
 import { TIERS, type Tier, type TierPerms, type Units } from '@whatbox/core';
 import { PhotoManager } from '../../ui/PhotoManager';
@@ -116,7 +117,7 @@ function ProfileTab() {
         </View>
       ) : <Field label="Display name" value={name} onChangeText={setName} maxLength={24} />}
       {site.couples ? <CoupleBasics kind={kind} onKind={setKind} partner={partner} onPartner={setPartner} yearLocked={m.profileComplete && !!m.partner?.birthYear} /> : null}
-      <Field label={site.couples && kind === 'couple' ? 'About us' : 'About me'} value={about} onChangeText={setAbout} multiline style={{ minHeight: 120, textAlignVertical: 'top' }} hint="Contact details here are flagged for review." />
+      <AboutField label={site.couples && kind === 'couple' ? 'About us' : 'About me'} value={about} onChange={setAbout} note="Contact details here are flagged for review." />
       <LocationPicker current={{ city: m.city, region: m.region, country: m.country, postal: m.postal }} onChange={setLoc} />
       <H size={18} level={2}>Who you want to meet</H>
       <Txt sub size={14} style={{ marginTop: -12 }}>Discover and Browse start from these. Each one is flexible unless you turn on its "Only show" switch: when you run out of people, we widen it a little and label those people.</Txt>
@@ -154,6 +155,7 @@ function ProfileTab() {
       <ErrorText error={error} />
       <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
       <Btn label="Save changes" busy={busy} onPress={async () => {
+        if (aboutShort(about)) { setError(ABOUT_SHORT_ERROR); return; }
         setBusy(true); setError(null); setMsg(null);
         try {
           setMe(await api.updateMe({ displayName: name, about, ...(loc ? { location: loc.input } : {}), seeking, ageMin: Number(ageMin) || m.ageMin, ageMax: Number(ageMax) || m.ageMax, maxMiles: miles, strict, hiddenPrefs: hidden, showEvents, fields,

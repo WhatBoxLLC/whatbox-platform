@@ -140,7 +140,9 @@ export interface AdminApi {
   dashboardAll(days: number): Promise<NetworkDashboard>;
   /** The rows behind one number: one day (from) or a range (from..to), one site. */
   dashboardDetail(siteId: string, metric: KpiMetric, from: string, to?: string): Promise<KpiDetail>;
-  moderation(siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts?: { kind?: string; confidence?: string }): Promise<ModerationView[]>;
+  moderation(siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts?: { kind?: string; confidence?: string; level?: string }): Promise<ModerationView[]>;
+  /** Waiting items of every kind by risk level. */
+  moderationLevels(siteId: string): Promise<Record<'high' | 'medium' | 'low', number>>;
   /** Waiting possible-scammer items by confidence. */
   riskBuckets(siteId: string): Promise<Record<'high' | 'medium' | 'low' | 'unsorted', number>>;
   /** Looks fine (approve) or suspend (reject) every waiting possible-scammer item in one bucket. expected = the count the admin saw. */
@@ -339,6 +341,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     dashboardDetail: (s, m, f, t) => wrap(async () => platform.adminKpiDetail(await admin(), s, m, f, t)),
     moderation: (s, st, o) => wrap(async () => platform.adminModeration(await admin(), s, st, o)),
     riskBuckets: (s) => wrap(async () => platform.adminRiskBuckets(await admin(), s)),
+    moderationLevels: (s) => wrap(async () => platform.adminModerationLevels(await admin(), s)),
     bulkRisk: (s, c, d, n) => wrap(async () => platform.adminBulkRisk(await admin(), s, c, d, n)),
     decide: (s, i, d, text) => wrap(async () => platform.adminDecide(await admin(), s, i, d, text)),
     recheckModeration: (s) => wrap(async () => platform.adminRecheckModeration(await admin(), s)),

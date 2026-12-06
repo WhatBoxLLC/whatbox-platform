@@ -336,13 +336,22 @@ export const autoSuspendKey = (hits: NicheAutoSuspend[]) => hits.flatMap((h) => 
 /** Jeff (Dec 6 2026): the inactive clean-up on DateALittle keeps members who state dwarfism or short stature AND are 5'6" or shorter. */
 export const INACTIVE_KEEP_MAX_INCHES = 66;
 
+const NOT_A_DISABILITY = new Set<string>(['No disability', 'Prefer not to say']);
+
 /**
- * Whether an inactive member is kept by the niche exception. 'short': says little person or short stature, or names a
- * type of dwarfism, and the height shows as 5'6" or less. 'short_no_height': says so, but gave no height. Otherwise null.
- * Only DateALittle-style (dwarfism) sites have an exception.
+ * Whether an inactive member is kept by the niche exception.
+ * DateALittle: 'short' when they say little person or short stature, or name a type of dwarfism, and the height shows
+ * as 5'6" or less; 'short_no_height' when they say so but gave no height.
+ * HFriends (Jeff, Dec 6 2026): 'disability' when they select at least one disability category ("No disability" and
+ * "Prefer not to say" are not one). Otherwise null; other sites have no exception.
  */
-export function inactiveKeep(site: Site, m: Pick<Member, 'fields'>, maxInches = INACTIVE_KEEP_MAX_INCHES): 'short' | 'short_no_height' | null {
-  if (site.settings.niche?.kind !== 'dwarfism') return null;
+export function inactiveKeep(site: Site, m: Pick<Member, 'fields'>, maxInches = INACTIVE_KEEP_MAX_INCHES): 'short' | 'short_no_height' | 'disability' | null {
+  const kind = site.settings.niche?.kind;
+  if (kind === 'disability') {
+    const v = Array.isArray(m.fields.accessibility) ? (m.fields.accessibility as string[]) : typeof m.fields.accessibility === 'string' ? [m.fields.accessibility] : [];
+    return v.some((c) => !NOT_A_DISABILITY.has(c)) ? 'disability' : null;
+  }
+  if (kind !== 'dwarfism') return null;
   const stature = typeof m.fields.stature === 'string' ? m.fields.stature : undefined;
   const type = typeof m.fields.dwarfism_type === 'string' ? m.fields.dwarfism_type : undefined;
   const says = stature === 'Little person' || stature === 'Short stature' || (!!type && !NOT_A_TYPE.has(type));

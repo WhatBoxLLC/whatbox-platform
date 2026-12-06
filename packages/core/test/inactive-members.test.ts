@@ -53,3 +53,29 @@ test('inactive members come off DateALittle; the exception, paid, suspended and 
   assert.equal((await repo.getMember(suspended.id))!.status, 'suspended');
   assert.equal(repo.d.moderation.find((i) => i.id === 'mod_x1')!.status, 'rejected');
 });
+
+test('HFriends: inactive members are kept only when they select a disability', async () => {
+  const mp = await createMemoryPlatform();
+  const hf = await mp.platform.resolveSite('hfriends');
+  assert.equal(inactiveKeep(hf, { fields: { accessibility: ['Wheelchair user'] } }), 'disability');
+  assert.equal(inactiveKeep(hf, { fields: { accessibility: ['Other'] } }), 'disability');
+  assert.equal(inactiveKeep(hf, { fields: { accessibility: ['No disability'] } }), null);
+  assert.equal(inactiveKeep(hf, { fields: { accessibility: ['Prefer not to say'] } }), null);
+  assert.equal(inactiveKeep(hf, { fields: {} }), null);
+
+  const repo = mp.sites.get('site_hfriends') as MemorySiteRepo;
+  const active = repo.d.members.filter((m) => m.status === 'active');
+  for (const m of active) { m.lastActiveAt = new Date().toISOString(); m.tier = 'free'; }
+  const [has, none, nothing] = active;
+  for (const m of [has, none, nothing]) m.lastActiveAt = '2022-01-01T00:00:00Z';
+  has.fields = { ...has.fields, accessibility: ['Blind or low vision'] };
+  none.fields = { ...none.fields, accessibility: ['No disability'] };
+  delete nothing.fields.accessibility;
+  const r = await mp.platform.removeInactiveMembers(hf, { dryRun: false, months: 24 });
+  assert.equal(r.members.removed, 2);
+  assert.equal(r.members['kept: selects a disability'], 1);
+  assert.equal(r.members['of those removed: said no disability'], 1);
+  assert.equal(r.members['of those removed: selected nothing'], 1);
+  assert.equal((await repo.getMember(has.id))!.status, 'active');
+  assert.equal((await repo.getMember(none.id))!.status, 'deleted');
+});

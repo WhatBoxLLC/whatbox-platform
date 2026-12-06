@@ -16,6 +16,9 @@ name: Apply moderation rules
 #   phone number, handle or sexual text written on one hides it for review. "recheck" re-checks every live photo.
 # Task member-dates (Dec 2026): imported members' join dates should be when they joined the old site, so they never
 #   count or show as new sign-ups. The dry run reports how they look (counts and join years); apply repairs them.
+# Task inactive-members (Dec 2026): active members who haven't used the site for 24+ months come off it (soft delete,
+#   erased 6 months later, signing in brings them back); their waiting queue items close. Paid/VIP kept; on DateALittle
+#   members who state dwarfism or short stature and are 5'6" or shorter are kept.
 # dry-run changes nothing and reports what would happen (counts only). Uses the import job's container.
 on:
   workflow_dispatch:
@@ -33,7 +36,7 @@ on:
       task:
         description: Which clean-up
         type: choice
-        options: [rules, score-photos, niche, check-content, member-dates, recheck-flags]
+        options: [rules, score-photos, niche, check-content, member-dates, recheck-flags, inactive-members]
         default: rules
       mode:
         description: What to do
@@ -46,6 +49,10 @@ on:
         default: true
       ai:
         description: "Task niche: also score each About me with WhatBox AI"
+        type: boolean
+        default: false
+      remove_no_height:
+        description: "Task inactive-members: also remove those who state dwarfism or short stature but gave no height"
         type: boolean
         default: false
       recheck:
@@ -75,6 +82,7 @@ jobs:
       TASK: ${{ inputs.task }}
       AI: ${{ inputs.ai }}
       RECHECK: ${{ inputs.recheck }}
+      REMOVE_NO_HEIGHT: ${{ inputs.remove_no_height }}
     steps:
       - uses: azure/login@v2
         with:
@@ -100,6 +108,8 @@ jobs:
             args=("$TASK" --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = check-content ]; then
             args=(check-content --site "$SITE" --recheck "$RECHECK" --report-blob "$report")
+          elif [ "$TASK" = inactive-members ]; then
+            args=(inactive-members --site "$SITE" --months 24 --remove-no-height "$REMOVE_NO_HEIGHT" --report-blob "$report")
           elif [ "$TASK" = member-dates ]; then
             args=(member-dates --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = niche ]; then

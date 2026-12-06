@@ -330,3 +330,24 @@ export function autoSuspendReasons(site: Site, m: Pick<Member, 'fields' | 'gende
 
 /** Stable key for a set of hard-rule hits, so a reinstate holds until the profile says something new. */
 export const autoSuspendKey = (hits: NicheAutoSuspend[]) => hits.flatMap((h) => [h.code, ...h.signals]).sort().join('|');
+
+// ---------------- Inactive clean-up exception (Dec 2026) ----------------
+
+/** Jeff (Dec 6 2026): the inactive clean-up on DateALittle keeps members who state dwarfism or short stature AND are 5'6" or shorter. */
+export const INACTIVE_KEEP_MAX_INCHES = 66;
+
+/**
+ * Whether an inactive member is kept by the niche exception. 'short': says little person or short stature, or names a
+ * type of dwarfism, and the height shows as 5'6" or less. 'short_no_height': says so, but gave no height. Otherwise null.
+ * Only DateALittle-style (dwarfism) sites have an exception.
+ */
+export function inactiveKeep(site: Site, m: Pick<Member, 'fields'>, maxInches = INACTIVE_KEEP_MAX_INCHES): 'short' | 'short_no_height' | null {
+  if (site.settings.niche?.kind !== 'dwarfism') return null;
+  const stature = typeof m.fields.stature === 'string' ? m.fields.stature : undefined;
+  const type = typeof m.fields.dwarfism_type === 'string' ? m.fields.dwarfism_type : undefined;
+  const says = stature === 'Little person' || stature === 'Short stature' || (!!type && !NOT_A_TYPE.has(type));
+  if (!says) return null;
+  const h = typeof m.fields.height === 'number' && m.fields.height > 0 ? m.fields.height : undefined;
+  if (h === undefined) return 'short_no_height';
+  return Math.round(h / 2.54) <= maxInches ? 'short' : null;
+}

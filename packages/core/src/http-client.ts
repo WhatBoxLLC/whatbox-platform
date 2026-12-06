@@ -152,6 +152,7 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     discover: () => req('GET', '/v1/discover'),
     block: (id, on) => req(on ? 'POST' : 'DELETE', `/v1/members/${id}/block`),
     report: (id, reason, about) => req('POST', `/v1/members/${id}/report`, { reason, ...about }),
+    translate: (ref) => req('POST', '/v1/translate', ref),
     activity: (kind) => req('GET', '/v1/activity/' + kind),
     subscribe: (onEvent) => {
       if (typeof XMLHttpRequest === 'undefined' || !token) return () => {};
@@ -213,6 +214,7 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     memberConversations: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/conversations'),
     memberLikes: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/likes'),
     memberConversation: (id, m, o) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/conversations/' + encodeURIComponent(o)),
+    translate: (id, ref) => req('POST', s(id) + '/translate', ref),
     setMemberTier: (id, m, tier) => req('PATCH', s(id) + '/members/' + m + '/tier', { tier }),
     memberIdCheck: (id, m, action) => req('POST', s(id) + '/members/' + m + '/id-check', { action }),
     updateMemberBasics: (id, m, p) => req('PATCH', s(id) + '/members/' + encodeURIComponent(m) + '/basics', p),

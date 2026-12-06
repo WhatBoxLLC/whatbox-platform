@@ -20,7 +20,9 @@ import { idCheckView, idRef, idSettings, idTriesLeft, isIdVerified, parseIdRef, 
 import {
   buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
 } from './analytics';
-import type { AiAdmin, ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoCheck, PhotoChecker, PhotoStore, SecurityChange, TextChecker, SignInMethod, SiteProvisioner, SiteRepo } from './repo';
+import type { AiAdmin, ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoCheck, PhotoChecker, PhotoStore, SecurityChange, TextChecker, SignInMethod, SiteProvisioner, SiteRepo, Translator } from './repo';
+import { checkLanguages, languageName, type LanguageDetector, memberLanguages, normalizeLanguage, offerTranslation, simpleDetector } from './language';
+import type { TranslateRef, Translation } from './types';
 import {
   ADMIN_SESSION_IDLE_MS, checkPasswordStrength, deviceLabel, MAX_SESSIONS, MEMBER_SESSION_IDLE_MS, PASSWORD_LOCK_AFTER, passwordLockMs,
   Pbkdf2Hasher, REAUTH_WINDOW_MS, SESSION_TOUCH_MS, SHORT_SESSION_MS, type SecurityInfo,
@@ -49,6 +51,8 @@ export interface PlatformDeps {
   notifier: Notifier;
   photos?: PhotoStore; // absent in the preview, which keeps data URIs
   textChecker?: TextChecker; // WhatBox AI gawker/fetish text check (niche sites); absent where not configured
+  translator?: Translator; // "See translation" (Azure AI Translator); absent where not set up, which hides the links
+  languageDetector?: LanguageDetector; // which language a text is in; the small built-in one when absent
   photoChecker?: PhotoChecker; // WhatBox AI; absent where not configured (then photos are reviewed by people only)
   aiAdmin?: AiAdmin; // Platform Admin's view of WhatBox AI callers and usage
   idTokens?: IdTokenVerifier; // Apple and Google sign-in; absent where not configured
@@ -130,6 +134,8 @@ export interface ProfilePatch {
   seekingCouples?: CoupleMix[];
   /** News and announcement emails from the site. Sign-in codes go out either way. */
   emailNews?: boolean;
+  /** Languages they read: main first, optional second. Decides when "See translation" shows. */
+  languages?: string[];
 }
 
 export interface AccessRow { member: MemberCard; status: AccessStatus; updatedAt: string }
@@ -137,6 +143,10 @@ export interface AccessRow { member: MemberCard; status: AccessStatus; updatedAt
 const NAME_MAX = 24;
 const ABOUT_MAX = 2000;
 const MESSAGE_MAX = 2000;
+const TRANSLATE_MAX = 5000; // longer than any profile text or message
+const TRANSLATE_PER_HOUR = 60; // per reader, for texts not yet translated
+/** Admins read profiles and messages in English for now (no per-admin language setting yet). */
+const ADMIN_READS = ['en'];
 const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
 const RATING_RANK: Record<PhotoRating, number> = { safe: 0, suggestive: 1, explicit: 2 };
 const AI_FLAG_LABEL: Record<string, string> = {
@@ -1136,6 +1146,7 @@ export class Platform {
     if (patch.hideExplicit !== undefined) m.hideExplicit = patch.hideExplicit;
     if (patch.emailNews !== undefined) m.marketingOptOutAt = patch.emailNews ? undefined : (m.marketingOptOutAt ?? this.iso());
     if (patch.units === 'imperial' || patch.units === 'metric') m.units = patch.units;
+    if (patch.languages !== undefined) m.languages = checkLanguages(patch.languages);
 
     if (!m.profileComplete) {
       const missing = ctx.site.fields.filter((f) => f.required && (m.fields[f.key] === undefined || m.fields[f.key] === ''));
@@ -1537,7 +1548,9 @@ export class Platform {
     return this.buildProfile(ctx, ctx.me, true);
   }
 
-  private async buildProfile(ctx: MemberCtx, m: Member, preview: boolean): Promise<MemberProfile> {
+  /** reads: the viewer's languages, for "See translation" (default: the signed-in member's). */
+  private async buildProfile(ctx: MemberCtx, m: Member, preview: boolean, reads = memberLanguages(ctx.me)): Promise<MemberProfile> {
+    const lang = (def: ProfileFieldDef, v: unknown) => (def.type === 'text' && typeof v === 'string' ? this.translationOffer(v, reads) : undefined);
     const card = { ...(await this.card(ctx, m)), ...(preview ? { miles: null } : {}) };
     const photos = (await ctx.repo.listPhotos(m.id)).filter((p) => this.visibleToOthers(ctx.site, p));
     const access = preview ? null : await ctx.repo.getAccess(m.id, ctx.me.id);
@@ -1556,7 +1569,7 @@ export class Platform {
           if (!def.perPerson || def.showOnProfile === false) continue;
           const v = who.fields[def.key];
           if (v === undefined || v === '') continue;
-          pd.push({ key: def.key, label: def.label, value: this.fieldText(ctx, def, v) });
+          pd.push({ key: def.key, label: def.label, value: this.fieldText(ctx, def, v), ...this.langOf(lang(def, v)) });
         }
         people.push({ ...(i === 1 && who.name ? { name: who.name } : {}), gender: who.gender, age: ageFromBirthYear(who.birthYear, now), details: pd });
       }
@@ -1568,7 +1581,7 @@ export class Platform {
       if (def.caution && (Array.isArray(v) ? v.includes(def.caution.option) : v === def.caution.option)) cautions.push(def.caution.message);
       if (def.showOnProfile === false) continue;
       if (def.section === 'interests' && Array.isArray(v)) { interests = interests.concat(v); continue; }
-      details.push({ key: def.key, label: def.label, value: this.fieldText(ctx, def, v) });
+      details.push({ key: def.key, label: def.label, value: this.fieldText(ctx, def, v), ...this.langOf(lang(def, v)) });
     }
     const lock = preview ? 'This is a preview of your own profile.' : await this.messageLock(ctx, m.id);
     const privatePhotos = photos.filter((p) => p.kind === 'private');
@@ -1580,7 +1593,7 @@ export class Platform {
     this.changed();
     return {
       ...card,
-      about: m.about, gender: m.gender,
+      about: m.about, gender: m.gender, ...(() => { const l = this.translationOffer(m.about, reads); return l ? { aboutLang: l } : {}; })(),
       ...(m.hiddenPrefs?.seeking ? {} : { seeking: m.seeking, ...(couplesOn(ctx.site) ? { seekingCouples: m.seekingCouples ?? [] } : {}) }),
       ...(couple ? { people } : {}),
       ...(m.hiddenPrefs?.ages ? {} : { ageMin: m.ageMin, ageMax: m.ageMax }),
@@ -2262,6 +2275,87 @@ export class Platform {
     return ctx.me.units ?? ctx.site.settings.units;
   }
 
+  // ---------------- "See translation" (language.ts) ----------------
+
+  /** The language to offer a translation from, when the text isn't in one the reader reads. Never offered
+   *  where translation isn't set up. Detection runs locally; nothing is sent anywhere until someone taps. */
+  private translationOffer(text: string | undefined, reads: string[]): string | undefined {
+    if (!this.deps.translator) return undefined;
+    return offerTranslation(this.deps.languageDetector ?? simpleDetector, text, reads);
+  }
+  private langOf(lang: string | undefined) { return lang ? { lang } : {}; }
+
+  /** A profile's text as the reader may see it: About me, or an answer shown on the profile (admins: any answer). */
+  private profileText(site: Site, m: Member, field: string, admin: boolean): string {
+    if (field === 'about') return m.about;
+    const partner = field.startsWith('partner.');
+    const key = partner ? field.slice(8) : field;
+    const def = site.fields.find((f) => f.key === key);
+    if (!def || def.type !== 'text' || (!admin && def.showOnProfile === false)) throw new RuleError('not_found', 'Nothing to translate.', 404);
+    const v = (partner ? m.partner?.fields : m.fields)?.[key];
+    if (typeof v !== 'string' || !v) throw new RuleError('not_found', 'Nothing to translate.', 404);
+    return v;
+  }
+
+  /** Translates a profile's text or a message for the signed-in member, into their main language. */
+  async translate(ctx: MemberCtx, ref: TranslateRef): Promise<Translation> {
+    this.requireComplete(ctx);
+    const to = memberLanguages(ctx.me)[0];
+    if ('messageId' in ref) {
+      const msg = await ctx.repo.getMessage(String(ref.messageId));
+      const mine = msg?.fromId === ctx.me.id;
+      if (!msg || (!mine && msg.toId !== ctx.me.id) || (msg.held && !mine)) throw new RuleError('not_found', 'Message not found.', 404);
+      const otherId = mine ? msg.toId : msg.fromId;
+      await this.other(ctx, otherId);
+      if (!mine && !this.canRead(ctx, msg)) throw new RuleError('sealed', 'Upgrade to read this message first.', 403);
+      // The reader's own view of it: contact details stay hidden unless both chose to share.
+      const shared = await this.contactShared(ctx, otherId);
+      const body = mine ? msg.body : this.renderBody(msg.body, shared.me && shared.them);
+      return this.translateText(ctx.site, ctx.repo, msg.fromId, body, to, ctx.me.id);
+    }
+    const m = ref.memberId === ctx.me.id ? ctx.me : await this.other(ctx, String(ref.memberId));
+    return this.translateText(ctx.site, ctx.repo, m.id, this.profileText(ctx.site, m, String(ref.field), false), to, ctx.me.id);
+  }
+
+  /** Admin profile and message views: translates into English. */
+  async adminTranslate(admin: AdminUser, siteId: string, ref: TranslateRef): Promise<Translation> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    if ('messageId' in ref) {
+      const msg = await repo.getMessage(String(ref.messageId));
+      if (!msg) throw new RuleError('not_found', 'Message not found.', 404);
+      return this.translateText(site, repo, msg.fromId, msg.body, ADMIN_READS[0], 'admin:' + admin.id);
+    }
+    const m = await repo.getMember(String(ref.memberId));
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    return this.translateText(site, repo, m.id, this.profileText(site, m, String(ref.field), true), ADMIN_READS[0], 'admin:' + admin.id);
+  }
+
+  /** Each text is translated once per language and kept in the site's own database (erased with its writer). */
+  private async translateText(site: Site, repo: SiteRepo, writerId: string, text: string, to: string, readerKey: string): Promise<Translation> {
+    const translator = this.deps.translator;
+    if (!translator) throw new RuleError('no_translation', "Translation isn't available here yet.", 503);
+    const trimmed = text.trim().slice(0, TRANSLATE_MAX);
+    if (!trimmed) throw new RuleError('not_found', 'Nothing to translate.', 404);
+    const id = 'tr_' + (await hmacHex(await this.keys.siteKey(site.id), `translate:${to}:${trimmed}`)).slice(0, 48);
+    const view = (t: { text: string; from: string }): Translation => ({ text: t.text, from: t.from, fromName: languageName(t.from), to, toName: languageName(to) });
+    const hit = await repo.getTranslation(id);
+    if (hit) return view(hit);
+    await this.limit(`translate:${site.id}:${readerKey}`, 3600, TRANSLATE_PER_HOUR, "You've translated a lot in the last hour. Please try again a little later.");
+    let r: { text: string; from: string };
+    try { r = await translator.translate(trimmed, to); }
+    catch (e) {
+      if (e instanceof RuleError) throw e;
+      console.error('[translate]', (e as Error).message);
+      throw new RuleError('translate_failed', "Translation isn't available right now. Please try again later.", 503);
+    }
+    const from = normalizeLanguage(r.from) ?? 'und';
+    // Already in the reader's language: show the original as it is.
+    const out = { text: from === to ? trimmed : r.text, from };
+    await repo.saveTranslation({ id, memberId: writerId, at: this.iso(), from: out.from, to, text: out.text });
+    return view(out);
+  }
+
   private fieldText(ctx: MemberCtx, def: ProfileFieldDef, v: Member['fields'][string]): string {
     if (def.type === 'height' && typeof v === 'number') return formatHeight(v, this.units(ctx));
     return Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v);
@@ -2700,6 +2794,7 @@ export class Platform {
     const shared = await this.contactShared(ctx, otherId);
     const both = shared.me && shared.them;
     const lock = await this.messageLock(ctx, otherId);
+    const reads = memberLanguages(ctx.me);
     this.changed();
     return {
       other: await this.card(ctx, other),
@@ -2713,9 +2808,10 @@ export class Platform {
           if (m.held) notice = 'Delivery is paused while our safety team takes a look.';
           else if (mine && !both && m.flags.includes('contact_info')) notice = `Contact details are hidden from ${other.displayName} until you both choose to share.`;
           else if (fromVip && !this.perms(ctx).startConversations) notice = `${other.displayName} is a VIP member, so you can read and reply free.`;
+          const body = mine ? m.body : sealed ? this.sealedText(ctx) : this.renderBody(m.body, both);
           return {
-            id: m.id, fromMe: mine, at: m.at, readAt: m.readAt, held: m.held, notice, sealed, fromVip,
-            body: mine ? m.body : sealed ? this.sealedText(ctx) : this.renderBody(m.body, both),
+            id: m.id, fromMe: mine, at: m.at, readAt: m.readAt, held: m.held, notice, sealed, fromVip, body,
+            ...this.langOf(mine || sealed ? undefined : this.translationOffer(body, reads)),
           };
         }),
       contactShared: shared,
@@ -3651,7 +3747,7 @@ export class Platform {
     if (!m) throw new RuleError('not_found', 'Member not found.', 404);
     await this.fillOutreachBreakdown(site, repo, m);
     const ctx: MemberCtx = { site, repo, me: m, platform: 'web' };
-    const profile = await this.buildProfile(ctx, m, true);
+    const profile = await this.buildProfile(ctx, m, true, ADMIN_READS);
     const photos = (await repo.listPhotos(m.id)).map((p) => this.photoView(ctx, p, { owner: true }));
     const reports = await repo.listReportsAbout(m.id);
     const reporters = new Map((await repo.getMembers([...new Set(reports.map((r) => r.reporterId))])).map((x) => [x.id, x.displayName]));
@@ -3669,7 +3765,11 @@ export class Platform {
       ...(m.nicheReview?.hold?.length ? { limited: true } : {}),
       answers: [...site.fields].sort((x, y) => x.order - y.order)
         .filter((def) => m.fields[def.key] !== undefined && m.fields[def.key] !== '')
-        .map((def) => ({ key: def.key, label: def.label, value: this.fieldText(ctx, def, m.fields[def.key]), hidden: def.showOnProfile === false })),
+        .map((def) => {
+          const v = m.fields[def.key];
+          return { key: def.key, label: def.label, value: this.fieldText(ctx, def, v), hidden: def.showOnProfile === false, ...this.langOf(def.type === 'text' && typeof v === 'string' ? this.translationOffer(v, ADMIN_READS) : undefined) };
+        }),
+      ...(profile.aboutLang ? { aboutLang: profile.aboutLang } : {}),
       reports: { count: await repo.countReports(m.id), recent },
       ...(m.safetyNoticeAt ? { safetyNoticeAt: m.safetyNoticeAt } : {}),
       ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
@@ -3763,7 +3863,7 @@ export class Platform {
     if (!m) throw new RuleError('not_found', 'Member not found.', 404);
     const msgs = await repo.listMessagesBetween(m.id, otherId);
     await this.audit(admin, 'member.messages.view', site.id, m.id, `with ${otherId}, ${msgs.length} messages`);
-    return msgs.map((x) => ({ id: x.id, fromId: x.fromId, body: x.body, at: x.at, flags: x.flags, held: x.held, ...(x.readAt ? { readAt: x.readAt } : {}) }));
+    return msgs.map((x) => ({ id: x.id, fromId: x.fromId, body: x.body, at: x.at, flags: x.flags, held: x.held, ...(x.readAt ? { readAt: x.readAt } : {}), ...this.langOf(this.translationOffer(x.body, ADMIN_READS)) }));
   }
 
   private deletionInfo(m: Member) {

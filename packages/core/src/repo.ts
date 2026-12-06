@@ -2,7 +2,7 @@
 // a control database); the clickable preview implements them in memory.
 import type { OutreachNorm } from './fake-profile';
 import type { AiLesson, SharedPattern } from './teach';
-import type { OwnerAccount,
+import type { CachedTranslation, OwnerAccount,
   AdminUser, AiCallerPatch, AiCallerRow, AiOverview, AuditEntry, Campaign, MailSend, MailSendStatus, MemberStatus, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost, Block, Favorite, MemberEvent, Pass, ContactOptIn, ContentPage, Gender, Like, Member, Message, ModerationItem,
   Photo, PhotoRating, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, TrafficHit, KpiDetailRaw, KpiMetric, UsageKind, VerificationChallenge, View,
 } from './types';
@@ -167,6 +167,9 @@ export interface SiteRepo {
   pendingModerationMembers(): Promise<{ memberId: string; kind: string }[]>;
   // "Missed by WhatBox AI" lessons (teach.ts), newest first
   listLessons(): Promise<AiLesson[]>;
+  // "See translation" cache (language.ts), keyed by an HMAC of the target language and text
+  getTranslation(id: string): Promise<CachedTranslation | null>;
+  saveTranslation(t: CachedTranslation): Promise<void>;
   getLesson(id: string): Promise<AiLesson | null>;
   saveLesson(l: AiLesson): Promise<void>;
   deleteLesson(id: string): Promise<void>;
@@ -310,6 +313,12 @@ export interface AiAdmin {
   addCaller(input: { name: string; billable: boolean; rateCents?: number }): Promise<{ caller: AiCallerRow; key: string }>;
   updateCaller(id: string, patch: AiCallerPatch): Promise<{ caller: AiCallerRow }>;
   replaceKey(id: string): Promise<{ caller: AiCallerRow; key: string }>;
+}
+
+// Machine translation for "See translation" (Azure AI Translator in the API). Nothing is kept by the service.
+export interface Translator {
+  /** to: one of LANGUAGES' codes. Returns the translation and the language it found. */
+  translate(text: string, to: string): Promise<{ text: string; from: string }>;
 }
 
 // Verifies an Apple or Google ID token for one site (its own client IDs) and returns the stable user id.

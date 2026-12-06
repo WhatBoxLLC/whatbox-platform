@@ -6,7 +6,7 @@ import type { AiLesson, SharedPattern } from './teach';
 import { pruneNetwork } from './network-risk';
 import { addDays, reportDay, reportDayStart } from './analytics';
 import type { AdminChallenge, AdminSession, ControlRepo, MailKind, MailLogEntry, MemberCredential, MemberQuery, MemberSession, SiteRepo } from './repo';
-import type { Campaign, MailSend, MailSendStatus, MemberStatus, UsageKind, AuditEntry, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost,
+import type { CachedTranslation, Campaign, MailSend, MailSendStatus, MemberStatus, UsageKind, AuditEntry, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost,
   AdminUser, OwnerAccount, Block, Favorite, Pass, ContactOptIn, ContentPage, Like, Member, Message, ModerationItem, Photo,
   PrivateAccess, SiteKpiRaw, TrafficDay, TrafficHit, KpiDetailRaw, KpiMetric, PushToken, Report, Subscription, ReviewStatus, Site, VerificationChallenge, View,
 } from './types';
@@ -118,6 +118,7 @@ export interface SiteSnapshot {
   analytics?: MemoryAnalytics;
   campaigns?: Campaign[]; mailSends?: MailSend[];
   lessons?: AiLesson[];
+  translations?: CachedTranslation[];
 }
 export interface MemoryAnalytics {
   activeDays: string[]; // "day|memberId"
@@ -179,6 +180,7 @@ export class MemorySiteRepo implements SiteRepo {
     const d = this.d;
     const pair = (a: string, b: string) => a === id || b === id;
     d.members = d.members.filter((m) => m.id !== id);
+    d.translations = (d.translations ?? []).filter((t) => t.memberId !== id);
     d.photos = d.photos.filter((p) => p.memberId !== id);
     d.access = d.access.filter((x) => !pair(x.ownerId, x.viewerId));
     d.likes = d.likes.filter((x) => !pair(x.fromId, x.toId));
@@ -391,6 +393,8 @@ export class MemorySiteRepo implements SiteRepo {
   async getLesson(id: string) { return clone((this.d.lessons ?? []).find((l) => l.id === id) ?? null); }
   async saveLesson(l: AiLesson) { this.d.lessons ??= []; this.upsert(this.d.lessons, l, (x) => x.id === l.id); }
   async deleteLesson(id: string) { this.d.lessons = (this.d.lessons ?? []).filter((l) => l.id !== id); }
+  async getTranslation(id: string) { return clone((this.d.translations ?? []).find((t) => t.id === id) ?? null); }
+  async saveTranslation(t: CachedTranslation) { this.d.translations ??= []; this.upsert(this.d.translations, t, (x) => x.id === t.id); }
   async listNews() { return clone(this.d.news!); }
   async getNews(id: string) { return clone(this.d.news!.find((p) => p.id === id) ?? null); }
   async saveNews(p: NewsPost) { this.upsert(this.d.news!, p, (x) => x.id === p.id); }

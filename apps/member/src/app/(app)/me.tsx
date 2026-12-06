@@ -9,7 +9,8 @@ import { CoupleBasics, CoupleFields, partnerDraft, partnerPatch, SeekingBoth, ty
 import { Avatar, Badge, Btn, Card, ChipPicker, ErrorText, Field, H, Notice, relTime, Segmented, Toggle, Txt, useTheme } from '../../ui/kit';
 import { LocationPicker, type PickedLocation } from '../../ui/LocationPicker';
 import { DISTANCE_STEPS, distanceLabel } from '../../lib/distance';
-import { TIERS, type Tier, type TierPerms, type Units } from '@whatbox/core';
+import { memberLanguages, TIERS, type Tier, type TierPerms, type Units } from '@whatbox/core';
+import { LanguagePicker } from '../../ui/LanguagePicker';
 import { PhotoManager } from '../../ui/PhotoManager';
 import { SecurityCard } from '../../ui/SecurityCard';
 import { IdCheckCard } from '../../ui/IdCheck';
@@ -316,6 +317,10 @@ function SettingsTab() {
       <Card style={{ gap: 8 }}>
         <H size={18} level={2}>Content</H>
         <Toggle label="Hide explicit photos" hint={site.explicitPhotosAllowed ? 'When on, explicit private photos show as a placeholder.' : `${site.name} does not allow explicit photos, so this has no effect here.`} value={m.hideExplicit} onChange={async (v) => setMe(await api.updateMe({ hideExplicit: v }))} />
+      </Card>
+      <Card style={{ gap: 8 }}>
+        <H size={18} level={2}>Languages</H>
+        <LanguagePicker value={memberLanguages(m)} onChange={async (v) => setMe(await api.updateMe({ languages: v }))} />
       </Card>
       <Card style={{ gap: 8 }}>
         <H size={18} level={2}>Units</H>

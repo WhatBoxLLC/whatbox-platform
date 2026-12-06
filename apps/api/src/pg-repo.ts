@@ -1,6 +1,6 @@
 // PostgreSQL implementations of the core repositories.
 // PgControlRepo talks to the shared control database; each PgSiteRepo talks to one site's own database.
-import type { OwnerAccount, AiLesson, SharedPattern,
+import type { CachedTranslation, OwnerAccount, AiLesson, SharedPattern,
   Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus,
   AdminChallenge, AdminSession, AdminUser, Block, MemberCredential, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
   Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, KpiDetailRaw, KpiMetric, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
@@ -340,6 +340,7 @@ export class PgSiteRepo implements SiteRepo {
     await this.db.query('DELETE FROM challenges WHERE expires_at < $1', [now]);
     await this.db.query("DELETE FROM subscriptions WHERE status='pending' AND created_at < $1::timestamptz - interval '2 days'", [now]);
     await this.db.query("DELETE FROM webhook_events WHERE at < $1::timestamptz - interval '90 days'", [now]);
+    await this.db.query("DELETE FROM translations WHERE at < $1::timestamptz - interval '180 days'", [now]);
     // Sign-in countries are only kept while recent (see NETWORK_KEEP_DAYS); members who stopped signing in lose them.
     await this.db.query(
       `UPDATE members SET doc = doc - 'network' WHERE doc ? 'network' AND GREATEST(doc#>>'{network,countries,0,lastAt}', doc#>>'{network,hosting,lastAt}', doc#>>'{network,torAt}')::timestamptz < $1::timestamptz - make_interval(days => $2)`,
@@ -463,6 +464,12 @@ export class PgSiteRepo implements SiteRepo {
     await this.db.query('INSERT INTO ai_lessons (id, created_at, doc) VALUES ($1,$2,$3) ON CONFLICT (id) DO UPDATE SET doc=EXCLUDED.doc', [l.id, l.createdAt, l]);
   }
   async deleteLesson(id: string) { await this.db.query('DELETE FROM ai_lessons WHERE id=$1', [id]); }
+
+  // ---- "See translation" cache (dropped after 180 days by cleanup; translating again then is cheap)
+  async getTranslation(id: string) { return (await this.db.query('SELECT doc FROM translations WHERE id=$1', [id])).rows[0]?.doc ?? null; }
+  async saveTranslation(t: CachedTranslation) {
+    await this.db.query('INSERT INTO translations (id, member_id, at, doc) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO UPDATE SET at=EXCLUDED.at, doc=EXCLUDED.doc', [t.id, t.memberId, t.at, t]);
+  }
 
   // ---- site news
   async listNews() { return docs<NewsPost>((await this.db.query('SELECT doc FROM news ORDER BY created_at DESC')).rows); }

@@ -282,7 +282,9 @@ export interface Partner {
   fields: Record<string, string | string[] | number | boolean>; // answers to perPerson fields only
 }
 /** One person in a couple, as other members see them. */
-export interface PersonView { name?: string; gender: Gender; age: number; details: { key: string; label: string; value: string }[] }
+export interface PersonView { name?: string; gender: Gender; age: number; details: ProfileDetail[] }
+/** One answer on a profile. lang: written in a language the viewer doesn't read, so they're offered "See translation". */
+export interface ProfileDetail { key: string; label: string; value: string; lang?: string }
 /** deleted: the member deleted their account (or their email hard-bounced). Hidden from everyone at once,
  *  never emailed, kept for DELETED_RETENTION_DAYS so they can come back, then erased for good. */
 export type MemberStatus = 'active' | 'suspended' | 'deleted';
@@ -343,6 +345,8 @@ export interface Member {
   showEveryone?: boolean;
   about: string;
   fields: Record<string, string | string[] | number | boolean>;
+  /** Languages they read: main first, then an optional second. Missing means English. See language.ts. */
+  languages?: string[];
   status: MemberStatus;
   tier: Tier;
   hideExplicit: boolean; // member's own filter for explicit content
@@ -819,6 +823,8 @@ export interface HiddenPrefs { seeking?: boolean; ages?: boolean }
 
 export interface MemberProfile extends MemberCard {
   about: string;
+  /** About me is written in a language the viewer doesn't read (this one), so they're offered "See translation". */
+  aboutLang?: string;
   gender: Gender;
   /** Left out when the member keeps who they're looking for private. */
   seeking?: Gender[];
@@ -833,7 +839,7 @@ export interface MemberProfile extends MemberCard {
   /** Events they're going to or went to. Only when they chose to show them. */
   events?: ProfileEvent[];
   // No join date or last-active date here: members never see them. Admins get them on AdminMemberProfile.
-  details: { key: string; label: string; value: string }[];
+  details: ProfileDetail[];
   /** Red notices for viewers, e.g. a member who marked "Other" as their status. */
   cautions: string[];
   interests: string[];
@@ -888,6 +894,8 @@ export interface MessageView {
   sealed: boolean; // my tier can't read it yet
   fromVip: boolean;
   notice?: string;
+  /** Written in a language I don't read (this one): offer "See translation". */
+  lang?: string;
 }
 
 export interface ConversationView {
@@ -1166,7 +1174,9 @@ export interface AdminMemberProfile {
   /** Niche review flags (answers that don't add up, fetish or "third" wording). Empty on non-niche sites. */
   nicheFlags: { code: string; reason: string; signals: string[] }[];
   /** Every profile answer, including ones not shown on the profile (hidden: true), e.g. type of dwarfism or disability categories. */
-  answers: { key: string; label: string; value: string; hidden: boolean }[];
+  answers: { key: string; label: string; value: string; hidden: boolean; lang?: string }[];
+  /** About me is not in English (this language): offer "See translation". */
+  aboutLang?: string;
   /** Reports other members made about this person, newest first. */
   reports: { count: number; recent: { reason: string; at: string; reporterName: string; about?: 'message' | 'photo' }[] };
   /** Set once their contacts were sent a safety notice. */
@@ -1252,7 +1262,17 @@ export interface AdminLikeRow {
 }
 export interface AdminMessageRow {
   id: string; fromId: string; body: string; at: string; flags: MessageFlag[]; held: boolean; readAt?: string;
+  /** Not in English (this language): the admin is offered "See translation". */
+  lang?: string;
 }
+
+/** What to translate: a profile's About me or answer ('about', a field key, or 'partner.<key>' on couple
+ *  profiles), or a message. The server looks the text up itself, so only text the reader may see is translated. */
+export type TranslateRef = { memberId: string; field: string } | { messageId: string };
+/** A translation for one reader. The stored text never changes. */
+export interface Translation { text: string; from: string; fromName: string; to: string; toName: string }
+/** A cached translation, in the site's own database. Erased with the member who wrote the text. */
+export interface CachedTranslation { id: string; memberId: string; at: string; from: string; to: string; text: string }
 
 // ---------- Places (worldwide) ----------
 export interface GeoPlace { id: string; name: string; region: string; country: string; lat: number; lng: number; postal?: string }

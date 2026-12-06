@@ -4,7 +4,7 @@ import {
   ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
-  type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse,
+  type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse, languageName, type Translation,
 } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -19,6 +19,7 @@ import { TeachAiForm, TeachAiPage, type TeachTarget } from '../../ui/TeachAi';
 import { NewsList } from '../../ui/HomeExtras';
 import { NetworkDashboardView, SiteDashboardView, type OpenConversation } from '../../ui/Dashboard';
 import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
+import { Translatable } from '../../ui/Translatable';
 import {
   Avatar, Badge, Btn, Card, Check, Chip, ChipPicker, ErrorText, Field, fonts, H, Icon, Loading, Notice, PhotoTile,
   relTime, Segmented, ThemeOverrideProvider, Toggle, Txt, useTheme, useWide, type IconName,
@@ -979,13 +980,22 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                 ) : null}
                 <View style={{ gap: 6 }}>
                   <Txt bold>About me</Txt>
-                  {p.about ? <Highlighted text={p.about} matches={findContactInfo(p.about)} /> : <Txt sub size={15}>Empty.</Txt>}
+                  {p.about ? (
+                    <Translatable text={p.about} lang={data.aboutLang} load={() => api.translate(siteId, { memberId: data.profile.id, field: 'about' })}>
+                      {(text) => <Highlighted text={text} matches={findContactInfo(text)} />}
+                    </Translatable>
+                  ) : <Txt sub size={15}>Empty.</Txt>}
+                  {data.aboutLang ? <Txt sub size={13}>{`Written in ${languageName(data.aboutLang)}. Checks and flags always use the original words.`}</Txt> : null}
                 </View>
                 {data.answers.length ? (
                   <View style={{ gap: 4 }}>
                     <Txt bold>Profile answers</Txt>
                     {data.answers.map((d) => (
-                      <Txt key={d.key} size={15}><Text style={{ color: t.sub }}>{d.label}: </Text>{d.value}{d.hidden ? <Text style={{ color: t.sub, fontSize: 13 }}>  (not shown on profile)</Text> : null}</Txt>
+                      <View key={d.key}>
+                        <Translatable text={d.value} lang={d.lang} load={() => api.translate(siteId, { memberId: data.profile.id, field: d.key })}>
+                          {(value) => <Txt size={15}><Text style={{ color: t.sub }}>{d.label}: </Text>{value}{d.hidden ? <Text style={{ color: t.sub, fontSize: 13 }}>  (not shown on profile)</Text> : null}</Txt>}
+                        </Translatable>
+                      </View>
                     ))}
                   </View>
                 ) : null}
@@ -1135,7 +1145,7 @@ function MessageReview({ api, siteId, memberId, name, onTeach }: { api: AdminApi
       {open ? (
         <>
           <Pressable onPress={() => setOpen(null)} accessibilityRole="button"><Txt bold size={14} color={t.accent}>← All conversations</Txt></Pressable>
-          {!msgs ? <Loading /> : <Thread msgs={msgs} memberId={memberId} name={name} otherName={open.otherName} onTeach={onTeach} />}
+          {!msgs ? <Loading /> : <Thread msgs={msgs} memberId={memberId} name={name} otherName={open.otherName} onTeach={onTeach} translate={(id) => api.translate(siteId, { messageId: id })} />}
         </>
       ) : !rows ? <Loading /> : rows.length === 0 ? <Txt sub size={14}>No messages.</Txt> : rows.map((r) => (
         <Pressable key={r.otherId} onPress={() => setOpen(r)} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6, borderTopWidth: 1, borderColor: t.line }}>
@@ -1152,7 +1162,7 @@ function MessageReview({ api, siteId, memberId, name, onTeach }: { api: AdminApi
 }
 
 /** Message bubbles of one conversation, oldest first: flags, held messages and contact info highlighted. */
-function Thread({ msgs, memberId, name, otherName, onTeach }: { msgs: AdminMessageRow[]; memberId: string; name: string; otherName: string; onTeach?: (m: AdminMessageRow) => void }) {
+function Thread({ msgs, memberId, name, otherName, onTeach, translate }: { msgs: AdminMessageRow[]; memberId: string; name: string; otherName: string; onTeach?: (m: AdminMessageRow) => void; translate: (messageId: string) => Promise<Translation> }) {
   const t = useTheme();
   if (!msgs.length) return <Txt sub size={14}>No messages.</Txt>;
   return (
@@ -1164,7 +1174,9 @@ function Thread({ msgs, memberId, name, otherName, onTeach }: { msgs: AdminMessa
           <View key={m.id} style={{ alignSelf: mine ? 'flex-start' : 'flex-end', maxWidth: '85%', gap: 2 }}>
             <View style={{ backgroundColor: mine ? '#FFF4E5' : t.surface, borderRadius: 12, padding: 10, borderWidth: m.flags.length ? 1.5 : 1, borderColor: m.flags.length ? t.alert : t.line }}>
               <Txt sub size={12}>{mine ? name : otherName} · {new Date(m.at).toLocaleString()}</Txt>
-              <Highlighted text={m.body} matches={contact} />
+              <Translatable text={m.body} lang={m.lang} load={() => translate(m.id)}>
+                {(text) => <Highlighted text={text} matches={text === m.body ? contact : findContactInfo(text)} />}
+              </Translatable>
             </View>
             {m.held || m.flags.length || (mine && onTeach) ? (
               <View style={{ flexDirection: 'row', gap: 4, flexWrap: 'wrap', alignItems: 'center', alignSelf: mine ? 'flex-start' : 'flex-end' }}>
@@ -1220,7 +1232,7 @@ function ConversationPanel({ api, convo, onClose, onOpenMember }: { api: AdminAp
           <ScrollView contentContainerStyle={{ padding: 16, gap: 10 }}>
             <Txt sub size={13}>Read-only, for safety reviews. Nothing is marked as read, and opening this conversation is recorded in the audit log.</Txt>
             <ErrorText error={error} />
-            {error ? null : !msgs ? <Loading /> : <Thread msgs={msgs} memberId={convo.fromId} name={convo.fromName} otherName={convo.toName} />}
+            {error ? null : !msgs ? <Loading /> : <Thread msgs={msgs} memberId={convo.fromId} name={convo.fromName} otherName={convo.toName} translate={(id) => api.translate(convo.siteId, { messageId: id })} />}
           </ScrollView>
         </View>
       </View>

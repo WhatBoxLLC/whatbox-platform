@@ -14,6 +14,7 @@ import { createIpIntel } from './ipintel';
 import { createPasskeys } from './passkeys';
 import { Argon2Hasher } from './passwords';
 import { createAiClients } from './ai-client';
+import { createTranslation } from './translate';
 
 export { pool, closePools } from './db-pool';
 
@@ -61,6 +62,7 @@ export function createPlatform(opts: { ipIntel?: boolean } = {}) {
     mailLimits: { hourly: config.mailHourlyLimit, reserve: config.mailCodeReserve, perMinute: config.mailPerMinute },
     photos,
     ...createAiClients(),
+    ...createTranslation(),
     idTokens: createIdTokenVerifier(),
     passwords: new Argon2Hasher(),
     passkeys: createPasskeys(),

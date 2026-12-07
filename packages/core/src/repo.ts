@@ -104,7 +104,9 @@ export interface SiteRepo {
   saveMember(m: Member): Promise<void>;
   queryMembers(q: MemberQuery): Promise<Member[]>;
   /** Newest join date first. notBack: only imported members who are active and haven't signed in since the import. */
-  listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts?: { notBack?: boolean }): Promise<{ total: number; rows: Member[] }>;
+  listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts?: { notBack?: boolean; watched?: boolean }): Promise<{ total: number; rows: Member[] }>;
+  /** Accounts an admin is watching (any status). */
+  countWatched(): Promise<number>;
   listDeletedBefore(beforeIso: string): Promise<string[]>; // ids of deleted accounts due to be erased
   /** Imported members: active and not back since the import, signed in since, and taken off for not coming back. */
   importedComeback(): Promise<{ waiting: number; cameBack: number; removed: number }>;

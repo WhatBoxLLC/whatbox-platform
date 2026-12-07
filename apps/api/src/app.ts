@@ -6,7 +6,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { fingerprint, normalizeImage } from './photos';
 import { safeReturnUrl } from './payments';
-import { type ActivityKind, type GroupPagePatch, type Campaign, type MemberStatus, type AdminMemberFilter, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type NewsPost, type Tier, type Group, type GroupRole, type TeachInput, type LessonPatch, type LessonPattern, type TranslateRef } from '@whatbox/core';
+import { type ActivityKind, type GroupPagePatch, type Campaign, type MemberStatus, type AdminMemberFilter, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type NewsPost, type Tier, type Group, type GroupRole, type TeachInput, type LessonPatch, type LessonPattern, type TranslateRef, type WatchReason } from '@whatbox/core';
 import type { Request, Response } from 'express';
 
 export const PLATFORM = 'PLATFORM';
@@ -437,6 +437,13 @@ export class AdminController {
     const action = b?.action === 'allow_retry' || b?.action === 'revoke' || b?.action === 'restore' ? b.action : undefined;
     if (!action) throw new RuleError('bad_action', 'Unknown action.');
     return this.p.adminIdCheckAction(await this.admin(a), s, id, action);
+  }
+  // Watch list: an admin's "this one is probably fake" marker. Flag only, members never see it.
+  @Put('sites/:site/members/:id/watch') async memberWatch(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { reason?: string; note?: string }) {
+    return this.p.adminSetWatch(await this.admin(a), s, id, { reason: String(b?.reason ?? '') as WatchReason, ...(typeof b?.note === 'string' ? { note: b.note } : {}) });
+  }
+  @Delete('sites/:site/members/:id/watch') async memberUnwatch(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminSetWatch(await this.admin(a), s, id, null);
   }
   @Patch('sites/:site/members/:id/basics') async memberBasics(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { displayName?: string; birthYear?: number }) {
     return this.p.adminUpdateMemberBasics(await this.admin(a), s, id, {

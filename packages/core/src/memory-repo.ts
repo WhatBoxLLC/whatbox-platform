@@ -255,16 +255,20 @@ export class MemorySiteRepo implements SiteRepo {
     for (const r of this.d.mailSends ?? []) if (r.campaignId === campaignId) out[r.status] = (out[r.status] ?? 0) + 1;
     return out;
   }
-  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts: { notBack?: boolean } = {}) {
+  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts: { notBack?: boolean; watched?: boolean } = {}) {
     let rows = [...this.d.members].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     if (status) rows = rows.filter((m) => m.status === status);
     if (opts.notBack) rows = rows.filter(notBack);
+    // newest marker first, so the account just flagged is at the top
+    if (opts.watched) rows = rows.filter((m) => !!m.watch).sort((a, b) => b.watch!.at.localeCompare(a.watch!.at));
     if (search) {
       const s = search.toLowerCase();
       rows = rows.filter((m) => m.displayName.toLowerCase().includes(s) || m.city.toLowerCase().includes(s));
     }
     return { total: rows.length, rows: clone(rows.slice(offset, offset + limit)) };
   }
+
+  async countWatched() { return this.d.members.filter((m) => !!m.watch).length; }
 
   async listPhotos(memberId: string) {
     return clone(this.d.photos.filter((p) => p.memberId === memberId).sort((a, b) => a.sort - b.sort));

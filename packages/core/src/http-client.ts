@@ -216,6 +216,7 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     memberConversation: (id, m, o) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/conversations/' + encodeURIComponent(o)),
     translate: (id, ref) => req('POST', s(id) + '/translate', ref),
     setMemberTier: (id, m, tier) => req('PATCH', s(id) + '/members/' + m + '/tier', { tier }),
+    setMemberWatch: (id, m, w) => w ? req('PUT', s(id) + '/members/' + encodeURIComponent(m) + '/watch', w) : req('DELETE', s(id) + '/members/' + encodeURIComponent(m) + '/watch'),
     memberIdCheck: (id, m, action) => req('POST', s(id) + '/members/' + m + '/id-check', { action }),
     updateMemberBasics: (id, m, p) => req('PATCH', s(id) + '/members/' + encodeURIComponent(m) + '/basics', p),
     audit: (siteId) => req('GET', '/v1/admin/audit' + (siteId ? '?site=' + encodeURIComponent(siteId) : '')),

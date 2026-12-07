@@ -383,6 +383,8 @@ export interface Member {
   };
   /** Why the account is suspended: the high-risk country rule or an admin. Cleared on reinstate. */
   suspension?: Suspension;
+  /** An admin's "keep an eye on this one" marker (gut feeling it's fake). Admins only: it changes nothing for the member. */
+  watch?: MemberWatch;
   /** Niche sites (niche.ts): review flags that limit the account while they wait (hidden from Browse and Discover,
    *  first messages held), and the hard-rule evidence an admin reinstated, so it isn't suspended again for it. */
   nicheReview?: { hold?: string[]; holdAt?: string; allowKey?: string; ai?: { score: number; at: string } };
@@ -392,6 +394,25 @@ export interface Member {
   lastActiveAt: string;
   /** When contacts were last sent a safety notice about this member (sent once). */
   safetyNoticeAt?: string;
+}
+
+/** Why an admin is watching an account. */
+export type WatchReason = 'famous' | 'photos' | 'fake' | 'scam' | 'other';
+export const WATCH_REASONS: { value: WatchReason; label: string; hint: string }[] = [
+  { value: 'famous', label: 'Looks like a famous person', hint: 'Photos or details of someone known from TV, film or social media.' },
+  { value: 'photos', label: "Photos of someone else", hint: 'Stolen or stock photos, or a model.' },
+  { value: 'fake', label: 'Gut feeling: fake', hint: "Nothing provable yet, it just doesn't add up." },
+  { value: 'scam', label: 'Possible scammer', hint: 'Not enough to suspend yet.' },
+  { value: 'other', label: 'Other', hint: '' },
+];
+/** An admin's watch marker on a member. Flag only: the member sees nothing and nothing is limited. */
+export interface MemberWatch {
+  reason: WatchReason;
+  /** The admin's own words, e.g. "photos are of a reality-TV star". */
+  note?: string;
+  /** The admin who set it (email) and when. Updated when the note or reason changes. */
+  by: string;
+  at: string;
 }
 
 export type PhotoKind = 'main' | 'public' | 'private';
@@ -867,7 +888,7 @@ export interface MemberProfile extends MemberCard {
 export interface CheckoutStart { checkoutUrl: string; subscriptionId: string }
 
 export interface MyProfile {
-  member: Omit<Member, 'emailHash' | 'emailEnc' | 'phoneHash' | 'phoneEnc' | 'network' | 'risk' | 'idCheck'> & { contact: string; unitsResolved: Units };
+  member: Omit<Member, 'emailHash' | 'emailEnc' | 'phoneHash' | 'phoneEnc' | 'network' | 'risk' | 'idCheck' | 'watch'> & { contact: string; unitsResolved: Units };
   perms: TierPerms; // what I can do right now (full access while the paywall is off)
   paywallEnabled: boolean;
   subscription?: { tier: 'paid' | 'vip'; status: SubscriptionStatus; currentPeriodEnd?: string; provider: string };
@@ -1138,10 +1159,13 @@ export interface AdminMemberRow {
   flags: RiskFlag[];
   /** Why they are suspended, when they are. */
   suspension?: Suspension;
+  /** An admin is watching this account. */
+  watch?: MemberWatch;
 }
 
-/** Admin Members filter: a status, or 'notback' for imported members who haven't signed in since the import. */
-export type AdminMemberFilter = MemberStatus | 'notback';
+/** Admin Members filter: a status, 'notback' for imported members who haven't signed in since the import,
+ *  or 'watched' for accounts an admin is keeping an eye on. */
+export type AdminMemberFilter = MemberStatus | 'notback' | 'watched';
 /** Imported members and the relaunch come-back window (admin Members tab). */
 export interface ImportedComeback {
   /** When the relaunch email started going out; the countdown starts then. Missing: no email has gone out yet. */
@@ -1185,6 +1209,8 @@ export interface AdminMemberProfile {
   safetyNoticeAt?: string;
   /** Why they are suspended, when they are (the high-risk country rule or an admin). */
   suspension?: Suspension;
+  /** An admin is watching this account (gut feeling it's fake). */
+  watch?: MemberWatch;
   /** High-risk countries an admin allowed for this member. */
   allowCountries?: string[];
   flags: RiskFlag[];
@@ -1244,6 +1270,8 @@ export interface ModerationView extends ModerationItem {
   flags?: RiskFlag[];
   /** Every item: how risky it is (moderation-level.ts), for sorting the queue. */
   level: 'high' | 'medium' | 'low';
+  /** The member is on the watch list: shown on the item so the admin looks closer. */
+  watch?: MemberWatch;
 }
 
 /** approve/reject as before; redact removes only the contact details; edit saves the admin's corrected text. */

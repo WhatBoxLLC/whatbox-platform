@@ -7,7 +7,7 @@ import type { LessonPattern } from './teach';
 import type { RenderedMail } from './mail';
 import type { SecurityInfo, SignInOptions } from './signin';
 import type { OwnerAccount,
-  ActivityKind, ActivityList, AdminConversationRow, AdminLikeRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
+  ActivityKind, ActivityList, AdminConversationRow, AdminLikeRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, MemberWatch, WatchReason, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
   Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, MemberHome, NewsItem, NewsPost, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard, KpiDetail, KpiMetric,
   AiCallerPatch, AiCallerRow, AiOverview, TranslateRef, Translation,
@@ -160,7 +160,7 @@ export interface AdminApi {
   deleteLesson(siteId: string, id: string): Promise<{ ok: boolean }>;
   /** Members whose username or About me has these words now. apply (saved lessons only) puts them up for review. */
   scanLesson(siteId: string, input: { id?: string; pattern?: LessonPattern; apply?: boolean }): Promise<LessonScan>;
-  members(siteId: string, opts: { search?: string; page?: number; status?: AdminMemberFilter }): Promise<{ total: number; page: number; rows: AdminMemberRow[]; comeback?: ImportedComeback }>;
+  members(siteId: string, opts: { search?: string; page?: number; status?: AdminMemberFilter }): Promise<{ total: number; page: number; rows: AdminMemberRow[]; comeback?: ImportedComeback; watched?: number }>;
   // Announcement emails (e.g. the relaunch note)
   campaigns(siteId: string): Promise<CampaignView[]>;
   saveCampaign(siteId: string, c: Partial<Campaign>): Promise<CampaignView>;
@@ -178,6 +178,8 @@ export interface AdminApi {
   /** "See translation" in the admin's profile and message views (into English). */
   translate(siteId: string, ref: TranslateRef): Promise<Translation>;
   setMemberTier(siteId: string, memberId: string, tier: Tier): Promise<{ ok: boolean }>;
+  /** Watch an account (gut feeling it's fake), update the reason/note, or stop watching (null). Admins only; the member sees nothing. */
+  setMemberWatch(siteId: string, memberId: string, watch: { reason: WatchReason; note?: string } | null): Promise<{ ok: boolean; watch?: MemberWatch }>;
   /** ID badge: allow one more check, take the badge away, or give it back. */
   memberIdCheck(siteId: string, memberId: string, action: 'allow_retry' | 'revoke' | 'restore'): Promise<{ ok: boolean }>;
   /** Members can't change their display name or birth year once set; admins can. */
@@ -370,6 +372,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     memberConversation: (s, m, o) => wrap(async () => platform.adminMemberConversation(await admin(), s, m, o)),
     translate: (s, ref) => wrap(async () => platform.adminTranslate(await admin(), s, ref)),
     setMemberTier: (s, m, t) => wrap(async () => platform.adminSetMemberTier(await admin(), s, m, t)),
+    setMemberWatch: (s, m, w) => wrap(async () => platform.adminSetWatch(await admin(), s, m, w)),
     memberIdCheck: (s, m, a) => wrap(async () => platform.adminIdCheckAction(await admin(), s, m, a)),
     updateMemberBasics: (s, m, p) => wrap(async () => platform.adminUpdateMemberBasics(await admin(), s, m, p)),
     audit: (siteId) => wrap(async () => platform.adminAudit(await admin(), siteId)),

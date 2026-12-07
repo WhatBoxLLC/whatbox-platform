@@ -29,7 +29,7 @@ import {
 } from './signin';
 import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
 import { systemClock } from './repo';
-import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, IMPORTED_COMEBACK_DAYS, ABOUT_MIN, GROUP_COLORS, type GroupPagePatch, type AdminGroupPost, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
+import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, IMPORTED_COMEBACK_DAYS, ABOUT_MIN, GROUP_COLORS, type GroupPagePatch, type AdminGroupPost, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs, WATCH_REASONS, type MemberWatch, type WatchReason } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals,
@@ -1053,7 +1053,7 @@ export class Platform {
 
   async myProfile(ctx: MemberCtx): Promise<MyProfile> {
     // network and risk are for admins only; showing them would tell a scammer what gave them away
-    const { emailHash, emailEnc, phoneHash, phoneEnc, network, risk, idCheck, ...rest } = ctx.me;
+    const { emailHash, emailEnc, phoneHash, phoneEnc, network, risk, idCheck, watch, ...rest } = ctx.me;
     const crypto = this.crypto(ctx.site);
     const contactRaw = emailEnc ? await crypto.decrypt(emailEnc) : phoneEnc ? await crypto.decrypt(phoneEnc) : '';
     const photos = await ctx.repo.listPhotos(ctx.me.id);
@@ -3134,7 +3134,8 @@ export class Platform {
     const members = new Map((await repo.getMembers(items.map((i) => i.memberId))).map((m) => [m.id, m]));
     const out: ModerationView[] = [];
     for (const i of items) {
-      const v: ModerationView = { ...i, memberName: members.get(i.memberId)?.displayName || 'New member', level: moderationLevel(i) };
+      const who = members.get(i.memberId);
+      const v: ModerationView = { ...i, memberName: who?.displayName || 'New member', level: moderationLevel(i), ...(who?.watch ? { watch: who.watch } : {}) };
       if (i.kind === 'photo') {
         const p = await repo.getPhoto(i.refId);
         if (p) v.photo = { id: p.id, kind: p.kind, rating: p.rating, status: p.status, url: this.fileUrl(site, p), tone: p.tone };
@@ -3779,6 +3780,7 @@ export class Platform {
       reports: { count: await repo.countReports(m.id), recent },
       ...(m.safetyNoticeAt ? { safetyNoticeAt: m.safetyNoticeAt } : {}),
       ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
+      ...(m.watch ? { watch: m.watch } : {}),
       ...(m.risk?.allowCountries?.length ? { allowCountries: m.risk.allowCountries } : {}),
       ...(m.idCheck && idSettings(site).enabled ? { idCheck: await this.adminIdCheckView(site, repo, m, m.idCheck) } : {}),
       reach: await this.adminReach(site, repo, m),
@@ -3885,8 +3887,9 @@ export class Platform {
     const repo = await this.repo(site);
     const page = Math.max(1, opts.page ?? 1);
     const notBack = opts.status === 'notback';
-    const status = !notBack && opts.status && ['active', 'suspended', 'deleted'].includes(opts.status) ? opts.status as MemberStatus : undefined;
-    const { total, rows } = await repo.listAllMembers(25, (page - 1) * 25, opts.search, status, { notBack });
+    const watched = opts.status === 'watched';
+    const status = !notBack && !watched && opts.status && ['active', 'suspended', 'deleted'].includes(opts.status) ? opts.status as MemberStatus : undefined;
+    const { total, rows } = await repo.listAllMembers(25, (page - 1) * 25, opts.search, status, { notBack, watched });
     const photos = await repo.listPhotosFor(rows.map((r) => r.id));
     const counts = await repo.importedComeback();
     const window = await this.comebackWindow(repo);
@@ -3901,9 +3904,11 @@ export class Platform {
         city: m.city, status: m.status, ...this.deletionInfo(m), tier: this.tierOf(m), createdAt: m.createdAt, lastActiveAt: m.lastActiveAt,
         photoCount: photos.filter((p) => p.memberId === m.id).length, reports: await repo.countReports(m.id), flags: riskFlags(m),
         ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
+        ...(m.watch ? { watch: m.watch } : {}),
       });
     }
-    return { total, page, rows: out, ...(comeback ? { comeback } : {}) };
+    const watchedCount = await repo.countWatched();
+    return { total, page, rows: out, watched: watchedCount, ...(comeback ? { comeback } : {}) };
   }
 
   /**
@@ -5145,6 +5150,33 @@ export class Platform {
     await this.audit(admin, 'platform.owner_delete', undefined, a.id, a.email);
     this.changed();
     return { ok: true };
+  }
+
+  /**
+   * Watch an account an admin has a feeling about (e.g. photos of a reality-TV star), or stop watching it.
+   * Flag only: the member sees nothing, nothing is limited, and the account stays in Browse. Saving again
+   * updates the reason or note. Written to the audit log.
+   */
+  async adminSetWatch(admin: AdminUser, siteId: string, memberId: string, input: { reason: WatchReason; note?: string } | null): Promise<{ ok: boolean; watch?: MemberWatch }> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const m = await repo.getMember(memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    if (!input) {
+      if (!m.watch) return { ok: true };
+      const { watch, ...rest } = m; void watch;
+      await repo.saveMember(rest);
+      await this.audit(admin, 'member.unwatch', site.id, m.id);
+      this.changed();
+      return { ok: true };
+    }
+    if (!WATCH_REASONS.some((r) => r.value === input.reason)) throw new RuleError('bad_reason', 'Choose why you are watching this account.');
+    const note = (input.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    const watch: MemberWatch = { reason: input.reason, ...(note ? { note } : {}), by: admin.email, at: this.iso() };
+    await repo.saveMember({ ...m, watch });
+    await this.audit(admin, m.watch ? 'member.watch_update' : 'member.watch', site.id, m.id, [input.reason, note].filter(Boolean).join(': '));
+    this.changed();
+    return { ok: true, watch };
   }
 
   /** Fix a member's display name or birth year. Members can't change these once set; admins can. */

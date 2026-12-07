@@ -192,14 +192,19 @@ export class PgSiteRepo implements SiteRepo {
     const sql = `SELECT doc FROM members WHERE ${where.join(' AND ')} ORDER BY last_active_at DESC LIMIT 2000`;
     return docs<Member>((await this.db.query(sql, args)).rows);
   }
-  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts: { notBack?: boolean } = {}) {
+  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts: { notBack?: boolean; watched?: boolean } = {}) {
     const args: unknown[] = [limit, offset];
     const conds: string[] = opts.notBack ? [NOT_BACK] : [];
+    if (opts.watched) conds.push(`doc ? 'watch'`);
     if (search) { args.push('%' + search.toLowerCase() + '%'); conds.push(`(lower(display_name) LIKE $${args.length} OR lower(city) LIKE $${args.length})`); }
     if (status) { args.push(status); conds.push(`status = $${args.length}`); }
     const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
-    const rows = (await this.db.query(`SELECT doc, count(*) OVER() AS total FROM members ${where} ORDER BY created_at DESC LIMIT $1 OFFSET $2`, args)).rows;
+    const rows = (await this.db.query(`SELECT doc, count(*) OVER() AS total FROM members ${where} ORDER BY ${opts.watched ? `doc->'watch'->>'at' DESC` : 'created_at DESC'} LIMIT $1 OFFSET $2`, args)).rows;
     return { total: Number(rows[0]?.total ?? 0), rows: rows.map((r) => r.doc as Member) };
+  }
+
+  async countWatched() {
+    return Number((await this.db.query(`SELECT count(*) AS n FROM members WHERE doc ? 'watch'`)).rows[0]?.n ?? 0);
   }
 
   async importedComeback() {

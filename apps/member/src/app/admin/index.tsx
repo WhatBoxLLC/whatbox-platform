@@ -13,6 +13,7 @@ import { Image, Modal, Platform, Pressable, ScrollView, type ScrollViewInstance,
 import Svg, { Circle } from 'react-native-svg';
 import { adminApi, IS_PREVIEW } from '../../lib/backend';
 import { storage } from '../../lib/storage';
+import { usDate, usDateTime, usMonthYear } from '../../lib/dates';
 import { PlatformPanel, WhatBoxAiPanel } from '../../ui/PlatformPanel';
 import { AuditList } from '../../ui/AuditList';
 import { PhotoViewer } from '../../ui/PhotoViewer';
@@ -711,14 +712,14 @@ function joinedLabel(iso: string) {
   const days = (Date.now() - Date.parse(iso)) / 86_400_000;
   if (!Number.isFinite(days)) return 'unknown';
   if (Date.parse(iso) < Date.UTC(1996, 0, 1)) return 'date unknown';
-  return days > 60 ? new Date(iso).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : relTime(iso);
+  return days > 60 ? usMonthYear(iso) : relTime(iso);
 }
 
 /** Imported members and the 6-month come-back window that starts with the relaunch email. */
 function ComebackCard({ c, onShow }: { c: ImportedComeback; onShow: () => void }) {
   const t = useTheme();
   const daysLeft = c.deadline ? Math.ceil((Date.parse(c.deadline) - Date.now()) / 86_400_000) : null;
-  const fmt = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+  const fmt = usDate;
   return (
     <Card style={{ gap: 6 }}>
       <Txt bold>Members from the old site</Txt>
@@ -778,9 +779,9 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
                   {m.reports ? <Badge label={`${m.reports} report${m.reports > 1 ? 's' : ''}`} tone="alert" /> : null}
                   {m.flags.map((f) => <Badge key={f.code} label={RISK_BADGE[f.code]} tone={f.review ? 'alert' : 'dark'} />)}
                 </View>
-                <Txt sub size={13}>{m.city || 'No city yet'} · {m.photoCount} photos · joined {joinedLabel(m.createdAt)}{m.imported ? ' (old site)' : ''} · active {joinedLabel(m.lastActiveAt)}{m.purgeAt ? ` · erased for good on ${new Date(m.purgeAt).toLocaleDateString()}` : ''}</Txt>
+                <Txt sub size={13}>{m.city || 'No city yet'} · {m.photoCount} photos · joined {joinedLabel(m.createdAt)}{m.imported ? ' (old site)' : ''} · active {joinedLabel(m.lastActiveAt)}{m.purgeAt ? ` · erased for good on ${usDate(m.purgeAt)}` : ''}</Txt>
                 {m.watch ? <Txt size={13} color={t.alert}>{`Watching: ${watchLine(m.watch)} (${relTime(m.watch.at)})`}</Txt> : null}
-                {m.removeAt ? <Txt size={13} color={t.sub}>Hasn't signed in since the import. Comes off the site on {new Date(m.removeAt).toLocaleDateString()} unless they do.</Txt> : null}
+                {m.removeAt ? <Txt size={13} color={t.sub}>Hasn't signed in since the import. Comes off the site on {usDate(m.removeAt)} unless they do.</Txt> : null}
                 {m.status === 'suspended' && m.suspension ? <Txt size={13} color={t.alert}>{m.suspension.text}</Txt>
                   : m.flags[0] ? <Txt size={13} color={t.alert}>{m.flags[0].text}</Txt> : null}
               </Pressable>
@@ -916,7 +917,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                       {data.status === 'suspended' ? <Badge label={data.suspension?.by === 'auto' ? 'Suspended automatically' : 'Suspended'} tone="alert" /> : null}
                       {data.watch ? <Badge label="Watching" tone="alert" /> : null}
                       {data.limited && data.status === 'active' ? <Badge label="Limited until reviewed" tone="alert" /> : null}
-                      {data.status === 'deleted' ? <Badge label={`Deleted${data.purgeAt ? `, erased ${new Date(data.purgeAt).toLocaleDateString()}` : ''}`} tone="dark" /> : null}
+                      {data.status === 'deleted' ? <Badge label={`Deleted${data.purgeAt ? `, erased ${usDate(data.purgeAt)}` : ''}`} tone="dark" /> : null}
                       {data.emailBounced ? <Badge label="Email bounced" tone="alert" /> : null}
                       {data.optedOut ? <Badge label="No emails" tone="dark" /> : null}
                       {!data.profileComplete ? <Badge label="Profile not finished" tone="dark" /> : null}
@@ -931,7 +932,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                 </View>
                 {done ? <Notice tone="success" icon="check">{done}</Notice> : null}
                 {data.status === 'suspended' && data.suspension ? (
-                  <Notice tone="warn">{`${data.suspension.text} ${data.suspension.by === 'auto' ? '' : `By ${data.suspension.by}, `}${new Date(data.suspension.at).toLocaleString()}.${data.suspension.reason === 'country' && data.suspension.country ? ` Reinstate if this is a real member: they can then sign in from ${countryName(data.suspension.country)} without being suspended again.` : data.suspension.reason === 'niche' ? ' Reinstate if this is a real member: the same answers and wording won\'t suspend them again.' : ''}`}</Notice>
+                  <Notice tone="warn">{`${data.suspension.text} ${data.suspension.by === 'auto' ? '' : `By ${data.suspension.by}, `}${usDateTime(data.suspension.at)}.${data.suspension.reason === 'country' && data.suspension.country ? ` Reinstate if this is a real member: they can then sign in from ${countryName(data.suspension.country)} without being suspended again.` : data.suspension.reason === 'niche' ? ' Reinstate if this is a real member: the same answers and wording won\'t suspend them again.' : ''}`}</Notice>
                 ) : null}
                 {data.watch && !watching ? (
                   <Notice tone="warn" icon="eye" title={`Watching: ${WATCH_LABEL[data.watch.reason] ?? 'gut feeling'}`}>
@@ -1188,13 +1189,13 @@ function LikesReview({ api, siteId, memberId, name }: { api: AdminApi; siteId: s
         <>
           <Txt sub size={13}>
             {first} liked first{rows.length - first ? `, ${rows.length - first} liked back someone who liked them first` : ''}.
-            {busiest ? ` Most in one day: ${busiest[1]} on ${new Date(busiest[0] + 'T12:00:00Z').toLocaleDateString()}.` : ''}
+            {busiest ? ` Most in one day: ${busiest[1]} on ${usDate(busiest[0])}.` : ''}
           </Txt>
           {(all ? rows : rows.slice(0, SHOW)).map((r) => (
             <View key={r.otherId} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4, borderTopWidth: 1, borderColor: t.line }}>
               <View style={{ flex: 1 }}>
                 <Txt size={15}>{r.otherName}{gender(r.otherGender) ? <Txt sub size={13}> · {gender(r.otherGender)}</Txt> : null}</Txt>
-                <Txt sub size={13}>{new Date(r.at).toLocaleString()}</Txt>
+                <Txt sub size={13}>{usDateTime(r.at)}</Txt>
               </View>
               {r.likedBack ? <Badge label="liked back" tone="dark" /> : r.mutual ? <Badge label="match" tone="accent" /> : null}
             </View>
@@ -1256,7 +1257,7 @@ function Thread({ msgs, memberId, name, otherName, onTeach, translate }: { msgs:
         return (
           <View key={m.id} style={{ alignSelf: mine ? 'flex-start' : 'flex-end', maxWidth: '85%', gap: 2 }}>
             <View style={{ backgroundColor: mine ? '#FFF4E5' : t.surface, borderRadius: 12, padding: 10, borderWidth: m.flags.length ? 1.5 : 1, borderColor: m.flags.length ? t.alert : t.line }}>
-              <Txt sub size={12}>{mine ? name : otherName} · {new Date(m.at).toLocaleString()}</Txt>
+              <Txt sub size={12}>{mine ? name : otherName} · {usDateTime(m.at)}</Txt>
               <Translatable text={m.body} lang={m.lang} load={() => translate(m.id)}>
                 {(text) => <Highlighted text={text} matches={text === m.body ? contact : findContactInfo(text)} />}
               </Translatable>
@@ -1602,7 +1603,7 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
                   <Txt bold>{e.title}</Txt>{statusBadge(e)}{e.featured ? <Badge label="Featured" /> : null}{e.groupId ? <Badge label="Group event" /> : null}
                 </View>
                 <Txt sub size={13}>
-                  {new Date(e.startsAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: e.timezone })} · {e.online ? 'Online' : [e.city, e.region].filter(Boolean).join(', ')} · {e.goingCount} going, {e.interestedCount} interested
+                  {usDateTime(e.startsAt, e.timezone)} · {e.online ? 'Online' : [e.city, e.region].filter(Boolean).join(', ')} · {e.goingCount} going, {e.interestedCount} interested
                 </Txt>
               </View>
               <Btn size="sm" kind="secondary" label="Edit" onPress={() => open(toForm(e))} />
@@ -1912,8 +1913,8 @@ function News({ api, site }: { api: AdminApi; site: Site }) {
                 </View>
                 <Txt sub size={13}>
                   {`For: ${p.audienceLabel}`}
-                  {p.startsAt ? ` · from ${new Date(p.startsAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}` : p.publishedAt ? ` · posted ${new Date(p.publishedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}` : ''}
-                  {p.endsAt ? ` · until ${new Date(p.endsAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}` : ''}
+                  {p.startsAt ? ` · from ${usDate(p.startsAt)}` : p.publishedAt ? ` · posted ${usDate(p.publishedAt)}` : ''}
+                  {p.endsAt ? ` · until ${usDate(p.endsAt)}` : ''}
                 </Txt>
               </View>
               <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -1929,7 +1930,7 @@ function News({ api, site }: { api: AdminApi; site: Site }) {
                   <NewsList title="Site news" showAll items={[{ id: p.id, title: p.title, body: p.body, link: p.link, linkLabel: p.linkLabel, pinned: p.pinned, at: p.startsAt ?? p.publishedAt ?? p.createdAt, isNew: false }]} />
                 </View>
                 {p.link ? <Txt sub size={13}>{`Button goes to ${p.link}`}</Txt> : null}
-                <Txt sub size={13}>{`Last changed ${new Date(p.updatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`}</Txt>
+                <Txt sub size={13}>{`Last changed ${usDateTime(p.updatedAt)}`}</Txt>
               </View>
             ) : null}
             </View>

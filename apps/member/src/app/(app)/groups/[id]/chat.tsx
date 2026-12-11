@@ -5,6 +5,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useSession } from '../../../../lib/session';
+import { usDate } from '../../../../lib/dates';
 import { Avatar, Badge, Btn, clockTime, fonts, Icon, Loading, Notice, relTime, Txt, useTheme } from '../../../../ui/kit';
 
 export default function GroupChatScreen() {
@@ -57,7 +58,7 @@ export default function GroupChatScreen() {
         <View style={{ maxWidth: 900, width: '100%', alignSelf: 'center', paddingHorizontal: 16, paddingTop: 16, gap: 14 }}>
           {!a.allowed ? (
             <Notice tone="warn" icon="lock" title={a.pausedUntil ? 'Chat paused' : 'Chat is for members with a paid membership'}>
-              {a.pausedUntil ? `Your group chat is paused until ${new Date(a.pausedUntil).toLocaleDateString()} after repeated attempts to share contact details.` : (a.reason ?? '')}
+              {a.pausedUntil ? `Your group chat is paused until ${usDate(a.pausedUntil)} after repeated attempts to share contact details.` : (a.reason ?? '')}
             </Notice>
           ) : chat.posts.length === 0 ? (
             <Notice tone="info" icon="chat">No posts yet. Say hello to the group.</Notice>

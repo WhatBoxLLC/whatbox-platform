@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useBilling } from '../../lib/billing';
 import { useSession } from '../../lib/session';
+import { usDate } from '../../lib/dates';
 import { FieldsEditor } from '../../ui/FieldsEditor';
 import { CoupleBasics, CoupleFields, partnerDraft, partnerPatch, SeekingBoth, type PartnerDraft } from '../../ui/CoupleEditor';
 import { Avatar, Badge, Btn, Card, ChipPicker, ErrorText, Field, H, Notice, relTime, Segmented, Toggle, Txt, useTheme } from '../../ui/kit';
@@ -272,9 +273,9 @@ function MembershipCard() {
       {sub && !billing.selfServe ? (
         <View style={{ gap: 6 }}>
           <Txt sub size={13}>{sub.status === 'cancelled'
-            ? `Cancelled. ${ms.tiers[sub.tier].label} stays on${sub.currentPeriodEnd ? ' until ' + new Date(sub.currentPeriodEnd).toLocaleDateString() : ' to the end of the period'}.`
+            ? `Cancelled. ${ms.tiers[sub.tier].label} stays on${sub.currentPeriodEnd ? ' until ' + usDate(sub.currentPeriodEnd) : ' to the end of the period'}.`
             : sub.status === 'past_due' ? 'Your last payment did not go through. Update it with your payment provider.'
-            : `${ms.tiers[sub.tier].label} renews${sub.currentPeriodEnd ? ' on ' + new Date(sub.currentPeriodEnd).toLocaleDateString() : ' monthly'}.`}</Txt>
+            : `${ms.tiers[sub.tier].label} renews${sub.currentPeriodEnd ? ' on ' + usDate(sub.currentPeriodEnd) : ' monthly'}.`}</Txt>
           {sub.status === 'active' || sub.status === 'past_due' ? <Btn size="sm" kind="secondary" label="Cancel membership" style={{ alignSelf: 'flex-start' }} busy={busy === 'cancel'} onPress={async () => { setBusy('cancel'); try { await billing.cancel(); } finally { setBusy(null); } }} /> : null}
         </View>
       ) : null}

@@ -4,7 +4,7 @@ import type { SiteEvent } from '@whatbox/core';
 export function eventWhen(e: Pick<SiteEvent, 'startsAt' | 'endsAt' | 'timezone'>, opts: { short?: boolean } = {}) {
   const tz = e.timezone;
   const fmt = (iso: string, o: Intl.DateTimeFormatOptions) => {
-    try { return new Date(iso).toLocaleString(undefined, { ...o, timeZone: tz }); } catch { return new Date(iso).toLocaleString(undefined, o); }
+    try { return new Date(iso).toLocaleString('en-US', { ...o, timeZone: tz }); } catch { return new Date(iso).toLocaleString('en-US', o); }
   };
   const day: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'short', day: 'numeric' };
   const time: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' };
@@ -21,6 +21,6 @@ export function eventPlace(e: Pick<SiteEvent, 'online' | 'venue' | 'city' | 'reg
 }
 
 export function dateBlock(e: Pick<SiteEvent, 'startsAt' | 'timezone'>) {
-  const f = (o: Intl.DateTimeFormatOptions) => { try { return new Date(e.startsAt).toLocaleString(undefined, { ...o, timeZone: e.timezone }); } catch { return new Date(e.startsAt).toLocaleString(undefined, o); } };
+  const f = (o: Intl.DateTimeFormatOptions) => { try { return new Date(e.startsAt).toLocaleString('en-US', { ...o, timeZone: e.timezone }); } catch { return new Date(e.startsAt).toLocaleString('en-US', o); } };
   return { month: f({ month: 'short' }).toUpperCase(), day: f({ day: 'numeric' }) };
 }

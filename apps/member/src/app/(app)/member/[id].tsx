@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { awayLabel } from '../../../lib/distance';
 import { useSession } from '../../../lib/session';
+import { usDate } from '../../../lib/dates';
 import { IdBadge } from '../../../ui/IdCheck';
 import { Badge, Btn, Card, Chip, ErrorText, Field, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide } from '../../../ui/kit';
 import { PhotoArrows, PhotoViewer, useArrowKeys, useSwipe, viewablePhotos } from '../../../ui/PhotoViewer';
@@ -243,7 +244,7 @@ export default function ProfileScreen() {
                       <Icon name="calendar" size={18} color={t.accent} />
                       <View style={{ flex: 1 }}>
                         <Txt bold>{ev.title}</Txt>
-                        <Txt sub size={13}>{ev.past ? 'Went' : 'Going'} · {new Date(ev.startsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · {ev.online ? 'Online' : ev.city}</Txt>
+                        <Txt sub size={13}>{ev.past ? 'Went' : 'Going'} · {usDate(ev.startsAt)} · {ev.online ? 'Online' : ev.city}</Txt>
                       </View>
                     </Pressable>
                   ))}

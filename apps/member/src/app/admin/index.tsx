@@ -23,6 +23,7 @@ import { NetworkDashboardView, SiteDashboardView, type OpenConversation } from '
 import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
 import { Translatable } from '../../ui/Translatable';
 import { GroupLogo, GroupLogoPicker } from '../../ui/GroupLogo';
+import { DatePick, DURATIONS, DurationPick, RegionPick, TimePick } from '../../ui/DateTimePick';
 import { MemberGroupGuide, OrganizerGroupGuide } from '../../ui/GroupGuides';
 import {
   Avatar, Badge, Btn, Card, Check, Chip, ChipPicker, ErrorText, Field, fonts, H, Icon, Loading, Notice, PhotoTile,
@@ -1545,14 +1546,15 @@ function Fields({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
 
 const ZONES = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'America/Toronto', 'America/Vancouver', 'Europe/London', 'Europe/Berlin', 'Australia/Sydney'];
 const localZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago'; } catch { return 'America/Chicago'; } };
-type EventForm = { id?: string; title: string; summary: string; details: string; startDate: string; startTime: string; endDate: string; endTime: string; timezone: string;
+type EventForm = { id?: string; title: string; summary: string; details: string; startDate: string; startTime: string; hours: number; endDate: string; endTime: string; timezone: string;
   online: boolean; venue: string; address: string; city: string; region: string; country: string; link: string; price: string; featured: boolean; status: AdminEventRow['status'] };
 
 function toForm(e?: AdminEventRow): EventForm {
   const tz = e?.timezone || localZone();
   const s = e ? isoToZoned(e.startsAt, tz) : { date: '', time: '19:00' };
   const en = e?.endsAt ? isoToZoned(e.endsAt, tz) : { date: '', time: '' };
-  return { id: e?.id, title: e?.title ?? '', summary: e?.summary ?? '', details: e?.details ?? '', startDate: s.date, startTime: s.time, endDate: en.date, endTime: en.time, timezone: tz,
+  const span = e?.endsAt ? (Date.parse(e.endsAt) - Date.parse(e.startsAt)) / 3600_000 : 2;
+  return { id: e?.id, title: e?.title ?? '', summary: e?.summary ?? '', details: e?.details ?? '', startDate: s.date, startTime: s.time, hours: DURATIONS.includes(span) ? span : 0, endDate: en.date, endTime: en.time, timezone: tz,
     online: e?.online ?? false, venue: e?.venue ?? '', address: e?.address ?? '', city: e?.city ?? '', region: e?.region ?? '', country: e?.country || 'US', link: e?.link ?? '',
     price: e?.price ?? 'Free', featured: e?.featured ?? false, status: e?.status ?? 'draft' };
 }
@@ -1574,11 +1576,12 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
     if (!f) return;
     setError(null);
     const startsAt = zonedToIso(f.startDate, f.startTime, f.timezone);
-    if (!startsAt) { setError('Enter the start date as YYYY-MM-DD and the time as HH:MM.'); return; }
+    if (!startsAt) { setError('Pick the start date and time.'); return; }
     let endsAt: string | undefined;
-    if (f.endDate || f.endTime) {
+    if (f.hours > 0) endsAt = new Date(Date.parse(startsAt) + f.hours * 3600_000).toISOString();
+    else if (f.endDate || f.endTime) {
       endsAt = zonedToIso(f.endDate || f.startDate, f.endTime || '23:59', f.timezone) ?? undefined;
-      if (!endsAt) { setError('Enter the end as YYYY-MM-DD and HH:MM, or leave it empty.'); return; }
+      if (!endsAt) { setError('Pick the end date and time, or clear them.'); return; }
     }
     setBusy(true);
     try {
@@ -1623,14 +1626,19 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
       <H size={20} level={2}>{f.id ? 'Edit event' : 'New event'}</H>
       <Field label="Title" value={f.title} onChangeText={(v) => set({ title: v })} maxLength={120} />
       <Field label="One-line summary" value={f.summary} onChangeText={(v) => set({ summary: v })} maxLength={200} />
-      {row(<Field label="Starts (date)" value={f.startDate} onChangeText={(v) => set({ startDate: v })} placeholder="2026-12-12" />, <Field label="Start time" value={f.startTime} onChangeText={(v) => set({ startTime: v })} placeholder="18:00" />)}
-      {row(<Field label="Ends (date, optional)" value={f.endDate} onChangeText={(v) => set({ endDate: v })} placeholder="Same day if empty" />, <Field label="End time (optional)" value={f.endTime} onChangeText={(v) => set({ endTime: v })} placeholder="22:00" />)}
+      {row(<DatePick label="Starts (date)" value={f.startDate} onChange={(v) => set({ startDate: v })} />, <TimePick label="Start time" value={f.startTime} onChange={(v) => set({ startTime: v })} />)}
+      <DurationPick value={f.hours} onChange={(h) => set({ hours: h })} allowOther />
+      {f.hours === 0 ? row(<DatePick label="Ends (date)" value={f.endDate} onChange={(v) => set({ endDate: v })} min={f.startDate || undefined} placeholder="Same day" optional />, <TimePick label="End time" value={f.endTime} onChange={(v) => set({ endTime: v })} placeholder="No set end" optional />) : null}
       <ChipPicker label="Time zone (times are shown to members in this zone)" options={[...new Set([f.timezone, ...ZONES])]} value={f.timezone} onChange={(v: string) => set({ timezone: v })} />
       <Toggle label="Online event" value={f.online} onChange={(v) => set({ online: v })} />
       {!f.online ? (
         <>
           {row(<Field label="Venue" value={f.venue} onChangeText={(v) => set({ venue: v })} placeholder="Hotel or park name" />, <Field label="Street address (shown once a member says they’re going)" value={f.address} onChangeText={(v) => set({ address: v })} />)}
-          {row(<Field label="City" value={f.city} onChangeText={(v) => set({ city: v })} />, row(<Field label="State or region" value={f.region} onChangeText={(v) => set({ region: v })} />, <Field label="Country code" value={f.country} onChangeText={(v) => set({ country: v.toUpperCase().slice(0, 2) })} placeholder="US" />))}
+          {row(<Field label="City" value={f.city} onChangeText={(v) => set({ city: v })} />, row(
+            !f.country || f.country === 'US' || f.country === 'CA'
+              ? <RegionPick value={f.region} country={f.country} onChange={(region, country) => set({ region, country: country || f.country })} />
+              : <Field label="State or region" value={f.region} onChangeText={(v) => set({ region: v })} />,
+            <Field label="Country code" value={f.country} onChangeText={(v) => set({ country: v.toUpperCase().slice(0, 2) })} placeholder="US" />))}
         </>
       ) : null}
       {row(<Field label="Price" value={f.price} onChangeText={(v) => set({ price: v })} hint='e.g. "Free" or "$25 at the door"' />, <Field label="Tickets or info link (optional)" value={f.link} onChangeText={(v) => set({ link: v })} placeholder="https://" autoCapitalize="none" />)}
@@ -1694,7 +1702,7 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         <Card pad={0} style={{ overflow: 'hidden' }}>
           {rows.map((g, i) => (
             <View key={g.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderTopWidth: i ? 1 : 0, borderColor: t.line, flexWrap: 'wrap' }}>
-              <GroupLogo url={g.logoUrl} size={40} color={g.color} name={g.name} />
+              <GroupLogo url={g.logoUrl} aspect={g.logoAspect} size={40} color={g.color} name={g.name} />
               <View style={{ flex: 1, minWidth: 220, gap: 2 }}>
                 <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                   <Txt bold>{g.name}</Txt>
@@ -1740,7 +1748,7 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
           <Field label="The group's own website (optional)" value={f.website} onChangeText={(v) => set({ website: v })} placeholder="https://dfwfriends.org" autoCapitalize="none" />)}
         <Field label="Questions people answer when they ask to join (one per line, up to 3)" value={f.questions} onChangeText={(v) => set({ questions: v })} multiline style={{ minHeight: 80, textAlignVertical: 'top' }} />
         {f.id ? (
-          <GroupLogoPicker url={rows.find((r) => r.id === f.id)?.logoUrl} name={f.name} color={f.color || undefined}
+          <GroupLogoPicker url={rows.find((r) => r.id === f.id)?.logoUrl} aspect={rows.find((r) => r.id === f.id)?.logoAspect} name={f.name} color={f.color || undefined}
             upload={async (uri, clean) => setRows(await api.setGroupLogo(site.id, f.id!, uri, clean))}
             remove={async () => setRows(await api.setGroupLogo(site.id, f.id!, null, false))} />
         ) : <Txt sub size={13}>Create the group first, then you can add its logo.</Txt>}

@@ -39,7 +39,7 @@ export default async function Groups() {
               <div className="card guide" key={g.slug}>
                 {g.logoUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element -- a short-lived storage link, not a static asset
-                  <img className="group-logo small" src={g.logoUrl} alt="" width={56} height={56} loading="lazy" />
+                  <img className={(g.logoAspect ?? 1) >= 1.6 ? 'group-logo small wide' : 'group-logo small'} src={g.logoUrl} alt="" height={56} loading="lazy" />
                 ) : null}
                 <span className="eyebrow small">{g.area}</span>
                 <h3><a href={`/groups/${g.slug}`}>{g.name}</a></h3>

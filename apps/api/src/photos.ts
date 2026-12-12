@@ -36,7 +36,7 @@ export async function normalizeImage(input: Buffer): Promise<{ data: Buffer; con
 /** Group logos: a PNG that fits in 512 x 512, trimmed of empty edges. With clean on (the default), a plain
  *  background (the color around the edge, when most of the edge is one color) becomes transparent: we flood
  *  in from the edges, so the same color inside the logo is kept, and soften the boundary so it isn't jagged. */
-export async function makeLogo(input: Buffer, clean: boolean): Promise<{ data: Buffer; contentType: string; cleaned: boolean }> {
+export async function makeLogo(input: Buffer, clean: boolean): Promise<{ data: Buffer; contentType: string; cleaned: boolean; width: number; height: number }> {
   let meta: sharp.Metadata;
   try {
     meta = await sharp(input, { limitInputPixels: 50_000_000 }).metadata();
@@ -46,9 +46,9 @@ export async function makeLogo(input: Buffer, clean: boolean): Promise<{ data: B
   if (!meta.format || !['jpeg', 'png', 'webp', 'heif', 'avif', 'gif'].includes(meta.format)) {
     throw new RuleError('not_an_image', 'That file type is not supported. Try a PNG or JPG.', 415);
   }
-  // Work at up to 1024 px, then make the final size after trimming.
+  // Work at up to 1600 px, then make the final size after trimming.
   const { data: px, info } = await sharp(input, { limitInputPixels: 50_000_000 }).rotate()
-    .resize({ width: 1024, height: 1024, fit: 'inside', withoutEnlargement: true })
+    .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
     .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const w = info.width, h = info.height;
   if (Math.min(w, h) < 48) throw new RuleError('too_small', 'That image is too small for a logo. Use one at least 512 pixels wide.');
@@ -57,11 +57,17 @@ export async function makeLogo(input: Buffer, clean: boolean): Promise<{ data: B
   // Trim empty or plain edges so the logo fills its space.
   const trimmed = await img.png().toBuffer().then((b) => sharp(b).trim({ threshold: 10 }).toBuffer()).catch(() => null);
   img = sharp(trimmed ?? (await img.png().toBuffer()));
-  const data = await img
-    .resize({ width: 512, height: 512, fit: 'inside', withoutEnlargement: true })
-    .png({ compressionLevel: 9, palette: true, quality: 90, effort: 8 }) // a 256-color palette: logos look the same at a fraction of the size
-    .toBuffer();
-  return { data, contentType: 'image/png', cleaned };
+  // Square logos up to 600 px; wide ones (shown as a banner) up to 1200 px wide.
+  const sized = await img.resize({ width: 1200, height: 600, fit: 'inside', withoutEnlargement: true }).toBuffer({ resolveWithObject: true });
+  const out = sharp(sized.data);
+  const see = await out.clone().ensureAlpha().stats();
+  const transparent = (see.channels[3]?.min ?? 255) < 250;
+  // See-through logos stay PNG (a 256-color palette keeps them small); photos and solid images are JPEG,
+  // which keeps a photo's colors smooth.
+  const data = transparent
+    ? await out.png({ compressionLevel: 9, palette: true, quality: 90, effort: 8 }).toBuffer()
+    : await out.flatten({ background: '#ffffff' }).jpeg({ quality: 85, mozjpeg: true }).toBuffer();
+  return { data, contentType: transparent ? 'image/png' : 'image/jpeg', cleaned, width: sized.info.width, height: sized.info.height };
 }
 
 /** Makes a plain border background transparent, in place. Returns false (and changes nothing) when the
@@ -80,7 +86,10 @@ export function clearBackground(px: Buffer, w: number, h: number): boolean {
   const bg = [0, 1, 2].map((c) => pick.reduce((s, i) => s + px[i + c], 0) / pick.length);
   const dist = (i: number) => Math.hypot(px[i] - bg[0], px[i + 1] - bg[1], px[i + 2] - bg[2]);
   const NEAR = 32, FAR = 150; // fully clear under NEAR; partly clear up to FAR (anti-aliased edges)
-  if (edge.filter((i) => dist(i) < NEAR).length < edge.length * 0.6) return false; // not a plain background
+  // A plain background is one flat color all round the edge. A photo (sky fading to buildings, say) is not:
+  // most of its edge differs a little, so it is left alone.
+  if (edge.filter((i) => dist(i) < 20).length < edge.length * 0.9) return false;
+  const before = Buffer.from(px);
   // Flood in from the edges. Background-colored pixels clear and pass the fill on. Edge pixels (part logo,
   // part background) pass it on only to pixels further from the background color, so the fill climbs the
   // anti-aliased rim of a shape but never crosses it into the same color enclosed by the logo.
@@ -108,6 +117,10 @@ export function clearBackground(px: Buffer, w: number, h: number): boolean {
     if (y > 0) { stack.push(p - w); from.push(d); }
     if (y < h - 1) { stack.push(p + w); from.push(d); }
   }
+  // If most of the picture went see-through, it was a picture, not a logo on a background: undo.
+  let clear = 0;
+  for (let p = 3; p < px.length; p += 4) if (px[p] < 128) clear++;
+  if (clear > w * h * 0.75) { before.copy(px); return false; }
   return true;
 }
 

@@ -43,6 +43,7 @@ export async function createMemoryPlatform(opts: {
   translator?: Translator; // "See translation": tests pass a fake; the preview uses previewTranslator
   languageDetector?: LanguageDetector;
   aiAdmin?: AiAdmin;
+  publicApiUrl?: string; // tests only: links back to the API (calendar files)
 } = {}): Promise<MemoryPlatform> {
   const keys = new DevKeyProvider(opts.masterKey ?? 'preview-master-key');
   const now = opts.clock?.now() ?? new Date();
@@ -87,7 +88,7 @@ export async function createMemoryPlatform(opts: {
     keys, notifier, clock: opts.clock, exposeDevCodes: opts.exposeDevCodes ?? true, onChange: opts.onChange, rateLimitScale: opts.rateLimitScale, idTokens: opts.idTokens, events: new LocalEventHub(),
     allowSelfServeTier: opts.allowSelfServeTier ?? true, payments: opts.payments, idVerifiers: opts.idVerifiers, ipIntel: opts.ipIntel,
     passkeys: opts.passkeys, passwords: opts.passwords,
-    photos: opts.photos, photoChecker: opts.photoChecker, textChecker: opts.textChecker, aiAdmin: opts.aiAdmin,
+    photos: opts.photos, photoChecker: opts.photoChecker, textChecker: opts.textChecker, aiAdmin: opts.aiAdmin, publicApiUrl: opts.publicApiUrl,
     translator: opts.translator, languageDetector: opts.languageDetector,
   });
 

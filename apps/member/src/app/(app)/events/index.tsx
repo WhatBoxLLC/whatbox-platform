@@ -48,7 +48,7 @@ function EventRow({ e }: { e: EventView }) {
               {cancelled ? <Badge label="Cancelled" tone="alert" /> : null}
               {e.featured && !cancelled ? <Badge label="Featured" /> : null}
               {e.groupName ? <Badge label={e.groupName} /> : null}
-              {e.myRsvp === 'going' ? <Badge label="You're going" tone="online" /> : e.myRsvp === 'interested' ? <Badge label="Interested" /> : null}
+              {e.myRsvp === 'going' ? <Badge label="You're going" tone="online" /> : e.myRsvp === 'interested' ? <Badge label="Interested" /> : e.myRsvp === 'cant' ? <Badge label="Can't go" tone="dark" /> : null}
             </View>
             <H size={19} level={2}>{e.title}</H>
             <Txt sub size={14}>{eventWhen(e)}</Txt>

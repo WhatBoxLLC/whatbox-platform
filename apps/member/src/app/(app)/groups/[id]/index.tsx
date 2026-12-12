@@ -7,7 +7,7 @@ import { useBilling } from '../../../../lib/billing';
 import { usDate } from '../../../../lib/dates';
 import { dateBlock, eventPlace, eventWhen } from '../../../../lib/events';
 import { useSession } from '../../../../lib/session';
-import { GroupLogo } from '../../../../ui/GroupLogo';
+import { GroupBanner, GroupLogo, isWideLogo, useLogoAspect } from '../../../../ui/GroupLogo';
 import { Avatar, Badge, Btn, Card, ErrorText, Field, H, Icon, Loading, Notice, relTime, Txt, useTheme, useWide } from '../../../../ui/kit';
 
 export default function GroupScreen() {
@@ -17,6 +17,7 @@ export default function GroupScreen() {
   const t = useTheme();
   const wide = useWide(900);
   const [g, setG] = useState<GroupView | null>(null);
+  const logoAspect = useLogoAspect(g?.logoUrl, g?.logoAspect);
   const [answers, setAnswers] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -98,8 +99,9 @@ export default function GroupScreen() {
           <Txt bold size={15} color={t.accent}>All groups</Txt>
         </Pressable>
         <View style={{ backgroundColor: g.color ?? t.accent, borderRadius: 20, padding: 20, gap: 6 }}>
-          <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center' }}>
-            {g.logoUrl ? <GroupLogo url={g.logoUrl} size={wide ? 96 : 72} name={g.name} /> : null}
+          {g.logoUrl && isWideLogo(logoAspect) ? <GroupBanner url={g.logoUrl} aspect={logoAspect!} name={g.name} /> : null}
+          <View style={{ flexDirection: 'row', gap: 18, alignItems: 'center', marginTop: g.logoUrl && isWideLogo(logoAspect) ? 8 : 0 }}>
+            {g.logoUrl && !isWideLogo(logoAspect) ? <GroupLogo url={g.logoUrl} aspect={logoAspect} size={wide ? 132 : 96} name={g.name} /> : null}
             <View style={{ flex: 1, gap: 6 }}>
               <H size={32} style={{ color: "#FFFFFF" }}>{g.name}</H>
               <Txt color="#FFFFFF">{g.area}{g.meets ? ` · ${g.meets}` : ''}</Txt>

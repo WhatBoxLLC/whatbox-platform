@@ -53,7 +53,7 @@ function GroupRow({ g }: { g: GroupSummary }) {
     <Pressable accessibilityRole="link" accessibilityLabel={g.name} onPress={() => router.push(`/groups/${g.id}`)}>
       <Card style={{ gap: 6 }}>
         <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-          <GroupLogo url={g.logoUrl} color={g.color} name={g.name} />
+          <GroupLogo url={g.logoUrl} aspect={g.logoAspect} size={56} color={g.color} name={g.name} />
           <View style={{ flex: 1, gap: 2 }}>
             <H size={19} level={3}>{g.name}</H>
             <Txt sub size={14}>{g.area}{g.meets ? ` · ${g.meets}` : ''}</Txt>

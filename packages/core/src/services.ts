@@ -5481,7 +5481,7 @@ export class Platform {
     if (all.some((g) => g.slug === slug && g.id !== prev?.id)) throw new RuleError('slug_taken', 'Another group already uses that web address.');
     const city = str(input.city, 80);
     const country = str(input.country, 2).toUpperCase();
-    if (!city || !/^[A-Z]{2}$/.test(country)) throw new RuleError('no_place', 'Add the main city and the two-letter country code.');
+    if (!city || !/^[A-Z]{2}$/.test(country)) throw new RuleError('no_place', 'Add the main city and pick the country.');
     const website = str(input.website, 300);
     if (website && !/^https:\/\/[^\s]+$/i.test(website)) throw new RuleError('bad_link', 'The website must start with https://');
     const questions = (Array.isArray(input.questions) ? input.questions : []).map((q) => str(q, 200)).filter(Boolean).slice(0, 3);

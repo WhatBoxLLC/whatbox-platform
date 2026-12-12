@@ -3,6 +3,7 @@ import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { takeReturnTo } from '../lib/after-sign-in';
+import { trackSignUpDone } from '../lib/meta-pixel';
 import { IS_PREVIEW } from '../lib/backend';
 import { useSession } from '../lib/session';
 import { AuthFrame } from '../ui/AuthFrame';
@@ -49,7 +50,12 @@ export default function Onboarding() {
 
   async function save(next: number, patch: Parameters<typeof api.updateMe>[0]) {
     setBusy(true); setError(null);
-    try { setMe(await api.updateMe(patch)); setStep(next); }
+    try {
+      const wasComplete = me!.member.profileComplete;
+      const updated = await api.updateMe(patch);
+      setMe(updated); setStep(next);
+      if (!wasComplete && updated.member.profileComplete) trackSignUpDone(site, api.siteKey);
+    }
     catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); }
     finally { setBusy(false); }
   }

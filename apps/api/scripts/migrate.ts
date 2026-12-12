@@ -37,6 +37,9 @@ import { applySql, ensureDb } from '../src/provision';
     if (doc.licensing?.owned && !doc.settings.mailingAddress) { doc.settings.mailingAddress = WHATBOX_MAILING_ADDRESS; console.log(`${doc.slug}: set email postal address`); }
     // Reach-out style (Dec 2026): Jeff turned it on for the three launch sites. Once set, admins' on/off sticks.
     if (['afterh', 'hfriends', 'datealittle'].includes(doc.slug) && !doc.settings.reachStyle) { doc.settings.reachStyle = { ...DEFAULT_REACH_STYLE, enabled: true }; console.log(`${doc.slug}: reach-out style on`); }
+    // Meta Pixel IDs (Jeff, Dec 12 2026): one per launch site. Filled in once; admins' later changes stick.
+    const pixel = ({ afterh: '1593550475271744', hfriends: '1174423988317467', datealittle: '2304545426783383' } as Record<string, string>)[doc.slug];
+    if (pixel && !doc.settings.metaPixel) { doc.settings.metaPixel = { enabled: true, pixelId: pixel }; console.log(`${doc.slug}: Meta Pixel on`); }
     const wrote = await addStarterPages(doc, new PgSiteRepo(pool(siteDbName(doc.slug))), new Date());
     if (wrote.length) console.log(`${doc.slug}: added pages ${wrote.join(', ')}`);
     const notices = await addPolicyNotices(doc, new PgSiteRepo(pool(siteDbName(doc.slug))), new Date());

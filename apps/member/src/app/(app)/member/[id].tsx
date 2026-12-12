@@ -76,7 +76,7 @@ export default function ProfileScreen() {
           <View style={{ flex: 1, width: '100%', gap: 14 }}>
             <View {...swipe}>
               <Pressable onPress={() => big && !big.placeholder && setFull(big)} disabled={!big || !!big.placeholder} accessibilityRole="button" accessibilityLabel="View photo full size">
-                <PhotoTile photo={big} radius={22} style={{ height: wide ? 520 : 400 }} silhouette="80%">
+                <PhotoTile photo={big} radius={22} style={{ height: wide ? 560 : 440 }} silhouette="80%" fit="contain">
                   {big?.id === p.mainPhoto?.id ? <View style={{ position: 'absolute', left: 16, top: 16 }}><Badge label="Main photo" tone="online" /></View> : null}
                   {big && p.privatePhotos.some((x) => x.id === big.id) ? <View style={{ position: 'absolute', left: 16, top: 16 }}><Badge label="Private photo" tone="accent" /></View> : null}
                 </PhotoTile>

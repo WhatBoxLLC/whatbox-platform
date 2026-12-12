@@ -296,6 +296,7 @@ const ICONS = {
   refresh: ['M21 12a9 9 0 1 1-3-6.7L21 8', 'M21 3v5h-5'],
   calendar: ['rect:3,5,18,16,2', 'M3 10h18', 'M8 3v4', 'M16 3v4'],
   pin: ['M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11Z', 'circle:12,10,2.5'],
+  clock: ['circle:12,12,9', 'M12 7v5l3 2'],
 } as const;
 export type IconName = keyof typeof ICONS;
 

@@ -125,7 +125,7 @@ export function OrganizerGroupGuide({ siteName }: { siteName: string }) {
           points: [
             'The name, area, summary and description also show on the public group page, so people can find the group in search. Never name members there.',
             'No contact details on the page. The group\'s own website link is fine.',
-            'Logo (organizer): a square PNG or JPG, at least 512 × 512 pixels, on a plain white or transparent background works best. We resize it, and can clear a plain background for you. It is checked like member photos, so no adult images or contact details.',
+            'Logo (organizer): a square PNG or JPG, at least 600 × 600 pixels, on a plain white or transparent background works best. A wide image, like a skyline photo, shows as a banner across the top of the group page. We resize it, and can clear a plain background for you. It saves as soon as you pick it, and it is checked like member photos, so no adult images or contact details.',
             'Color (organizer): pick one for the group\'s cards and page.',
           ],
         },

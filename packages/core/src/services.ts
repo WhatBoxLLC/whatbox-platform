@@ -29,6 +29,7 @@ import {
 } from './signin';
 import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
 import { systemClock } from './repo';
+import { eventIcs } from './calendar';
 import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, IMPORTED_COMEBACK_DAYS, ABOUT_MIN, GROUP_COLORS, type GroupPagePatch, type AdminGroupPost, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs, WATCH_REASONS, type MemberWatch, type WatchReason } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
@@ -1672,10 +1673,13 @@ export class Platform {
     const shown = (await ctx.repo.getMembers(goingIds)).filter((m) => m.showEvents && m.status === 'active' && m.profileComplete);
     const cards = new Map((await this.cards(ctx, shown)).map((c) => [c.id, c]));
     const now = this.iso();
+    // Whoever posted a group event, and that group's organizer and moderators, always see the address.
+    const modOf = new Set((await ctx.repo.listGroupMembershipsOf(ctx.me.id)).filter((m) => this.isGroupMod(m)).map((m) => m.groupId));
     return events.map((e) => {
       const mine = rsvps.filter((r) => r.eventId === e.id);
       const myRsvp = mine.find((r) => r.memberId === ctx.me.id)?.status ?? null;
-      const addressHidden = !!e.address && myRsvp !== 'going';
+      const runsIt = e.postedBy === ctx.me.id || (!!e.groupId && modOf.has(e.groupId));
+      const addressHidden = !!e.address && myRsvp !== 'going' && !runsIt;
       return {
         ...e,
         ...(e.groupId && groupNames.has(e.groupId) ? { groupName: groupNames.get(e.groupId) } : {}),
@@ -1710,15 +1714,40 @@ export class Platform {
     this.requireComplete(ctx);
     const e = await ctx.repo.getEvent(id);
     if (!e || e.status === 'draft' || !(await this.canSeeEvent(ctx, e))) throw new RuleError('not_found', 'Event not found.', 404);
-    return (await this.eventViews(ctx, [e]))[0];
+    const v = (await this.eventViews(ctx, [e]))[0];
+    const api = this.deps.publicApiUrl?.replace(/\/$/, '');
+    if (api && v.status !== 'draft') {
+      v.calendarFileUrl = `${api}/v1/calendar/${ctx.site.slug}/${e.id}.ics?m=${encodeURIComponent(ctx.me.id)}&t=${await this.calendarSig(ctx.site, ctx.me.id, e.id)}`;
+    }
+    return v;
+  }
+
+  private async calendarSig(site: Site, memberId: string, eventId: string) {
+    return (await this.crypto(site).lookupHash(`calendar:${memberId}:${eventId}`)).slice(0, 32);
+  }
+
+  /** The .ics behind calendarFileUrl, opened by Apple Calendar (and Outlook on a computer) without signing in.
+   *  The link is the member's own: it still checks they can see the event and its address now. */
+  async eventCalendarFile(site: Site, eventId: string, memberId: string, sig: string): Promise<{ ics: string; name: string }> {
+    if (!memberId || !sig || sig !== (await this.calendarSig(site, memberId, eventId))) throw new RuleError('bad_link', 'This calendar link is not valid.', 404);
+    const repo = await this.repo(site);
+    const [e, m] = [await repo.getEvent(eventId), await repo.getMember(memberId)];
+    if (!e || e.status === 'draft' || !m || m.status !== 'active') throw new RuleError('not_found', 'Event not found.', 404);
+    const groups = await repo.listGroupMembershipsOf(memberId);
+    if (e.groupId && !groups.some((g) => g.groupId === e.groupId && g.status === 'approved')) throw new RuleError('not_found', 'Event not found.', 404);
+    const going = (await repo.listRsvpsFor([e.id])).some((r) => r.memberId === memberId && r.status === 'going');
+    const runsIt = e.postedBy === memberId || groups.some((g) => g.groupId === e.groupId && this.isGroupMod(g));
+    const shown = going || runsIt ? e : { ...e, address: undefined };
+    const name = e.title.replace(/[^A-Za-z0-9 -]+/g, '').trim().slice(0, 60) || 'event';
+    return { ics: eventIcs(shown, `${siteAppUrl(site)}/events/${e.id}`), name };
   }
 
   async rsvp(ctx: MemberCtx, id: string, status: RsvpStatus | null): Promise<EventView> {
     this.requireComplete(ctx);
     const e = await ctx.repo.getEvent(id);
     if (!e || e.status === 'draft' || !(await this.canSeeEvent(ctx, e))) throw new RuleError('not_found', 'Event not found.', 404);
-    if (status !== null && status !== 'going' && status !== 'interested') throw new RuleError('bad_rsvp', 'Choose going or interested.');
-    if (status && e.status === 'cancelled') throw new RuleError('cancelled', 'This event was cancelled.');
+    if (status !== null && status !== 'going' && status !== 'interested' && status !== 'cant') throw new RuleError('bad_rsvp', 'Choose going, interested or can\'t go.');
+    if (status && status !== 'cant' && e.status === 'cancelled') throw new RuleError('cancelled', 'This event was cancelled.');
     if (status && this.eventEnd(e) < this.iso()) throw new RuleError('past', 'This event has already happened.');
     await ctx.repo.setRsvp({ eventId: id, memberId: ctx.me.id, status, at: this.iso() } as EventRsvp);
     this.changed();
@@ -1911,9 +1940,9 @@ export class Platform {
       .map((g) => this.groupSummary(ctx.site, g, mine.get(g.id) ?? null, events.find((e) => e.groupId === g.id)));
   }
 
-  private groupLogoUrl(site: Site, g: Pick<Group, 'logoKey'>): { logoUrl?: string } {
+  private groupLogoUrl(site: Site, g: Pick<Group, 'logoKey' | 'logoAspect'>): { logoUrl?: string; logoAspect?: number } {
     if (!g.logoKey || !this.deps.photos) return {};
-    try { return { logoUrl: this.deps.photos.readUrl(site, g.logoKey) }; } catch { return {}; }
+    try { return { logoUrl: this.deps.photos.readUrl(site, g.logoKey), ...(g.logoAspect ? { logoAspect: g.logoAspect } : {}) }; } catch { return {}; }
   }
 
   private groupSummary(site: Site, g: Group, mem: GroupMembership | null, next?: SiteEvent): GroupSummary {
@@ -2163,7 +2192,7 @@ export class Platform {
 
   /** The organizer adds, replaces or removes the group's logo. The API has already resized it to a PNG
    *  (and cleared a plain background when asked). Moderators can't: the look is the organizer's, like the color. */
-  async setGroupLogo(ctx: MemberCtx, id: string, file: { data: Uint8Array; contentType: string } | null): Promise<GroupView> {
+  async setGroupLogo(ctx: MemberCtx, id: string, file: { data: Uint8Array; contentType: string; width?: number; height?: number } | null): Promise<GroupView> {
     const { g, mem } = await this.requireGroupMod(ctx, id);
     if (mem.role !== 'owner') throw new RuleError('forbidden', 'Only the organizer can change the logo.', 403);
     await this.storeGroupLogo(ctx.site, ctx.repo, g, file, false);
@@ -2176,7 +2205,7 @@ export class Platform {
    *  find it safe: no adult content, no phone numbers, emails, social handles or QR codes (a web address is
    *  fine, the group's page links its own site anyway). If WhatBox AI is down, members are asked to try
    *  later; admins are trusted to have looked at it. */
-  private async storeGroupLogo(site: Site, repo: SiteRepo, g: Group, file: { data: Uint8Array; contentType: string } | null, byAdmin: boolean) {
+  private async storeGroupLogo(site: Site, repo: SiteRepo, g: Group, file: { data: Uint8Array; contentType: string; width?: number; height?: number } | null, byAdmin: boolean) {
     const old = g.logoKey;
     const next: Group = { ...g, updatedAt: this.iso() };
     if (file) {
@@ -2197,11 +2226,13 @@ export class Platform {
           if (ai.sexualText?.length) throw new RuleError('ai_explicit', 'The logo has wording that isn\'t allowed. Try a different image.');
         }
       }
+      if (file.width && file.height) next.logoAspect = Math.round((file.width / file.height) * 100) / 100; else delete next.logoAspect;
       next.logoKey = `groups/${g.id.replace(/[^A-Za-z0-9_-]/g, '')}-${randomId('logo_').replace(/[^A-Za-z0-9_-]/g, '')}`;
       await this.deps.photos.put(site, next.logoKey, file.data, file.contentType);
       await this.deps.control.recordUsage(site.id, 'storage_mb', Math.max(1, Math.ceil(file.data.byteLength / 1_048_576)), this.iso()).catch(() => {});
     } else {
       delete next.logoKey;
+      delete next.logoAspect;
     }
     await repo.saveGroup(next);
     if (old && old !== next.logoKey) await this.deps.photos?.delete(site, old).catch(() => {});
@@ -5463,7 +5494,7 @@ export class Platform {
       ...(website ? { website } : {}),
       questions, publicPage: input.publicPage !== false, status: input.status === 'hidden' ? 'hidden' : 'active',
       ...(() => { const c = input.color !== undefined ? input.color : prev?.color; return c && GROUP_COLORS.some((x) => x.value === c) ? { color: c } : {}; })(),
-      ...(prev?.logoKey ? { logoKey: prev.logoKey } : {}), // the logo has its own upload
+      ...(prev?.logoKey ? { logoKey: prev.logoKey, ...(prev.logoAspect ? { logoAspect: prev.logoAspect } : {}) } : {}), // the logo has its own upload
       createdAt: prev?.createdAt ?? now, updatedAt: now,
     };
     await repo.saveGroup(g);
@@ -5473,7 +5504,7 @@ export class Platform {
   }
 
   /** Owner Admin and Platform Admin: the same logo upload organizers have. */
-  async adminSetGroupLogo(admin: AdminUser, siteId: string, id: string, file: { data: Uint8Array; contentType: string } | null): Promise<AdminGroupRow[]> {
+  async adminSetGroupLogo(admin: AdminUser, siteId: string, id: string, file: { data: Uint8Array; contentType: string; width?: number; height?: number } | null): Promise<AdminGroupRow[]> {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     const g = await repo.getGroup(id);

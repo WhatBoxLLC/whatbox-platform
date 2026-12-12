@@ -590,7 +590,7 @@ export interface MyStats {
 }
 export interface MemberHome { news: NewsItem[]; moreNews: number; stats: MyStats }
 
-export type RsvpStatus = 'going' | 'interested';
+export type RsvpStatus = 'going' | 'interested' | 'cant';
 export interface EventRsvp { eventId: string; memberId: string; status: RsvpStatus; at: string }
 export interface EventView extends SiteEvent {
   /** The group's name, for a group event. */
@@ -599,8 +599,10 @@ export interface EventView extends SiteEvent {
   goingCount: number;
   interestedCount: number;
   myRsvp: RsvpStatus | null;
-  /** The street address is only sent to members who said they're going. */
+  /** The street address is only sent to members who said they're going (and to whoever posted it and the group's organizer and moderators). */
   addressHidden: boolean;
+  /** Single event: a link to this event's calendar file (.ics) for Apple Calendar. */
+  calendarFileUrl?: string;
   /** Members going who chose to show events on their profile. Others are only counted. */
   attendees: { id: string; displayName: string; mainPhoto?: PhotoView }[];
 }
@@ -625,6 +627,8 @@ export interface Group {
   color?: string;
   /** The group's logo in photo storage: a PNG, at most 512 px on its longest side. */
   logoKey?: string;
+  /** The logo's width divided by its height: wide images show as a banner. */
+  logoAspect?: number;
   /** Listed in the public groups directory with its own page. Off: members of the site can still find it. */
   publicPage: boolean;
   status: 'active' | 'hidden';
@@ -633,8 +637,15 @@ export interface Group {
 }
 export type GroupRole = 'member' | 'moderator' | 'owner';
 /** Colors an organizer can pick for their group. Dark enough for white text on top. */
+/** US states (plus DC) and Canadian provinces and territories, for event and group location pickers. */
+export const STATES_PROVINCES: { code: string; name: string; country: 'US' | 'CA' }[] = [
+  ...([['AL','Alabama'],['AK','Alaska'],['AZ','Arizona'],['AR','Arkansas'],['CA','California'],['CO','Colorado'],['CT','Connecticut'],['DE','Delaware'],['DC','District of Columbia'],['FL','Florida'],['GA','Georgia'],['HI','Hawaii'],['ID','Idaho'],['IL','Illinois'],['IN','Indiana'],['IA','Iowa'],['KS','Kansas'],['KY','Kentucky'],['LA','Louisiana'],['ME','Maine'],['MD','Maryland'],['MA','Massachusetts'],['MI','Michigan'],['MN','Minnesota'],['MS','Mississippi'],['MO','Missouri'],['MT','Montana'],['NE','Nebraska'],['NV','Nevada'],['NH','New Hampshire'],['NJ','New Jersey'],['NM','New Mexico'],['NY','New York'],['NC','North Carolina'],['ND','North Dakota'],['OH','Ohio'],['OK','Oklahoma'],['OR','Oregon'],['PA','Pennsylvania'],['PR','Puerto Rico'],['RI','Rhode Island'],['SC','South Carolina'],['SD','South Dakota'],['TN','Tennessee'],['TX','Texas'],['UT','Utah'],['VT','Vermont'],['VA','Virginia'],['WA','Washington'],['WV','West Virginia'],['WI','Wisconsin'],['WY','Wyoming']] as const)
+    .map(([code, name]) => ({ code, name, country: 'US' as const })),
+  ...([['AB','Alberta'],['BC','British Columbia'],['MB','Manitoba'],['NB','New Brunswick'],['NL','Newfoundland and Labrador'],['NS','Nova Scotia'],['NT','Northwest Territories'],['NU','Nunavut'],['ON','Ontario'],['PE','Prince Edward Island'],['QC','Quebec'],['SK','Saskatchewan'],['YT','Yukon']] as const)
+    .map(([code, name]) => ({ code, name, country: 'CA' as const })),
+];
 /** Group logos: what the organizer is told to upload, and the size we keep. */
-export const GROUP_LOGO = { recommended: 512, minimum: 128, stored: 512, note: 'Best: a square PNG or JPG, at least 512 × 512 pixels, with the logo on a plain white or transparent background. We resize it for the web and can clear a plain background for you.' };
+export const GROUP_LOGO = { recommended: 600, minimum: 128, stored: 1200, note: 'Best: a square logo at least 600 × 600 pixels, PNG or JPG, on a plain white or transparent background. A wide image (like a skyline photo, at least 1200 × 400) shows as a banner across the top of the group page. We resize it for the web and can clear a plain background for you.' };
 export const GROUP_COLORS: { value: string; label: string }[] = [
   { value: '#22655F', label: 'Teal' }, { value: '#2D5E8C', label: 'Blue' }, { value: '#5B4B8A', label: 'Purple' },
   { value: '#9A3B5A', label: 'Rose' }, { value: '#A4512A', label: 'Rust' }, { value: '#3F6B35', label: 'Green' }, { value: '#3E4A52', label: 'Slate' },
@@ -682,6 +693,8 @@ export interface GroupSummary {
   color?: string;
   /** Short-lived link to the group's logo, when it has one. */
   logoUrl?: string;
+  /** Width / height of the logo, when known. */
+  logoAspect?: number;
   myStatus: GroupMemberStatus | null;
   myRole: GroupRole | null;
   nextEvent?: { id: string; title: string; startsAt: string; timezone?: string };
@@ -750,10 +763,11 @@ export interface PublicGroup {
   meets?: string;
   website?: string;
   logoUrl?: string;
+  logoAspect?: number;
   updatedAt: string;
 }
 export interface AdminGroupRow extends Group {
-  logoUrl?: string;
+  logoUrl?: string; // logoAspect comes from Group
   members: number;
   pending: number;
   moderators: { memberId: string; displayName: string; role: GroupRole; quietDays: number }[];

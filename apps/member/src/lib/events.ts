@@ -40,29 +40,3 @@ export function mapUrl(e: Placed, os: string): string {
   if (os === 'android') return `geo:0,0?q=${q}`;
   return `https://www.google.com/maps/search/?api=1&query=${q}`;
 }
-
-const icsStamp = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-const icsText = (s: string) => s.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
-
-/** An .ics file for Apple Calendar, Outlook and Google Calendar. Times are UTC, so every calendar shows them right. */
-export function eventIcs(e: SiteEvent & { addressHidden?: boolean }, pageUrl: string): string {
-  const end = e.endsAt ?? new Date(Date.parse(e.startsAt) + 2 * 3600_000).toISOString();
-  const where = e.online ? 'Online' : mapQuery(e);
-  const lines = [
-    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//WhatBox//Events//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
-    'BEGIN:VEVENT', `UID:${e.id}@whatbox`, `DTSTAMP:${icsStamp(new Date().toISOString())}`,
-    `DTSTART:${icsStamp(e.startsAt)}`, `DTEND:${icsStamp(end)}`,
-    `SUMMARY:${icsText(e.title)}`, `LOCATION:${icsText(where)}`,
-    `DESCRIPTION:${icsText([e.summary, pageUrl].filter(Boolean).join('\n\n'))}`, `URL:${pageUrl}`,
-    ...(e.status === 'cancelled' ? ['STATUS:CANCELLED'] : []),
-    'END:VEVENT', 'END:VCALENDAR',
-  ];
-  return lines.join('\r\n') + '\r\n';
-}
-
-/** Google Calendar's "add event" page, for phones without a file download. */
-export function googleCalendarUrl(e: SiteEvent, pageUrl: string): string {
-  const end = e.endsAt ?? new Date(Date.parse(e.startsAt) + 2 * 3600_000).toISOString();
-  const p = new URLSearchParams({ action: 'TEMPLATE', text: e.title, dates: `${icsStamp(e.startsAt)}/${icsStamp(end)}`, details: [e.summary, pageUrl].filter(Boolean).join('\n\n'), location: e.online ? 'Online' : mapQuery(e) });
-  return `https://calendar.google.com/calendar/render?${p.toString()}`;
-}

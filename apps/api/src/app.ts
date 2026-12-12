@@ -108,7 +108,7 @@ export class EventsController extends SiteScoped {
   constructor(@Inject(PLATFORM) p: Platform) { super(p); }
   @Get() async list(@Req() r: Request, @Query('when') when?: string) { return this.p.events(await this.ctx(r), when === 'past' ? 'past' : 'upcoming'); }
   @Get(':id') async one(@Req() r: Request, @Param('id') id: string) { return this.p.event(await this.ctx(r), id); }
-  @Put(':id/rsvp') async rsvp(@Req() r: Request, @Param('id') id: string, @Body() b: { status: 'going' | 'interested' | null }) {
+  @Put(':id/rsvp') async rsvp(@Req() r: Request, @Param('id') id: string, @Body() b: { status: 'going' | 'interested' | 'cant' | null }) {
     return this.p.rsvp(await this.ctx(r), id, b?.status ?? null);
   }
 }

@@ -37,10 +37,16 @@ export default async function GroupPage({ params }: Props) {
     <article className="article">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld).replace(/</g, '\\u003c') }} />
       <nav aria-label="Breadcrumb" className="crumbs"><a href="/groups">Local groups</a></nav>
-      {g.logoUrl ? (
+      {g.logoUrl && (g.logoAspect ?? 1) >= 1.6 ? (
+        <>
+          {/* eslint-disable-next-line @next/next/no-img-element -- a short-lived storage link, not a static asset */}
+          <img className="group-banner" src={g.logoUrl} alt={`${g.name} logo`} style={{ aspectRatio: String(g.logoAspect) }} />
+          <h1>{g.name}</h1>
+        </>
+      ) : g.logoUrl ? (
         <div className="group-head">
           {/* eslint-disable-next-line @next/next/no-img-element -- a short-lived storage link, not a static asset */}
-          <img className="group-logo" src={g.logoUrl} alt={`${g.name} logo`} width={96} height={96} />
+          <img className="group-logo" src={g.logoUrl} alt={`${g.name} logo`} width={128} height={128} />
           <h1>{g.name}</h1>
         </div>
       ) : <h1>{g.name}</h1>}

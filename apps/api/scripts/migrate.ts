@@ -1,9 +1,10 @@
 // Creates the control database and one database per site, then applies the schemas.
 // Safe to re-run. Covers the seed sites plus any site a platform admin has added.
 // Also brings each site's public look up to date and adds starter public pages (landing copy, footer
-// pages, guides) that a site doesn't have yet. It never touches members, and never overwrites a page an
-// admin edited or brings back one an admin deleted.
-import { accountOfSite, addPolicyNotices, DEFAULT_REACH_STYLE, addStarterPages, seedSites, WHATBOX_ACCOUNT_ID, WHATBOX_MAILING_ADDRESS, type AdminUser, upgradeSiteFields, upgradeSiteTheme, type Site } from '@whatbox/core';
+// pages, guides) that a site doesn't have yet. It never overwrites a page an admin edited or brings back one an
+// admin deleted. The only member change is a one-time pass per site that moves kids answers to the Dec 2026 list
+// ("Have kids" becomes "Have kids full-time", unanswered becomes "None").
+import { accountOfSite, addPolicyNotices, upgradeMemberAnswers, DEFAULT_REACH_STYLE, addStarterPages, seedSites, WHATBOX_ACCOUNT_ID, WHATBOX_MAILING_ADDRESS, type AdminUser, upgradeSiteFields, upgradeSiteTheme, type Site } from '@whatbox/core';
 import { Client } from 'pg';
 import { config, dbUrl } from '../src/config';
 import { closePools, pool } from '../src/db-pool';
@@ -27,6 +28,9 @@ import { applySql, ensureDb } from '../src/provision';
     // Bring older field definitions and looks up to date (e.g. AfterH status became multi-select).
     if (upgradeSiteFields(doc)) console.log(`upgraded fields for ${doc.slug}`);
     if (upgradeSiteTheme(doc)) console.log(`updated look for ${doc.slug}`);
+    // Kids answers (Dec 2026): once per site, after the new kids list is in place.
+    const kids = await upgradeMemberAnswers(doc, new PgSiteRepo(pool(siteDbName(doc.slug))));
+    if (kids) console.log(`${doc.slug}: moved ${kids} kids answers to the new list`);
     // Owner accounts: WhatBox's own (free) sites go into the built-in WhatBox account.
     if (!doc.accountId && accountOfSite(doc) === WHATBOX_ACCOUNT_ID) { doc.accountId = WHATBOX_ACCOUNT_ID; console.log(`${doc.slug}: put in the WhatBox owner account`); }
     // WhatBox's own sites print WhatBox LLC's address in announcement emails unless an admin set another.

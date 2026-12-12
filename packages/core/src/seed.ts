@@ -4,9 +4,10 @@ import { DEFAULT_MEMBERSHIP } from './rules';
 import { starterPages } from './starter-content';
 import { ACCESSIBILITY_FIELD, DATEALITTLE_NICHE, DISABILITY_DETAILS_FIELD, DWARFISM_TYPE_FIELD, HFRIENDS_NICHE, STATURE_FIELD, upgradeNicheFields } from './niche';
 import { DEFAULT_LICENSING, WHATBOX_ACCOUNT_ID } from './types';
-import { lifestyleFields } from './couples';
+import { LATER_COUPLE_SITES, lifestyleFields, upgradeCoupleSites } from './couples';
 import { DEMO_GAMES, gamingFields } from './gaming';
 import { goalField, MARITAL_KEY, maritalField, upgradeGoalField, upgradeMaritalField } from './goals';
+import { FRIENDLY_420_KEY, friendly420Field, KIDS_KEY, currentKids, kidsField, smokingField, upgradeLifestyleFields } from './lifestyle';
 import { DEMO_SPANISH_ABOUT } from './language';
 import type {
   AdminUser, ContentPage, Gender, Member, Message, ModerationItem, Photo, PrivateAccess, ProfileFieldDef, Site,
@@ -70,28 +71,35 @@ export function upgradeSiteFields(site: Site): boolean {
   const niche = upgradeNicheFields(site);
   const goals = upgradeGoalField(site);
   const marital = upgradeMaritalField(site);
+  const lifestyle = upgradeLifestyleFields(site);
   const i = site.fields.findIndex((f) => f.key === 'hsv_status' && f.type === 'select');
-  if (i < 0) return niche || goals || marital;
-  site.fields[i] = { ...STATUS_FIELD, label: site.fields[i].label, order: site.fields[i].order };
-  return true;
+  if (i >= 0) site.fields[i] = { ...STATUS_FIELD, label: site.fields[i].label, order: site.fields[i].order };
+  const couples = upgradeCoupleSites(site); // after the 420 question exists, so partners answer it too
+  return niche || goals || marital || lifestyle || i >= 0 || couples;
 }
 
 /** Reads a stored field value in the shape its definition now expects (older single answers become a list). */
 export function normalizeFieldValue(def: ProfileFieldDef, v: unknown): unknown {
+  if (def.key === KIDS_KEY && def.type === 'select') return currentKids(v);
   if (def.type !== 'multiselect' || typeof v !== 'string' || !v) return v;
   if (def.key === 'hsv_status' && v === 'Both') return ['HSV-1', 'HSV-2'];
   return [v];
 }
 
-const commonFields = (start: number, slug: string): ProfileFieldDef[] => [
+const commonFields = (start: number, slug: string): ProfileFieldDef[] => eachPartner(slug, [
   goalField(slug, start),
   maritalField(start + 0.25),
   { key: 'height', label: 'Height', type: 'height', showOnProfile: true, section: 'details', order: start + 1 },
-  { key: 'kids', label: 'Kids', type: 'select', options: ['None', 'None, open to it', 'Have kids', 'Have kids, want more', 'Prefer not to say'], filterable: true, showOnProfile: true, section: 'details', order: start + 2 },
-  { key: 'smoking', label: 'Smoking', type: 'select', options: ['Never', 'Sometimes', 'Regularly'], filterable: true, showOnProfile: true, section: 'details', order: start + 3 },
+  kidsField(start + 2),
+  smokingField(start + 3),
+  friendly420Field(start + 3.5),
   { key: 'drinking', label: 'Drinking', type: 'select', options: ['Never', 'Socially', 'Regularly'], showOnProfile: true, section: 'details', order: start + 4 },
   { key: 'interests', label: 'Interests', type: 'multiselect', options: ['Hiking', 'Baking', 'Dogs', 'Cats', 'Podcasts', 'Camping', 'Live music', 'Board games', 'Cooking', 'Travel', 'Reading', 'Gardening', 'Fitness', 'Movies', 'Art', 'Faith', 'Volunteering', 'Gaming'], filterable: true, showOnProfile: true, section: 'interests', order: start + 5 },
-];
+]);
+
+/** On a site with couple profiles, each partner answers these questions for themselves. */
+const eachPartner = (slug: string, fields: ProfileFieldDef[]): ProfileFieldDef[] =>
+  fields.map((f) => (LATER_COUPLE_SITES[slug]?.includes(f.key) ? { ...f, perPerson: true } : f));
 
 export function seedSites(now: Date): Site[] {
   const created = new Date(now.getTime() - 400 * 86_400_000).toISOString();
@@ -110,11 +118,12 @@ export function seedSites(now: Date): Site[] {
         billingDescriptor: 'WBX MEMBERSHIP',
         // Demo and preview only: real sites start with groups off.
         groups: { enabled: true, freeChat: false, paidShareContact: true },
+        couples: true, // Jeff, Dec 12 2026
         // Demo and preview only: real sites start with reach-out style off. Low bar so the small demo shows labels.
         reachStyle: { enabled: true, manyOut: 5, popularIn: 25 },
       }),
       fields: [
-        STATUS_FIELD,
+        ...eachPartner('afterh', [STATUS_FIELD]),
         ...commonFields(2, 'afterh'),
       ],
       ownerIds: ['adm_owner'], accountId: WHATBOX_ACCOUNT_ID, createdAt: created, status: 'active', licensing: { ...DEFAULT_LICENSING, owned: true },
@@ -265,6 +274,8 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
     for (const f of fieldDefs) {
       // Marital status came later: chosen without the random stream, so the rest of the demo data stays the same.
       if (f.key === MARITAL_KEY) fields[f.key] = ['Single', 'Divorced', 'Single', 'Separated', 'Single', 'Widowed'][i % 6];
+      // 420 Friendly came later too, same reason.
+      else if (f.key === FRIENDLY_420_KEY) fields[f.key] = f.options![i % f.options!.length];
       else if (f.key === 'hsv_status') fields[f.key] = pick(r, [['HSV-1'], ['HSV-2'], ['HSV-2'], ['HSV-1', 'HSV-2'], ['HSV-2', 'HPV'], ['HSV-2', 'Other'], ['Herpes (type unsure)'], ['Prefer not to say']]);
       else if (f.type === 'select' && f.options) fields[f.key] = pick(r, f.options);
       else if (f.type === 'height') fields[f.key] = (gender === 'man' ? 170 : 155) + ((i * 37) % 23);
@@ -288,8 +299,9 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
       createdAt: t(60 * 24 * (3 + Math.floor(r() * 300))),
       lastActiveAt: online ? t(Math.floor(r() * 10)) : t(30 + Math.floor(r() * 60 * 24 * 6)),
     };
-    if (site.settings.couples) {
-      // Demo couples: every third profile is two people, in a mix of combinations.
+    if (site.settings.couples && !LATER_COUPLE_SITES[site.slug]) {
+      // Demo couples: every third profile is two people, in a mix of combinations. Sites that added couples later
+      // (AfterH) keep their demo people single.
       m.seekingCouples = gender === 'nonbinary' ? ['mf', 'ff', 'mm', 'other'] : ['mf'];
       if (i % 3 === 0) {
         const pg: Gender = i % 9 === 0 ? 'woman' : i % 9 === 3 ? (gender === 'woman' ? 'woman' : 'man') : gender === 'woman' ? 'man' : 'woman';
@@ -297,6 +309,7 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
         for (const f of fieldDefs) {
           if (!f.perPerson) continue;
           if (f.type === 'select' && f.options) pf[f.key] = pick(r, f.options);
+          else if (f.type === 'multiselect' && f.options) pf[f.key] = [f.options[0]];
           else if (f.type === 'height') pf[f.key] = (pg === 'man' ? 172 : 158) + ((i * 29) % 21);
         }
         m.kind = 'couple';

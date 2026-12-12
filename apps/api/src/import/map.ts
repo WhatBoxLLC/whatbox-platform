@@ -45,7 +45,9 @@ export function legacyKids(have: string | undefined, want: string | undefined): 
   if (!have) return undefined;
   const hasKids = /^yes/i.test(have);
   const wants = /^(yes|not sure)/i.test(want ?? '');
-  if (hasKids) return /^yes/i.test(want ?? '') ? 'Have kids, want more' : 'Have kids';
+  if (hasKids && /^yes/i.test(want ?? '')) return 'Have kids, want more';
+  // The old sites let members pick several: "at home full-time", "at home part-time", "but not at home".
+  if (hasKids) return /full-time/i.test(have) ? 'Have kids full-time' : /part-time/i.test(have) ? 'Have kids part-time' : /not at home/i.test(have) ? 'Adult children' : 'Have kids full-time';
   return wants ? 'None, open to it' : 'None';
 }
 

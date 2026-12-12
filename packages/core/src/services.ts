@@ -4366,8 +4366,9 @@ export class Platform {
 
   /**
    * One-time clean-up (Jeff, Dec 12 2026), DateALittle only: active members whose height shows as 5'10" or taller
-   * come off the site with the same soft delete as the inactive clean-up (reason 'off_niche': hidden, never emailed,
-   * erased for good DELETED_RETENTION_DAYS later). Their waiting queue items close. Suspended members are left alone.
+   * are suspended (the same hard rule new sign-ups now meet, 'too_tall'), so the account and its email stay known and
+   * blocked for good; members the first version soft-deleted (reason 'off_niche') are suspended too, so signing in
+   * can't bring them back and they're never erased. Their waiting queue items close. Suspended members are left alone.
    * The report breaks them down so Jeff can decide the edge cases: by gender, stature answer, last used, paid/VIP,
    * ID verified, couples, and About me mentions of little people (partners/family). keep* options keep those groups.
    * Samples carry no names, ids or text. Counts only otherwise.
@@ -4400,7 +4401,9 @@ export class Platform {
     const remove: Member[] = [];
     const samples: Record<string, string>[] = [];
     const sampleKinds = new Map<string, number>();
+    const earlier: Member[] = [];
     for (const m of all) {
+      if (m.status === 'deleted' && m.deletedReason === 'off_niche') { earlier.push(m); bump(members, opts.dryRun ? 'removed earlier for height: would be suspended instead' : 'removed earlier for height: suspended instead'); continue; }
       if (m.status === 'deleted') { bump(members, 'already deleted (not counted)'); continue; }
       const i = shownInches(m.fields.height);
       if (i === undefined) { bump(members, m.status === 'active' ? 'active, no height given (kept)' : 'suspended, no height given'); continue; }
@@ -4417,7 +4420,7 @@ export class Platform {
       if (opts.keepClose && mention === 'close') { bump(members, 'kept: About me names a partner/family member and little people'); continue; }
       if (opts.keepMentions && mention === 'mentions') { bump(members, 'kept: About me mentions little people'); continue; }
       remove.push(m);
-      bump(members, opts.dryRun ? 'would be removed' : 'removed');
+      bump(members, opts.dryRun ? 'would be suspended' : 'suspended');
       bump(removed.gender, GENDER_LABEL[m.gender] ?? String(m.gender));
       const stature = typeof m.fields.stature === 'string' ? m.fields.stature : 'not answered';
       const type = typeof m.fields.dwarfism_type === 'string' ? m.fields.dwarfism_type : undefined;
@@ -4448,13 +4451,26 @@ export class Platform {
       bump(queueItems, 'waiting items on the site (all members)');
       if (MEMBER_ITEM_KINDS.has(x.kind) && ids.has(x.memberId)) { bump(queueItems, `${opts.dryRun ? 'would close' : 'closed'}: ${x.kind}`); bump(queueItems, `${opts.dryRun ? 'would close' : 'closed'}: total`); }
     }
-    if (!opts.dryRun && remove.length) {
+    if (!opts.dryRun && (remove.length || earlier.length)) {
       const at = this.iso();
+      const suspend = async (cur: Member) => {
+        const hits = autoSuspendReasons(site, cur).filter((h) => h.code === 'too_tall');
+        const text = hits[0]?.text ?? `Suspended automatically: height is 5'10" or taller. DateALittle is for little people and short-statured people.`;
+        await repo.saveMember({ ...cur, status: 'suspended', deletedAt: undefined, deletedReason: undefined, suspension: { at, by: 'auto', reason: 'niche', text, key: autoSuspendKey(autoSuspendReasons(site, cur)) } });
+        await repo.deleteSessionsOf(cur.id);
+        try {
+          await this.deps.control.audit({ id: randomId('aud_'), at, actorId: 'system', actorEmail: 'Automatic rule', siteId: site.id, action: 'member.auto_suspend', target: cur.id, detail: 'niche: too_tall (height clean-up)' });
+        } catch (e) { console.error('[audit] write failed', (e as Error).message); }
+      };
       for (const m of remove) {
         const cur = await repo.getMember(m.id); // re-read: someone who changed their height just now is checked again
         if (!cur || cur.status !== 'active' || !tall(cur)) { bump(members, 'skipped: changed during the run'); continue; }
-        await repo.saveMember({ ...cur, status: 'deleted', deletedAt: at, deletedReason: 'off_niche' });
-        await repo.deleteSessionsOf(cur.id);
+        await suspend(cur);
+      }
+      for (const m of earlier) {
+        const cur = await repo.getMember(m.id);
+        if (!cur || cur.status !== 'deleted' || cur.deletedReason !== 'off_niche') { bump(members, 'skipped: changed during the run'); continue; }
+        await suspend(cur);
       }
       await this.closeItemsOfGoneMembers(repo);
       this.changed();

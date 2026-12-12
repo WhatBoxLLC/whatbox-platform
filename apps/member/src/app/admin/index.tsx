@@ -300,6 +300,7 @@ function Overview({ stats, site }: { stats: SiteStats | null; site: Site; go: (t
         <Txt sub size={15}>Paywall: {ms.paywallEnabled ? `on, with ${TIERS.map((x) => ms.tiers[x].label).join(', ')} levels` : 'off, so every member has full access'}.</Txt>
         <Txt sub size={15}>Public teasers: {site.settings.mode === 'sensitive' ? 'never (sensitive site)' : site.settings.publicTeasers ? 'members can opt in' : 'off'}.</Txt>
         <Txt sub size={15}>Google tags: {site.settings.googleTags?.enabled ? 'on for the public pages, after cookie consent' : 'off'}.</Txt>
+        <Txt sub size={15}>Meta Pixel: {site.settings.metaPixel?.enabled ? 'on for the public pages, after cookie consent' : 'off'}.</Txt>
       </Card>
     </View>
   );
@@ -2248,6 +2249,7 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
       <IdVerificationSection site={site} save={save} />
       <ReachStyleSection site={site} save={save} />
       <GoogleTagsSection site={site} save={save} />
+      <MetaPixelSection site={site} save={save} />
       {section('Site mode', (
         <ChipPicker options={['standard', 'sensitive', 'adult']} value={site.settings.mode} onChange={(v: any) => save({ settings: { mode: v } })} />
       ), role === 'platform' ? 'Only WhatBox can change this. Adult sites need an adult-friendly processor such as CCBill.' : 'Set by WhatBox. Ask your WhatBox contact to change it.')}
@@ -2319,6 +2321,34 @@ function GoogleTagsSection({ site, save }: { site: Site; save: (p: Parameters<Ad
       </View>
       <Toggle label="Load Google tags on the public pages" hint={form.enabled ? 'On. Visitors see a cookie choice first.' : 'Off. Nothing from Google loads.'} value={form.enabled} onChange={(v) => setForm({ ...form, enabled: v })} />
       <SaveBar dirty={dirty} values={form} onSave={() => save({ settings: { googleTags: form } })} />
+    </Card>
+  );
+}
+
+function MetaPixelSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
+  const m = site.settings.metaPixel;
+  const [form, setForm] = useState({ enabled: !!m?.enabled, pixelId: m?.pixelId ?? '' });
+  const mode = site.settings.mode;
+  const restricted = mode !== 'standard' || !!site.settings.niche;
+  const dirty = form.enabled !== !!m?.enabled || form.pixelId !== (m?.pixelId ?? '');
+  return (
+    <Card style={{ gap: 10 }}>
+      <H size={18} level={2}>Meta (Facebook) Pixel</H>
+      <Txt sub size={14}>Optional. Lets Facebook and Instagram ads count visits and Join clicks from this site. It loads only on the public pages, only after a visitor accepts cookies, and never once someone signs in or in the apps. It sends a page view and a "Lead" when a visitor clicks Join, with no email, name or other details.</Txt>
+      {restricted ? (
+        <Notice tone="warn" title={mode === 'adult' ? 'Adult site' : 'Think twice on this site'}>
+          <Txt size={14} color="#4A3410">
+            {mode === 'adult'
+              ? 'Meta restricts adult content, and ads for this site may be limited or refused. WhatBox sends only page views and Join clicks here, with Meta\'s automatic events off.'
+              : `With the Pixel on, Meta learns that a visitor opened ${site.name}, which can say something about their health${mode === 'sensitive' ? '' : ' or body'}. Meta may limit this site's events as health-related, and its rules do not allow ads that imply someone has a condition. WhatBox sends only page views and Join clicks here, with Meta's automatic events off. Many members of a site like this expect no trackers at all.`}
+          </Txt>
+        </Notice>
+      ) : null}
+      <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
+        <View style={{ flex: 1, minWidth: 220 }}><Field label="Meta Pixel ID" value={form.pixelId} onChangeText={(v) => setForm({ ...form, pixelId: v.replace(/\D/g, '') })} placeholder="123456789012345" keyboardType="number-pad" hint="Events Manager → Data sources → your Pixel" /></View>
+      </View>
+      <Toggle label="Load the Meta Pixel on the public pages" hint={form.enabled ? 'On. Visitors see a cookie choice first.' : 'Off. Nothing from Meta loads.'} value={form.enabled} onChange={(v) => setForm({ ...form, enabled: v })} />
+      <SaveBar dirty={dirty} values={form} onSave={() => save({ settings: { metaPixel: form } })} />
     </Card>
   );
 }

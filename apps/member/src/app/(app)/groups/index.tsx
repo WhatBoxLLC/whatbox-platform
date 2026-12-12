@@ -6,6 +6,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { eventWhen } from '../../../lib/events';
 import { useSession } from '../../../lib/session';
 import { EventsGroupsSwitch } from '../../../ui/EventsGroupsSwitch';
+import { GroupLogo } from '../../../ui/GroupLogo';
 import { Badge, Btn, Card, H, Icon, Loading, Notice, Txt, useTheme } from '../../../ui/kit';
 
 export default function Groups() {
@@ -45,9 +46,7 @@ function GroupRow({ g }: { g: GroupSummary }) {
     <Pressable accessibilityRole="link" accessibilityLabel={g.name} onPress={() => router.push(`/groups/${g.id}`)}>
       <Card style={{ gap: 6 }}>
         <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-          <View style={{ width: 48, height: 48, borderRadius: 14, backgroundColor: g.color ?? t.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="users" size={24} color={g.color ? '#FFFFFF' : t.accent} />
-          </View>
+          <GroupLogo url={g.logoUrl} color={g.color} name={g.name} />
           <View style={{ flex: 1, gap: 2 }}>
             <H size={19} level={3}>{g.name}</H>
             <Txt sub size={14}>{g.area}{g.meets ? ` · ${g.meets}` : ''}</Txt>

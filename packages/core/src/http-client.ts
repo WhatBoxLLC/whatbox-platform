@@ -19,6 +19,16 @@ function makeRequest(baseUrl: string, headers: () => Record<string, string>) {
   };
 }
 
+// A logo upload. The web passes a data: or blob: URI and keeps the original file (and its transparency);
+// native passes a file:// URI.
+async function logoForm(uri: string, clean: boolean) {
+  const fd = new FormData();
+  fd.append('clean', clean ? 'true' : 'false');
+  if (typeof document !== 'undefined') fd.append('file', await (await fetch(uri)).blob(), 'logo');
+  else fd.append('file', { uri, name: 'logo.png', type: 'image/png' } as unknown as Blob);
+  return fd;
+}
+
 // Server-sent events over XMLHttpRequest: works in browsers and React Native alike, and unlike
 // EventSource it can send the Authorization header. Reconnects with backoff until unsubscribed.
 function streamEvents(url: string, headers: () => Record<string, string>, onEvent: (ev: MemberEvent) => void): () => void {
@@ -145,6 +155,7 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     groupRoster: (id) => req('GET', g(id) + '/roster'),
     removeGroupMember: (id, memberId) => req('DELETE', g(id) + '/roster/' + encodeURIComponent(memberId)),
     updateGroupPage: (id, patch) => req('PATCH', g(id), patch),
+    setGroupLogo: async (id, uri, clean) => uri ? req('POST', g(id) + '/logo', await logoForm(uri, clean)) : req('DELETE', g(id) + '/logo'),
     setGroupModerator: (id, memberId, on) => req('POST', g(id) + '/roster/' + encodeURIComponent(memberId) + '/moderator', { on }),
     saveGroupEvent: (id, e) => req('PUT', g(id) + '/events', e),
     like: (id, on) => req(on ? 'POST' : 'DELETE', `/v1/members/${id}/like`),
@@ -243,6 +254,9 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     groups: (id) => req('GET', s(id) + '/groups'),
     saveGroup: (id, grp) => req('PUT', s(id) + '/groups', grp),
     deleteGroup: (id, gid) => req('DELETE', s(id) + '/groups/' + encodeURIComponent(gid)),
+    setGroupLogo: async (id, gid, uri, clean) => uri
+      ? req('POST', s(id) + '/groups/' + encodeURIComponent(gid) + '/logo', await logoForm(uri, clean))
+      : req('DELETE', s(id) + '/groups/' + encodeURIComponent(gid) + '/logo'),
     groupMembers: (id, gid) => req('GET', s(id) + '/groups/' + encodeURIComponent(gid) + '/members'),
     groupPosts: (id, gid) => req('GET', s(id) + '/groups/' + encodeURIComponent(gid) + '/posts'),
     removeGroupPost: (id, gid, pid) => req('DELETE', s(id) + '/groups/' + encodeURIComponent(gid) + '/posts/' + encodeURIComponent(pid)),

@@ -22,6 +22,7 @@ import { NewsList } from '../../ui/HomeExtras';
 import { NetworkDashboardView, SiteDashboardView, type OpenConversation } from '../../ui/Dashboard';
 import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
 import { Translatable } from '../../ui/Translatable';
+import { GroupLogo, GroupLogoPicker } from '../../ui/GroupLogo';
 import {
   Avatar, Badge, Btn, Card, Check, Chip, ChipPicker, ErrorText, Field, fonts, H, Icon, Loading, Notice, PhotoTile,
   relTime, Segmented, ThemeOverrideProvider, Toggle, Txt, useTheme, useWide, type IconName,
@@ -1691,6 +1692,7 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         <Card pad={0} style={{ overflow: 'hidden' }}>
           {rows.map((g, i) => (
             <View key={g.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderTopWidth: i ? 1 : 0, borderColor: t.line, flexWrap: 'wrap' }}>
+              <GroupLogo url={g.logoUrl} size={40} color={g.color} name={g.name} />
               <View style={{ flex: 1, minWidth: 220, gap: 2 }}>
                 <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                   <Txt bold>{g.name}</Txt>
@@ -1735,6 +1737,11 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         {row(<Field label="How often it meets (optional)" value={f.meets} onChangeText={(v) => set({ meets: v })} placeholder="About twice a month" />,
           <Field label="The group's own website (optional)" value={f.website} onChangeText={(v) => set({ website: v })} placeholder="https://dfwfriends.org" autoCapitalize="none" />)}
         <Field label="Questions people answer when they ask to join (one per line, up to 3)" value={f.questions} onChangeText={(v) => set({ questions: v })} multiline style={{ minHeight: 80, textAlignVertical: 'top' }} />
+        {f.id ? (
+          <GroupLogoPicker url={rows.find((r) => r.id === f.id)?.logoUrl} name={f.name} color={f.color || undefined}
+            upload={async (uri, clean) => setRows(await api.setGroupLogo(site.id, f.id!, uri, clean))}
+            remove={async () => setRows(await api.setGroupLogo(site.id, f.id!, null, false))} />
+        ) : <Txt sub size={13}>Create the group first, then you can add its logo.</Txt>}
         <View style={{ gap: 8 }}>
           <Txt bold size={15}>Color</Txt>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>

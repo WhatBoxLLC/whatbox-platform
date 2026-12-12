@@ -4,7 +4,7 @@ import {
   Param, Patch, Post, Put, Query, Req, UploadedFile, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { fingerprint, normalizeImage } from './photos';
+import { fingerprint, makeLogo, normalizeImage } from './photos';
 import { safeReturnUrl } from './payments';
 import { type ActivityKind, type GroupPagePatch, type Campaign, type MemberStatus, type AdminMemberFilter, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type NewsPost, type Tier, type Group, type GroupRole, type TeachInput, type LessonPatch, type LessonPattern, type TranslateRef, type WatchReason } from '@whatbox/core';
 import type { Request, Response } from 'express';
@@ -141,6 +141,15 @@ export class GroupsController extends SiteScoped {
   @Delete(':id/roster/:member') async removeMember(@Req() r: Request, @Param('id') id: string, @Param('member') m: string) {
     return this.p.removeGroupMember(await this.ctx(r), id, m);
   }
+  // The organizer's logo: resized to a PNG here (and a plain background cleared unless clean=false).
+  @Post(':id/logo')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
+  async logo(@Req() r: Request, @Param('id') id: string, @UploadedFile() file: { buffer: Buffer } | undefined, @Body() b: { clean?: string }) {
+    const ctx = await this.ctx(r);
+    if (!file?.buffer?.length) throw new RuleError('no_file', 'Choose an image to upload.');
+    return this.p.setGroupLogo(ctx, id, await makeLogo(file.buffer, b?.clean !== 'false'));
+  }
+  @Delete(':id/logo') async delLogo(@Req() r: Request, @Param('id') id: string) { return this.p.setGroupLogo(await this.ctx(r), id, null); }
   @Patch(':id') async updatePage(@Req() r: Request, @Param('id') id: string, @Body() b: GroupPagePatch) {
     return this.p.updateGroupPage(await this.ctx(r), id, b ?? {});
   }
@@ -469,6 +478,16 @@ export class AdminController {
   @Get('sites/:site/groups') async groups(@Headers('authorization') a: string, @Param('site') s: string) { return this.p.adminGroups(await this.admin(a), s); }
   @Put('sites/:site/groups') async saveGroup(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: Partial<Group>) {
     return this.p.adminSaveGroup(await this.admin(a), s, b ?? {});
+  }
+  @Post('sites/:site/groups/:id/logo')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
+  async groupLogo(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @UploadedFile() file: { buffer: Buffer } | undefined, @Body() b: { clean?: string }) {
+    const admin = await this.admin(a);
+    if (!file?.buffer?.length) throw new RuleError('no_file', 'Choose an image to upload.');
+    return this.p.adminSetGroupLogo(admin, s, id, await makeLogo(file.buffer, b?.clean !== 'false'));
+  }
+  @Delete('sites/:site/groups/:id/logo') async delGroupLogo(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminSetGroupLogo(await this.admin(a), s, id, null);
   }
   @Delete('sites/:site/groups/:id') async delGroup(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
     return this.p.adminDeleteGroup(await this.admin(a), s, id);

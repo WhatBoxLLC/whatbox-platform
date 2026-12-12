@@ -7,6 +7,7 @@ import { useBilling } from '../../../../lib/billing';
 import { usDate } from '../../../../lib/dates';
 import { dateBlock, eventPlace, eventWhen } from '../../../../lib/events';
 import { useSession } from '../../../../lib/session';
+import { GroupLogo } from '../../../../ui/GroupLogo';
 import { Avatar, Badge, Btn, Card, ErrorText, Field, H, Icon, Loading, Notice, relTime, Txt, useTheme, useWide } from '../../../../ui/kit';
 
 export default function GroupScreen() {
@@ -97,8 +98,13 @@ export default function GroupScreen() {
           <Txt bold size={15} color={t.accent}>All groups</Txt>
         </Pressable>
         <View style={{ backgroundColor: g.color ?? t.accent, borderRadius: 20, padding: 20, gap: 6 }}>
-          <H size={32} style={{ color: "#FFFFFF" }}>{g.name}</H>
-          <Txt color="#FFFFFF">{g.area}{g.meets ? ` · ${g.meets}` : ''}</Txt>
+          <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center' }}>
+            {g.logoUrl ? <GroupLogo url={g.logoUrl} size={wide ? 96 : 72} name={g.name} /> : null}
+            <View style={{ flex: 1, gap: 6 }}>
+              <H size={32} style={{ color: "#FFFFFF" }}>{g.name}</H>
+              <Txt color="#FFFFFF">{g.area}{g.meets ? ` · ${g.meets}` : ''}</Txt>
+            </View>
+          </View>
           {g.isModerator ? (
             <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
               <Btn kind="secondary" icon="settings" label={g.pendingRequests ? `Manage group · ${g.pendingRequests} waiting` : 'Manage group'} onPress={() => router.push(`/groups/${g.id}/manage`)} />

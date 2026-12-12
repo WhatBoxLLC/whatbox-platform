@@ -162,7 +162,7 @@ export function profileFlags(site: Site, m: Pick<Member, 'fields' | 'gender'>): 
 /** Picking this many categories (of 12) looks like ticking every box, a pattern Jeff saw from gawkers on the old site. */
 export const DISABILITY_ALL_MIN = 8;
 
-const GENDER_LABEL: Record<string, string> = { woman: 'Woman', man: 'Man', nonbinary: 'Non-Binary', trans_mtf: 'Trans M2F', trans_ftm: 'Trans F2M' };
+export const GENDER_LABEL: Record<string, string> = { woman: 'Woman', man: 'Man', nonbinary: 'Non-Binary', trans_mtf: 'Trans M2F', trans_ftm: 'Trans F2M' };
 
 // Wording. Written to catch the obvious cases; an admin reviews every hit, so a false positive costs a click.
 const PARTNER = '(?:wife|husband|hubby|partner|girlfriend|boyfriend|gf|bf|fianc[eé]e?)';
@@ -368,4 +368,25 @@ export function inactiveKeep(site: Site, m: Pick<Member, 'fields'>, maxInches = 
   const h = typeof m.fields.height === 'number' && m.fields.height > 0 ? m.fields.height : undefined;
   if (h === undefined) return 'short_no_height';
   return Math.round(h / 2.54) <= maxInches ? 'short' : null;
+}
+
+// ---------------- Tall members clean-up (Dec 2026) ----------------
+
+/** Jeff (Dec 12 2026): DateALittle only. Members whose height shows as 5'10" or taller come off the site, so it really
+ *  caters to little people and short-statured people while it grows. Height shows rounded to the inch (cmToFeetInches). */
+export const TALL_MIN_INCHES = 70;
+
+/** Height in whole inches as the profile shows it, or undefined when none was given. */
+export function shownInches(cm: unknown): number | undefined {
+  return typeof cm === 'number' && cm > 0 ? Math.round(cm / 2.54) : undefined;
+}
+
+const LP_WORDS = /\b(?:little (?:people|person|ladies|lady|guys?|men|women)|LPs?|dwarf(?:s|ism)?|achondroplasia|short[- ]stature|midgets?)\b/i;
+const CLOSE_WORDS = /\b(?:my|our) (?:late |ex[- ]?)?(?:wife|husband|hubby|partner|girlfriend|boyfriend|fianc[eé]e?|spouse|son|daughter|kids?|child(?:ren)?|mom|mother|dad|father|brother|sister|sibling|nephew|niece|grand(?:son|daughter|kids?|children))\b/i;
+
+/** What a tall member's About me says about little people: 'close' when it also names a partner or family member
+ *  (maybe the partner or parent of someone with dwarfism), 'mentions' otherwise, null when it says nothing. */
+export function lpMention(about: unknown): 'close' | 'mentions' | null {
+  if (typeof about !== 'string' || !LP_WORDS.test(about)) return null;
+  return CLOSE_WORDS.test(about) ? 'close' : 'mentions';
 }

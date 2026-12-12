@@ -5,13 +5,13 @@ import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCr
 import { builtinGeo, countryName, placeLabel, unitsForCountry } from './geo';
 import { moderationLevel, MODERATION_LEVELS, type ModerationLevel } from './moderation-level';
 import { HEIGHT_MAX_CM, HEIGHT_MIN_CM } from './height-check';
-import { countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
+import { COUNTRY_PRESETS, countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
 import { OUTREACH_WATCH_DAYS, type OutreachNorm, outreachLimit, photoLook, PRO_PHOTO_SCORE } from './fake-profile';
 import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShowsTo } from './news';
 import { takedownLookups, takedownSpamHints } from './takedown';
 import { type AiLesson, aiExamples, findLessons, findPattern, hitSignal, issueLabel, LESSON_EXAMPLE_MAX, LESSON_ISSUES, LESSON_NOTE_MAX, LESSON_WHERE, type LessonHit, type LessonIssue,
   type LessonPattern, type LessonWhere, patternProblem, type SharedPattern } from './teach';
-import { autoSuspendKey, autoSuspendReasons, disabilityPick, excerpt, inactiveKeep, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
+import { autoSuspendKey, autoSuspendReasons, disabilityPick, excerpt, GENDER_LABEL, inactiveKeep, lpMention, shownInches, TALL_MIN_INCHES, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { DATING_HIDDEN_CONTACT, DATING_HIDDEN_MESSAGE, GROUPS_HIDDEN_MESSAGE, hiddenFromDating, hiddenFromGroups, hideOptionsOn } from './visibility';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import { normalizeFieldValue } from './seed';
@@ -4349,6 +4349,104 @@ export class Platform {
     return { site: site.slug, dryRun: opts.dryRun, cutoff, members, lastUsedYears: Object.fromEntries(Object.entries(lastUsedYears).sort()), queueItems };
   }
 
+  /**
+   * One-time clean-up (Jeff, Dec 12 2026), DateALittle only: active members whose height shows as 5'10" or taller
+   * come off the site with the same soft delete as the inactive clean-up (reason 'off_niche': hidden, never emailed,
+   * erased for good DELETED_RETENTION_DAYS later). Their waiting queue items close. Suspended members are left alone.
+   * The report breaks them down so Jeff can decide the edge cases: by gender, stature answer, last used, paid/VIP,
+   * ID verified, couples, and About me mentions of little people (partners/family). keep* options keep those groups.
+   * Samples carry no names, ids or text. Counts only otherwise.
+   */
+  async removeTallMembers(site: Site, opts: { dryRun: boolean; minInches?: number; keepPaid?: boolean; keepVerified?: boolean; keepClose?: boolean; keepMentions?: boolean; keepShortPartner?: boolean }): Promise<{
+    site: string; dryRun: boolean; minHeight: string; members: Record<string, number>; removed: Record<string, Record<string, number>>; queueItems: Record<string, number>; samples: Record<string, string>[];
+  }> {
+    if (site.settings.niche?.kind !== 'dwarfism') throw new Error('This clean-up is for DateALittle only.');
+    const min = opts.minInches ?? TALL_MIN_INCHES;
+    const repo = await this.repo(site);
+    const members: Record<string, number> = {}, queueItems: Record<string, number> = {};
+    const removed: Record<string, Record<string, number>> = { gender: {}, stature: {}, height: {}, lastUsed: {}, joined: {}, aboutMe: {}, tier: {}, other: {} };
+    const bump = (o: Record<string, number>, k: string, n = 1) => { o[k] = (o[k] ?? 0) + n; };
+    const ftIn = (i: number) => `${Math.floor(i / 12)}'${i % 12}"`;
+    const all: Member[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset);
+      all.push(...rows);
+      if (rows.length < 500) break;
+    }
+    const now = this.now().getTime(), month = 30.44 * 86_400_000;
+    const usedLabel = (m: Member) => {
+      const t = Date.parse(m.lastActiveAt);
+      if (!Number.isFinite(t) || t < Date.UTC(1996, 0, 1)) return 'no date';
+      const mo = (now - t) / month;
+      return mo <= 1 ? 'in the last month' : mo <= 12 ? '1-12 months ago' : mo <= 24 ? '12-24 months ago' : '24+ months ago';
+    };
+    const tall = (m: Member) => { const i = shownInches(m.fields.height); return i !== undefined && i >= min; };
+    const partnerShort = (m: Member) => { if (!isCouple(m)) return false; const i = shownInches(m.partner!.fields.height); return i !== undefined && i < min; };
+    const remove: Member[] = [];
+    const samples: Record<string, string>[] = [];
+    const sampleKinds = new Map<string, number>();
+    for (const m of all) {
+      if (m.status === 'deleted') { bump(members, 'already deleted (not counted)'); continue; }
+      const i = shownInches(m.fields.height);
+      if (i === undefined) { bump(members, m.status === 'active' ? 'active, no height given (kept)' : 'suspended, no height given'); continue; }
+      if (!tall(m) && !(isCouple(m) && shownInches(m.partner!.fields.height)! >= min)) { bump(members, m.status === 'active' ? `active, under ${ftIn(min)} (kept)` : `suspended, under ${ftIn(min)}`); continue; }
+      if (m.status !== 'active') { bump(members, `${ftIn(min)} or taller but suspended (left suspended)`); continue; }
+      if (!tall(m)) { bump(members, `couple: partner ${ftIn(min)}+ but the main profile is shorter (kept)`); continue; }
+      bump(members, `active, ${ftIn(min)} or taller`);
+      const tier = this.tierOf(m);
+      const mention = lpMention(m.about);
+      const verified = isIdVerified(site, m);
+      if (opts.keepPaid && tier !== 'free') { bump(members, 'kept: paid or VIP'); continue; }
+      if (opts.keepVerified && verified) { bump(members, 'kept: ID verified'); continue; }
+      if (opts.keepShortPartner && partnerShort(m)) { bump(members, `kept: couple, partner under ${ftIn(min)}`); continue; }
+      if (opts.keepClose && mention === 'close') { bump(members, 'kept: About me names a partner/family member and little people'); continue; }
+      if (opts.keepMentions && mention === 'mentions') { bump(members, 'kept: About me mentions little people'); continue; }
+      remove.push(m);
+      bump(members, opts.dryRun ? 'would be removed' : 'removed');
+      bump(removed.gender, GENDER_LABEL[m.gender] ?? String(m.gender));
+      const stature = typeof m.fields.stature === 'string' ? m.fields.stature : 'not answered';
+      const type = typeof m.fields.dwarfism_type === 'string' ? m.fields.dwarfism_type : undefined;
+      bump(removed.stature, stature);
+      if (type && type !== 'Not sure / no diagnosis' && type !== 'Prefer not to say') bump(removed.stature, 'names a type of dwarfism (contradicts the height)');
+      bump(removed.height, i <= 71 ? `5'10"-5'11"` : i <= 74 ? `6'0"-6'2"` : `6'3" or taller`);
+      const used = usedLabel(m);
+      bump(removed.lastUsed, used);
+      bump(removed.joined, m.imported ? 'came over from the old site' : 'joined on the new site');
+      if (m.imported && Date.parse(m.lastActiveAt) > Date.parse(m.imported.at)) bump(removed.joined, 'old-site member who came back since the relaunch');
+      bump(removed.aboutMe, mention === 'close' ? 'names a partner/family member and little people' : mention === 'mentions' ? 'mentions little people' : 'no mention of little people');
+      bump(removed.tier, tier);
+      if (verified) bump(removed.other, 'ID verified');
+      if (isCouple(m)) bump(removed.other, partnerShort(m) ? `couple, partner under ${ftIn(min)}` : 'couple');
+      if (m.watch) bump(removed.other, 'marked Watching by an admin');
+      if (hiddenFromDating(site, m)) bump(removed.other, 'hid their profile from Dating');
+      // A few anonymous examples per kind (no names, ids or text), so the groups can be judged.
+      const kind = mention ?? (tier !== 'free' ? 'paid' : stature);
+      if ((sampleKinds.get(kind) ?? 0) < 3 && samples.length < 15) {
+        sampleKinds.set(kind, (sampleKinds.get(kind) ?? 0) + 1);
+        const age = m.birthYear ? new Date(now).getUTCFullYear() - m.birthYear : undefined;
+        samples.push({ gender: GENDER_LABEL[m.gender] ?? String(m.gender), age: age ? String(age) : '?', height: ftIn(i), stature, ...(type ? { dwarfismType: type } : {}),
+          lastUsed: used, from: m.imported ? 'old site' : 'new site', tier, aboutMe: mention ?? 'no mention', ...(isCouple(m) ? { couple: 'yes' } : {}) });
+      }
+    }
+    const ids = new Set(remove.map((m) => m.id));
+    for (const x of await repo.listModeration('pending', { limit: 100_000 })) {
+      bump(queueItems, 'waiting items on the site (all members)');
+      if (MEMBER_ITEM_KINDS.has(x.kind) && ids.has(x.memberId)) { bump(queueItems, `${opts.dryRun ? 'would close' : 'closed'}: ${x.kind}`); bump(queueItems, `${opts.dryRun ? 'would close' : 'closed'}: total`); }
+    }
+    if (!opts.dryRun && remove.length) {
+      const at = this.iso();
+      for (const m of remove) {
+        const cur = await repo.getMember(m.id); // re-read: someone who changed their height just now is checked again
+        if (!cur || cur.status !== 'active' || !tall(cur)) { bump(members, 'skipped: changed during the run'); continue; }
+        await repo.saveMember({ ...cur, status: 'deleted', deletedAt: at, deletedReason: 'off_niche' });
+        await repo.deleteSessionsOf(cur.id);
+      }
+      await this.closeItemsOfGoneMembers(repo);
+      this.changed();
+    }
+    return { site: site.slug, dryRun: opts.dryRun, minHeight: ftIn(min), members, removed, queueItems, samples };
+  }
+
   async checkContentOnSite(site: Site, opts: {
     dryRun: boolean; recheck?: boolean; maxPhotos?: number;
     fetchPhoto: (url: string) => Promise<Uint8Array | null>;
@@ -4445,6 +4543,27 @@ export class Platform {
     return { site: site.slug, dryRun: opts.dryRun, members, photos };
   }
 
+  /**
+   * Jeff (Dec 12 2026): no members from Africa (except South Africa) or China on AfterH and DateALittle. Adds the named
+   * presets (COUNTRY_PRESETS) to the site's high-risk country list, so new sign-ins from there are suspended
+   * automatically from now on (countryRule: VPN users and possible travelers go to the queue instead), then runs the
+   * country rule over members already here: sign-ins on the new site, old-site records, and profile country.
+   * Suspended, not soft deleted: signing in would bring a deleted account back. A dry run changes neither.
+   */
+  async blockCountries(site: Site, opts: { dryRun: boolean; presets: string[] }): Promise<RulesReport & { listBefore: string[]; added: string[] }> {
+    const unknown = opts.presets.filter((p) => !COUNTRY_PRESETS[p]);
+    if (unknown.length || !opts.presets.length) throw new Error(`Unknown country list: ${unknown.join(', ') || '(none)'}. Use ${Object.keys(COUNTRY_PRESETS).join(', ')}.`);
+    const before = highRiskCountries(site);
+    const add = [...new Set(opts.presets.flatMap((p) => COUNTRY_PRESETS[p]))].filter((c) => !before.includes(c)).sort();
+    const list = [...before, ...add].sort();
+    if (!opts.dryRun && add.length) {
+      site.settings = { ...site.settings, highRiskCountries: list };
+      await this.deps.control.saveSite(site);
+    }
+    const report = await this.applyRulesToExisting(site, { dryRun: opts.dryRun, profileCountry: true, countries: list, membersOnly: true });
+    return { ...report, listBefore: before, added: add };
+  }
+
   // ---------------- One-time clean-up: today's rules on members and photos already here ----------------
 
   /**
@@ -4456,11 +4575,11 @@ export class Platform {
    * Photos waiting for review: ones WhatBox AI already passed are approved; ones never checked are sent to
    * WhatBox AI now (not in a dry run) and approved if they pass. Flagged ones stay. Run by the clean-up job.
    */
-  async applyRulesToExisting(site: Site, opts: { dryRun: boolean; profileCountry?: boolean; maxPhotos?: number; fetchPhoto?: (url: string) => Promise<Uint8Array | null> }): Promise<RulesReport> {
+  async applyRulesToExisting(site: Site, opts: { dryRun: boolean; profileCountry?: boolean; maxPhotos?: number; fetchPhoto?: (url: string) => Promise<Uint8Array | null>; countries?: string[]; membersOnly?: boolean }): Promise<RulesReport> {
     const repo = await this.repo(site);
     const report: RulesReport = { site: site.slug, dryRun: opts.dryRun, members: {}, suspendedFrom: {}, photos: {} };
     const bump = (o: Record<string, number>, k: string, n = 1) => { o[k] = (o[k] ?? 0) + n; };
-    const list = highRiskCountries(site);
+    const list = opts.countries ?? highRiskCountries(site);
     const now = this.now();
     const all: Member[] = [];
     for (let offset = 0; ; offset += 500) {
@@ -4512,6 +4631,7 @@ export class Platform {
       if (!opts.dryRun) await this.autoSuspend(site, repo, m, verdict.country, verdict.text);
     }
 
+    if (opts.membersOnly) return report;
     // Photos waiting for review
     const items = await repo.listModeration('pending', { kind: 'photo', limit: 100_000 });
     bump(report.photos, 'waiting for review', items.length);

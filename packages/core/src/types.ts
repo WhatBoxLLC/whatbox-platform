@@ -83,6 +83,8 @@ export interface SiteSettings {
   };
   /** Optional Google Analytics / Google Ads tags. Off unless the owner turns them on. */
   googleTags?: GoogleTags;
+  /** Optional Meta (Facebook) Pixel. Off unless the owner turns it on. */
+  metaPixel?: MetaPixel;
   /** Postal address printed in every announcement email (the US CAN-SPAM law requires one). */
   mailingAddress?: string;
   /** Niche sites (DateALittle, HFriends): who Browse shows by default, and which review checks run. */
@@ -126,6 +128,16 @@ export interface GoogleTags {
   ga4Id?: string; // Google Analytics 4 measurement ID, e.g. G-ABC123XYZ
   adsId?: string; // Google Ads tag ID, e.g. AW-123456789
   adsJoinLabel?: string; // conversion label fired when a visitor clicks Join on the public site
+}
+
+/**
+ * Meta (Facebook) Pixel for one site. Same rules as Google tags: public pages only (never the member app
+ * or the native apps), only after the visitor accepts cookies. It sends a PageView, plus a Lead when a
+ * visitor clicks Join. On sensitive and niche sites, nothing else: no automatic events, no extra details.
+ */
+export interface MetaPixel {
+  enabled: boolean;
+  pixelId?: string; // digits only, e.g. 123456789012345
 }
 
 export type Units = 'imperial' | 'metric';
@@ -1030,6 +1042,8 @@ export interface PublicSite {
   idVerification?: { browseFilter: boolean };
   /** Present only when the owner turned Google tags on. restricted: sensitive site, no ad personalization or Google signals. */
   googleTags?: { ga4Id?: string; adsId?: string; adsJoinLabel?: string; restricted: boolean };
+  /** Present only when the owner turned the Meta Pixel on. restricted: sensitive/niche/adult site, PageView and Join-click Lead only. */
+  metaPixel?: { pixelId: string; restricted: boolean };
   /** Sign-in options besides the emailed code. Passkeys need server support (not in the preview). */
   signIn?: { password: boolean; passkeys: boolean };
 }

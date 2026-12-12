@@ -93,7 +93,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             <small>© {new Date().getFullYear()} WhatBox, LLC</small>
           </div>
         </footer>
-        <Measure api={(process.env.PUBLIC_API_URL ?? process.env.API_URL ?? 'http://localhost:4000').replace(/\/$/, '')} site={site.slug} tags={site.googleTags} />
+        <Measure api={(process.env.PUBLIC_API_URL ?? process.env.API_URL ?? 'http://localhost:4000').replace(/\/$/, '')} site={site.slug} tags={site.googleTags} pixel={site.metaPixel} />
       </body>
     </html>
   );

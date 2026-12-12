@@ -5,6 +5,7 @@ import { starterPages } from './starter-content';
 import { ACCESSIBILITY_FIELD, DATEALITTLE_NICHE, DISABILITY_DETAILS_FIELD, DWARFISM_TYPE_FIELD, HFRIENDS_NICHE, STATURE_FIELD, upgradeNicheFields } from './niche';
 import { DEFAULT_LICENSING, WHATBOX_ACCOUNT_ID } from './types';
 import { LATER_COUPLE_SITES, lifestyleFields, upgradeCoupleSites } from './couples';
+import { upgradeHideOptions } from './visibility';
 import { DEMO_GAMES, gamingFields } from './gaming';
 import { goalField, MARITAL_KEY, maritalField, upgradeGoalField, upgradeMaritalField } from './goals';
 import { FRIENDLY_420_KEY, friendly420Field, KIDS_KEY, currentKids, kidsField, smokingField, upgradeLifestyleFields } from './lifestyle';
@@ -75,7 +76,8 @@ export function upgradeSiteFields(site: Site): boolean {
   const i = site.fields.findIndex((f) => f.key === 'hsv_status' && f.type === 'select');
   if (i >= 0) site.fields[i] = { ...STATUS_FIELD, label: site.fields[i].label, order: site.fields[i].order };
   const couples = upgradeCoupleSites(site); // after the 420 question exists, so partners answer it too
-  return niche || goals || marital || lifestyle || i >= 0 || couples;
+  const hide = upgradeHideOptions(site);
+  return niche || goals || marital || lifestyle || i >= 0 || couples || hide;
 }
 
 /** Reads a stored field value in the shape its definition now expects (older single answers become a list). */
@@ -119,6 +121,7 @@ export function seedSites(now: Date): Site[] {
         // Demo and preview only: real sites start with groups off.
         groups: { enabled: true, freeChat: false, paidShareContact: true },
         couples: true, // Jeff, Dec 12 2026
+        hideOptions: true, // Jeff, Dec 12 2026: hide profile from Dating / from Groups
         // Demo and preview only: real sites start with reach-out style off. Low bar so the small demo shows labels.
         reachStyle: { enabled: true, manyOut: 5, popularIn: 25 },
       }),

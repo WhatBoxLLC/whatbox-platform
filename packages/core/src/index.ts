@@ -4,6 +4,7 @@ export * from './calendar';
 export * from './photo-text';
 export * from './niche';
 export * from './couples';
+export * from './visibility';
 export * from './gaming';
 export * from './goals';
 export * from './lifestyle';

@@ -91,6 +91,8 @@ export interface SiteSettings {
   couples?: boolean;
   /** Regional groups (e.g. AfterH's DFW Friends). Off unless set. */
   groups?: GroupSettings;
+  /** Members may hide their profile from Dating and/or from Groups (visibility.ts). Off unless set; on for AfterH. */
+  hideOptions?: boolean;
   /** "ID verified" badge (photo ID + selfie with an outside vendor, see id-check.ts). Off unless set. */
   idVerification?: IdVerificationSettings;
   /** "Reach-out style" on profiles (see reach-style.ts): shown to other members, never to the member. Off unless set. */
@@ -345,6 +347,10 @@ export interface Member {
   groupChatPausedUntil?: string;
   /** Niche sites: Browse and Discover also show members outside the niche (e.g. average height). Off by default. */
   showEveryone?: boolean;
+  /** Off the dating side: not in Browse/Discover, can only reach people they've talked with (visibility.ts). Off by default. */
+  hideFromDating?: boolean;
+  /** Out of groups until they turn it off; moderators still see them (visibility.ts). Off by default. */
+  hideFromGroups?: boolean;
   about: string;
   fields: Record<string, string | string[] | number | boolean>;
   /** Languages they read: main first, then an optional second. Missing means English. See language.ts. */
@@ -748,8 +754,10 @@ export interface GroupJoinRequest {
   city: string;
   answers: { question: string; answer: string }[];
   at: string;
+  /** They hid their profile from Groups: they won't see the group until they turn Groups back on. */
+  hiddenFromGroups?: boolean;
 }
-export interface GroupRosterRow { memberId: string; displayName: string; mainPhoto?: PhotoView; role: GroupRole; since: string; /** Moderators and organizers: days since their last moderation action. */ quietDays?: number }
+export interface GroupRosterRow { memberId: string; displayName: string; mainPhoto?: PhotoView; role: GroupRole; since: string; /** Moderators and organizers: days since their last moderation action. */ quietDays?: number; /** They hid their profile from Groups (only moderators and admins see this row then). */ hiddenFromGroups?: boolean }
 /** The public page: never who is in the group. */
 export interface PublicGroup {
   slug: string;
@@ -1016,6 +1024,8 @@ export interface PublicSite {
   couples: boolean;
   /** Regional groups are on. */
   groups: boolean;
+  /** Members can hide their profile from Dating and/or Groups. */
+  hideOptions: boolean;
   /** ID verified badges are on; browseFilter: Browse can show only ID-verified members. */
   idVerification?: { browseFilter: boolean };
   /** Present only when the owner turned Google tags on. restricted: sensitive site, no ad personalization or Google signals. */
@@ -1158,6 +1168,9 @@ export interface NetworkDashboard {
 }
 
 export interface AdminMemberRow {
+  /** The member's own Dating / Groups switches (visibility.ts). */
+  hiddenFromDating?: boolean;
+  hiddenFromGroups?: boolean;
   id: string;
   displayName: string;
   age: number;
@@ -1203,6 +1216,9 @@ export interface ImportedComeback {
 }
 
 export interface AdminMemberProfile {
+  /** The member's own switches (visibility.ts), shown only while the site offers them. */
+  hiddenFromDating?: boolean;
+  hiddenFromGroups?: boolean;
   /** Niche sites: hidden from Browse/Discover with first messages held while a gawker/fetish review waits. */
   limited?: boolean;
   /** Exactly what other members see (approved photos only, private photos locked). */

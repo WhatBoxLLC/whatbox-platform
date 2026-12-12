@@ -12,6 +12,7 @@ import { takedownLookups, takedownSpamHints } from './takedown';
 import { type AiLesson, aiExamples, findLessons, findPattern, hitSignal, issueLabel, LESSON_EXAMPLE_MAX, LESSON_ISSUES, LESSON_NOTE_MAX, LESSON_WHERE, type LessonHit, type LessonIssue,
   type LessonPattern, type LessonWhere, patternProblem, type SharedPattern } from './teach';
 import { autoSuspendKey, autoSuspendReasons, disabilityPick, excerpt, inactiveKeep, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
+import { DATING_HIDDEN_CONTACT, DATING_HIDDEN_MESSAGE, GROUPS_HIDDEN_MESSAGE, hiddenFromDating, hiddenFromGroups, hideOptionsOn } from './visibility';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import { normalizeFieldValue } from './seed';
 import { profileCompletion, requiredGaps } from './completion';
@@ -123,6 +124,9 @@ export interface ProfilePatch {
   showEvents?: boolean;
   /** Niche sites: Browse and Discover include members outside the niche too. */
   showEveryone?: boolean;
+  /** Sites with hide options (visibility.ts): stay off the dating side, or out of groups. */
+  hideFromDating?: boolean;
+  hideFromGroups?: boolean;
   about?: string;
   fields?: Member['fields'];
   hideExplicit?: boolean;
@@ -266,6 +270,7 @@ export class Platform {
       nicheIncludeLabel: site.settings.niche?.includeLabel,
       couples: couplesOn(site),
       groups: this.groupsOn(site),
+      hideOptions: hideOptionsOn(site),
       ...(idSettings(site).enabled ? { idVerification: { browseFilter: idSettings(site).browseFilter } } : {}),
       googleTags: publicGoogleTags(site),
       signIn: { password: true, passkeys: !!this.deps.passkeys },
@@ -1114,6 +1119,8 @@ export class Platform {
     }
     if (typeof patch.showEvents === 'boolean') m.showEvents = patch.showEvents;
     if (typeof patch.showEveryone === 'boolean') m.showEveryone = patch.showEveryone;
+    if (typeof patch.hideFromDating === 'boolean') { if (patch.hideFromDating) m.hideFromDating = true; else delete m.hideFromDating; }
+    if (typeof patch.hideFromGroups === 'boolean') { if (patch.hideFromGroups) m.hideFromGroups = true; else delete m.hideFromGroups; }
     if (patch.hiddenPrefs) {
       const cur = { ...m.hiddenPrefs };
       for (const k of ['seeking', 'ages'] as const) if (typeof patch.hiddenPrefs[k] === 'boolean') cur[k] = patch.hiddenPrefs[k];
@@ -1411,6 +1418,7 @@ export class Platform {
   async requestAccess(ctx: MemberCtx, ownerId: string) {
     this.requireComplete(ctx);
     await this.other(ctx, ownerId);
+    await this.requireTalkedBefore(ctx, ownerId);
     if (!this.perms(ctx).requestPrivatePhotos) throw this.upgradeError(ctx, (p) => p.requestPrivatePhotos, 'request private photos');
     const existing = await ctx.repo.getAccess(ownerId, ctx.me.id);
     if (existing?.status === 'granted') return 'granted' as const;
@@ -1484,6 +1492,7 @@ export class Platform {
 
   async search(ctx: MemberCtx, f: SearchFilters): Promise<SearchResult> {
     this.requireComplete(ctx);
+    this.requireDating(ctx);
     const now = this.now();
     const year = now.getUTCFullYear();
     const ageMin = f.ageMin ?? ctx.me.ageMin;
@@ -1512,6 +1521,7 @@ export class Platform {
     if (within && bbox) rows = rows.filter((m) => milesBetween(ctx.me, m) <= within);
     if (!(f.everyone ?? ctx.me.showEveryone)) rows = rows.filter((m) => !outsideNiche(ctx.site, m));
     rows = rows.filter((m) => !m.nicheReview?.hold?.length); // waiting for a gawker/fetish review
+    rows = rows.filter((m) => !hiddenFromDating(ctx.site, m)); // chose to stay off the dating side
     if (f.fields) {
       for (const [key, wanted] of Object.entries(f.fields)) {
         if (!wanted?.length) continue;
@@ -1544,7 +1554,8 @@ export class Platform {
   async profile(ctx: MemberCtx, id: string): Promise<MemberProfile> {
     this.requireComplete(ctx);
     const m = await this.other(ctx, id);
-    await ctx.repo.recordView({ viewerId: ctx.me.id, viewedId: m.id, at: this.iso() });
+    // Off the dating side (e.g. opened from a group): no "viewed you" that would point someone back to them.
+    if (!hiddenFromDating(ctx.site, ctx.me)) await ctx.repo.recordView({ viewerId: ctx.me.id, viewedId: m.id, at: this.iso() });
     return this.buildProfile(ctx, m, false);
   }
 
@@ -1672,6 +1683,7 @@ export class Platform {
     const goingIds = [...new Set(rsvps.filter((r) => r.status === 'going' && r.memberId !== ctx.me.id && !blocked.has(r.memberId)).map((r) => r.memberId))];
     const shown = (await ctx.repo.getMembers(goingIds)).filter((m) => m.showEvents && m.status === 'active' && m.profileComplete);
     const cards = new Map((await this.cards(ctx, shown)).map((c) => [c.id, c]));
+    const outOfGroups = new Set(shown.filter((m) => hiddenFromGroups(ctx.site, m)).map((m) => m.id)); // not listed on group events
     const now = this.iso();
     // Whoever posted a group event, and that group's organizer and moderators, always see the address.
     const modOf = new Set((await ctx.repo.listGroupMembershipsOf(ctx.me.id)).filter((m) => this.isGroupMod(m)).map((m) => m.groupId));
@@ -1689,7 +1701,7 @@ export class Platform {
         goingCount: mine.filter((r) => r.status === 'going').length,
         interestedCount: mine.filter((r) => r.status === 'interested').length,
         myRsvp,
-        attendees: mine.filter((r) => r.status === 'going' && cards.has(r.memberId)).slice(0, 24)
+        attendees: mine.filter((r) => r.status === 'going' && cards.has(r.memberId) && !(e.groupId && outOfGroups.has(r.memberId))).slice(0, 24)
           .map((r) => { const c = cards.get(r.memberId)!; return { id: c.id, displayName: c.displayName, mainPhoto: c.mainPhoto }; }),
       };
     });
@@ -1824,10 +1836,11 @@ export class Platform {
   private requireGroups(ctx: MemberCtx) {
     this.requireComplete(ctx);
     if (!this.groupsOn(ctx.site)) throw new RuleError('not_found', 'Groups are not available on this site.', 404);
+    if (hiddenFromGroups(ctx.site, ctx.me)) throw new RuleError('groups_hidden', GROUPS_HIDDEN_MESSAGE, 403);
   }
 
   private async approvedGroupIds(ctx: MemberCtx): Promise<Set<string>> {
-    if (!this.groupsOn(ctx.site)) return new Set();
+    if (!this.groupsOn(ctx.site) || hiddenFromGroups(ctx.site, ctx.me)) return new Set();
     return new Set((await ctx.repo.listGroupMembershipsOf(ctx.me.id)).filter((m) => m.status === 'approved').map((m) => m.groupId));
   }
 
@@ -1907,7 +1920,9 @@ export class Platform {
     if (!live.length) return [];
     const blocked = await this.blockedIds(ctx);
     const ids = [...new Set(live.map((p) => p.memberId))].filter((id) => !blocked.has(id));
-    const members = (await ctx.repo.getMembers(ids)).filter((m) => m.status === 'active' || m.id === ctx.me.id);
+    // Members who hid from Groups drop out of the group's posts; its moderators still see them.
+    const mod = this.isGroupMod(await this.myMembership(ctx, groupId));
+    const members = (await ctx.repo.getMembers(ids)).filter((m) => (m.status === 'active' && (mod || !hiddenFromGroups(ctx.site, m))) || m.id === ctx.me.id);
     const cards = new Map((await this.cards(ctx, members)).map((c) => [c.id, c]));
     const roles = new Map((await ctx.repo.listGroupMembers(groupId)).filter((m) => m.status === 'approved').map((m) => [m.memberId, m.role]));
     return live.filter((p) => cards.has(p.memberId)).map((p) => {
@@ -2102,10 +2117,12 @@ export class Platform {
     const pending = (await ctx.repo.listGroupMembers(g.id)).filter((m) => m.status === 'pending').sort((a, b) => a.at.localeCompare(b.at));
     const members = (await ctx.repo.getMembers(pending.map((p) => p.memberId))).filter((m) => m.status === 'active');
     const cards = new Map((await this.cards(ctx, members)).map((c) => [c.id, c]));
+    const hidden = new Set(members.filter((m) => hiddenFromGroups(ctx.site, m)).map((m) => m.id));
     return pending.filter((p) => cards.has(p.memberId)).map((p) => {
       const c = cards.get(p.memberId)!;
       return {
         memberId: c.id, displayName: c.displayName, mainPhoto: c.mainPhoto, age: c.age, city: c.city, at: p.at,
+        ...(hidden.has(c.id) ? { hiddenFromGroups: true } : {}),
         answers: g.questions.map((q, i) => ({ question: q, answer: p.answers[i] ?? '' })),
       };
     });
@@ -2127,11 +2144,14 @@ export class Platform {
     const rows = (await ctx.repo.listGroupMembers(g.id)).filter((m) => m.status === 'approved');
     const members = (await ctx.repo.getMembers(rows.map((r) => r.memberId))).filter((m) => m.status === 'active');
     const cards = new Map((await this.cards(ctx, members)).map((c) => [c.id, c]));
+    // Only moderators get here, so members who hid from Groups stay listed for them, marked.
+    const hidden = new Set(members.filter((m) => hiddenFromGroups(ctx.site, m)).map((m) => m.id));
     const order: Record<GroupRole, number> = { owner: 0, moderator: 1, member: 2 };
     return rows.filter((r) => cards.has(r.memberId))
       .map((r) => ({
         memberId: r.memberId, displayName: cards.get(r.memberId)!.displayName, mainPhoto: cards.get(r.memberId)!.mainPhoto, role: r.role, since: r.decidedAt ?? r.at,
         ...(r.role !== 'member' ? { quietDays: this.modQuietDays(r) } : {}),
+        ...(hidden.has(r.memberId) ? { hiddenFromGroups: true } : {}),
       }))
       .sort((a, b) => order[a.role] - order[b.role] || a.displayName.localeCompare(b.displayName));
   }
@@ -2301,6 +2321,7 @@ export class Platform {
   async like(ctx: MemberCtx, id: string, on: boolean) {
     this.requireComplete(ctx);
     await this.other(ctx, id);
+    if (on) await this.requireTalkedBefore(ctx, id);
     // Priority comes from the sender's tier (VIP by default), not from a per-like purchase.
     const vip = on && this.isPriority(ctx);
     if (on) await ctx.repo.addLike({ fromId: ctx.me.id, toId: id, at: this.iso(), vip: vip || undefined });
@@ -2465,6 +2486,7 @@ export class Platform {
   // Quick review stack: photo one plus a short summary, best candidates first.
   async discover(ctx: MemberCtx, limit = 20): Promise<DiscoverCard[]> {
     this.requireComplete(ctx);
+    this.requireDating(ctx);
     const now = this.now();
     const year = now.getUTCFullYear();
     const since = new Date(now.getTime() - ctx.site.settings.discover.passCooldownDays * 86_400_000).toISOString();
@@ -2484,7 +2506,7 @@ export class Platform {
       const dLat = within / 69, dLng = within / (69 * Math.max(0.2, Math.cos((ctx.me.lat * Math.PI) / 180)));
       return { minLat: ctx.me.lat - dLat, maxLat: ctx.me.lat + dLat, minLng: ctx.me.lng - dLng, maxLng: ctx.me.lng + dLng };
     };
-    const inNiche = (m: Member) => (!!ctx.me.showEveryone || !outsideNiche(ctx.site, m)) && !m.nicheReview?.hold?.length;
+    const inNiche = (m: Member) => (!!ctx.me.showEveryone || !outsideNiche(ctx.site, m)) && !m.nicheReview?.hold?.length && !hiddenFromDating(ctx.site, m);
     const couples = couplesOn(ctx.site);
     const inPrefs = (m: Member) => seeks(ctx.me, m) && fitsAges(m, year, ctx.me.ageMin, ctx.me.ageMax) && (!miles || !hasLoc || milesBetween(ctx.me, m) <= miles);
     let rows = (await ctx.repo.queryMembers({
@@ -2807,11 +2829,23 @@ export class Platform {
 
   // ---------------- Messaging ----------------
 
+  /** Hidden from Dating: Browse and Discover are off for them too. */
+  private requireDating(ctx: MemberCtx) {
+    if (hiddenFromDating(ctx.site, ctx.me)) throw new RuleError('dating_hidden', DATING_HIDDEN_MESSAGE, 403);
+  }
+
+  /** Hidden from Dating: likes and private photo requests only go to people they've had a conversation with. */
+  private async requireTalkedBefore(ctx: MemberCtx, otherId: string) {
+    if (!hiddenFromDating(ctx.site, ctx.me)) return;
+    if (!(await ctx.repo.listMessagesBetween(ctx.me.id, otherId)).length) throw new RuleError('dating_hidden', DATING_HIDDEN_CONTACT, 403);
+  }
+
   private async messageLock(ctx: MemberCtx, otherId: string): Promise<string | undefined> {
     const blocks = await ctx.repo.listBlocksInvolving(ctx.me.id);
     if (blocks.some((b) => (b.blockerId === ctx.me.id && b.blockedId === otherId) || (b.blockerId === otherId && b.blockedId === ctx.me.id))) {
       return 'You cannot message this member.';
     }
+    if (hiddenFromDating(ctx.site, ctx.me) && !(await ctx.repo.listMessagesBetween(ctx.me.id, otherId)).length) return DATING_HIDDEN_CONTACT;
     if (!this.perms(ctx).startConversations) {
       // Free members can reply to anyone whose messages they can read (VIPs by default).
       const thread = await ctx.repo.listMessagesBetween(ctx.me.id, otherId);
@@ -3858,6 +3892,8 @@ export class Platform {
       flags: riskFlags(m), network, country: m.country, birthYear: m.birthYear || undefined,
       nicheFlags: memberFlags(site, m),
       ...(m.nicheReview?.hold?.length ? { limited: true } : {}),
+      ...(hiddenFromDating(site, m) ? { hiddenFromDating: true } : {}),
+      ...(hiddenFromGroups(site, m) ? { hiddenFromGroups: true } : {}),
       answers: [...site.fields].sort((x, y) => x.order - y.order)
         .filter((def) => m.fields[def.key] !== undefined && m.fields[def.key] !== '')
         .map((def) => {
@@ -3993,6 +4029,8 @@ export class Platform {
         photoCount: photos.filter((p) => p.memberId === m.id).length, reports: await repo.countReports(m.id), flags: riskFlags(m),
         ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
         ...(m.watch ? { watch: m.watch } : {}),
+        ...(hiddenFromDating(site, m) ? { hiddenFromDating: true } : {}),
+        ...(hiddenFromGroups(site, m) ? { hiddenFromGroups: true } : {}),
       });
     }
     const watchedCount = await repo.countWatched();
@@ -5534,10 +5572,12 @@ export class Platform {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     const rows = await repo.listGroupMembers(groupId);
-    const names = new Map((await repo.getMembers(rows.map((r) => r.memberId))).map((m) => [m.id, m.displayName]));
+    const people = await repo.getMembers(rows.map((r) => r.memberId));
+    const names = new Map(people.map((m) => [m.id, m.displayName]));
+    const hidden = new Set(people.filter((m) => hiddenFromGroups(site, m)).map((m) => m.id));
     const order: Record<GroupRole, number> = { owner: 0, moderator: 1, member: 2 };
     return rows.filter((r) => names.has(r.memberId))
-      .map((r) => ({ memberId: r.memberId, displayName: names.get(r.memberId)!, role: r.role, status: r.status, since: r.decidedAt ?? r.at }))
+      .map((r) => ({ memberId: r.memberId, displayName: names.get(r.memberId)!, role: r.role, status: r.status, since: r.decidedAt ?? r.at, ...(hidden.has(r.memberId) ? { hiddenFromGroups: true } : {}) }))
       .sort((a, b) => order[a.role] - order[b.role] || a.status.localeCompare(b.status) || a.displayName.localeCompare(b.displayName));
   }
 

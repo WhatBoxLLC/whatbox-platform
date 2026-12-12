@@ -40,7 +40,7 @@ export default function Me() {
         <Segmented<Tab> value={tab} onChange={setTab} options={[
           { value: 'profile', label: 'Profile' }, { value: 'photos', label: 'Photos' }, { value: 'access', label: 'Requests' }, { value: 'settings', label: 'Settings' },
         ]} />
-        {tab === 'profile' && site.groups ? <MyGroups /> : null}
+        {tab === 'profile' && site.groups && !(site.hideOptions && me.member.hideFromGroups) ? <MyGroups /> : null}
         {tab === 'profile' ? <ProfileTab /> : null}
         {tab === 'photos' ? <Card><PhotoManager /></Card> : null}
         {tab === 'access' ? <AccessTab /> : null}
@@ -317,6 +317,18 @@ function SettingsTab() {
   return (
     <View style={{ gap: 16 }}>
       <IdCheckCard />
+      {site.hideOptions ? (
+        <Card style={{ gap: 8 }}>
+          <H size={18} level={2}>Dating and groups</H>
+          <Txt sub size={14}>{`Here for friends and not dating, or the other way round? Both switches are off unless you turn them on, and you can switch back any time.`}</Txt>
+          <Toggle label="Hide my profile from Dating" hint="You won't show up in Browse or Discover, and you can only message people you've already talked with. Browse and Discover are closed for you while this is on."
+            value={!!m.hideFromDating} onChange={async (v) => setMe(await api.updateMe({ hideFromDating: v }))} />
+          {site.groups ? (
+            <Toggle label="Hide my profile from Groups" hint="Other group members won't see you, and group pages, chat and group events close for you until you turn this off. Your groups' organizers and moderators can still see you're a member."
+              value={!!m.hideFromGroups} onChange={async (v) => setMe(await api.updateMe({ hideFromGroups: v }))} />
+          ) : null}
+        </Card>
+      ) : null}
       <Card style={{ gap: 8 }}>
         <H size={18} level={2}>Content</H>
         <Toggle label="Hide explicit photos" hint={site.explicitPhotosAllowed ? 'When on, explicit private photos show as a placeholder.' : `${site.name} does not allow explicit photos, so this has no effect here.`} value={m.hideExplicit} onChange={async (v) => setMe(await api.updateMe({ hideExplicit: v }))} />

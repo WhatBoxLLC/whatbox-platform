@@ -9,6 +9,7 @@ import { useSession } from '../../lib/session';
 import { MyStatsCard, NewsList, ProfileCard } from '../../ui/HomeExtras';
 import { Badge, Btn, Card, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide, type IconName } from '../../ui/kit';
 import { IdBadge } from '../../ui/IdCheck';
+import { HiddenCard, useHiddenFromDating } from '../../ui/HiddenNotice';
 
 const SWIPE_AT = 110;
 
@@ -24,7 +25,9 @@ export default function Discover() {
   const [home, setHome] = useState<MemberHome | null>(null);
   const side = useWide(1000); // news and numbers beside the stack; on phones they go above and below it
 
-  const load = useCallback(async () => { setDeck(await api.discover()); setPhoto(0); }, [api]);
+  // Hidden from Dating (their own switch): no stack, but news and numbers still show.
+  const offDating = useHiddenFromDating();
+  const load = useCallback(async () => { if (offDating) { setDeck([]); return; } setDeck(await api.discover()); setPhoto(0); }, [api, offDating]);
   useEffect(() => { load(); }, [load]);
   // Never let the home extras hold up or break Discover.
   const loadHome = useCallback(() => { api.home().then(setHome, () => setHome(null)); }, [api]);
@@ -119,7 +122,7 @@ export default function Discover() {
           <Notice tone="info" icon="star">{`${ms.tiers.vip.label} members' likes go to the top of the list, and anyone can read and answer their messages.`}</Notice>
         ) : null}
 
-        {!deck ? <Loading /> : !top ? (
+        {offDating ? <HiddenCard what="dating" /> : !deck ? <Loading /> : !top ? (
           <Card style={{ alignItems: 'center', gap: 8, paddingVertical: 40 }}>
             <Icon name="users" size={30} color={t.sub} />
             <Txt bold>You're out of people who match your preferences</Txt>

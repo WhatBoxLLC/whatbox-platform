@@ -55,7 +55,27 @@ export function afterhLegacyHomeAndFaq(site: Site): PageDraft[] {
   ];
 }
 
+/** Home and FAQ with the Dec 12 2026 "here for friends" lines (Jeff: AfterH as a social place, not only dating). */
 export function afterhHomeAndFaq(site: Site): PageDraft[] {
+  const [home, faq] = afterhHomeAndFaqV1(site);
+  const friends = dedent(`
+    ## Here for friends, not dating?
+
+    That works too. Plenty of members come for the community: local groups, events and people who understand, whether they are single, partnered or married. Turn on "Hide my profile from Dating" in your settings and you won't show up in Browse or Discover, while your local group and its events still work as usual.
+  `);
+  const friendsFaq = [
+    'Can I join just to make friends?',
+    `Yes. Single, partnered, married or just not looking, you are welcome here for the community. Turn on "Hide my profile from Dating" in Settings: you won't appear in Browse or Discover, and you can still join your local group and its events.`,
+  ].join('\n');
+  const at = faq.body.indexOf('\n\nCan anyone see my profile');
+  return [
+    { ...home, body: home.body.replace('## Private by design', `${friends}\n\n## Private by design`) },
+    { ...faq, body: at < 0 ? faq.body : `${faq.body.slice(0, at)}\n\n${friendsFaq}${faq.body.slice(at)}` },
+  ];
+}
+
+/** Home and FAQ as first published (kept so an unedited copy on a live site is brought up to date). */
+export function afterhHomeAndFaqV1(site: Site): PageDraft[] {
   const n = site.name;
   const bd = site.settings.billingDescriptor;
   return [

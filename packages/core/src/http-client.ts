@@ -156,7 +156,7 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     activity: (kind) => req('GET', '/v1/activity/' + kind),
     subscribe: (onEvent) => {
       if (typeof XMLHttpRequest === 'undefined' || !token) return () => {};
-      return streamEvents(baseUrl.replace(/\/$/, '') + '/v1/events', () => ({
+      return streamEvents(baseUrl.replace(/\/$/, '') + '/v1/live', () => ({
         'X-Site': siteKey, 'X-Client-Platform': platform, ...(token ? { Authorization: 'Bearer ' + token } : {}),
       }), onEvent);
     },

@@ -1,14 +1,14 @@
 import { ApiError, type EventView, type RsvpStatus } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Linking, Pressable, ScrollView, View } from 'react-native';
-import { dateBlock, eventPlace, eventWhen } from '../../../lib/events';
+import { Linking, Platform, Pressable, ScrollView, View } from 'react-native';
+import { dateBlock, eventIcs, eventPlace, eventWhen, googleCalendarUrl, mapQuery, mapUrl } from '../../../lib/events';
 import { useSession } from '../../../lib/session';
 import { Avatar, Badge, Btn, Card, ErrorText, H, Icon, Loading, Notice, Txt, useTheme, useWide } from '../../../ui/kit';
 
 export default function EventScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { api, me } = useSession();
+  const { api, me, site } = useSession();
   const t = useTheme();
   const wide = useWide(900);
   const [e, setE] = useState<EventView | null>(null);
@@ -28,6 +28,18 @@ export default function EventScreen() {
   const cancelled = e.status === 'cancelled';
   const open = !cancelled && !e.past;
   const showing = !!me?.member.showEvents;
+  const pageUrl = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.href : '';
+  const addToCalendar = () => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const blob = new Blob([eventIcs(e, pageUrl)], { type: 'text/calendar;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = e.title.replace(/[^\w\s-]/g, '').trim().slice(0, 60).replace(/\s+/g, '-') + '.ics';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    } else Linking.openURL(googleCalendarUrl(e, pageUrl));
+  };
+  const host = e.groupName ? `Planned by members of ${e.groupName}` : 'Planned by members';
 
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 56 }}>
@@ -47,6 +59,7 @@ export default function EventScreen() {
               <View style={{ flex: 1, gap: 6 }}>
                 {e.featured && !cancelled ? <Badge label="Featured" /> : null}
                 <H size={32}>{e.title}</H>
+                <Txt sub size={14}>{host}</Txt>
               </View>
             </View>
             <Card style={{ gap: 12 }}>
@@ -55,6 +68,13 @@ export default function EventScreen() {
               {e.address && !e.online ? <Row icon="pin" text={e.address} sub /> : null}
               {e.addressHidden && !e.online ? <Row icon="lock" text="The street address shows once you say you're going." sub /> : null}
               <Row icon="card" text={e.price} />
+              {!cancelled && !e.past ? (
+                <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                  {!e.online && mapQuery(e) ? <Btn size="sm" kind="secondary" icon="pin" label="Open in maps" onPress={() => Linking.openURL(mapUrl(e, Platform.OS))} /> : null}
+                  <Btn size="sm" kind="secondary" icon="calendar" label="Add to calendar" onPress={addToCalendar} />
+                  {Platform.OS === 'web' ? <Btn size="sm" kind="ghost" label="Google Calendar" onPress={() => Linking.openURL(googleCalendarUrl(e, pageUrl))} /> : null}
+                </View>
+              ) : null}
               {e.link ? (
                 <Pressable accessibilityRole="link" onPress={() => Linking.openURL(e.link!)} style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
                   <Icon name="next" size={18} color={t.accent} />
@@ -64,6 +84,7 @@ export default function EventScreen() {
             </Card>
             {e.summary ? <Txt size={17} bold>{e.summary}</Txt> : null}
             {e.details.split(/\n\s*\n/).filter(Boolean).map((p, i) => <Txt key={i}>{p}</Txt>)}
+            <Txt sub size={13}>{`Events are planned and run by members${e.groupName ? ` of ${e.groupName}` : ''}, not by ${site.name}. Meet in public places and look out for each other.`}</Txt>
           </View>
 
           <View style={{ flex: 2, width: '100%', gap: 16 }}>

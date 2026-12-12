@@ -1105,6 +1105,7 @@ export interface SiteKpiRaw {
   photos: DayCount[];
   moderationAdded: DayCount[];
   moderationWaiting: number;
+  moderationWaitingPhotos?: number; // photos among them (Photos first in Moderation)
   traffic: TrafficDay[];
   topPages: { path: string; views: number }[];
   referrers: { host: string; views: number }[];
@@ -1128,6 +1129,7 @@ export interface SiteDashboard {
   signupsCompleted: number;
   imported: { total: number; returned: number; days: DayCount[] };
   moderationWaiting: number;
+  moderationWaitingPhotos?: number; // photos among them (Photos first in Moderation)
   topPages: { path: string; views: number }[];
   referrers: { host: string; views: number }[];
   trafficSince?: string; // first day with any page views counted
@@ -1178,6 +1180,7 @@ export interface NetworkDashboard {
   members: number;
   active: { day: number; week: number; month: number; period: number }; // period: since the first day of the chosen range
   moderationWaiting: number;
+  moderationWaitingPhotos?: number; // photos among them (Photos first in Moderation)
   sites: SiteDashboard[];
 }
 

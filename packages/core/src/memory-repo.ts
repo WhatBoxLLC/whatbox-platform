@@ -370,10 +370,10 @@ export class MemorySiteRepo implements SiteRepo {
   async countReports(t: string) { return this.d.reports.filter((r) => r.targetId === t).length; }
   async saveModeration(i: ModerationItem) { this.upsert(this.d.moderation, i, (x) => x.id === i.id); }
   async getModeration(id: string) { return clone(this.d.moderation.find((m) => m.id === id) ?? null); }
-  async listModeration(status: ReviewStatus | 'all', opts: { kind?: string; confidence?: string; limit?: number } = {}) {
+  async listModeration(status: ReviewStatus | 'all', opts: { kind?: string; kinds?: string[]; confidence?: string; limit?: number } = {}) {
     return clone(
       this.d.moderation
-        .filter((m) => (status === 'all' || m.status === status) && (!opts.kind || m.kind === opts.kind) && (opts.confidence === undefined || (m.confidence ?? '') === opts.confidence))
+        .filter((m) => (status === 'all' || m.status === status) && (!opts.kind || m.kind === opts.kind) && (!opts.kinds || opts.kinds.includes(m.kind)) && (opts.confidence === undefined || (m.confidence ?? '') === opts.confidence))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .slice(0, opts.limit ?? 200),
     );
@@ -614,6 +614,7 @@ export class MemorySiteRepo implements SiteRepo {
       photos: countByDay(d.photos.filter((p) => !p.id.startsWith('ph_imp_')), (p) => p.createdAt && dayOf(p.createdAt), since),
       moderationAdded: countByDay(d.moderation.filter((i) => !i.id.startsWith('mod_imp_')), (i) => dayOf(i.createdAt), since),
       moderationWaiting: d.moderation.filter((i) => i.status === 'pending').length,
+      moderationWaitingPhotos: d.moderation.filter((i) => i.status === 'pending' && i.kind === 'photo').length,
       traffic: a.traffic.filter((t) => t.day >= since).sort((x, y) => x.day.localeCompare(y.day)).map((t) => ({ ...t })),
       topPages: sum(a.pages.filter((p) => p.day >= topSince), (p) => p.path, (p) => p.views, 10).map(([path, views]) => ({ path, views })),
       referrers: sum(a.refs.filter((r) => r.day >= topSince), (r) => r.host, (r) => r.views, 10).map(([host, views]) => ({ host, views })),

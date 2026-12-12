@@ -76,6 +76,7 @@ function Requests({ id, onCount }: { id: string; onCount: (n: number) => void })
             <View style={{ flex: 1 }}>
               <Txt bold>{r.displayName}, {r.age}</Txt>
               <Txt sub size={14}>{r.city} · asked {relTime(r.at)}</Txt>
+              {r.hiddenFromGroups ? <Txt sub size={13}>Hidden from groups right now. They&apos;ll see the group once they turn Groups back on.</Txt> : null}
             </View>
           </Pressable>
           {r.answers.map((a, i) => (
@@ -183,6 +184,7 @@ function Roster({ id, organizer }: { id: string; organizer: boolean }) {
           <Pressable accessibilityRole="link" style={{ flex: 1, minWidth: 140 }} onPress={() => router.push(`/member/${r.memberId}`)}>
             <Txt bold>{r.displayName}</Txt>
             {r.role === 'moderator' && (r.quietDays ?? 0) >= GROUP_MOD_NUDGE_DAYS ? <Txt sub size={13}>{`No moderation in ${r.quietDays} days`}</Txt> : null}
+            {r.hiddenFromGroups ? <Txt sub size={13}>Hidden from groups: other members don&apos;t see them until they turn Groups back on.</Txt> : null}
           </Pressable>
           {r.role !== 'member' ? <Badge label={r.role === 'owner' ? 'Organizer' : 'Moderator'} /> : null}
           {organizer && r.role === 'member' ? <Btn size="sm" kind="secondary" label="Make moderator" onPress={() => run(() => api.setGroupModerator(id, r.memberId, true))} /> : null}

@@ -773,6 +773,8 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
                   {m.tier !== 'free' ? <Badge label={m.tier === 'vip' ? '★ VIP' : 'Paid'} tone={m.tier === 'vip' ? 'alert' : 'accent'} /> : null}
                   {m.status === 'suspended' ? <Badge label={m.suspension?.by === 'auto' ? 'Suspended automatically' : 'Suspended'} tone="alert" /> : null}
                   {m.watch ? <Badge label="Watching" tone="alert" /> : null}
+                  {m.hiddenFromDating ? <Badge label="Hidden from dating" tone="dark" /> : null}
+                  {m.hiddenFromGroups ? <Badge label="Hidden from groups" tone="dark" /> : null}
                   {m.status === 'deleted' ? <Badge label={DELETED_BADGE[m.deletedReason ?? 'member']} tone="dark" /> : null}
                   {m.emailBounced && m.status !== 'deleted' ? <Badge label="Email bounced" tone="alert" /> : null}
                   {m.optedOut ? <Badge label="No emails" tone="dark" /> : null}
@@ -916,6 +918,8 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                     <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                       {data.status === 'suspended' ? <Badge label={data.suspension?.by === 'auto' ? 'Suspended automatically' : 'Suspended'} tone="alert" /> : null}
                       {data.watch ? <Badge label="Watching" tone="alert" /> : null}
+                      {data.hiddenFromDating ? <Badge label="Hidden from dating (member's choice)" tone="dark" /> : null}
+                      {data.hiddenFromGroups ? <Badge label="Hidden from groups (member's choice)" tone="dark" /> : null}
                       {data.limited && data.status === 'active' ? <Badge label="Limited until reviewed" tone="alert" /> : null}
                       {data.status === 'deleted' ? <Badge label={`Deleted${data.purgeAt ? `, erased ${usDate(data.purgeAt)}` : ''}`} tone="dark" /> : null}
                       {data.emailBounced ? <Badge label="Email bounced" tone="alert" /> : null}
@@ -1798,6 +1802,7 @@ function GroupPeople({ api, siteId, groupId, onChange }: { api: AdminApi; siteId
             <View key={p.memberId} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, borderBottomWidth: 1, borderColor: t.line, flexWrap: 'wrap' }}>
               <Txt bold style={{ flex: 1, minWidth: 140 }}>{p.displayName}</Txt>
               <Badge label={label(p)} tone={p.role === 'member' ? 'dark' : 'accent'} />
+              {p.hiddenFromGroups ? <Badge label="Hidden from groups" tone="dark" /> : null}
               {p.status === 'pending' ? <Btn size="sm" label="Let in" onPress={() => setRole(p.memberId, 'member')} /> : null}
               {p.status === 'approved' && p.role !== 'owner' ? <Btn size="sm" kind="ghost" label="Make organizer" onPress={() => setRole(p.memberId, 'owner')} /> : null}
               {p.status === 'approved' && p.role === 'member' ? <Btn size="sm" kind="ghost" label="Make moderator" onPress={() => setRole(p.memberId, 'moderator')} /> : null}
@@ -2149,6 +2154,12 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
           }} />
         </>
       ), 'These apply to every member, Premium included. Messages asking for money, gift cards or crypto are always held for review.')}
+      {section('Dating and groups', (
+        <Toggle label="Members can hide their profile from Dating or from Groups" hint={site.settings.hideOptions
+          ? 'On. Me → Settings shows "Hide my profile from Dating" and, with groups on, "Hide my profile from Groups". Both start off for every member.'
+          : 'Off. Turn on to let members use the site for friends and groups only, or dating only.'}
+          value={!!site.settings.hideOptions} onChange={(v) => save({ settings: { hideOptions: v } })} />
+      ), 'Hidden from Dating: not in Browse or Discover, and they can only message people they already talked with. Hidden from Groups: group pages close for them; organizers and moderators still see them, marked.')}
       {section('Photos', (
         <>
           <ChipPicker label="New photos" options={['Visible now, reviewed after', 'Hidden until approved']} value={site.settings.photoModeration === 'pre' ? 'Hidden until approved' : 'Visible now, reviewed after'} onChange={(v: string) => save({ settings: { photoModeration: v.startsWith('Hidden') ? 'pre' : 'post' } })} />

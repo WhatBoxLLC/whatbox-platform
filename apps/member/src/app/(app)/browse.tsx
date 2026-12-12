@@ -9,6 +9,7 @@ import {
   Badge, Btn, Card, Check, ChipPicker, Field, Grid, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide,
 } from '../../ui/kit';
 import { IdBadge } from '../../ui/IdCheck';
+import { HiddenCard, useHiddenFromDating } from '../../ui/HiddenNotice';
 
 const SORTS: { label: string; value: NonNullable<SearchFilters['sort']> }[] = [
   { label: 'Recently active', value: 'recent' }, { label: 'Closest', value: 'closest' }, { label: 'New members', value: 'newest' },
@@ -24,7 +25,22 @@ function keptFilters(key: string): SearchFilters | null {
   try { const raw = tabStorage.get(key); return raw ? (JSON.parse(raw) as SearchFilters) : null; } catch { return null; }
 }
 
+/** Hidden from Dating (their own switch): Browse is closed for them, with a way back. */
 export default function Browse() {
+  if (useHiddenFromDating()) {
+    return (
+      <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+        <View style={{ maxWidth: 640, width: '100%', alignSelf: 'center', paddingHorizontal: 20, paddingTop: 24, gap: 14 }}>
+          <H size={30}>Browse</H>
+          <HiddenCard what="dating" />
+        </View>
+      </ScrollView>
+    );
+  }
+  return <BrowseInner />;
+}
+
+function BrowseInner() {
   const { api, me, site, refreshMe } = useSession();
   const t = useTheme();
   const wide = useWide(980);

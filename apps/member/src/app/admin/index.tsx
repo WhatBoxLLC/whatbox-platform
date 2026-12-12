@@ -8,7 +8,7 @@ import {
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse, languageName, type Translation,
 } from '@whatbox/core';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Image, Modal, Platform, Pressable, ScrollView, type ScrollViewInstance, Text, TextInput, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { adminApi, IS_PREVIEW } from '../../lib/backend';
@@ -23,7 +23,7 @@ import { NetworkDashboardView, SiteDashboardView, type OpenConversation } from '
 import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
 import { Translatable } from '../../ui/Translatable';
 import { GroupLogo, GroupLogoPicker } from '../../ui/GroupLogo';
-import { DatePick, DURATIONS, DurationPick, RegionPick, TimePick } from '../../ui/DateTimePick';
+import { DatePick, DURATIONS, DurationPick, PlacePick, TimePick } from '../../ui/DateTimePick';
 import { MemberGroupGuide, OrganizerGroupGuide } from '../../ui/GroupGuides';
 import {
   Avatar, Badge, Btn, Card, Check, Chip, ChipPicker, ErrorText, Field, fonts, H, Icon, Loading, Notice, PhotoTile,
@@ -144,7 +144,9 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
   const [netMember, setNetMember] = useState<{ siteId: string; memberId: string } | null>(null);
   // A conversation opened from the dashboard's Messages sent list. It steps aside while a profile is open on top.
   const [convo, setConvo] = useState<OpenConversation | null>(null);
-  const pickTab = (k: Tab) => { if (k === tab && !platformView) return; if (!confirmLeave()) return; setTab(k); setPlatformView(false); };
+  // Picking the tab you're already on starts that tab over (back to its list), like a fresh visit.
+  const [tabVisit, setTabVisit] = useState(0);
+  const pickTab = (k: Tab) => { if (!confirmLeave()) return; if (k === tab && !platformView) { setTabVisit((n) => n + 1); return; } setTab(k); setPlatformView(false); };
   const [site, setSite] = useState<Site | null>(null);
   const [stats, setStats] = useState<SiteStats | null>(null);
   const reloadStats = useCallback(() => { if (siteId) api.stats(siteId).then(setStats); }, [api, siteId]);
@@ -243,7 +245,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
             {current?.mode === 'sensitive' ? <Badge label="Sensitive site" tone="dark" /> : null}
           </View>
           {!site || !siteId ? <Loading /> : (
-            <>
+            <Fragment key={tabVisit}>
               {tab === 'overview' ? <><SiteDashboardView api={api} siteId={siteId} onModeration={() => setTab('moderation')} onOpenMember={setDashMember} onOpenConversation={setConvo} memberOpen={!!dashMember || !!convo} />
                 <ConversationPanel api={api} convo={dashMember ? null : convo} onClose={() => setConvo(null)} onOpenMember={(_, member) => setDashMember(member)} />
                 <MemberProfilePanel api={api} siteId={siteId} memberId={dashMember} onClose={() => setDashMember(null)} /><Overview stats={stats} site={site} go={pickTab} /><AuditList api={api} siteId={siteId} refreshKey={site} /></> : null}
@@ -257,7 +259,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
               {tab === 'groups' ? <Groups api={api} site={site} onSite={setSite} /> : null}
               {tab === 'pages' ? <Pages api={api} site={site} /> : null}
               {tab === 'settings' ? <Settings api={api} site={site} onSite={setSite} role={me.admin.role} /> : null}
-            </>
+            </Fragment>
           )}
           </>)}
         </View>
@@ -1634,11 +1636,8 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
       {!f.online ? (
         <>
           {row(<Field label="Venue" value={f.venue} onChangeText={(v) => set({ venue: v })} placeholder="Hotel or park name" />, <Field label="Street address (shown once a member says they’re going)" value={f.address} onChangeText={(v) => set({ address: v })} />)}
-          {row(<Field label="City" value={f.city} onChangeText={(v) => set({ city: v })} />, row(
-            !f.country || f.country === 'US' || f.country === 'CA'
-              ? <RegionPick value={f.region} country={f.country} onChange={(region, country) => set({ region, country: country || f.country })} />
-              : <Field label="State or region" value={f.region} onChangeText={(v) => set({ region: v })} />,
-            <Field label="Country code" value={f.country} onChangeText={(v) => set({ country: v.toUpperCase().slice(0, 2) })} placeholder="US" />))}
+          <PlacePick country={f.country} region={f.region} onChange={(p) => set(p)} />
+          <Field label="City" value={f.city} onChangeText={(v) => set({ city: v })} />
         </>
       ) : null}
       {row(<Field label="Price" value={f.price} onChangeText={(v) => set({ price: v })} hint='e.g. "Free" or "$25 at the door"' />, <Field label="Tickets or info link (optional)" value={f.link} onChangeText={(v) => set({ link: v })} placeholder="https://" autoCapitalize="none" />)}
@@ -1668,6 +1667,8 @@ const toGroupForm = (g?: AdminGroupRow): GroupForm => ({
   questions: (g?.questions ?? ['How did you hear about the group?']).join('\n'), publicPage: g?.publicPage ?? true, hidden: g?.status === 'hidden', color: g?.color ?? '',
 });
 
+const slugify = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
 function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: Site) => void }) {
   const t = useTheme();
   const gs = { enabled: false, freeChat: false, paidShareContact: true, ...site.settings.groups };
@@ -1676,9 +1677,13 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
   const [orig, setOrig] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // What the last save did, shown until the next edit so a save never goes by without a word.
+  const [done, setDone] = useState<string | null>(null);
   const dirty = !!f && JSON.stringify(f) !== orig;
   useUnsavedGuard(dirty);
-  const open = (form: GroupForm) => { setError(null); setF(form); setOrig(JSON.stringify(form)); };
+  useEffect(() => { if (dirty) setDone(null); }, [dirty]);
+  const open = (form: GroupForm) => { setError(null); setDone(null); setF(form); setOrig(JSON.stringify(form)); };
+  const close = () => { setError(null); setDone(null); setF(null); };
   useEffect(() => { setRows(null); setF(null); api.groups(site.id).then(setRows).catch(() => setRows([])); }, [api, site.id]);
   const saveSettings = async (patch: Partial<typeof gs>) => {
     setError(null);
@@ -1696,6 +1701,7 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         <Toggle label="Paid and VIP members may share contact details in chat" hint="Free members never can: their post is stopped, two warnings, then chat pauses for 7 days and they show up in Moderation." value={gs.paidShareContact} onChange={(v) => saveSettings({ paidShareContact: v })} />
         <ErrorText error={error} />
       </Card>
+      {done ? <Notice tone="success" icon="check">{done}</Notice> : null}
       <Btn label="New group" icon="plus" style={{ alignSelf: 'flex-start' }} onPress={() => open(toGroupForm())} />
       <GuidesCard siteName={site.name} />
       {rows.length ? (
@@ -1730,18 +1736,34 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         meets: f.meets, website: f.website, questions: f.questions.split('\n'), publicPage: f.publicPage, status: f.hidden ? 'hidden' : 'active', color: f.color,
       });
       setRows(next);
-      const saved = next.find((g) => (f.id ? g.id === f.id : g.name === f.name.trim()));
-      if (saved) open(toGroupForm(saved)); else setF(null);
-    } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); } finally { setBusy(false); }
+      const known = new Set(rows.map((g) => g.id));
+      const saved = f.id ? next.find((g) => g.id === f.id) : (next.find((g) => !known.has(g.id)) ?? next.find((g) => g.name === f.name.trim()));
+      if (saved && !f.id) {
+        // A new group stays open: the logo and the organizer can only be added once it exists.
+        open(toGroupForm(saved));
+        setDone(`${saved.name} is created. Next, add its logo and make a member its organizer below. It's also in the Groups list now.`);
+      } else if (saved) {
+        open(toGroupForm(saved));
+        setDone(`Saved. ${saved.name} is up to date.`);
+      } else {
+        close();
+        setDone(`Saved ${f.name.trim()}.`);
+      }
+    } catch (e) {
+      setError(e instanceof ApiError ? `Not saved: ${e.message}` : "Not saved. Check your connection and press the button again.");
+    } finally { setBusy(false); }
   };
   return (
     <View style={{ gap: 14 }}>
       <Card style={{ gap: 14 }}>
         <H size={20} level={2}>{f.id ? 'Edit group' : 'New group'}</H>
+        {done ? <Notice tone="success" icon="check">{done}</Notice> : null}
         {row(<Field label="Name" value={f.name} onChangeText={(v) => set({ name: v })} maxLength={80} placeholder="DFW Friends" />,
-          <Field label="Web address" value={f.slug} onChangeText={(v) => set({ slug: v })} placeholder="Made from the name" hint={`/groups/${f.slug || 'dfw-friends'}`} autoCapitalize="none" />)}
+          <Field label="Web address (optional)" value={f.slug} onChangeText={(v) => set({ slug: v.toLowerCase().replace(/[^a-z0-9-]+/g, '-') })} placeholder={slugify(f.name) || 'dfw-friends'} autoCapitalize="none"
+            hint={`${(site.domains[0] ?? site.slug + '.com').replace(/^www\./, '')}/groups/${f.slug || slugify(f.name) || 'dfw-friends'}. Filled in from the name; change it only for a shorter link.${f.id ? ' Changing it breaks links already shared.' : ''}`} />)}
         <Field label="Area served" value={f.area} onChangeText={(v) => set({ area: v })} placeholder="Dallas-Fort Worth and North Texas" maxLength={120} />
-        {row(<Field label="Main city" value={f.city} onChangeText={(v) => set({ city: v })} />, row(<Field label="State or region" value={f.region} onChangeText={(v) => set({ region: v })} />, <Field label="Country code" value={f.country} onChangeText={(v) => set({ country: v.toUpperCase().slice(0, 2) })} placeholder="US" />))}
+        <PlacePick country={f.country} region={f.region} onChange={(p) => set(p)} />
+        <Field label="Main city" value={f.city} onChangeText={(v) => set({ city: v })} placeholder="Dallas" hint="Required. The city the group is based in or near." />
         <Field label="One-line summary" value={f.summary} onChangeText={(v) => set({ summary: v })} maxLength={200} />
         <Field label="About the group" value={f.description} onChangeText={(v) => set({ description: v })} multiline style={{ minHeight: 140, textAlignVertical: 'top' }} hint="Shown on the public page too. Separate paragraphs with a blank line. Never name members." />
         {row(<Field label="How often it meets (optional)" value={f.meets} onChangeText={(v) => set({ meets: v })} placeholder="About twice a month" />,
@@ -1766,13 +1788,14 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         <Toggle label="Public page" hint="Listed in the public groups directory so people can find it in search. Shows the name, area and description only." value={f.publicPage} onChange={(v) => set({ publicPage: v })} />
         <Toggle label="Hidden" hint="Members can't find or open it. Use this instead of deleting a group that has members." value={f.hidden} onChange={(v) => set({ hidden: v })} />
         <ErrorText error={error} />
-        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <Btn label={f.id ? 'Save' : 'Create group'} busy={busy} onPress={save} />
-          <Btn label="Back" kind="secondary" onPress={() => confirmDiscard(dirty) && setF(null)} />
+          <Btn label="Back to all groups" kind="secondary" onPress={() => confirmDiscard(dirty) && close()} />
           {f.id ? <Btn label="Delete" kind="danger" busy={busy} onPress={async () => {
-            try { setRows(await api.deleteGroup(site.id, f.id!)); setF(null); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not delete.'); }
+            const name = f.name;
+            try { setRows(await api.deleteGroup(site.id, f.id!)); close(); setDone(`Deleted ${name}.`); } catch (e) { setError(e instanceof ApiError ? `Not deleted: ${e.message}` : 'Not deleted. Check your connection and try again.'); }
           }} /> : null}
-          <SaveState dirty={dirty} />
+          <SaveState dirty={dirty} saved={!!done && !dirty} />
         </View>
       </Card>
       {f.id ? <GroupPeople api={api} siteId={site.id} groupId={f.id} onChange={() => api.groups(site.id).then(setRows)} /> : null}

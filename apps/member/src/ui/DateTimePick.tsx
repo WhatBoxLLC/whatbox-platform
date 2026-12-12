@@ -4,7 +4,7 @@
 import { STATES_PROVINCES } from '@whatbox/core';
 import { useState } from 'react';
 import { Pressable, ScrollView, TextInput, View } from 'react-native';
-import { Chip, Icon, Txt, useTheme } from './kit';
+import { Chip, Field, Icon, Txt, useTheme } from './kit';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -25,7 +25,7 @@ export function usTimeLabel(v: string): string {
   return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`;
 }
 
-function Box({ label, text, placeholder, icon, open, onPress, onClear }: { label: string; text: string; placeholder: string; icon: 'calendar' | 'clock' | 'pin'; open: boolean; onPress: () => void; onClear?: () => void }) {
+function Box({ label, text, placeholder, icon, open, onPress, onClear }: { label: string; text: string; placeholder: string; icon: 'calendar' | 'clock' | 'pin' | 'globe'; open: boolean; onPress: () => void; onClear?: () => void }) {
   const t = useTheme();
   return (
     <View style={{ gap: 6 }}>
@@ -181,6 +181,75 @@ export function DurationPick({ value, onChange, allowOther }: { value: number; o
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
         {DURATIONS.map((h) => <Chip key={h} label={hoursLabel(h)} selected={value === h} onPress={() => onChange(h)} />)}
         {allowOther ? <Chip label="Other end time" selected={value === 0} onPress={() => onChange(0)} /> : null}
+      </View>
+    </View>
+  );
+}
+
+// Every country by its two-letter code, named in English. Built from the browser's own country names, with
+// United States and Canada first. Where the names aren't available (older phones) it offers those two.
+let countryList: { code: string; name: string }[] | null = null;
+function countries() {
+  if (countryList) return countryList;
+  const out: { code: string; name: string }[] = [];
+  try {
+    const dn = new Intl.DisplayNames(['en'], { type: 'region' });
+    const A = 65;
+    for (let i = 0; i < 26; i++) for (let j = 0; j < 26; j++) {
+      const code = String.fromCharCode(A + i, A + j);
+      if (['EU', 'EZ', 'UN', 'ZZ', 'XA', 'XB', 'QO', 'AA', 'XK'].includes(code)) continue;
+      const name = dn.of(code);
+      if (name && name !== code && !/unknown|outlying|pseudo/i.test(name)) out.push({ code, name });
+    }
+  } catch { /* fall through */ }
+  const first = [{ code: 'US', name: 'United States' }, { code: 'CA', name: 'Canada' }];
+  countryList = [...first, ...out.filter((c) => c.code !== 'US' && c.code !== 'CA').sort((a, b) => a.name.localeCompare(b.name))];
+  return countryList;
+}
+export const countryLabel = (code: string) => countries().find((c) => c.code === code.toUpperCase())?.name ?? code;
+
+/** Country: a filterable list, stored as the two-letter code ("US"). */
+export function CountryPick({ label = 'Country', value, onChange }: { label?: string; value: string; onChange: (code: string) => void }) {
+  const t = useTheme();
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const needle = q.trim().toLowerCase();
+  const list = countries().filter((c) => !needle || c.name.toLowerCase().includes(needle) || c.code.toLowerCase() === needle);
+  return (
+    <View style={{ gap: 6 }}>
+      <Box label={label} text={value ? countryLabel(value) : ''} placeholder="Choose" icon="globe" open={open} onPress={() => { setOpen(!open); setQ(''); }} />
+      {open ? (
+        <View style={{ borderWidth: 1, borderColor: t.line, borderRadius: 14, padding: 10, gap: 6, backgroundColor: t.surface, maxWidth: 420 }}>
+          <TextInput value={q} onChangeText={setQ} placeholder="Type to filter" autoFocus accessibilityLabel={`Filter ${label}`} placeholderTextColor="#8C948F"
+            style={{ fontSize: 16, color: t.ink, borderWidth: 1, borderColor: '#CFC7BB', borderRadius: 8, paddingHorizontal: 10, minHeight: 40 }} />
+          <ScrollView style={{ maxHeight: 280 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+            {list.map((c) => (
+              <Pressable key={c.code} accessibilityRole="button" accessibilityState={{ selected: c.code === value }} onPress={() => { onChange(c.code); setOpen(false); }}
+                style={{ paddingVertical: 10, paddingHorizontal: 8, borderRadius: 8, backgroundColor: c.code === value ? t.accentSoft : 'transparent' }}>
+                <Txt bold={c.code === value}>{c.name}</Txt>
+              </Pressable>
+            ))}
+            {!list.length ? <Txt sub>No match.</Txt> : null}
+          </ScrollView>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** Country, then state or province (a list for the US and Canada, typed for anywhere else). */
+export function PlacePick({ country, region, onChange }: { country: string; region: string; onChange: (p: { country: string; region: string }) => void }) {
+  const listed = !country || country === 'US' || country === 'CA';
+  return (
+    <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
+      <View style={{ flex: 1, minWidth: 200 }}>
+        <CountryPick value={country} onChange={(c) => onChange({ country: c, region: c === country ? region : '' })} />
+      </View>
+      <View style={{ flex: 1, minWidth: 200 }}>
+        {listed
+          ? <RegionPick label={country === 'CA' ? 'Province' : country === 'US' ? 'State' : 'State or province'} value={region} country={country}
+              onChange={(r, c) => onChange({ country: c || country, region: r })} />
+          : <Field label="State or region (optional)" value={region} onChangeText={(v) => onChange({ country, region: v })} />}
       </View>
     </View>
   );

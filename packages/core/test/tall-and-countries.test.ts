@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AFRICA_EXCEPT_ZA, createMemoryPlatform, lpMention, shownInches, type MemorySiteRepo } from '../src/index';
+import { AFRICA_EXCEPT_ZA, autoSuspendReasons, createMemoryPlatform, lpMention, shownInches, type MemorySiteRepo } from '../src/index';
 
 test('shownInches rounds like the profile shows it; lpMention spots partners/family of little people', () => {
   assert.equal(shownInches(177), 70, '177 cm shows as 5\'10"');
@@ -26,7 +26,7 @@ test('tall members come off DateALittle only; suspended, shorter and kept groups
   repo.d.moderation.push({ id: 'mod_t1', kind: 'photo', status: 'pending', memberId: tall.id, refId: 'ph_x', reasons: [], createdAt: '2026-01-01T00:00:00Z' } as any);
 
   const dry = await mp.platform.removeTallMembers(site, { dryRun: true });
-  assert.equal(dry.members['would be removed'], 3);
+  assert.equal(dry.members['would be suspended'], 3);
   assert.equal(dry.removed.aboutMe['names a partner/family member and little people'], 1);
   assert.equal(dry.removed.tier.paid, 1);
   assert.equal(dry.members['5\'10" or taller but suspended (left suspended)'], 1);
@@ -34,10 +34,16 @@ test('tall members come off DateALittle only; suspended, shorter and kept groups
   assert.ok(dry.samples.length >= 1 && !('id' in dry.samples[0]));
   assert.equal((await repo.getMember(tall.id))!.status, 'active', 'dry run changes nothing');
 
+  // a member the first version soft-deleted is suspended instead, so signing in can't bring them back
+  const earlier = active[5];
+  earlier.fields.height = 183; earlier.status = 'deleted'; earlier.deletedReason = 'off_niche'; earlier.deletedAt = '2026-12-12T23:00:00Z';
   const done = await mp.platform.removeTallMembers(site, { dryRun: false, keepPaid: true, keepClose: true });
-  assert.equal(done.members.removed, 1);
+  assert.equal(done.members.suspended, 1);
+  assert.equal(done.members['removed earlier for height: suspended instead'], 1);
   const gone = (await repo.getMember(tall.id))!;
-  assert.equal(gone.status, 'deleted'); assert.equal(gone.deletedReason, 'off_niche');
+  assert.equal(gone.status, 'suspended'); assert.equal(gone.suspension?.reason, 'niche'); assert.match(gone.suspension!.text, /5'10"/);
+  const back = (await repo.getMember(earlier.id))!;
+  assert.equal(back.status, 'suspended'); assert.equal(back.deletedReason, undefined);
   for (const m of [partnerOfLp, paid, edge]) assert.equal((await repo.getMember(m.id))!.status, 'active');
   assert.equal((await repo.getMember(suspended.id))!.status, 'suspended');
 });
@@ -65,4 +71,14 @@ test('block-countries adds Africa (not South Africa) and China, then suspends me
   assert.equal((await repo.getMember(china.id))!.status, 'suspended');
   assert.equal((await repo.getMember(southAfrica.id))!.status, 'active');
   assert.ok((await mp.platform.resolveSite('afterh')).settings.highRiskCountries!.includes('CN'));
+});
+
+test("DateALittle: a profile 5'10\" or taller is suspended at once by the hard rule; other sites aren't", async () => {
+  const mp = await createMemoryPlatform();
+  const dal = await mp.platform.resolveSite('datealittle');
+  const afterh = await mp.platform.resolveSite('afterh');
+  const base = { gender: 'man' as const, about: 'Love hiking and dogs', displayName: 'Sam' };
+  assert.deepEqual(autoSuspendReasons(dal, { ...base, fields: { stature: 'Average height', height: 178 } }).map((h) => h.code), ['too_tall']);
+  assert.deepEqual(autoSuspendReasons(dal, { ...base, fields: { stature: 'Average height', height: 176 } }).map((h) => h.code), [], '5\'9"');
+  assert.deepEqual(autoSuspendReasons(afterh, { ...base, fields: { height: 190 } }), []);
 });

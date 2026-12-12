@@ -19,8 +19,9 @@ name: Apply moderation rules
 # Task inactive-members (Dec 2026): active members who haven't used the site for 24+ months come off it (soft delete,
 #   erased 6 months later, signing in brings them back); their waiting queue items close. Paid/VIP kept; on DateALittle
 #   members who state dwarfism or short stature and are 5'6" or shorter are kept; on HFriends, members who select a disability.
-# Task tall-members (Dec 2026, DateALittle only): active members whose height shows as 5'10" or taller come off the site
-#   (soft delete, erased 6 months later); their waiting queue items close. tall_keep keeps groups (paid, verified, close, mentions, short-partner).
+# Task tall-members (Dec 2026, DateALittle only): active members whose height shows as 5'10" or taller are suspended
+#   (so their email stays blocked; new sign-ups at that height are suspended at once too); their waiting queue items close.
+#   Members an earlier run soft-deleted for height are suspended instead. tall_keep keeps groups (paid, verified, close, mentions, short-partner).
 # Task block-countries (Dec 2026, AfterH and DateALittle): adds all of Africa except South Africa, and China, to the site's
 #   high-risk country list (new sign-ins from there are suspended), then suspends members already here who signed in from
 #   there or whose profile says so. VPN users and possible travelers go to the queue instead.

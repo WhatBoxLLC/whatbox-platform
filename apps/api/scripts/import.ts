@@ -44,8 +44,8 @@
 //     members who state dwarfism or short stature and are 5'6" or shorter, on HFriends members who select a specific disability (not 8+ boxes) (--remove-no-height true also removes those
 //     who state it but gave no height). Suspended members are left alone. Try --dry-run first (counts only).
 //     npm run import -w @whatbox/api -- inactive-members --site datealittle [--months 24] [--remove-no-height true] [--dry-run]
-//   tall-members  (Dec 2026, DateALittle only): active members whose height shows as 5'10" or taller come off the site
-//     (soft delete, reason 'off_niche'; their waiting queue items close). Report breaks them down for the edge cases.
+//   tall-members  (Dec 2026, DateALittle only): active members whose height shows as 5'10" or taller are suspended
+//     (hard rule 'too_tall', as for new sign-ups; earlier soft deletes for height become suspensions; queue items close). Report breaks them down for the edge cases.
 //     --keep paid,verified,close,mentions,short-partner keeps those groups. Suspended members are left alone.
 //     npm run import -w @whatbox/api -- tall-members --site datealittle [--keep paid,close] [--dry-run]
 //   block-countries  (Dec 2026): adds named country lists (africa = all of Africa except South Africa, china) to the

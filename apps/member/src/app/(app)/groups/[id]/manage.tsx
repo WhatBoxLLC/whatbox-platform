@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useSession } from '../../../../lib/session';
 import { Avatar, Badge, Btn, Card, Check, Chip, ErrorText, Field, H, Icon, Loading, Notice, relTime, Txt, useTheme } from '../../../../ui/kit';
+import { GroupLogoPicker } from '../../../../ui/GroupLogo';
 import { SaveState } from '../../../../ui/unsaved';
 
 type Section = 'requests' | 'members' | 'chat' | 'post' | 'event' | 'page';
@@ -41,6 +42,9 @@ export default function ManageGroup() {
         <View style={{ gap: 4 }}>
           <H size={28}>Manage group</H>
           <Txt sub size={14}>{organizer ? 'You are the organizer. You choose the moderators and can change everything here.' : 'You are a moderator. The organizer and the site admins can change your role.'}</Txt>
+          <Pressable accessibilityRole="link" onPress={() => router.push('/groups/guide?for=organizers')} style={{ alignSelf: 'flex-start', minHeight: 32, justifyContent: 'center' }}>
+            <Txt bold size={14} color={t.accent}>Read the guide for organizers and moderators</Txt>
+          </Pressable>
         </View>
         <View role="tablist" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {sections.map((s) => <Chip key={s.value} label={s.label} selected={section === s.value} onPress={() => setSection(s.value)} />)}
@@ -238,7 +242,7 @@ function PageForm({ g, organizer, onDone }: { g: GroupView; organizer: boolean; 
   const set = (k: keyof typeof f) => (v: string) => setF({ ...f, [k]: v });
   return (
     <Card style={{ gap: 12 }}>
-      <Txt sub size={14}>{organizer ? 'This is what members see on the group page. If the group has a public page, the name, area and description show there too. Never name members.' : 'You can change the words. The organizer sets the name, color, website and join questions.'}</Txt>
+      <Txt sub size={14}>{organizer ? 'This is what members see on the group page. If the group has a public page, the name, area and description show there too. Never name members.' : 'You can change the words. The organizer sets the name, logo, color, website and join questions.'}</Txt>
       <Field label="Group name" value={f.name} onChangeText={set('name')} maxLength={80} editable={organizer} hint={organizer ? 'Its web address stays the same, so links you shared keep working.' : undefined} />
       <Field label="One-line summary" value={f.summary} onChangeText={set('summary')} maxLength={200} />
       <Field label="About the group" value={f.description} onChangeText={set('description')} multiline style={{ minHeight: 160, textAlignVertical: 'top' }} hint="Separate paragraphs with a blank line." />
@@ -247,6 +251,9 @@ function PageForm({ g, organizer, onDone }: { g: GroupView; organizer: boolean; 
         <>
           <Field label="The group's own website (optional)" value={f.website} onChangeText={set('website')} placeholder="https://dfwfriends.org" autoCapitalize="none" />
           <Field label="Questions people answer when they ask to join (one per line, up to 3)" value={f.questions} onChangeText={set('questions')} multiline style={{ minHeight: 80, textAlignVertical: 'top' }} />
+          <GroupLogoPicker url={g.logoUrl} name={g.name} color={g.color}
+            upload={async (uri, clean) => onDone(await api.setGroupLogo(g.id, uri, clean))}
+            remove={async () => onDone(await api.setGroupLogo(g.id, null, false))} />
           <View style={{ gap: 8 }}>
             <Txt bold size={15}>Color</Txt>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>

@@ -37,7 +37,13 @@ export default async function GroupPage({ params }: Props) {
     <article className="article">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld).replace(/</g, '\\u003c') }} />
       <nav aria-label="Breadcrumb" className="crumbs"><a href="/groups">Local groups</a></nav>
-      <h1>{g.name}</h1>
+      {g.logoUrl ? (
+        <div className="group-head">
+          {/* eslint-disable-next-line @next/next/no-img-element -- a short-lived storage link, not a static asset */}
+          <img className="group-logo" src={g.logoUrl} alt={`${g.name} logo`} width={96} height={96} />
+          <h1>{g.name}</h1>
+        </div>
+      ) : <h1>{g.name}</h1>}
       <p className="lead" style={{ margin: 0 }}>{g.summary || g.area}</p>
       <p className="meta muted">{g.area}{g.meets ? ` · ${g.meets}` : ''}</p>
       {g.description ? <Body body={g.description} /> : null}

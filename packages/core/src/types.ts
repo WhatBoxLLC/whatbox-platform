@@ -623,6 +623,8 @@ export interface Group {
   questions: string[]; // asked when someone requests to join (up to 3)
   /** The group's color, one of GROUP_COLORS. Shown on its card and page. */
   color?: string;
+  /** The group's logo in photo storage: a PNG, at most 512 px on its longest side. */
+  logoKey?: string;
   /** Listed in the public groups directory with its own page. Off: members of the site can still find it. */
   publicPage: boolean;
   status: 'active' | 'hidden';
@@ -631,6 +633,8 @@ export interface Group {
 }
 export type GroupRole = 'member' | 'moderator' | 'owner';
 /** Colors an organizer can pick for their group. Dark enough for white text on top. */
+/** Group logos: what the organizer is told to upload, and the size we keep. */
+export const GROUP_LOGO = { recommended: 512, minimum: 128, stored: 512, note: 'Best: a square PNG or JPG, at least 512 × 512 pixels, with the logo on a plain white or transparent background. We resize it for the web and can clear a plain background for you.' };
 export const GROUP_COLORS: { value: string; label: string }[] = [
   { value: '#22655F', label: 'Teal' }, { value: '#2D5E8C', label: 'Blue' }, { value: '#5B4B8A', label: 'Purple' },
   { value: '#9A3B5A', label: 'Rose' }, { value: '#A4512A', label: 'Rust' }, { value: '#3F6B35', label: 'Green' }, { value: '#3E4A52', label: 'Slate' },
@@ -676,6 +680,8 @@ export interface GroupSummary {
   summary: string;
   meets?: string;
   color?: string;
+  /** Short-lived link to the group's logo, when it has one. */
+  logoUrl?: string;
   myStatus: GroupMemberStatus | null;
   myRole: GroupRole | null;
   nextEvent?: { id: string; title: string; startsAt: string; timezone?: string };
@@ -743,9 +749,11 @@ export interface PublicGroup {
   description: string;
   meets?: string;
   website?: string;
+  logoUrl?: string;
   updatedAt: string;
 }
 export interface AdminGroupRow extends Group {
+  logoUrl?: string;
   members: number;
   pending: number;
   moderators: { memberId: string; displayName: string; role: GroupRole; quietDays: number }[];

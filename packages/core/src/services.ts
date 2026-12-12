@@ -1908,14 +1908,20 @@ export class Platform {
     const rank = (g: Group) => { const s = mine.get(g.id)?.status; return s === 'approved' ? 0 : s === 'pending' ? 1 : 2; };
     return groups
       .sort((a, b) => rank(a) - rank(b) || this.nearRank(ctx, a) - this.nearRank(ctx, b) || a.name.localeCompare(b.name))
-      .map((g) => this.groupSummary(g, mine.get(g.id) ?? null, events.find((e) => e.groupId === g.id)));
+      .map((g) => this.groupSummary(ctx.site, g, mine.get(g.id) ?? null, events.find((e) => e.groupId === g.id)));
   }
 
-  private groupSummary(g: Group, mem: GroupMembership | null, next?: SiteEvent): GroupSummary {
+  private groupLogoUrl(site: Site, g: Pick<Group, 'logoKey'>): { logoUrl?: string } {
+    if (!g.logoKey || !this.deps.photos) return {};
+    try { return { logoUrl: this.deps.photos.readUrl(site, g.logoKey) }; } catch { return {}; }
+  }
+
+  private groupSummary(site: Site, g: Group, mem: GroupMembership | null, next?: SiteEvent): GroupSummary {
     return {
       id: g.id, slug: g.slug, name: g.name, area: g.area, city: g.city, region: g.region, country: g.country, summary: g.summary,
       ...(g.meets ? { meets: g.meets } : {}),
       ...(g.color ? { color: g.color } : {}),
+      ...this.groupLogoUrl(site, g),
       myStatus: mem?.status ?? null, myRole: mem?.status === 'approved' ? mem.role : null,
       ...(next ? { nextEvent: { id: next.id, title: next.title, startsAt: next.startsAt, ...(next.timezone ? { timezone: next.timezone } : {}) } } : {}),
     };
@@ -1942,7 +1948,7 @@ export class Platform {
     const pendingRequests = isModerator ? (await ctx.repo.listGroupMembers(g.id)).filter((m) => m.status === 'pending').length : 0;
     const retryAfter = mem?.status === 'declined' && mem.decidedAt ? new Date(Date.parse(mem.decidedAt) + 30 * 86_400_000).toISOString() : undefined;
     return {
-      ...this.groupSummary(g, mem, events.find((e) => e.status === 'published')),
+      ...this.groupSummary(ctx.site, g, mem, events.find((e) => e.status === 'published')),
       description: g.description, ...(g.website ? { website: g.website } : {}), questions: g.questions,
       events, announcements, chat: this.groupChatAccess(ctx, mem), chatRecent, isModerator, pendingRequests,
       ...(retryAfter && retryAfter > now ? { retryAfter } : {}),
@@ -2155,6 +2161,53 @@ export class Platform {
     return this.group(ctx, g.id);
   }
 
+  /** The organizer adds, replaces or removes the group's logo. The API has already resized it to a PNG
+   *  (and cleared a plain background when asked). Moderators can't: the look is the organizer's, like the color. */
+  async setGroupLogo(ctx: MemberCtx, id: string, file: { data: Uint8Array; contentType: string } | null): Promise<GroupView> {
+    const { g, mem } = await this.requireGroupMod(ctx, id);
+    if (mem.role !== 'owner') throw new RuleError('forbidden', 'Only the organizer can change the logo.', 403);
+    await this.storeGroupLogo(ctx.site, ctx.repo, g, file, false);
+    await this.touchMod(ctx, g.id);
+    this.changed();
+    return this.group(ctx, g.id);
+  }
+
+  /** Shared by organizers and the Owner Admin. The logo is public on the group's page, so WhatBox AI must
+   *  find it safe: no adult content, no phone numbers, emails, social handles or QR codes (a web address is
+   *  fine, the group's page links its own site anyway). If WhatBox AI is down, members are asked to try
+   *  later; admins are trusted to have looked at it. */
+  private async storeGroupLogo(site: Site, repo: SiteRepo, g: Group, file: { data: Uint8Array; contentType: string } | null, byAdmin: boolean) {
+    const old = g.logoKey;
+    const next: Group = { ...g, updatedAt: this.iso() };
+    if (file) {
+      if (!this.deps.photos) throw new RuleError('no_storage', 'Photo storage is not configured.', 500);
+      if (file.data.byteLength > PHOTO_MAX_BYTES) throw new RuleError('too_big', 'Logos can be up to 10 MB.', 413);
+      if (this.deps.photoChecker && aiPhotoCheckOn(site)) {
+        let ai: PhotoCheck | null = null;
+        try {
+          ai = await this.deps.photoChecker.check(site, file.data, ['adult', 'contact']);
+          await this.deps.control.recordUsage(site.id, 'ai_photo', 1, this.iso()).catch(() => {});
+        } catch {
+          if (!byAdmin) throw new RuleError('ai_unavailable', 'We could not check the logo just now. Try again in a few minutes.', 503);
+        }
+        if (ai) {
+          if (ai.rating !== 'safe') throw new RuleError('ai_explicit', 'This image looks too adult for a group logo. Groups are shown on the public site, so try a different image.');
+          const contact = ai.contactKinds.filter((k) => k !== 'url');
+          if (contact.length) throw new RuleError('contact', 'The logo seems to have contact details on it (a phone number, email, social handle or QR code). Use a version without them.');
+          if (ai.sexualText?.length) throw new RuleError('ai_explicit', 'The logo has wording that isn\'t allowed. Try a different image.');
+        }
+      }
+      next.logoKey = `groups/${g.id.replace(/[^A-Za-z0-9_-]/g, '')}-${randomId('logo_').replace(/[^A-Za-z0-9_-]/g, '')}`;
+      await this.deps.photos.put(site, next.logoKey, file.data, file.contentType);
+      await this.deps.control.recordUsage(site.id, 'storage_mb', Math.max(1, Math.ceil(file.data.byteLength / 1_048_576)), this.iso()).catch(() => {});
+    } else {
+      delete next.logoKey;
+    }
+    await repo.saveGroup(next);
+    if (old && old !== next.logoKey) await this.deps.photos?.delete(site, old).catch(() => {});
+    return next;
+  }
+
   /** The organizer makes an approved member a moderator, or a moderator a member again. */
   async setGroupModerator(ctx: MemberCtx, id: string, memberId: string, on: boolean): Promise<GroupRosterRow[]> {
     const { g, mem } = await this.requireGroupMod(ctx, id);
@@ -2194,7 +2247,8 @@ export class Platform {
       .sort((a, b) => a.country.localeCompare(b.country) || a.region.localeCompare(b.region) || a.name.localeCompare(b.name))
       .map((g) => ({
         slug: g.slug, name: g.name, area: g.area, city: g.city, region: g.region, country: g.country, summary: g.summary,
-        description: g.description, ...(g.meets ? { meets: g.meets } : {}), ...(g.website ? { website: g.website } : {}), updatedAt: g.updatedAt,
+        description: g.description, ...(g.meets ? { meets: g.meets } : {}), ...(g.website ? { website: g.website } : {}),
+        ...this.groupLogoUrl(site, g), updatedAt: g.updatedAt,
       }));
   }
 
@@ -5372,6 +5426,7 @@ export class Platform {
       const names = new Map((await repo.getMembers(mods.map((m) => m.memberId))).map((m) => [m.id, m.displayName]));
       out.push({
         ...g,
+        ...this.groupLogoUrl(site, g),
         members: rows.filter((r) => r.status === 'approved').length,
         pending: rows.filter((r) => r.status === 'pending').length,
         moderators: mods.map((m) => ({ memberId: m.memberId, displayName: names.get(m.memberId) ?? '(gone)', role: m.role, quietDays: this.modQuietDays(m) }))
@@ -5408,10 +5463,23 @@ export class Platform {
       ...(website ? { website } : {}),
       questions, publicPage: input.publicPage !== false, status: input.status === 'hidden' ? 'hidden' : 'active',
       ...(() => { const c = input.color !== undefined ? input.color : prev?.color; return c && GROUP_COLORS.some((x) => x.value === c) ? { color: c } : {}; })(),
+      ...(prev?.logoKey ? { logoKey: prev.logoKey } : {}), // the logo has its own upload
       createdAt: prev?.createdAt ?? now, updatedAt: now,
     };
     await repo.saveGroup(g);
     await this.audit(admin, prev ? 'group.save' : 'group.create', site.id, g.id, g.name);
+    this.changed();
+    return this.adminGroups(admin, siteId);
+  }
+
+  /** Owner Admin and Platform Admin: the same logo upload organizers have. */
+  async adminSetGroupLogo(admin: AdminUser, siteId: string, id: string, file: { data: Uint8Array; contentType: string } | null): Promise<AdminGroupRow[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const g = await repo.getGroup(id);
+    if (!g) throw new RuleError('not_found', 'Group not found.', 404);
+    await this.storeGroupLogo(site, repo, g, file, true);
+    await this.audit(admin, file ? 'group.logo' : 'group.logo_remove', site.id, g.id, g.name);
     this.changed();
     return this.adminGroups(admin, siteId);
   }

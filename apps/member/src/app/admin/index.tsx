@@ -22,6 +22,8 @@ import { NewsList } from '../../ui/HomeExtras';
 import { NetworkDashboardView, SiteDashboardView, type OpenConversation } from '../../ui/Dashboard';
 import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
 import { Translatable } from '../../ui/Translatable';
+import { GroupLogo, GroupLogoPicker } from '../../ui/GroupLogo';
+import { MemberGroupGuide, OrganizerGroupGuide } from '../../ui/GroupGuides';
 import {
   Avatar, Badge, Btn, Card, Check, Chip, ChipPicker, ErrorText, Field, fonts, H, Icon, Loading, Notice, PhotoTile,
   relTime, Segmented, ThemeOverrideProvider, Toggle, Txt, useTheme, useWide, type IconName,
@@ -1687,10 +1689,12 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         <ErrorText error={error} />
       </Card>
       <Btn label="New group" icon="plus" style={{ alignSelf: 'flex-start' }} onPress={() => open(toGroupForm())} />
+      <GuidesCard siteName={site.name} />
       {rows.length ? (
         <Card pad={0} style={{ overflow: 'hidden' }}>
           {rows.map((g, i) => (
             <View key={g.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderTopWidth: i ? 1 : 0, borderColor: t.line, flexWrap: 'wrap' }}>
+              <GroupLogo url={g.logoUrl} size={40} color={g.color} name={g.name} />
               <View style={{ flex: 1, minWidth: 220, gap: 2 }}>
                 <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                   <Txt bold>{g.name}</Txt>
@@ -1735,6 +1739,11 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         {row(<Field label="How often it meets (optional)" value={f.meets} onChangeText={(v) => set({ meets: v })} placeholder="About twice a month" />,
           <Field label="The group's own website (optional)" value={f.website} onChangeText={(v) => set({ website: v })} placeholder="https://dfwfriends.org" autoCapitalize="none" />)}
         <Field label="Questions people answer when they ask to join (one per line, up to 3)" value={f.questions} onChangeText={(v) => set({ questions: v })} multiline style={{ minHeight: 80, textAlignVertical: 'top' }} />
+        {f.id ? (
+          <GroupLogoPicker url={rows.find((r) => r.id === f.id)?.logoUrl} name={f.name} color={f.color || undefined}
+            upload={async (uri, clean) => setRows(await api.setGroupLogo(site.id, f.id!, uri, clean))}
+            remove={async () => setRows(await api.setGroupLogo(site.id, f.id!, null, false))} />
+        ) : <Txt sub size={13}>Create the group first, then you can add its logo.</Txt>}
         <View style={{ gap: 8 }}>
           <Txt bold size={15}>Color</Txt>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
@@ -1761,6 +1770,22 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
       {f.id ? <GroupPeople api={api} siteId={site.id} groupId={f.id} onChange={() => api.groups(site.id).then(setRows)} /> : null}
       {f.id ? <GroupPosts api={api} siteId={site.id} groupId={f.id} /> : null}
     </View>
+  );
+}
+
+/** Site admins see both group guides: the one members read and the one for organizers and moderators. */
+function GuidesCard({ siteName }: { siteName: string }) {
+  const [open, setOpen] = useState<'members' | 'organizers' | null>(null);
+  return (
+    <Card style={{ gap: 12 }}>
+      <H size={18} level={2}>Group guides</H>
+      <Txt sub size={14}>Members in a group see the members&apos; guide. Only organizers and moderators see theirs. You can read both here.</Txt>
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        <Btn size="sm" kind={open === 'members' ? 'primary' : 'secondary'} label="Members' guide" onPress={() => setOpen(open === 'members' ? null : 'members')} />
+        <Btn size="sm" kind={open === 'organizers' ? 'primary' : 'secondary'} label="Organizer and moderator guide" onPress={() => setOpen(open === 'organizers' ? null : 'organizers')} />
+      </View>
+      {open === 'members' ? <MemberGroupGuide siteName={siteName} /> : open === 'organizers' ? <OrganizerGroupGuide siteName={siteName} /> : null}
+    </Card>
   );
 }
 

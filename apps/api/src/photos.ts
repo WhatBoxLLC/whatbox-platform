@@ -33,6 +33,84 @@ export async function normalizeImage(input: Buffer): Promise<{ data: Buffer; con
   return { data, contentType: 'image/jpeg' };
 }
 
+/** Group logos: a PNG that fits in 512 x 512, trimmed of empty edges. With clean on (the default), a plain
+ *  background (the color around the edge, when most of the edge is one color) becomes transparent: we flood
+ *  in from the edges, so the same color inside the logo is kept, and soften the boundary so it isn't jagged. */
+export async function makeLogo(input: Buffer, clean: boolean): Promise<{ data: Buffer; contentType: string; cleaned: boolean }> {
+  let meta: sharp.Metadata;
+  try {
+    meta = await sharp(input, { limitInputPixels: 50_000_000 }).metadata();
+  } catch {
+    throw new RuleError('not_an_image', 'That file is not an image we can read. Try a PNG or JPG.', 415);
+  }
+  if (!meta.format || !['jpeg', 'png', 'webp', 'heif', 'avif', 'gif'].includes(meta.format)) {
+    throw new RuleError('not_an_image', 'That file type is not supported. Try a PNG or JPG.', 415);
+  }
+  // Work at up to 1024 px, then make the final size after trimming.
+  const { data: px, info } = await sharp(input, { limitInputPixels: 50_000_000 }).rotate()
+    .resize({ width: 1024, height: 1024, fit: 'inside', withoutEnlargement: true })
+    .ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const w = info.width, h = info.height;
+  if (Math.min(w, h) < 48) throw new RuleError('too_small', 'That image is too small for a logo. Use one at least 512 pixels wide.');
+  const cleaned = clean ? clearBackground(px, w, h) : false;
+  let img = sharp(px, { raw: { width: w, height: h, channels: 4 } });
+  // Trim empty or plain edges so the logo fills its space.
+  const trimmed = await img.png().toBuffer().then((b) => sharp(b).trim({ threshold: 10 }).toBuffer()).catch(() => null);
+  img = sharp(trimmed ?? (await img.png().toBuffer()));
+  const data = await img
+    .resize({ width: 512, height: 512, fit: 'inside', withoutEnlargement: true })
+    .png({ compressionLevel: 9, palette: true, quality: 90, effort: 8 }) // a 256-color palette: logos look the same at a fraction of the size
+    .toBuffer();
+  return { data, contentType: 'image/png', cleaned };
+}
+
+/** Makes a plain border background transparent, in place. Returns false (and changes nothing) when the
+ *  edge isn't mostly one color, or is already transparent. */
+export function clearBackground(px: Buffer, w: number, h: number): boolean {
+  const at = (x: number, y: number) => (y * w + x) * 4;
+  const edge: number[] = [];
+  for (let x = 0; x < w; x++) edge.push(at(x, 0), at(x, h - 1));
+  for (let y = 1; y < h - 1; y++) edge.push(at(0, y), at(w - 1, y));
+  if (edge.filter((i) => px[i + 3] < 16).length > edge.length * 0.5) return false; // already transparent
+  // The most common edge color, in coarse buckets.
+  const counts = new Map<number, number>();
+  for (const i of edge) { const k = ((px[i] >> 4) << 8) | ((px[i + 1] >> 4) << 4) | (px[i + 2] >> 4); counts.set(k, (counts.get(k) ?? 0) + 1); }
+  const [top] = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  const pick = edge.filter((i) => (((px[i] >> 4) << 8) | ((px[i + 1] >> 4) << 4) | (px[i + 2] >> 4)) === top[0]);
+  const bg = [0, 1, 2].map((c) => pick.reduce((s, i) => s + px[i + c], 0) / pick.length);
+  const dist = (i: number) => Math.hypot(px[i] - bg[0], px[i + 1] - bg[1], px[i + 2] - bg[2]);
+  const NEAR = 32, FAR = 150; // fully clear under NEAR; partly clear up to FAR (anti-aliased edges)
+  if (edge.filter((i) => dist(i) < NEAR).length < edge.length * 0.6) return false; // not a plain background
+  // Flood in from the edges. Background-colored pixels clear and pass the fill on. Edge pixels (part logo,
+  // part background) pass it on only to pixels further from the background color, so the fill climbs the
+  // anti-aliased rim of a shape but never crosses it into the same color enclosed by the logo.
+  const seen = new Uint8Array(w * h);
+  const stack: number[] = [];
+  const from: number[] = [];
+  for (let x = 0; x < w; x++) { stack.push(x, (h - 1) * w + x); from.push(0, 0); }
+  for (let y = 0; y < h; y++) { stack.push(y * w, y * w + w - 1); from.push(0, 0); }
+  while (stack.length) {
+    const p = stack.pop()!, prev = from.pop()!;
+    if (seen[p]) continue;
+    const i = p * 4, d = dist(i);
+    if (d >= FAR || (prev >= NEAR && d <= prev)) continue;
+    seen[p] = 1;
+    if (d < NEAR) px[i + 3] = 0;
+    else {
+      // Take the background back out of the color so no light halo shows on a dark page.
+      const a = (d - NEAR) / (FAR - NEAR);
+      for (let c = 0; c < 3; c++) px[i + c] = Math.max(0, Math.min(255, Math.round((px[i + c] - (1 - a) * bg[c]) / a)));
+      px[i + 3] = Math.min(px[i + 3], Math.round(255 * a));
+    }
+    const x = p % w, y = (p - x) / w;
+    if (x > 0) { stack.push(p - 1); from.push(d); }
+    if (x < w - 1) { stack.push(p + 1); from.push(d); }
+    if (y > 0) { stack.push(p - w); from.push(d); }
+    if (y < h - 1) { stack.push(p + w); from.push(d); }
+  }
+  return true;
+}
+
 /** Picture fingerprint: a 64-bit difference hash (9x8 grayscale, each pixel brighter than its right-hand
  *  neighbour or not), as 16 hex digits. The same photo re-saved, resized or recompressed gives the same value,
  *  so it spots one photo used on two accounts. Blank or flat images return undefined (they'd all match). */

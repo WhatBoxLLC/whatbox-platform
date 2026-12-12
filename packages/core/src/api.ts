@@ -100,6 +100,8 @@ export interface MemberApi {
   removeGroupMember(id: string, memberId: string): Promise<GroupRosterRow[]>;
   setGroupModerator(id: string, memberId: string, on: boolean): Promise<GroupRosterRow[]>;
   updateGroupPage(id: string, patch: GroupPagePatch): Promise<GroupView>;
+  /** Organizer: upload a logo (a data:, blob: or file:// URI), or null to remove it. clean clears a plain background. */
+  setGroupLogo(id: string, uri: string | null, clean: boolean): Promise<GroupView>;
   saveGroupEvent(id: string, e: Partial<SiteEvent>): Promise<GroupView>;
   like(id: string, on: boolean): Promise<{ liked: boolean; mutual: boolean; vip: boolean }>;
   pass(id: string): Promise<{ ok: boolean }>;
@@ -196,6 +198,7 @@ export interface AdminApi {
   groups(siteId: string): Promise<AdminGroupRow[]>;
   saveGroup(siteId: string, g: Partial<Group>): Promise<AdminGroupRow[]>;
   deleteGroup(siteId: string, id: string): Promise<AdminGroupRow[]>;
+  setGroupLogo(siteId: string, groupId: string, uri: string | null, clean: boolean): Promise<AdminGroupRow[]>;
   groupMembers(siteId: string, groupId: string): Promise<AdminGroupMember[]>;
   setGroupRole(siteId: string, groupId: string, memberId: string, role: GroupRole | null): Promise<AdminGroupMember[]>;
   groupPosts(siteId: string, groupId: string): Promise<AdminGroupPost[]>;
@@ -295,6 +298,11 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     removeGroupMember: (id, memberId) => wrap(async () => platform.removeGroupMember(await ctx(), id, memberId)),
     setGroupModerator: (id, memberId, on) => wrap(async () => platform.setGroupModerator(await ctx(), id, memberId, on)),
     updateGroupPage: (id, patch) => wrap(async () => platform.updateGroupPage(await ctx(), id, patch)),
+    // The preview has no image processing or storage; removing works, uploading needs the real API.
+    setGroupLogo: (id, uri) => wrap(async () => {
+      if (uri) throw new RuleError('no_storage', 'Logos can be uploaded on the live site.', 400);
+      return platform.setGroupLogo(await ctx(), id, null);
+    }),
     saveGroupEvent: (id, e) => wrap(async () => platform.saveGroupEvent(await ctx(), id, e)),
     like: (id, on) => wrap(async () => platform.like(await ctx(), id, on)),
     pass: (id) => wrap(async () => platform.pass(await ctx(), id)),
@@ -399,6 +407,10 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     groups: (s) => wrap(async () => platform.adminGroups(await admin(), s)),
     saveGroup: (s, g) => wrap(async () => platform.adminSaveGroup(await admin(), s, g)),
     deleteGroup: (s, id) => wrap(async () => platform.adminDeleteGroup(await admin(), s, id)),
+    setGroupLogo: (s, id, uri) => wrap(async () => {
+      if (uri) throw new RuleError('no_storage', 'Logos can be uploaded on the live site.', 400);
+      return platform.adminSetGroupLogo(await admin(), s, id, null);
+    }),
     groupMembers: (s, g) => wrap(async () => platform.adminGroupMembers(await admin(), s, g)),
     setGroupRole: (s, g, m, role) => wrap(async () => platform.adminSetGroupRole(await admin(), s, g, m, role)),
     groupPosts: (s, g) => wrap(async () => platform.adminGroupPosts(await admin(), s, g)),

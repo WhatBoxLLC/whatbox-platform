@@ -30,6 +30,8 @@ import {
 } from './signin';
 import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
 import { systemClock } from './repo';
+import { BRAND_KINDS, publicBrand, publicTheme, validHex } from './brand';
+import type { BrandKind, SiteBrand } from './types';
 import { eventIcs } from './calendar';
 import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, IMPORTED_COMEBACK_DAYS, ABOUT_MIN, GROUP_COLORS, type GroupPagePatch, type AdminGroupPost, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs, WATCH_REASONS, type MemberWatch, type WatchReason } from './types';
 import {
@@ -261,7 +263,7 @@ export class Platform {
   publicSite(site: Site): PublicSite {
     return {
       id: site.id, slug: site.slug, name: site.name, tagline: site.tagline, audience: site.audience,
-      theme: site.theme, mode: site.settings.mode, fields: [...site.fields].sort((a, b) => a.order - b.order),
+      theme: publicTheme(site.theme), mode: site.settings.mode, fields: [...site.fields].sort((a, b) => a.order - b.order),
       membership: site.settings.membership,
       billingDescriptor: site.settings.billingDescriptor,
       explicitPhotosAllowed: site.settings.explicitPhotosAllowed,
@@ -275,7 +277,16 @@ export class Platform {
       googleTags: publicGoogleTags(site),
       metaPixel: publicMetaPixel(site),
       signIn: { password: true, passkeys: !!this.deps.passkeys },
+      brand: publicBrand(site),
     };
+  }
+
+  /** A short-lived link to one of the site's uploaded brand images, for the API's /v1/brand files. */
+  brandSource(site: Site, kind: BrandKind): string | null {
+    const b = site.theme.brand;
+    const key = kind === 'logo' ? b?.logoKey : kind === 'icon' ? b?.iconKey : b?.faviconKey;
+    if (!key || !this.deps.photos) return null;
+    try { return this.deps.photos.readUrl(site, key); } catch { return null; }
   }
 
   // ---------------- Content removal requests (public form) ----------------
@@ -5497,7 +5508,7 @@ export class Platform {
   async adminUpdateSite(
     admin: AdminUser,
     siteId: string,
-    patch: { name?: string; tagline?: string; theme?: Partial<SiteTheme>; settings?: Partial<Omit<SiteSettings, 'membership'>> & { membership?: MembershipPatch } },
+    patch: { name?: string; tagline?: string; theme?: Partial<Omit<SiteTheme, 'brand'>> & { brand?: { iconBackground?: string } }; settings?: Partial<Omit<SiteSettings, 'membership'>> & { membership?: MembershipPatch } },
   ): Promise<Site> {
     const site = await this.adminSite(admin, siteId);
     if (patch.name) site.name = patch.name;
@@ -5505,7 +5516,15 @@ export class Platform {
     if (patch.theme) {
       const img = patch.theme.heroImage;
       if (img && !/^(https:\/\/|\/(?!\/))\S+$/.test(img)) throw new RuleError('bad_image', 'Use an https:// address for the home page photo.');
-      site.theme = { ...site.theme, ...patch.theme };
+      // The logo and icons change only through their uploads; a theme patch may set just the icon background.
+      const { brand, ...rest } = patch.theme;
+      site.theme = { ...site.theme, ...rest };
+      if (brand && 'iconBackground' in brand) {
+        const bg = brand.iconBackground;
+        if (bg !== undefined && !validHex(bg)) throw new RuleError('bad_color', 'Use a hex color like #FFFFFF.');
+        site.theme.brand = { ...(site.theme.brand ?? { v: 0 }), iconBackground: bg, v: (site.theme.brand?.v ?? 0) + 1 };
+        if (bg === undefined) delete site.theme.brand.iconBackground;
+      }
     }
     if (patch.settings) {
       const { membership, mode, googleTags, metaPixel, idVerification, reachStyle, ...rest } = patch.settings;
@@ -5692,6 +5711,39 @@ export class Platform {
     await this.audit(admin, prev ? 'group.save' : 'group.create', site.id, g.id, g.name);
     this.changed();
     return this.adminGroups(admin, siteId);
+  }
+
+  /** Owner Admin and Platform Admin: upload (or remove, with null) the site's logo, app icon or favicon.
+   *  The file is already a trimmed PNG (the API's makeLogo). Every icon size is made from it on request. */
+  async adminSetBrand(admin: AdminUser, siteId: string, kind: BrandKind, file: { data: Uint8Array; contentType: string; width?: number; height?: number } | null): Promise<Site> {
+    const site = await this.adminSite(admin, siteId);
+    if (!BRAND_KINDS.includes(kind)) throw new RuleError('bad_kind', 'Unknown image type.');
+    if (file && !this.deps.photos) throw new RuleError('no_storage', 'Logos can be uploaded on the live site.', 400);
+    const brand: SiteBrand = { ...(site.theme.brand ?? { v: 0 }) };
+    const field = kind === 'logo' ? 'logoKey' : kind === 'icon' ? 'iconKey' : 'faviconKey';
+    const old = brand[field];
+    if (file) {
+      if (kind !== 'logo' && file.width && file.height && Math.max(file.width, file.height) / Math.min(file.width, file.height) > 1.6) {
+        throw new RuleError('not_square', 'Icons are square. This image is much wider than it is tall: use only the symbol part of the logo, not the whole wordmark.');
+      }
+      const key = `brand/${kind}-${randomId('').replace(/[^A-Za-z0-9_-]/g, '')}`;
+      await this.deps.photos!.put(site, key, file.data, file.contentType);
+      brand[field] = key;
+      if (kind === 'logo') {
+        if (file.width && file.height) brand.logoAspect = Math.round((file.width / file.height) * 1000) / 1000;
+        else delete brand.logoAspect;
+      }
+    } else {
+      delete brand[field];
+      if (kind === 'logo') delete brand.logoAspect;
+    }
+    brand.v = (brand.v ?? 0) + 1;
+    site.theme = { ...site.theme, brand };
+    await this.deps.control.saveSite(site);
+    if (old && old !== brand[field]) await this.deps.photos?.delete(site, old).catch(() => {});
+    await this.audit(admin, file ? `site.brand_${kind}` : `site.brand_${kind}_remove`, site.id);
+    this.changed();
+    return site;
   }
 
   /** Owner Admin and Platform Admin: the same logo upload organizers have. */

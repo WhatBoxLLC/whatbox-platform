@@ -23,6 +23,7 @@ import { NetworkDashboardView, SiteDashboardView, type OpenConversation } from '
 import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
 import { Translatable } from '../../ui/Translatable';
 import { GroupLogo, GroupLogoPicker } from '../../ui/GroupLogo';
+import { BrandSection } from '../../ui/BrandSection';
 import { DatePick, DURATIONS, DurationPick, PlacePick, TimePick } from '../../ui/DateTimePick';
 import { MemberGroupGuide, OrganizerGroupGuide } from '../../ui/GroupGuides';
 import {
@@ -2244,6 +2245,7 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
           <Toggle label="Allow explicit private photos" hint={site.settings.mode === 'adult' ? 'Web only. The apps always show a placeholder.' : 'Only adult sites can allow explicit photos.'} value={site.settings.explicitPhotosAllowed} onChange={(v) => save({ settings: { explicitPhotosAllowed: v } })} />
         </>
       ))}
+      <BrandSection api={api} site={site} onSite={onSite} />
       {section('Look and discovery', (
         <>
           <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>

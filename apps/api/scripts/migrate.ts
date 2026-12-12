@@ -10,6 +10,8 @@ import { config, dbUrl } from '../src/config';
 import { closePools, pool } from '../src/db-pool';
 import { PgSiteRepo, siteDbName } from '../src/pg-repo';
 import { applySql, ensureDb } from '../src/provision';
+import { seedBrand } from '../src/brand-seed';
+import { createPhotoStore } from '../src/photos';
 
 (async () => {
   await ensureDb(config.controlDb);
@@ -23,6 +25,7 @@ import { applySql, ensureDb } from '../src/provision';
     await ensureDb(db);
     await applySql(db, 'site.sql');
   }
+  const photos = createPhotoStore();
   for (const doc of sites) {
     const before = JSON.stringify(doc);
     // Bring older field definitions and looks up to date (e.g. AfterH status became multi-select).
@@ -40,6 +43,9 @@ import { applySql, ensureDb } from '../src/provision';
     // Meta Pixel IDs (Jeff, Dec 12 2026): one per launch site. Filled in once; admins' later changes stick.
     const pixel = ({ afterh: '1593550475271744', hfriends: '1174423988317467', datealittle: '2304545426783383' } as Record<string, string>)[doc.slug];
     if (pixel && !doc.settings.metaPixel) { doc.settings.metaPixel = { enabled: true, pixelId: pixel }; console.log(`${doc.slug}: Meta Pixel on`); }
+    // Logo and icons the owner gave us (brand-seed/<slug>/), once, only while the site has never had any.
+    const brand = await seedBrand(doc, photos);
+    if (brand.length) console.log(`${doc.slug}: added ${brand.join(', ')}`);
     const wrote = await addStarterPages(doc, new PgSiteRepo(pool(siteDbName(doc.slug))), new Date());
     if (wrote.length) console.log(`${doc.slug}: added pages ${wrote.join(', ')}`);
     const notices = await addPolicyNotices(doc, new PgSiteRepo(pool(siteDbName(doc.slug))), new Date());

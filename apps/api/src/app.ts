@@ -1,12 +1,13 @@
 // NestJS HTTP layer. Controllers are thin: resolve the site and session, call the shared Platform.
 import {
   ArgumentsHost, Body, Catch, Controller, Delete, ExceptionFilter, Get, Global, Headers, HttpException, Inject, Module,
-  Param, Patch, Post, Put, Query, Req, UploadedFile, UseInterceptors,
+  Param, Patch, Post, Put, Query, Req, Res, UploadedFile, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { fingerprint, makeLogo, normalizeImage } from './photos';
+import { brandAsset } from './brand';
 import { safeReturnUrl } from './payments';
-import { type ActivityKind, type GroupPagePatch, type Campaign, type MemberStatus, type AdminMemberFilter, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type NewsPost, type Tier, type Group, type GroupRole, type TeachInput, type LessonPatch, type LessonPattern, type TranslateRef, type WatchReason } from '@whatbox/core';
+import { type ActivityKind, type BrandKind, BRAND_KINDS, type GroupPagePatch, type Campaign, type MemberStatus, type AdminMemberFilter, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type NewsPost, type Tier, type Group, type GroupRole, type TeachInput, type LessonPatch, type LessonPattern, type TranslateRef, type WatchReason } from '@whatbox/core';
 import type { Request, Response } from 'express';
 
 export const PLATFORM = 'PLATFORM';
@@ -56,6 +57,15 @@ export class PublicController extends SiteScoped {
   @Get('site/pages') async pages(@Req() r: Request) { return this.p.publicPages(await this.site(r)); }
   // The public groups directory: a group's name and area, never who is in it.
   @Get('site/groups') async groups(@Req() r: Request) { return this.p.publicGroups(await this.site(r)); }
+  // The site's logo and every favicon / app icon size, made from its uploads (packages/core/src/brand.ts).
+  // Public on purpose: browsers, phones and email clients fetch these without signing in. ?v= changes on
+  // every upload, so they can be cached for a long time.
+  @Get('brand/:site/:file') async brand(@Param('site') slug: string, @Param('file') file: string, @Res() res: Response) {
+    const site = await this.p.resolveSite(slug);
+    const made = await brandAsset(this.p, site, file);
+    if (!made) { res.status(404).set('Cache-Control', 'public, max-age=300').json({ code: 'not_found', message: 'No such file.' }); return; }
+    res.set({ 'Content-Type': made.type, 'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800', 'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin' }).send(made.data);
+  }
   @Get('site/pages/:slug') async page(@Req() r: Request, @Param('slug') slug: string) {
     return (await this.p.publicPage(await this.site(r), slug)) ?? null;
   }
@@ -481,6 +491,20 @@ export class AdminController {
   @Get('sites/:site/groups') async groups(@Headers('authorization') a: string, @Param('site') s: string) { return this.p.adminGroups(await this.admin(a), s); }
   @Put('sites/:site/groups') async saveGroup(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: Partial<Group>) {
     return this.p.adminSaveGroup(await this.admin(a), s, b ?? {});
+  }
+  // Site logo, app icon and browser-tab icon. Saves at once; the icon sizes are made from it on request.
+  @Post('sites/:site/brand/:kind')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
+  async brand(@Headers('authorization') a: string, @Param('site') s: string, @Param('kind') kind: string, @UploadedFile() file: { buffer: Buffer } | undefined, @Body() b: { clean?: string }) {
+    const admin = await this.admin(a);
+    if (!BRAND_KINDS.includes(kind as BrandKind)) throw new RuleError('bad_kind', 'Unknown image type.');
+    if (!file?.buffer?.length) throw new RuleError('no_file', 'Choose an image to upload.');
+    const box = kind === 'logo' ? { width: 1600, height: 800 } : { width: 1024, height: 1024 };
+    return this.p.adminSetBrand(admin, s, kind as BrandKind, await makeLogo(file.buffer, b?.clean !== 'false', { box, png: true }));
+  }
+  @Delete('sites/:site/brand/:kind') async delBrand(@Headers('authorization') a: string, @Param('site') s: string, @Param('kind') kind: string) {
+    if (!BRAND_KINDS.includes(kind as BrandKind)) throw new RuleError('bad_kind', 'Unknown image type.');
+    return this.p.adminSetBrand(await this.admin(a), s, kind as BrandKind, null);
   }
   @Post('sites/:site/groups/:id/logo')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))

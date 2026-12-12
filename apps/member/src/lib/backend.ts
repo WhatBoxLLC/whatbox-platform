@@ -11,6 +11,11 @@ import { storage } from './storage';
 const API_URL = process.env.EXPO_PUBLIC_API_URL || '';
 export const DEFAULT_SITE = process.env.EXPO_PUBLIC_SITE || 'afterh';
 export const IS_PREVIEW = !API_URL;
+
+/** A site's logo or icon file on the API (apps/api/src/brand.ts), or null in the preview, which has no file storage. */
+export function brandFileUrl(slug: string, file: string, v: number): string | null {
+  return API_URL ? `${API_URL.replace(/\/$/, '')}/v1/brand/${encodeURIComponent(slug)}/${file}?v=${v}` : null;
+}
 const SNAP_KEY = 'whatbox.preview.v5';
 const clientPlatform = Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web';
 

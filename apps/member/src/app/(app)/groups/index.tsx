@@ -24,6 +24,13 @@ export default function Groups() {
           <Txt sub>Local social groups on {site.name}. Only members can see who is in a group, and only after a moderator lets them in.</Txt>
         </View>
         <EventsGroupsSwitch value="groups" />
+        {list?.some((g) => g.myStatus === 'approved') ? (
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <Btn size="sm" kind="ghost" icon="file" label="How groups work" onPress={() => router.push('/groups/guide')} />
+            {list.some((g) => g.myRole === 'owner' || g.myRole === 'moderator')
+              ? <Btn size="sm" kind="ghost" icon="file" label="Guide for organizers and moderators" onPress={() => router.push('/groups/guide?for=organizers')} /> : null}
+          </View>
+        ) : null}
         {error ? <Notice tone="error">{error}</Notice> : null}
         {!list ? <Loading /> : list.length === 0 ? (
           <Notice tone="info" icon="users">No groups yet. Check back soon.</Notice>

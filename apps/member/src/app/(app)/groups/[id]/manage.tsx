@@ -42,6 +42,9 @@ export default function ManageGroup() {
         <View style={{ gap: 4 }}>
           <H size={28}>Manage group</H>
           <Txt sub size={14}>{organizer ? 'You are the organizer. You choose the moderators and can change everything here.' : 'You are a moderator. The organizer and the site admins can change your role.'}</Txt>
+          <Pressable accessibilityRole="link" onPress={() => router.push('/groups/guide?for=organizers')} style={{ alignSelf: 'flex-start', minHeight: 32, justifyContent: 'center' }}>
+            <Txt bold size={14} color={t.accent}>Read the guide for organizers and moderators</Txt>
+          </Pressable>
         </View>
         <View role="tablist" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {sections.map((s) => <Chip key={s.value} label={s.label} selected={section === s.value} onPress={() => setSection(s.value)} />)}

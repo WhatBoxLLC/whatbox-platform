@@ -128,6 +128,10 @@ export default function GroupScreen() {
 
             {approved ? (
               <>
+                <Pressable accessibilityRole="link" onPress={() => router.push('/groups/guide')} style={{ flexDirection: 'row', gap: 8, alignItems: 'center', alignSelf: 'flex-start' }}>
+                  <Icon name="file" size={18} color={t.accent} />
+                  <Txt bold color={t.accent}>How groups work</Txt>
+                </Pressable>
                 <H size={22} level={2}>Announcements</H>
                 {g.announcements.length ? g.announcements.map((a) => (
                   <Card key={a.id} style={{ gap: 8 }}>

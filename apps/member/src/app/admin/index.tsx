@@ -23,6 +23,7 @@ import { NetworkDashboardView, SiteDashboardView, type OpenConversation } from '
 import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
 import { Translatable } from '../../ui/Translatable';
 import { GroupLogo, GroupLogoPicker } from '../../ui/GroupLogo';
+import { MemberGroupGuide, OrganizerGroupGuide } from '../../ui/GroupGuides';
 import {
   Avatar, Badge, Btn, Card, Check, Chip, ChipPicker, ErrorText, Field, fonts, H, Icon, Loading, Notice, PhotoTile,
   relTime, Segmented, ThemeOverrideProvider, Toggle, Txt, useTheme, useWide, type IconName,
@@ -1688,6 +1689,7 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         <ErrorText error={error} />
       </Card>
       <Btn label="New group" icon="plus" style={{ alignSelf: 'flex-start' }} onPress={() => open(toGroupForm())} />
+      <GuidesCard siteName={site.name} />
       {rows.length ? (
         <Card pad={0} style={{ overflow: 'hidden' }}>
           {rows.map((g, i) => (
@@ -1768,6 +1770,22 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
       {f.id ? <GroupPeople api={api} siteId={site.id} groupId={f.id} onChange={() => api.groups(site.id).then(setRows)} /> : null}
       {f.id ? <GroupPosts api={api} siteId={site.id} groupId={f.id} /> : null}
     </View>
+  );
+}
+
+/** Site admins see both group guides: the one members read and the one for organizers and moderators. */
+function GuidesCard({ siteName }: { siteName: string }) {
+  const [open, setOpen] = useState<'members' | 'organizers' | null>(null);
+  return (
+    <Card style={{ gap: 12 }}>
+      <H size={18} level={2}>Group guides</H>
+      <Txt sub size={14}>Members in a group see the members&apos; guide. Only organizers and moderators see theirs. You can read both here.</Txt>
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        <Btn size="sm" kind={open === 'members' ? 'primary' : 'secondary'} label="Members' guide" onPress={() => setOpen(open === 'members' ? null : 'members')} />
+        <Btn size="sm" kind={open === 'organizers' ? 'primary' : 'secondary'} label="Organizer and moderator guide" onPress={() => setOpen(open === 'organizers' ? null : 'organizers')} />
+      </View>
+      {open === 'members' ? <MemberGroupGuide siteName={siteName} /> : open === 'organizers' ? <OrganizerGroupGuide siteName={siteName} /> : null}
+    </Card>
   );
 }
 

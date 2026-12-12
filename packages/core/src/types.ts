@@ -308,7 +308,7 @@ export const GROUP_MOD_NUDGE_DAYS = 30;
 /** ...and stepped down to member after this many. Organizers are never stepped down automatically. */
 export const GROUP_MOD_STEP_DOWN_DAYS = 60;
 /** 'inactive': an imported member who never signed in during the come-back window after the relaunch email. */
-export type DeletedReason = 'member' | 'bounced' | 'admin' | 'inactive';
+export type DeletedReason = 'member' | 'bounced' | 'admin' | 'inactive' | 'off_niche' | 'country';
 /** About me is required on every site, at least this many characters (Jeff, Dec 4 2026). */
 export const ABOUT_MIN = 25;
 /** Imported members get this long after a site's relaunch email starts to sign in once; then they come off the site. */

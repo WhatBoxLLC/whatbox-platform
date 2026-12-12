@@ -120,6 +120,13 @@ const US_TERRITORIES = new Set(['US', 'PR', 'GU', 'VI', 'AS', 'MP', 'UM']);
  *  list for countryRule(); Platform Admin can change the list per site. */
 export const DEFAULT_HIGH_RISK_COUNTRIES = ['NG', 'GH', 'TG', 'BJ', 'CI', 'CM', 'SN'];
 const SCAM_HUBS = new Set(DEFAULT_HIGH_RISK_COUNTRIES);
+/** Every country and territory in Africa except South Africa (Jeff, Dec 12 2026: no members from Africa other than
+ *  South Africa on AfterH and DateALittle). Includes Western Sahara and the island territories (Réunion, Mayotte, St Helena). */
+export const AFRICA_EXCEPT_ZA = ['AO', 'BF', 'BI', 'BJ', 'BW', 'CD', 'CF', 'CG', 'CI', 'CM', 'CV', 'DJ', 'DZ', 'EG', 'EH', 'ER', 'ET', 'GA', 'GH', 'GM',
+  'GN', 'GQ', 'GW', 'KE', 'KM', 'LR', 'LS', 'LY', 'MA', 'MG', 'ML', 'MR', 'MU', 'MW', 'MZ', 'NA', 'NE', 'NG', 'RE', 'RW', 'SC', 'SD', 'SH', 'SL', 'SN',
+  'SO', 'SS', 'ST', 'SZ', 'TD', 'TG', 'TN', 'TZ', 'UG', 'YT', 'ZM', 'ZW'];
+/** Named lists the "block countries" clean-up can add to a site's high-risk list. */
+export const COUNTRY_PRESETS: Record<string, string[]> = { africa: AFRICA_EXCEPT_ZA, china: ['CN'] };
 const list = (codes: string[]) => codes.length <= 1 ? codes.map(name).join('') : codes.slice(0, -1).map(name).join(', ') + ' and ' + name(codes[codes.length - 1]);
 
 /**

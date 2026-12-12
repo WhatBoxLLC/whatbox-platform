@@ -174,7 +174,7 @@ export function buildSiteDashboard(site: Site, raw: SiteKpiRaw, days: number, to
     siteId: site.id, name: site.name, slug: site.slug, mode: site.settings.mode, days, from, to: today, series, totals,
     members: raw.members, active: raw.active,
     signupsCompleted: raw.signupsCompleted.filter((r) => r.day >= from).reduce((a, r) => a + r.n, 0),
-    imported: raw.imported, moderationWaiting: raw.moderationWaiting, topPages: raw.topPages, referrers: raw.referrers,
+    imported: raw.imported, moderationWaiting: raw.moderationWaiting, moderationWaitingPhotos: raw.moderationWaitingPhotos ?? 0, topPages: raw.topPages, referrers: raw.referrers,
     trafficSince: raw.traffic.find((t) => t.views > 0)?.day,
   };
 }
@@ -203,6 +203,7 @@ export function combineDashboards(sites: SiteDashboard[], days: number, today: s
     members: sum((s) => s.members),
     active: { day: sum((s) => s.active.day), week: sum((s) => s.active.week), month: sum((s) => s.active.month), period: sum((s) => s.active.period) },
     moderationWaiting: sum((s) => s.moderationWaiting),
+    moderationWaitingPhotos: sum((s) => s.moderationWaitingPhotos ?? 0),
     sites,
   };
 }

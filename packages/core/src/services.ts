@@ -3,7 +3,7 @@
 import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, placeLabel, unitsForCountry } from './geo';
-import { moderationLevel, MODERATION_LEVELS, type ModerationLevel } from './moderation-level';
+import { moderationLevel, MODERATION_LEVELS, MODERATION_TYPES, MODERATION_TYPE_KINDS, moderationType, type ModerationLevel, type ModerationCounts } from './moderation-level';
 import { HEIGHT_MAX_CM, HEIGHT_MIN_CM } from './height-check';
 import { COUNTRY_PRESETS, countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
 import { OUTREACH_WATCH_DAYS, type OutreachNorm, outreachLimit, photoLook, PRO_PHOTO_SCORE } from './fake-profile';
@@ -3256,14 +3256,16 @@ export class Platform {
     }
   }
 
-  async adminModeration(admin: AdminUser, siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts: { kind?: string; confidence?: string; level?: string } = {}): Promise<ModerationView[]> {
+  async adminModeration(admin: AdminUser, siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts: { kind?: string; confidence?: string; level?: string; type?: string } = {}): Promise<ModerationView[]> {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     await this.closeItemsOfGoneMembers(repo);
     const level = MODERATION_LEVELS.find((l) => l === opts.level);
     if (opts.level && !level) throw new RuleError('bad_level', 'Choose high, medium or low.');
+    const type = MODERATION_TYPES.find((x) => x === opts.type);
+    if (opts.type && !type) throw new RuleError('bad_type', 'Choose photos, profiles, messages or other.');
     // A level is worked out from each item, so look further back and keep the newest 200 at that level.
-    const items = (await repo.listModeration(status, { kind: opts.kind || undefined, confidence: opts.confidence || undefined, ...(level ? { limit: 1000 } : {}) }))
+    const items = (await repo.listModeration(status, { kind: opts.kind || undefined, kinds: type ? MODERATION_TYPE_KINDS[type] : undefined, confidence: opts.confidence || undefined, ...(level ? { limit: 1000 } : {}) }))
       .filter((i) => !level || moderationLevel(i) === level).slice(0, 200);
     const members = new Map((await repo.getMembers(items.map((i) => i.memberId))).map((m) => [m.id, m]));
     const out: ModerationView[] = [];
@@ -3424,6 +3426,19 @@ export class Platform {
     const site = await this.adminSite(admin, siteId);
     const out: Record<ModerationLevel, number> = { high: 0, medium: 0, low: 0 };
     for (const i of await (await this.repo(site)).listModeration('pending', { limit: 1000 })) out[moderationLevel(i)]++;
+    return out;
+  }
+
+  /** Waiting items by risk level and type (Photos / Profiles / Messages / Other), for the two filter rows at the top of Moderation. */
+  async adminModerationCounts(admin: AdminUser, siteId: string): Promise<ModerationCounts> {
+    const site = await this.adminSite(admin, siteId);
+    const zero = () => ({ photos: 0, profiles: 0, messages: 0, other: 0 });
+    const out: ModerationCounts = { all: zero(), high: zero(), medium: zero(), low: zero() };
+    for (const i of await (await this.repo(site)).listModeration('pending', { limit: 1000 })) {
+      const ty = moderationType(i.kind);
+      out.all[ty]++;
+      out[moderationLevel(i)][ty]++;
+    }
     return out;
   }
 
@@ -4362,8 +4377,9 @@ export class Platform {
 
   /**
    * One-time clean-up (Jeff, Dec 12 2026), DateALittle only: active members whose height shows as 5'10" or taller
-   * come off the site with the same soft delete as the inactive clean-up (reason 'off_niche': hidden, never emailed,
-   * erased for good DELETED_RETENTION_DAYS later). Their waiting queue items close. Suspended members are left alone.
+   * are suspended (the same hard rule new sign-ups now meet, 'too_tall'), so the account and its email stay known and
+   * blocked for good; members the first version soft-deleted (reason 'off_niche') are suspended too, so signing in
+   * can't bring them back and they're never erased. Their waiting queue items close. Suspended members are left alone.
    * The report breaks them down so Jeff can decide the edge cases: by gender, stature answer, last used, paid/VIP,
    * ID verified, couples, and About me mentions of little people (partners/family). keep* options keep those groups.
    * Samples carry no names, ids or text. Counts only otherwise.
@@ -4396,7 +4412,9 @@ export class Platform {
     const remove: Member[] = [];
     const samples: Record<string, string>[] = [];
     const sampleKinds = new Map<string, number>();
+    const earlier: Member[] = [];
     for (const m of all) {
+      if (m.status === 'deleted' && m.deletedReason === 'off_niche') { earlier.push(m); bump(members, opts.dryRun ? 'removed earlier for height: would be suspended instead' : 'removed earlier for height: suspended instead'); continue; }
       if (m.status === 'deleted') { bump(members, 'already deleted (not counted)'); continue; }
       const i = shownInches(m.fields.height);
       if (i === undefined) { bump(members, m.status === 'active' ? 'active, no height given (kept)' : 'suspended, no height given'); continue; }
@@ -4413,7 +4431,7 @@ export class Platform {
       if (opts.keepClose && mention === 'close') { bump(members, 'kept: About me names a partner/family member and little people'); continue; }
       if (opts.keepMentions && mention === 'mentions') { bump(members, 'kept: About me mentions little people'); continue; }
       remove.push(m);
-      bump(members, opts.dryRun ? 'would be removed' : 'removed');
+      bump(members, opts.dryRun ? 'would be suspended' : 'suspended');
       bump(removed.gender, GENDER_LABEL[m.gender] ?? String(m.gender));
       const stature = typeof m.fields.stature === 'string' ? m.fields.stature : 'not answered';
       const type = typeof m.fields.dwarfism_type === 'string' ? m.fields.dwarfism_type : undefined;
@@ -4444,13 +4462,26 @@ export class Platform {
       bump(queueItems, 'waiting items on the site (all members)');
       if (MEMBER_ITEM_KINDS.has(x.kind) && ids.has(x.memberId)) { bump(queueItems, `${opts.dryRun ? 'would close' : 'closed'}: ${x.kind}`); bump(queueItems, `${opts.dryRun ? 'would close' : 'closed'}: total`); }
     }
-    if (!opts.dryRun && remove.length) {
+    if (!opts.dryRun && (remove.length || earlier.length)) {
       const at = this.iso();
+      const suspend = async (cur: Member) => {
+        const hits = autoSuspendReasons(site, cur).filter((h) => h.code === 'too_tall');
+        const text = hits[0]?.text ?? `Suspended automatically: height is 5'10" or taller. DateALittle is for little people and short-statured people.`;
+        await repo.saveMember({ ...cur, status: 'suspended', deletedAt: undefined, deletedReason: undefined, suspension: { at, by: 'auto', reason: 'niche', text, key: autoSuspendKey(autoSuspendReasons(site, cur)) } });
+        await repo.deleteSessionsOf(cur.id);
+        try {
+          await this.deps.control.audit({ id: randomId('aud_'), at, actorId: 'system', actorEmail: 'Automatic rule', siteId: site.id, action: 'member.auto_suspend', target: cur.id, detail: 'niche: too_tall (height clean-up)' });
+        } catch (e) { console.error('[audit] write failed', (e as Error).message); }
+      };
       for (const m of remove) {
         const cur = await repo.getMember(m.id); // re-read: someone who changed their height just now is checked again
         if (!cur || cur.status !== 'active' || !tall(cur)) { bump(members, 'skipped: changed during the run'); continue; }
-        await repo.saveMember({ ...cur, status: 'deleted', deletedAt: at, deletedReason: 'off_niche' });
-        await repo.deleteSessionsOf(cur.id);
+        await suspend(cur);
+      }
+      for (const m of earlier) {
+        const cur = await repo.getMember(m.id);
+        if (!cur || cur.status !== 'deleted' || cur.deletedReason !== 'off_niche') { bump(members, 'skipped: changed during the run'); continue; }
+        await suspend(cur);
       }
       await this.closeItemsOfGoneMembers(repo);
       this.changed();

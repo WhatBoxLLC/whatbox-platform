@@ -264,7 +264,7 @@ export const AUTO_STATURE_LIMITS = {
 };
 
 export interface NicheAutoSuspend {
-  code: 'slur' | 'stature_far' | 'devotee';
+  code: 'slur' | 'stature_far' | 'devotee' | 'too_tall';
   /** Shown to admins on the member and in the audit log. */
   text: string;
   signals: string[];
@@ -313,7 +313,12 @@ export function autoSuspendReasons(site: Site, m: Pick<Member, 'fields' | 'gende
     const stature = typeof m.fields.stature === 'string' ? m.fields.stature : undefined;
     const type = typeof m.fields.dwarfism_type === 'string' ? m.fields.dwarfism_type : undefined;
     const namesType = !!type && !NOT_A_TYPE.has(type);
-    if (h !== undefined) {
+    if (h !== undefined && Math.round(h / 2.54) >= TALL_MIN_INCHES) {
+      // Jeff (Dec 12 2026): DateALittle is for little people and short-statured people while it grows. Members
+      // 5'10" or taller can join, but are suspended at once, so the account (and its email) stays known and blocked.
+      out.push({ code: 'too_tall', text: `Suspended automatically: height ${formatHeight(h, 'imperial')} is 5'10" or taller. DateALittle is for little people and short-statured people.`,
+        signals: [`Height: ${formatHeight(h, 'imperial')} (${h} cm)`, `Stature: ${stature ?? 'not answered'}`, `Gender: ${GENDER_LABEL[m.gender] ?? m.gender}`] });
+    } else if (h !== undefined) {
       const ht = `${formatHeight(h, 'imperial')} (${h} cm)`;
       const facts = [`Stature: ${stature ?? 'not answered'}`, ...(type ? [`Type of dwarfism: ${type}`] : []), `Height: ${ht}`, `Gender: ${GENDER_LABEL[m.gender] ?? m.gender}`];
       if ((stature === 'Little person' || (namesType && stature !== 'Average height')) && h >= AUTO_STATURE_LIMITS.littleMin) {

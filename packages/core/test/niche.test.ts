@@ -100,7 +100,7 @@ async function dalMember(mp: Awaited<ReturnType<typeof createMemoryPlatform>>, e
 
 test('Browse and Discover show the niche by default; members can include everyone', async () => {
   const mp = await createMemoryPlatform();
-  const avg = await dalMember(mp, 'avg.person@example.com', { stature: 'Average height', height: 178 }, 'woman');
+  const avg = await dalMember(mp, 'avg.person@example.com', { stature: 'Average height', height: 172 }, 'woman');
   const viewer = await dalMember(mp, 'lp.viewer@example.com', { stature: 'Little person', height: 120 });
   const avgId = (await avg.me()).member.id;
   const wide = { withinMiles: null, withPhoto: false, ageMin: 18, ageMax: 99, pageSize: 48 } as const;
@@ -188,15 +188,18 @@ test('hard rules: "midget", far-off heights and devotee wording suspend; boundar
   assert.deepEqual(hard(s, {}, 'I hate the word midget. I am a proud little person.'), []);
   assert.deepEqual(hard(s, {}, 'No midget jokes'), []);
   // heights: 6'2" with dwarfism is out; a short-but-plausible answer stays a review flag
-  assert.deepEqual(hard(s, { stature: 'Little person', dwarfism_type: 'Achondroplasia', height: 188 }), ['stature_far']);
-  assert.deepEqual(hard(s, { stature: 'Prefer not to say', dwarfism_type: 'Achondroplasia', height: 180 }), ['stature_far']);
+  assert.deepEqual(hard(s, { stature: 'Little person', dwarfism_type: 'Achondroplasia', height: 175 }), ['stature_far']);
+  assert.deepEqual(hard(s, { stature: 'Prefer not to say', dwarfism_type: 'Achondroplasia', height: 174 }), ['stature_far']);
   assert.deepEqual(hard(s, { stature: 'Little person', height: 165 }), [], '5\'5" little person: review, not suspend');
   assert.deepEqual(codes(s, { stature: 'Little person', height: 165 }), ['stature_tall']);
-  assert.deepEqual(hard(s, { stature: 'Short stature', height: 188 }), ['stature_far']);
-  assert.deepEqual(hard(s, { stature: 'Short stature', height: 178 }, '', 'man'), []);
+  assert.deepEqual(hard(s, { stature: 'Short stature', height: 175 }, '', 'man'), []);
   assert.deepEqual(hard(s, { stature: 'Short stature', height: 175 }, '', 'woman'), ['stature_far']);
-  // tall people who like short people are welcome
-  assert.deepEqual(hard(s, { stature: 'Average height', height: 190 }, "I'm 6'3\" and I love short women."), []);
+  // Jeff, Dec 12 2026: anyone 5'10" or taller is suspended on DateALittle, whatever their stature answer
+  assert.deepEqual(hard(s, { stature: 'Little person', dwarfism_type: 'Achondroplasia', height: 188 }), ['too_tall']);
+  assert.deepEqual(hard(s, { stature: 'Short stature', height: 178 }, '', 'man'), ['too_tall']);
+  assert.deepEqual(hard(s, { stature: 'Average height', height: 190 }, "I'm 6'3\" and I love short women."), ['too_tall']);
+  // people under 5'10" who like short people are welcome
+  assert.deepEqual(hard(s, { stature: 'Average height', height: 175 }, "I'm 5'9\" and I love short women."), []);
   assert.deepEqual(hard(s, {}, 'Not a dwarf fetish, just a regular guy'), []);
   assert.deepEqual(hard(s, {}, 'I have a dwarf fetish'), ['devotee']);
   // HFriends
@@ -227,13 +230,12 @@ test('hard rules suspend at sign-up with a reason; a reinstate sticks for the sa
   const m = (await repo.listAllMembers(500, 0)).rows.find((x: any) => x.displayName === 'tall');
   assert.equal(m.status, 'suspended');
   assert.equal(m.suspension.reason, 'niche');
-  assert.match(m.suspension.text, /says Achondroplasia, but gives a height of 6′ 2″/);
+  assert.match(m.suspension.text, /height 6′ 2″ \(188 cm\) is 5'10" or taller/);
   await admin.setMemberStatus('site_datealittle', m.id, 'active');
   const back = await repo.getMember(m.id);
   assert.equal(back.status, 'active');
   // re-running the rules leaves a reinstated member alone
-  const r = await (mp.platform as any).applyNicheRules(site, { dryRun: false });
-  assert.equal(r.suspended.stature_far ?? 0, 0);
+  await (mp.platform as any).applyNicheRules(site, { dryRun: false }); // (demo members 5'10"+ are suspended by it)
   assert.equal((await repo.getMember(m.id)).status, 'active');
 });
 
@@ -244,14 +246,14 @@ test('WhatBox AI and fetish wording limit an account until an admin decides', as
   });
   const admin = await signedAdmin(mp);
   const viewer = await dalMember(mp, 'lp.viewer2@example.com', { stature: 'Little person', height: 120 }, 'woman');
-  const gawk = await dalMember(mp, 'gawk@example.com', { stature: 'Average height', height: 185 }, 'man', 'I want a pocket sized girlfriend to carry around');
-  const fine = await dalMember(mp, 'fine@example.com', { stature: 'Average height', height: 185 }, 'man', 'Tall guy who loves short women and hiking.');
+  const gawk = await dalMember(mp, 'gawk@example.com', { stature: 'Average height', height: 175 }, 'man', 'I want a pocket sized girlfriend to carry around');
+  const fine = await dalMember(mp, 'fine@example.com', { stature: 'Average height', height: 175 }, 'man', 'Average guy who loves short women and hiking.');
   const gid = (await gawk.me()).member.id, fid = (await fine.me()).member.id, vid = (await viewer.me()).member.id;
   assert.ok(calls.some((t) => /pocket/.test(t)) && calls.some((t) => /hiking/.test(t)));
   const wide = { withinMiles: null, withPhoto: false, ageMin: 18, ageMax: 99, pageSize: 48, everyone: true } as const;
   const ids = async () => (await viewer.search(wide)).people.map((p) => p.id);
   assert.ok(!(await ids()).includes(gid), 'limited account hidden from Browse');
-  assert.ok((await ids()).includes(fid), 'a tall man who likes short women is shown');
+  assert.ok((await ids()).includes(fid), 'an average-height man who likes short women is shown');
   // a limited account's first message waits for an admin
   assert.equal((await gawk.send(vid, 'Hey there, how are you?')).messages.at(-1)!.held, true);
   assert.equal((await fine.send(vid, 'Hey there, how are you?')).messages.at(-1)!.held ?? false, false);
@@ -272,7 +274,7 @@ test('the clean-up dry run counts without changing anyone; the sign-up report ha
   const repo = await (mp.platform as any).repo(site);
   await dalMember(mp, 'ok@example.com', { stature: 'Little person', height: 120 }, 'woman');
   // an older account that predates the rules
-  const before = await dalMember(mp, 'older@example.com', { stature: 'Average height', height: 180 });
+  const before = await dalMember(mp, 'older@example.com', { stature: 'Average height', height: 172 });
   const bid = (await before.me()).member.id;
   const m = await repo.getMember(bid);
   await repo.saveMember({ ...m, about: 'Dating a midget is on my bucket list' });

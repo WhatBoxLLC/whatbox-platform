@@ -94,7 +94,12 @@ function loadMeta(px: Pixel) {
   fbq('init', px.pixelId); // no advanced matching: never an email, phone or name
   trackMetaPage();
   document.addEventListener('click', (e) => {
-    if (isJoinClick(e)) window.fbq?.('track', 'Lead'); // no parameters, on every site
+    if (!isJoinClick(e)) return;
+    window.fbq?.('track', 'Lead'); // no parameters, on every site
+    // Tell the member app this visitor accepted Meta, so it may send one CompleteRegistration when
+    // sign-up finishes (it is another address, so it can't read this page's cookie choice).
+    const a = (e.target as Element).closest('a[href]') as HTMLAnchorElement;
+    try { const u = new URL(a.href); u.searchParams.set('fb', '1'); a.href = u.toString(); } catch { /* leave the link */ }
   }, { capture: true });
 }
 function trackMetaPage() {

@@ -4,7 +4,7 @@ import {
   ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
-  type MemberWatch, type WatchReason, WATCH_REASONS,
+  type MemberWatch, type WatchReason, WATCH_REASONS, type ModerationCounts, type ModerationType, MODERATION_TYPES,
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse, languageName, type Translation,
 } from '@whatbox/core';
 import { router } from 'expo-router';
@@ -322,15 +322,24 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
   // Every item has a risk level, so the whole queue can be narrowed to High, Medium or Low.
   // Possible scammers at the chosen level can also be decided all at once (they run into the hundreds after the old-site check).
   const [bucket, setBucket] = useState<'' | Bucket>('');
-  const [levels, setLevels] = useState<Record<Bucket, number> | null>(null);
+  const [counts, setCounts] = useState<ModerationCounts | null>(null);
   const [buckets, setBuckets] = useState<Record<Bucket | 'unsorted', number> | null>(null);
+  // Inside a level, review one type at a time. Photos come first: they tell the most, and approving them
+  // gets photos into Browse sooner (Jeff, Dec 12). The last choice is remembered on this device (null = not read yet).
+  const [type, setTypeState] = useState<ModType | null>(null);
+  useEffect(() => { storage.get(MOD_TYPE_KEY).then((v) => setTypeState(v === '' || MODERATION_TYPES.includes(v as ModerationType) ? (v as ModType) : 'photos')); }, []);
+  const setType = (v: ModType) => { setTypeState(v); storage.set(MOD_TYPE_KEY, v); };
   const load = useCallback(() => {
+    if (type === null) return;
     setItems(null);
-    api.moderation(siteId, status, bucket ? { level: bucket } : undefined).then(setItems);
-    api.moderationLevels(siteId).then(setLevels, () => setLevels(null));
+    const o = { ...(bucket ? { level: bucket } : {}), ...(type ? { type } : {}) };
+    api.moderation(siteId, status, Object.keys(o).length ? o : undefined).then(setItems);
+    api.moderationCounts(siteId).then(setCounts, () => setCounts(null));
     api.riskBuckets(siteId).then(setBuckets, () => setBuckets(null));
-  }, [api, siteId, status, bucket]);
+  }, [api, siteId, status, bucket, type]);
   useEffect(() => { load(); }, [load]);
+  const levelTotal = (l: Bucket | 'all') => counts ? MODERATION_TYPES.reduce((a, ty) => a + counts[l][ty], 0) : 0;
+  const inLevel = counts ? counts[bucket || 'all'] : null;
   const decide = async (id: string, d: ModerationDecision, text?: string) => { await api.decide(siteId, id, d, text); load(); onChange(); };
   // Suspending closes all of the member's waiting items on the server (a report counts as acted on), so just reload.
   const suspendForm = (i: ModerationView) => (
@@ -378,11 +387,16 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
       </View>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <Txt sub size={14}>Risk:</Txt>
-        <Chip label={levels ? `All levels (${levels.high + levels.medium + levels.low})` : 'All levels'} selected={!bucket} onPress={() => setBucket('')} />
-        {(['high', 'medium', 'low'] as Bucket[]).map((b) => <Chip key={b} label={levels ? `${BUCKET_LABEL[b]} (${levels[b]})` : BUCKET_LABEL[b]} selected={bucket === b} onPress={() => setBucket(b)} />)}
-        {levels ? <Txt sub size={12}>Counts are items waiting.</Txt> : null}
+        <Chip label={counts ? `All levels (${levelTotal('all')})` : 'All levels'} selected={!bucket} onPress={() => setBucket('')} />
+        {(['high', 'medium', 'low'] as Bucket[]).map((b) => <Chip key={b} label={counts ? `${BUCKET_LABEL[b]} (${levelTotal(b)})` : BUCKET_LABEL[b]} selected={bucket === b} onPress={() => setBucket(b)} />)}
+        {counts ? <Txt sub size={12}>Counts are items waiting.</Txt> : null}
       </View>
-      {bucket && buckets && buckets[bucket] > 0 ? (
+      {type !== null ? (
+        <Segmented<ModType> value={type} onChange={setType}
+          options={[...MODERATION_TYPES.map((ty) => ({ value: ty as ModType, label: inLevel ? `${MOD_TYPE_LABEL[ty]} (${inLevel[ty]})` : MOD_TYPE_LABEL[ty] })),
+            { value: '' as ModType, label: inLevel ? `All (${MODERATION_TYPES.reduce((a, ty) => a + inLevel[ty], 0)})` : 'All' }]} />
+      ) : null}
+      {bucket && buckets && buckets[bucket] > 0 && (type === '' || type === 'other') ? (
         <ScamBuckets api={api} siteId={siteId} buckets={buckets} bucket={bucket} onDone={() => { load(); onChange(); }} />
       ) : null}
       {stale ? (
@@ -399,7 +413,11 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
         </View>
       ) : null}
       {nicheRun.note ? <Notice tone="success" icon="check">{nicheRun.note}</Notice> : null}
-      {!items ? <Loading /> : items.length === 0 ? <Notice tone="success" icon="check">Nothing waiting. New uploads, held messages, reports and sign-in location flags land here.</Notice> : items.map((i) => (
+      {!items ? <Loading /> : items.length === 0 ? (
+        <Notice tone="success" icon="check">{type || bucket
+          ? `No ${type ? MOD_TYPE_LABEL[type].toLowerCase() : 'items'} ${status === 'pending' ? 'waiting' : 'here'}${bucket ? ` at ${BUCKET_LABEL[bucket]} risk` : ''}.${type && inLevel && MODERATION_TYPES.some((ty) => inLevel[ty] > 0) ? ` Still waiting here: ${MODERATION_TYPES.filter((ty) => inLevel[ty] > 0).map((ty) => `${MOD_TYPE_LABEL[ty]} ${inLevel[ty]}`).join(', ')}.` : ''}`
+          : 'Nothing waiting. New uploads, held messages, reports and sign-in location flags land here.'}</Notice>
+      ) : items.map((i) => (
         <Card key={i.id} style={{ flexDirection: 'row', gap: 16, flexWrap: 'wrap' }}>
           {i.photo ? (
             <Pressable onPress={() => setBig(i.photo!)} accessibilityRole="button" accessibilityLabel="View photo larger">
@@ -509,6 +527,9 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
 }
 
 type Bucket = 'high' | 'medium' | 'low';
+type ModType = ModerationType | ''; // '' = all types
+const MOD_TYPE_KEY = 'whatbox.admin.moderationType';
+const MOD_TYPE_LABEL: Record<ModerationType, string> = { photos: 'Photos', profiles: 'Profiles', messages: 'Messages', other: 'Other' };
 const BUCKET_LABEL: Record<Bucket, string> = { high: 'High', medium: 'Medium', low: 'Low' };
 const BUCKET_HELP: Record<Bucket, string> = {
   high: 'Several signs together, e.g. signs in from another country plus a random username or scam wording.',

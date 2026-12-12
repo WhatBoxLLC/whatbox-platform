@@ -162,7 +162,7 @@ export interface SiteRepo {
   saveModeration(item: ModerationItem): Promise<void>;
   getModeration(id: string): Promise<ModerationItem | null>;
   /** Newest first, at most 200 (or limit). kind/confidence narrow it to one kind of item or one confidence bucket. */
-  listModeration(status: ReviewStatus | 'all', opts?: { kind?: string; confidence?: string; limit?: number }): Promise<ModerationItem[]>;
+  listModeration(status: ReviewStatus | 'all', opts?: { kind?: string; kinds?: string[]; confidence?: string; limit?: number }): Promise<ModerationItem[]>;
   /** Waiting items of one kind, counted by confidence ('' for none). */
   countPendingByConfidence(kind: string): Promise<Record<string, number>>;
   // Members with something waiting in the moderation queue (all of them, not just the first page), by kind.

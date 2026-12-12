@@ -26,6 +26,37 @@ export interface SiteTheme {
   style?: SiteLandingStyle; // public site layout; sensitive sites are always 'discreet'
   heroImage?: string; // landing photo (https URL or a path on the public site); replaces the illustration. Never on sensitive sites.
   heroAlt?: string; // its description for screen readers
+  /** The site's own logo, favicon and app icon. Set only through the brand uploads, never a theme patch. */
+  brand?: SiteBrand;
+}
+
+/** A site's uploaded logo and icons, stored as PNGs in the site's own photo storage.
+ *  The public site serves them (and every favicon and app-icon size made from them) at /brand/<file>. */
+export interface SiteBrand {
+  /** The full logo (wordmark), transparent PNG, shown in the site header and announcement emails. */
+  logoKey?: string;
+  /** Width / height of the logo. */
+  logoAspect?: number;
+  /** The square mark used for the app icon and large icons (home screen, PWA). Transparent PNG. */
+  iconKey?: string;
+  /** Optional simpler mark for the browser tab (16–48 px). Falls back to the icon. */
+  faviconKey?: string;
+  /** Color behind the mark on icons. Default white. */
+  iconBackground?: string;
+  /** Goes up on every change, so browsers and email clients fetch the new files. */
+  v: number;
+}
+
+export type BrandKind = 'logo' | 'icon' | 'favicon';
+
+/** What the public site and apps need to know about the brand files. */
+export interface PublicBrand {
+  v: number;
+  /** A logo was uploaded: show /brand/logo.png instead of the text name. */
+  logo?: { aspect: number };
+  /** An icon (or favicon) was uploaded; otherwise icons are made from the site colors. */
+  icon: boolean;
+  iconBackground: string;
 }
 
 /** Public site layouts: discreet (sensitive sites), accessible (larger text, strong focus, plain shapes), warm (rounded, playful),
@@ -1046,6 +1077,8 @@ export interface PublicSite {
   metaPixel?: { pixelId: string; restricted: boolean };
   /** Sign-in options besides the emailed code. Passkeys need server support (not in the preview). */
   signIn?: { password: boolean; passkeys: boolean };
+  /** The uploaded logo and icons. Files are at /v1/brand/<slug>/<file> on the API and /brand/<file> on the public site. */
+  brand: PublicBrand;
 }
 
 export interface SearchFilters {

@@ -195,6 +195,9 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     me: () => req('GET', '/v1/admin/me'),
     site: (id) => req('GET', s(id)),
     updateSite: (id, patch) => req('PATCH', s(id), patch),
+    setBrand: async (id, kind, uri, clean) => uri
+      ? req('POST', s(id) + '/brand/' + kind, await logoForm(uri, clean))
+      : req('DELETE', s(id) + '/brand/' + kind),
     saveField: (id, def) => req('PUT', s(id) + '/fields/' + def.key, def),
     deleteField: (id, key) => req('DELETE', s(id) + '/fields/' + key),
     stats: (id) => req('GET', s(id) + '/stats'),

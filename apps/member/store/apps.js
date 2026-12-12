@@ -6,6 +6,7 @@ module.exports = {
     name: 'AfterH',
     bundleId: 'com.whatbox.afterh',
     ground: '#F6F3EE', accent: '#22655F', second: '#D98A5F',
+    iconBackground: '#FFFFFF', // behind afterh/mark.png (A + H in the circle, Dec 12 2026)
   },
   hfriends: {
     name: 'HFriends',

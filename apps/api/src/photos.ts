@@ -36,7 +36,8 @@ export async function normalizeImage(input: Buffer): Promise<{ data: Buffer; con
 /** Group logos: a PNG that fits in 512 x 512, trimmed of empty edges. With clean on (the default), a plain
  *  background (the color around the edge, when most of the edge is one color) becomes transparent: we flood
  *  in from the edges, so the same color inside the logo is kept, and soften the boundary so it isn't jagged. */
-export async function makeLogo(input: Buffer, clean: boolean): Promise<{ data: Buffer; contentType: string; cleaned: boolean; width: number; height: number }> {
+/** opts.box: the largest size kept (groups: 1200 × 600). opts.png: always PNG (site logos and icons, which are drawn on other colors). */
+export async function makeLogo(input: Buffer, clean: boolean, opts: { box?: { width: number; height: number }; png?: boolean } = {}): Promise<{ data: Buffer; contentType: string; cleaned: boolean; width: number; height: number }> {
   let meta: sharp.Metadata;
   try {
     meta = await sharp(input, { limitInputPixels: 50_000_000 }).metadata();
@@ -58,10 +59,10 @@ export async function makeLogo(input: Buffer, clean: boolean): Promise<{ data: B
   const trimmed = await img.png().toBuffer().then((b) => sharp(b).trim({ threshold: 10 }).toBuffer()).catch(() => null);
   img = sharp(trimmed ?? (await img.png().toBuffer()));
   // Square logos up to 600 px; wide ones (shown as a banner) up to 1200 px wide.
-  const sized = await img.resize({ width: 1200, height: 600, fit: 'inside', withoutEnlargement: true }).toBuffer({ resolveWithObject: true });
+  const sized = await img.resize({ ...(opts.box ?? { width: 1200, height: 600 }), fit: 'inside', withoutEnlargement: true }).toBuffer({ resolveWithObject: true });
   const out = sharp(sized.data);
   const see = await out.clone().ensureAlpha().stats();
-  const transparent = (see.channels[3]?.min ?? 255) < 250;
+  const transparent = opts.png || (see.channels[3]?.min ?? 255) < 250;
   // See-through logos stay PNG (a 256-color palette keeps them small); photos and solid images are JPEG,
   // which keeps a photo's colors smooth.
   const data = transparent

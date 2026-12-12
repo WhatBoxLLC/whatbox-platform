@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import type { PublicSite } from '@whatbox/core';
 import type { ReactNode } from 'react';
 import { articleCategories, landingStyle } from '@whatbox/core';
 import { appUrl, getGroups, getPages, getSite } from '../lib/site';
@@ -15,10 +16,34 @@ export async function generateMetadata(): Promise<Metadata> {
     description: `${site.tagline} ${site.audience.replace(/\.$/, '')}. Verified members, private photos you control.`,
     openGraph: { siteName: site.name, type: 'website' },
     robots: { index: true, follow: true },
+    ...brandIcons(site.brand?.v ?? 0),
   };
 }
 
-function Logo({ name, accent, second }: { name: string; accent: string; second: string }) {
+// Favicons, Apple touch icon and the PWA manifest, made from the owner's uploads (Owner Admin > Settings > Logo and icons).
+function brandIcons(v: number): Pick<Metadata, 'icons' | 'manifest'> {
+  return {
+    icons: {
+      icon: [
+        { url: `/brand/icon-32.png?v=${v}`, sizes: '32x32', type: 'image/png' },
+        { url: `/brand/icon-16.png?v=${v}`, sizes: '16x16', type: 'image/png' },
+        { url: `/favicon.ico?v=${v}`, sizes: '48x48' },
+      ],
+      apple: [{ url: `/brand/apple-touch-icon.png?v=${v}`, sizes: '180x180' }],
+    },
+    manifest: '/manifest.webmanifest',
+  };
+}
+
+function Logo({ name, accent, second, brand }: { name: string; accent: string; second: string; brand?: PublicSite['brand'] }) {
+  if (brand?.logo) {
+    // The uploaded wordmark replaces the ring and name. 54 px tall (42 on phones); very wide logos are capped in width by CSS.
+    return (
+      <a href="/" className="brand brand-logo" aria-label={`${name} home`}>
+        <img src={`/brand/logo.png?v=${brand.v}`} alt={name} height={54} width={Math.round(54 * brand.logo.aspect)} />
+      </a>
+    );
+  }
   return (
     <a href="/" className="brand">
       <svg width="32" height="32" viewBox="0 0 34 34" aria-hidden="true">
@@ -57,7 +82,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         {site.mode === 'adult' ? <AgeGate name={site.name} /> : null}
         <header className="top">
           <div className="wrap">
-            <Logo name={site.name} accent={t.accent} second={t.second} />
+            <Logo name={site.name} accent={t.accent} second={t.second} brand={site.brand} />
             <nav className="nav" aria-label="Main">
               <a className="hide-sm" href="/#how">How it works</a>
               <a className="hide-sm" href="/#privacy">{style === 'discreet' ? 'Privacy' : style === 'accessible' ? 'Built for everyone' : 'Why us'}</a>

@@ -6,6 +6,7 @@ import type { AccessRow, AdminLessons, AiLessonView, LessonPatch, LessonScan, Pl
 import type { LessonPattern } from './teach';
 import type { RenderedMail } from './mail';
 import type { SecurityInfo, SignInOptions } from './signin';
+import type { BrandKind } from './types';
 import type { OwnerAccount,
   ActivityKind, ActivityList, AdminConversationRow, AdminLikeRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, MemberWatch, WatchReason, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
@@ -135,6 +136,8 @@ export interface AdminApi {
   me(): Promise<{ admin: { id: string; email: string; name: string; role: 'platform' | 'owner'; accountName?: string }; sites: AdminSiteSummary[] }>;
   site(siteId: string): Promise<Site>;
   updateSite(siteId: string, patch: SitePatch): Promise<Site>;
+  /** Upload the site's logo, app icon or tab icon (a data:, blob: or file:// URI), or null to remove it. clean clears a plain background. */
+  setBrand(siteId: string, kind: BrandKind, uri: string | null, clean: boolean): Promise<Site>;
   saveField(siteId: string, def: ProfileFieldDef): Promise<Site>;
   deleteField(siteId: string, key: string): Promise<Site>;
   stats(siteId: string): Promise<SiteStats>;
@@ -348,6 +351,10 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     }),
     site: (s) => wrap(async () => platform.adminSite(await admin(), s)),
     updateSite: (s, p) => wrap(async () => platform.adminUpdateSite(await admin(), s, p)),
+    setBrand: (s, kind, uri) => wrap(async () => {
+      if (uri) throw new RuleError('no_storage', 'Logos can be uploaded on the live site.', 400);
+      return platform.adminSetBrand(await admin(), s, kind, null);
+    }),
     saveField: (s, d) => wrap(async () => platform.adminSaveField(await admin(), s, d)),
     deleteField: (s, k) => wrap(async () => platform.adminDeleteField(await admin(), s, k)),
     stats: (s) => wrap(async () => platform.adminStats(await admin(), s)),

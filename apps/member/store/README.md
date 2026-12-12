@@ -14,8 +14,10 @@ Adult sites (SwingAndScore) stay web-only: explicit photos never go to the apps.
 - `<site>-test` makes a phone test build: an Android APK anyone can install from a link, and an
   iOS ad hoc build for registered iPhones (needs the Apple Developer account).
 - `<site>` makes the store build (Android App Bundle, iOS for TestFlight and the App Store).
-- Icons are drawn by `python3 store/make-icons.py` from each site's colors. They are starters;
-  replace them with designed icons before the public launch.
+- Icons are drawn by `python3 store/make-icons.py`. A site with `store/<site>/mark.png` (the square
+  "App icon" mark uploaded in Owner Admin > Site settings > Logo and icons) gets that mark on its icon
+  background (AfterH: A + H in the circle on white). Others get the two-ring starter from their colors.
+  App icons are fixed when the app is built: a new upload shows in the apps only after the next store build.
 - `listings.md` has draft store text, age-rating answers, privacy labels and reviewer notes.
 
 ## One-time setup (WhatBox accounts)

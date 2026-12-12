@@ -39,3 +39,4 @@ export * from './teach';
 export * from './reach-style';
 export * from './moderation-level';
 export * from './language';
+export * from './brand';

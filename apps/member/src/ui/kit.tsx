@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { useSession } from '../lib/session';
+import { brandFileUrl } from '../lib/backend';
 
 const ThemeOverride = createContext<SiteTheme | null>(null);
 export const ThemeOverrideProvider = ThemeOverride.Provider;
@@ -373,6 +374,12 @@ export function Icon({ name, size = 22, color = 'currentColor', stroke = 2 }: { 
 export function Logo({ size = 30, name }: { size?: number; name?: string }) {
   const t = useTheme();
   const site = useSession().site;
+  // The owner's uploaded wordmark (not on admin screens that pass their own name). A little taller than the text it replaces.
+  const logo = !name && site.brand?.logo ? brandFileUrl(site.slug, 'logo.png', site.brand.v) : null;
+  if (logo && site.brand?.logo) {
+    const h = Math.round(size * 1.25);
+    return <Image source={{ uri: logo }} style={{ height: h, width: Math.min(Math.round(h * site.brand.logo.aspect), 220) }} resizeMode="contain" accessibilityLabel={site.name} />;
+  }
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       <Svg width={size} height={size} viewBox="0 0 34 34" aria-hidden>

@@ -1572,9 +1572,12 @@ export class Platform {
       for (const [i, who] of [{ name: undefined as string | undefined, gender: m.gender, birthYear: m.birthYear, fields: m.fields }, m.partner!].entries()) {
         const pd: PersonView['details'] = [];
         for (const def of [...ctx.site.fields].sort((a, b) => a.order - b.order)) {
-          if (!def.perPerson || def.showOnProfile === false) continue;
+          if (!def.perPerson) continue;
           const v = who.fields[def.key];
           if (v === undefined || v === '') continue;
+          // e.g. AfterH: either partner's status marked Other shows the caution
+          if (def.caution && (Array.isArray(v) ? v.includes(def.caution.option) : v === def.caution.option) && !cautions.includes(def.caution.message)) cautions.push(def.caution.message);
+          if (def.showOnProfile === false) continue;
           pd.push({ key: def.key, label: def.label, value: this.fieldText(ctx, def, v), ...this.langOf(lang(def, v)) });
         }
         people.push({ ...(i === 1 && who.name ? { name: who.name } : {}), gender: who.gender, age: ageFromBirthYear(who.birthYear, now), details: pd });

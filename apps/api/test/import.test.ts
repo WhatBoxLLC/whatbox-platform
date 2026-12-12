@@ -29,6 +29,10 @@ test('profile answers', () => {
   assert.equal(skadateHeight(31), 168); // 5'6"
   assert.equal(legacyKids('No', 'Not Sure'), 'None, open to it');
   assert.equal(legacyKids('Yes - but not at home', 'Yes'), 'Have kids, want more');
+  assert.equal(legacyKids('Yes - at home part-time:Yes - but not at home', 'No'), 'Have kids part-time');
+  assert.equal(legacyKids('Yes - at home full-time:Yes - at home part-time', 'No'), 'Have kids full-time');
+  assert.equal(legacyKids('Yes - but not at home', 'No'), 'Adult children');
+  assert.equal(legacyKids('No', 'No'), 'None');
   assert.deepEqual(skadateInterests(1 | 2048 | 1048576), ['Reading', 'Travel']);
   assert.deepEqual(legacyAccessibility('Paraplegic:Hearing Impaired', 'Multiple Sclerosis'), ['Wheelchair user', 'Deaf or hard of hearing', 'Chronic illness']);
   assert.deepEqual(legacyAccessibility('No Disability', 'None'), ['No disability']);

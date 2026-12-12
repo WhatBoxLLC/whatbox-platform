@@ -1,10 +1,10 @@
 // Shared UI pieces, styled from the current site's theme so every site is the same app in a different coat.
 import type { PhotoView, SiteTheme } from '@whatbox/core';
 import { Link, type Href } from 'expo-router';
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, createElement, useContext, useEffect, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, TextInput, View,
-  useWindowDimensions, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
+  useWindowDimensions, type ImageStyle, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
 } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { useSession } from '../lib/session';
@@ -234,7 +234,59 @@ export function Silhouette({ bg, fg, size = '70%' }: { bg: string; fg: string; s
   );
 }
 
-export function PhotoTile({ photo, style, radius = 12, children, silhouette = '78%' }: { photo?: PhotoView; style?: StyleProp<ViewStyle>; radius?: number; children?: ReactNode; silhouette?: number | `${number}%` }) {
+// Most people's faces sit in the top third of a photo, so when a tile has to crop (a tall photo in a
+// wide box) it keeps the top of the picture instead of the middle. "contain" never crops: the whole
+// photo shows, with a blurred copy of itself filling the empty sides.
+const FOCUS_Y = 0.2;
+
+function WebImg({ url, fit, blur }: { url: string; fit: 'cover' | 'contain'; blur?: boolean }) {
+  return createElement('img', {
+    src: url, alt: '', draggable: false, 'aria-hidden': true,
+    style: {
+      position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', userSelect: 'none',
+      objectFit: fit, objectPosition: fit === 'cover' ? `50% ${FOCUS_Y * 100}%` : '50% 50%',
+      ...(blur ? { filter: 'blur(22px) brightness(0.8)', transform: 'scale(1.15)' } : {}),
+    },
+  });
+}
+
+// Native: Image has no object-position, so size and place the picture ourselves once both the box
+// and the photo sizes are known.
+function NativeImg({ url, fit, blur }: { url: string; fit: 'cover' | 'contain'; blur?: boolean }) {
+  const [box, setBox] = useState<{ w: number; h: number } | null>(null);
+  const [img, setImg] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    let live = true;
+    Image.getSize(url, (w, h) => { if (live) setImg({ w, h }); }, () => {});
+    return () => { live = false; };
+  }, [url]);
+  let frame: ImageStyle = FILL;
+  if (box && img && img.w && img.h) {
+    const scale = fit === 'cover' ? Math.max(box.w / img.w, box.h / img.h) : Math.min(box.w / img.w, box.h / img.h);
+    const w = img.w * scale, h = img.h * scale;
+    frame = { position: 'absolute', width: w, height: h, left: (box.w - w) / 2, top: fit === 'cover' ? (box.h - h) * FOCUS_Y : (box.h - h) / 2 };
+  }
+  return (
+    <View style={FILL} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })} pointerEvents="none">
+      <Image source={{ uri: url }} style={frame} resizeMode={fit} blurRadius={blur ? 25 : undefined} accessibilityIgnoresInvertColors />
+      {blur ? <View style={{ ...FILL, backgroundColor: 'rgba(0,0,0,0.2)' }} /> : null}
+    </View>
+  );
+}
+
+const Img = web ? WebImg : NativeImg;
+
+export function PhotoImage({ url, fit = 'cover' }: { url: string; fit?: 'cover' | 'contain' }) {
+  if (fit === 'cover') return <Img url={url} fit="cover" />;
+  return (
+    <View style={[FILL, { overflow: 'hidden' }]} pointerEvents="none">
+      <Img url={url} fit="cover" blur />
+      <Img url={url} fit="contain" />
+    </View>
+  );
+}
+
+export function PhotoTile({ photo, style, radius = 12, children, silhouette = '78%', fit = 'cover' }: { photo?: PhotoView; style?: StyleProp<ViewStyle>; radius?: number; children?: ReactNode; silhouette?: number | `${number}%`; fit?: 'cover' | 'contain' }) {
   const t = useTheme();
   let inner: ReactNode;
   if (!photo) inner = <Silhouette bg="#EFEAE2" fg="#DCD5CA" size={silhouette} />;
@@ -247,7 +299,7 @@ export function PhotoTile({ photo, style, radius = 12, children, silhouette = '7
         <Text style={{ fontFamily: fonts(t).body, fontSize: 11, color: '#4F4A42', textAlign: 'center' }}>{photo.placeholder === 'app_safe' ? 'View on the website' : 'Hidden by your filter'}</Text>
       </View>
     );
-  } else if (photo.url) inner = <Image source={{ uri: photo.url }} style={FILL} resizeMode="cover" accessibilityIgnoresInvertColors />;
+  } else if (photo.url) inner = <PhotoImage url={photo.url} fit={fit} />;
   else if (photo.tone) inner = <Silhouette bg={photo.tone[0]} fg={photo.tone[1]} size={silhouette} />;
   else inner = <Silhouette bg="#EFEAE2" fg="#DCD5CA" size={silhouette} />;
   return (

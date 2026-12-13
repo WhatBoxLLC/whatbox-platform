@@ -15,7 +15,7 @@ export const IS_PREVIEW = !API_URL;
 export const ON_ADMIN_HOST = Platform.OS === 'web' && typeof window !== 'undefined' && /^admin\./i.test(window.location?.hostname ?? '');
 
 /** The WhatBox admin's own browser icons (public/whatbox, made by scripts/make-whatbox-icons.mjs). Never a site's. */
-export const WHATBOX_ICONS = { icon: '/whatbox/icon-32.png', appleTouch: '/whatbox/apple-touch-icon.png' };
+export const WHATBOX_ICONS = { icon: '/whatbox/icon-32.png', appleTouch: '/whatbox/apple-touch-icon.png', mark: '/whatbox/icon-192.png' };
 
 /** A site's logo or icon file on the API (apps/api/src/brand.ts), or null in the preview, which has no file storage. */
 export function brandFileUrl(slug: string, file: string, v: number): string | null {

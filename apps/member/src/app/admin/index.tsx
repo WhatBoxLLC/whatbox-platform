@@ -143,9 +143,9 @@ function WhatBoxMark() {
   const t = useTheme();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <View style={{ width: 28, height: 28, borderRadius: 7, backgroundColor: t.accent, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 15 }}>W</Text>
-      </View>
+      {Platform.OS === 'web'
+        ? <Image source={{ uri: WHATBOX_ICONS.mark }} style={{ width: 28, height: 28 }} accessibilityIgnoresInvertColors aria-hidden />
+        : <View style={{ width: 28, height: 28, borderRadius: 7, backgroundColor: t.accent }} />}
       <Text style={{ fontFamily: fonts(t).heading, fontWeight: '700', fontSize: 17, color: t.ink }}>WhatBox</Text>
     </View>
   );

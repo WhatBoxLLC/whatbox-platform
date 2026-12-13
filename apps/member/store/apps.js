@@ -12,11 +12,13 @@ module.exports = {
     name: 'HFriends',
     bundleId: 'com.whatbox.hfriends',
     ground: '#F2F6FA', accent: '#2F5D8A', second: '#E0B23C',
+    iconBackground: '#FFFFFF', // behind hfriends/mark.png (H in a blue and gold ring, Dec 13 2026)
   },
   datealittle: {
     name: 'DateALittle',
     bundleId: 'com.whatbox.datealittle',
     ground: '#FBF5F8', accent: '#7A4E8C', second: '#3E9C8C',
+    iconBackground: '#FFFFFF', // behind datealittle/mark.png (heart in a D, Dec 13 2026)
   },
   player2dating: {
     name: 'Player2Dating',

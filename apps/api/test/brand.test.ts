@@ -68,6 +68,6 @@ test('seedBrand: fills AfterH once from brand-seed/, never again once a brand ex
   assert.ok(site.theme.brand?.logoKey && site.theme.brand.iconKey && site.theme.brand.faviconKey);
   assert.ok(Math.abs(site.theme.brand!.logoAspect! - 692 / 377) < 0.01);
   assert.deepEqual(await seedBrand(site, photos), [], 'already has a brand');
-  const other = structuredClone(seedSites(new Date()).find((s) => s.slug === 'hfriends')!);
+  const other = structuredClone(seedSites(new Date()).find((s) => s.slug === 'player2dating')!);
   assert.deepEqual(await seedBrand(other, photos), [], 'no files for this site');
 });

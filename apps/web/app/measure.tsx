@@ -10,6 +10,8 @@
 //    pages only. It sends PageView and, on a Join click, Lead. Nothing else: no advanced matching (no
 //    emails or names), no custom data. On restricted sites (sensitive, niche, adult) Meta's automatic
 //    events (button clicks, page metadata) are also switched off.
+// 4. The site owner can switch the cookie popup off (Owner Admin → Site settings → Cookie popup). Paused:
+//    the API sends no tags or Pixel at all, so nothing loads. Auto (consent="auto"): they load without asking.
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
@@ -110,7 +112,7 @@ function trackMetaPage() {
   window.fbq('track', 'PageView');
 }
 
-export function Measure({ api, site, tags, pixel }: { api: string; site: string; tags?: Tags; pixel?: Pixel }) {
+export function Measure({ api, site, tags, pixel, consent }: { api: string; site: string; tags?: Tags; pixel?: Pixel; consent?: 'auto' }) {
   const path = usePathname();
   const [ask, setAsk] = useState(false);
 
@@ -129,9 +131,10 @@ export function Measure({ api, site, tags, pixel }: { api: string; site: string;
   useEffect(() => {
     if (!any) return;
     const c = readChoice(vendors);
+    if (consent === 'auto' && c !== 'no') { load(); return; } // popup off: an earlier "No thanks" still sticks
     if (c === 'yes') load();
     else if (c === null) setAsk(true);
-  }, [tags, pixel]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tags, pixel, consent]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!any || !ask) return null;
   const choose = (v: 'yes' | 'no') => { saveChoice(v, vendors); setAsk(false); if (v === 'yes') load(); };

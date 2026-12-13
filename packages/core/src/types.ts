@@ -116,6 +116,10 @@ export interface SiteSettings {
   googleTags?: GoogleTags;
   /** Optional Meta (Facebook) Pixel. Off unless the owner turns it on. */
   metaPixel?: MetaPixel;
+  /** Cookie popup on the public pages (only shown when Google tags or the Meta Pixel are on).
+   *  ask (unset): visitors choose first. paused: no popup, and Google tags + the Pixel stay off.
+   *  auto: no popup, and they load for every visitor without asking. */
+  cookieNotice?: CookieNotice;
   /** Postal address printed in every announcement email (the US CAN-SPAM law requires one). */
   mailingAddress?: string;
   /** Niche sites (DateALittle, HFriends): who Browse shows by default, and which review checks run. */
@@ -166,6 +170,8 @@ export interface GoogleTags {
  * or the native apps), only after the visitor accepts cookies. It sends a PageView, plus a Lead when a
  * visitor clicks Join. On sensitive and niche sites, nothing else: no automatic events, no extra details.
  */
+export type CookieNotice = 'ask' | 'paused' | 'auto';
+
 export interface MetaPixel {
   enabled: boolean;
   pixelId?: string; // digits only, e.g. 123456789012345
@@ -1075,6 +1081,8 @@ export interface PublicSite {
   googleTags?: { ga4Id?: string; adsId?: string; adsJoinLabel?: string; restricted: boolean };
   /** Present only when the owner turned the Meta Pixel on. restricted: sensitive/niche/adult site, PageView and Join-click Lead only. */
   metaPixel?: { pixelId: string; restricted: boolean };
+  /** auto: the cookie popup is off and the tags above load without asking. Unset: visitors choose first. */
+  cookieConsent?: 'auto';
   /** Sign-in options besides the emailed code. Passkeys need server support (not in the preview).
    *  phone: text-message codes, offered only once an SMS number is set for the site. */
   signIn?: { password: boolean; passkeys: boolean; phone?: boolean };

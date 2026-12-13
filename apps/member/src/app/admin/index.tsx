@@ -1,7 +1,7 @@
 // Owner Admin: one login, a site switcher, and per-site moderation, members, fields, pages and settings.
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
-  ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, describeContactMatches, findContactInfo, isoToZoned, zonedToIso,
+  ApiError, cookieNoticeOf, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, describeContactMatches, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
   type MemberWatch, type WatchReason, WATCH_REASONS, type ModerationCounts, type ModerationType, MODERATION_TYPES,
@@ -300,8 +300,8 @@ function Overview({ stats, site }: { stats: SiteStats | null; site: Site; go: (t
         <Txt sub size={15}>Mode: {site.settings.mode}. Photos are {site.settings.photoModeration === 'pre' ? 'hidden until approved' : 'visible right away and reviewed after'}. Payments: {site.settings.paymentProvider}.</Txt>
         <Txt sub size={15}>Paywall: {ms.paywallEnabled ? `on, with ${TIERS.map((x) => ms.tiers[x].label).join(', ')} levels` : 'off, so every member has full access'}.</Txt>
         <Txt sub size={15}>Public teasers: {site.settings.mode === 'sensitive' ? 'never (sensitive site)' : site.settings.publicTeasers ? 'members can opt in' : 'off'}.</Txt>
-        <Txt sub size={15}>Google tags: {site.settings.googleTags?.enabled ? 'on for the public pages, after cookie consent' : 'off'}.</Txt>
-        <Txt sub size={15}>Meta Pixel: {site.settings.metaPixel?.enabled ? 'on for the public pages, after cookie consent' : 'off'}.</Txt>
+        <Txt sub size={15}>Google tags: {site.settings.googleTags?.enabled ? COOKIE_STATUS[cookieNoticeOf(site)] : 'off'}.</Txt>
+        <Txt sub size={15}>Meta Pixel: {site.settings.metaPixel?.enabled ? COOKIE_STATUS[cookieNoticeOf(site)] : 'off'}.</Txt>
       </Card>
     </View>
   );
@@ -2317,6 +2317,7 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
       ))}
       <IdVerificationSection site={site} save={save} />
       <ReachStyleSection site={site} save={save} />
+      <CookieNoticeSection site={site} save={save} />
       <GoogleTagsSection site={site} save={save} />
       <MetaPixelSection site={site} save={save} />
       {section('Site mode', (
@@ -2364,6 +2365,30 @@ function ReachStyleSection({ site, save }: { site: Site; save: (p: Parameters<Ad
   );
 }
 const joinLabels = (xs: string[]) => xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+
+const COOKIE_STATUS = {
+  ask: 'on for the public pages, after cookie consent',
+  paused: 'paused while the cookie popup is off',
+  auto: 'on for the public pages, without asking (cookie popup off)',
+} as const;
+const COOKIE_CHOICES = [
+  { value: 'ask', label: 'Show the popup', hint: 'Visitors choose first. Google tags and the Meta Pixel load only after Accept.' },
+  { value: 'paused', label: 'Hide it, pause trackers', hint: 'No popup. Google tags and the Meta Pixel stay off until the popup is back. Visitor counts on the dashboard keep working.' },
+  { value: 'auto', label: 'Hide it, load trackers', hint: 'No popup. Google tags and the Meta Pixel load for every visitor without asking. Visitors in the EU/UK must be asked by law, and on health-related sites tracking without consent carries legal risk.' },
+] as const;
+
+function CookieNoticeSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
+  const cur = cookieNoticeOf(site);
+  const pick = COOKIE_CHOICES.find((c) => c.value === cur)!;
+  return (
+    <Card style={{ gap: 10 }}>
+      <H size={18} level={2}>Cookie popup</H>
+      <Txt sub size={14}>The popup asks visitors to accept Google and Meta cookies on the public pages. It only appears when Google tags or the Meta Pixel are on. You can hide it for a while and bring it back here any time.</Txt>
+      <ChipPicker options={COOKIE_CHOICES.map((c) => c.label)} value={pick.label} onChange={(v: string) => save({ settings: { cookieNotice: COOKIE_CHOICES.find((c) => c.label === v)!.value } })} />
+      <Txt sub size={12}>{pick.hint}</Txt>
+    </Card>
+  );
+}
 
 function GoogleTagsSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
   const g = site.settings.googleTags;

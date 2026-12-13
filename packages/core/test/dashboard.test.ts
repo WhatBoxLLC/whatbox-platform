@@ -133,6 +133,27 @@ test('Meta Pixel: validated, off by default, restricted on sensitive and niche s
   assert.equal((await pub('datealittle')).metaPixel!.restricted, true); // niche site (dwarfism)
 });
 
+test('Cookie popup switch: ask by default, paused hides trackers, auto loads them without asking', async () => {
+  const mp = await createMemoryPlatform();
+  const owner = await adminFor(mp, DEMO_OWNER_EMAIL);
+  const pub = (slug: string) => createLocalMemberApi(mp.platform, slug, 'web').site();
+  await owner.updateSite('site_afterh', { settings: { metaPixel: { enabled: true, pixelId: '123456789012345' } } });
+  let s = await pub('afterh');
+  assert.ok(s.metaPixel);
+  assert.equal(s.cookieConsent, undefined); // ask first
+  await owner.updateSite('site_afterh', { settings: { cookieNotice: 'paused' } });
+  s = await pub('afterh');
+  assert.equal(s.metaPixel, undefined);
+  assert.equal(s.googleTags, undefined);
+  await owner.updateSite('site_afterh', { settings: { cookieNotice: 'auto' } });
+  s = await pub('afterh');
+  assert.ok(s.metaPixel);
+  assert.equal(s.cookieConsent, 'auto');
+  await owner.updateSite('site_afterh', { settings: { cookieNotice: 'ask' } });
+  assert.equal((await pub('afterh')).cookieConsent, undefined);
+  await assert.rejects(owner.updateSite('site_afterh', { settings: { cookieNotice: 'nope' as any } }), /cookie popup/);
+});
+
 test('drill-down: the members, messages and pages behind a number, for one site only', async () => {
   const mp = await createMemoryPlatform();
   const site = await mp.platform.resolveSite('hfriends');

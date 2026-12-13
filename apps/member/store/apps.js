@@ -18,6 +18,7 @@ module.exports = {
     name: 'DateALittle',
     bundleId: 'com.whatbox.datealittle',
     ground: '#FBF5F8', accent: '#7A4E8C', second: '#3E9C8C',
+    iconBackground: '#FFFFFF', // behind datealittle/mark.png (heart in a D, Dec 13 2026)
   },
   player2dating: {
     name: 'Player2Dating',

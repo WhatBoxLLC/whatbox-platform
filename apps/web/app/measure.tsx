@@ -104,6 +104,17 @@ function loadMeta(px: Pixel) {
     try { const u = new URL(a.href); u.searchParams.set('fb', '1'); a.href = u.toString(); } catch { /* leave the link */ }
   }, { capture: true });
 }
+/** Visitor said "No thanks": tell the member app (another address) not to load the Pixel at sign-up either. */
+let optOutHooked = false;
+function hookJoinOptOut() {
+  if (optOutHooked) return;
+  optOutHooked = true;
+  document.addEventListener('click', (e) => {
+    if (!isJoinClick(e)) return;
+    const a = (e.target as Element).closest('a[href]') as HTMLAnchorElement;
+    try { const u = new URL(a.href); u.searchParams.set('fb', '0'); a.href = u.toString(); } catch { /* leave the link */ }
+  }, { capture: true });
+}
 function trackMetaPage() {
   if (!metaLoaded || !window.fbq) return;
   const p = window.location.pathname;
@@ -131,13 +142,14 @@ export function Measure({ api, site, tags, pixel, consent }: { api: string; site
   useEffect(() => {
     if (!any) return;
     const c = readChoice(vendors);
-    if (consent === 'auto' && c !== 'no') { load(); return; } // popup off: an earlier "No thanks" still sticks
+    if (c === 'no') { if (pixel) hookJoinOptOut(); return; }
+    if (consent === 'auto') { load(); return; } // popup off: load without asking (an earlier "No thanks" still sticks)
     if (c === 'yes') load();
     else if (c === null) setAsk(true);
   }, [tags, pixel, consent]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!any || !ask) return null;
-  const choose = (v: 'yes' | 'no') => { saveChoice(v, vendors); setAsk(false); if (v === 'yes') load(); };
+  const choose = (v: 'yes' | 'no') => { saveChoice(v, vendors); setAsk(false); if (v === 'yes') load(); else if (pixel) hookJoinOptOut(); };
   const who = tags && pixel ? 'Google and Meta (Facebook)' : pixel ? 'Meta (Facebook)' : 'Google';
   return (
     <div className="consent" role="dialog" aria-label="Cookie choice" aria-live="polite">

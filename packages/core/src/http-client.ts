@@ -234,6 +234,7 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     setMemberWatch: (id, m, w) => w ? req('PUT', s(id) + '/members/' + encodeURIComponent(m) + '/watch', w) : req('DELETE', s(id) + '/members/' + encodeURIComponent(m) + '/watch'),
     memberIdCheck: (id, m, action) => req('POST', s(id) + '/members/' + m + '/id-check', { action }),
     updateMemberBasics: (id, m, p) => req('PATCH', s(id) + '/members/' + encodeURIComponent(m) + '/basics', p),
+    updateMemberAbout: (id, m, c) => req('PATCH', s(id) + '/members/' + encodeURIComponent(m) + '/about', c),
     audit: (siteId) => req('GET', '/v1/admin/audit' + (siteId ? '?site=' + encodeURIComponent(siteId) : '')),
     platform: (month) => req('GET', '/v1/admin/platform' + (month ? '?month=' + encodeURIComponent(month) : '')),
     createSite: (input) => req('POST', '/v1/admin/platform/sites', input),

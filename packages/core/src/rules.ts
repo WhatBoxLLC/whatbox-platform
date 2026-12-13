@@ -1,4 +1,5 @@
 // Pure business rules. No I/O, so they are easy to test and identical on server and client.
+import { findHiddenContact } from './hidden-contact';
 import type { MembershipSettings, MessageFlag, PhotoKind, PhotoRating, Site, Tier, TierPerms } from './types';
 
 export const PHOTO_LIMITS: Record<PhotoKind, number> = { main: 1, public: 6, private: 6 };
@@ -135,9 +136,11 @@ function looksLikePhone(s: string): boolean {
 }
 
 export type ContactKind = 'email' | 'url' | 'phone' | 'handle';
-export interface ContactMatch { start: number; end: number; kind: ContactKind }
+/** scattered: one digit of a phone number spread through the text (hidden-contact.ts); redact and mask drop just that digit. */
+export interface ContactMatch { start: number; end: number; kind: ContactKind; scattered?: boolean }
 
-export function findContactInfo(text: string): ContactMatch[] {
+/** opts.hidden false skips the hidden-in-text checks (scattered digits, broken-up emails), e.g. for text read off a photo. */
+export function findContactInfo(text: string, opts: { hidden?: boolean } = {}): ContactMatch[] {
   const out: ContactMatch[] = [];
   const scan = (re: RegExp, kind: ContactKind, ok: (s: string) => boolean = () => true) => {
     re.lastIndex = 0;
@@ -164,39 +167,45 @@ export function findContactInfo(text: string): ContactMatch[] {
   scan(FRIEND_CODE_RE, 'handle');
   scan(AT_HANDLE_RE, 'handle', atHandle);
   scan(GAMING_LINK_RE, 'url', gamingLink);
+  if (opts.hidden !== false) out.push(...findHiddenContact(text));
   // merge overlaps
   out.sort((a, b) => a.start - b.start);
   const merged: ContactMatch[] = [];
   for (const m of out) {
     const last = merged[merged.length - 1];
-    if (last && m.start <= last.end) last.end = Math.max(last.end, m.end);
-    else merged.push({ ...m });
+    if (last && m.start <= last.end) {
+      last.end = Math.max(last.end, m.end);
+      if (!m.scattered) delete last.scattered;
+    } else merged.push({ ...m });
   }
   return merged;
 }
 
-/** Replaces only the contact details, keeping the rest of the text. */
-export function redactContactInfo(text: string, placeholder = '[contact info removed]'): string {
-  const matches = findContactInfo(text);
+/** Puts `placeholder` where each contact detail was. A scattered digit is just dropped, so the sentence still reads. */
+function replaceContact(text: string, matches: ContactMatch[], placeholder: string): string {
   let out = '';
   let pos = 0;
   for (const m of matches) {
-    out += text.slice(pos, m.start) + placeholder;
+    let from = m.start;
+    if (m.scattered) {
+      // take the space before it too: "with 2 it" -> "with it"
+      if (from > pos && text[from - 1] === ' ') from--;
+      out += text.slice(pos, from);
+    } else out += text.slice(pos, from) + placeholder;
     pos = m.end;
   }
   return out + text.slice(pos);
+}
+
+/** Replaces only the contact details, keeping the rest of the text. */
+export function redactContactInfo(text: string, placeholder = '[contact info removed]'): string {
+  return replaceContact(text, findContactInfo(text), placeholder);
 }
 
 export function maskContactInfo(text: string): string {
   const matches = findContactInfo(text);
   if (!matches.length) return text;
-  let out = '';
-  let pos = 0;
-  for (const m of matches) {
-    out += text.slice(pos, m.start) + '[hidden until you both share contact info]';
-    pos = m.end;
-  }
-  return out + text.slice(pos);
+  return replaceContact(text, matches, '[hidden until you both share contact info]');
 }
 
 export const SCAM_PATTERNS: [RegExp, string][] = [
@@ -400,4 +409,12 @@ export function canSortBrowse(ms: MembershipSettings, tier: Tier): boolean {
 // Cheapest tier that unlocks a permission, for upgrade prompts.
 export function tierFor(ms: MembershipSettings, test: (p: TierPerms) => boolean): Tier | null {
   return (['paid', 'vip'] as Tier[]).find((t) => test(ms.tiers[t])) ?? null;
+}
+
+/** What was found, for admins: 'phone "303 555 0199"'; scattered digits are shown together with what they spell. */
+export function describeContactMatches(text: string, matches: ContactMatch[], label: (k: ContactKind) => string = (k) => k): string[] {
+  const scattered = matches.filter((m) => m.scattered);
+  const out = matches.filter((m) => !m.scattered).map((m) => `${label(m.kind)} "${text.slice(m.start, m.end)}"`);
+  if (scattered.length) out.unshift(`${label('phone')} hidden as ${scattered.length} digits spread through the text, reading "${scattered.map((m) => text.slice(m.start, m.end)).join('')}"`);
+  return out;
 }

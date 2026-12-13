@@ -1,7 +1,7 @@
 // Owner Admin: one login, a site switcher, and per-site moderation, members, fields, pages and settings.
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
-  ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
+  ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, describeContactMatches, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
   type MemberWatch, type WatchReason, WATCH_REASONS, type ModerationCounts, type ModerationType, MODERATION_TYPES,
@@ -637,7 +637,8 @@ function ProfileTextReview({ item, onDecide, onProfile, approveLabel, rejectLabe
   const t = useTheme();
   const text = item.profileText ?? '';
   const matches = item.contactMatches ?? [];
-  const [open, setOpen] = useState(text.length <= COLLAPSE_AT);
+  // digits scattered through the text are only readable together, so show it all
+  const [open, setOpen] = useState(text.length <= COLLAPSE_AT || matches.some((m) => m.scattered));
   const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -669,7 +670,7 @@ function ProfileTextReview({ item, onDecide, onProfile, approveLabel, rejectLabe
     return (
       <View style={{ gap: 8 }}>
         <Field label={'Edit "About me"'} value={draft} onChangeText={setDraft} multiline style={{ minHeight: 200, textAlignVertical: 'top' }}
-          hint={live.length ? `Still found: ${live.map((m) => KIND_LABEL[m.kind]).join(', ')}.` : 'No contact info found in this version.'} />
+          hint={live.length ? `Still found: ${[...new Set(live.map((m) => KIND_LABEL[m.kind]))].join(', ')}.` : 'No contact info found in this version.'} />
         {live.length ? <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Highlighted text={draft} matches={live} /></View> : null}
         <ErrorText error={error} />
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
@@ -693,7 +694,7 @@ function ProfileTextReview({ item, onDecide, onProfile, approveLabel, rejectLabe
         {item.reasons.map((r) => <Badge key={r} label={r} tone={/money|gift|crypto|scam|transfer|payment/.test(r) ? 'alert' : 'accent'} />)}
       </View>
       {matches.length ? (
-        <Txt size={14}>Found {matches.map((m) => `${KIND_LABEL[m.kind]} "${text.slice(m.start, m.end)}"`).join(', ')}. Highlighted above.</Txt>
+        <Txt size={14}>Found {describeContactMatches(text, matches, (k) => KIND_LABEL[k]).join(', ')}. Highlighted above.</Txt>
       ) : contactFlag ? (
         <Txt sub size={14}>The updated check finds no contact info in this text. It was flagged by the older, looser check, so "{approveLabel}" is likely right.</Txt>
       ) : null}
@@ -867,6 +868,58 @@ function BasicsForm({ api, siteId, memberId, name, birthYear, onDone }: {
         <SaveState dirty={dirty} />
       </View>
     </Card>
+  );
+}
+
+/** About me on the admin's member profile: contact details highlighted, and fixed in place (remove only them, or edit the text). */
+function AboutReview({ api, siteId, memberId, about, lang, onDone }: {
+  api: AdminApi; siteId: string; memberId: string; about: string; lang?: string; onDone: (msg: string) => void;
+}) {
+  const t = useTheme();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useUnsavedGuard(draft !== null && draft.trim() !== about.trim());
+  const found = about ? findContactInfo(about) : [];
+  const save = async (change: { redact: true } | { text: string }) => {
+    setBusy(true); setError(null);
+    try {
+      const r = await api.updateMemberAbout(siteId, memberId, change);
+      setDraft(null);
+      onDone(('redact' in change ? 'Removed the contact info from About me.' : 'Saved About me.') + (r.closed ? ` ${r.closed === 1 ? 'Its queue item is' : `${r.closed} queue items are`} closed.` : ''));
+    } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); } finally { setBusy(false); }
+  };
+  if (draft !== null) {
+    const live = findContactInfo(draft);
+    return (
+      <View style={{ gap: 8 }}>
+        <Field label={'Edit "About me"'} value={draft} onChangeText={setDraft} multiline style={{ minHeight: 200, textAlignVertical: 'top' }}
+          hint={live.length ? `Still found: ${[...new Set(live.map((m) => KIND_LABEL[m.kind]))].join(', ')}.` : 'No contact info found in this version.'} />
+        {live.length ? <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Highlighted text={draft} matches={live} /></View> : null}
+        <ErrorText error={error} />
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          <Btn size="sm" label="Save About me" busy={busy} disabled={draft.trim() === about.trim()} onPress={() => save({ text: draft })} />
+          <Btn size="sm" kind="secondary" label="Cancel" onPress={() => { setDraft(null); setError(null); }} />
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View style={{ gap: 6 }}>
+      <Txt bold>About me</Txt>
+      {about ? (
+        <Translatable text={about} lang={lang} load={() => api.translate(siteId, { memberId, field: 'about' })}>
+          {(text) => <Highlighted text={text} matches={findContactInfo(text)} />}
+        </Translatable>
+      ) : <Txt sub size={15}>Empty.</Txt>}
+      {lang ? <Txt sub size={13}>{`Written in ${languageName(lang)}. Checks and flags always use the original words.`}</Txt> : null}
+      {found.length ? <Txt size={14}>Found {describeContactMatches(about, found, (k) => KIND_LABEL[k]).join(', ')}.</Txt> : null}
+      <ErrorText error={error} />
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        {found.length ? <Btn size="sm" kind="secondary" label="Remove only the contact info" busy={busy} onPress={() => save({ redact: true })} /> : null}
+        <Btn size="sm" kind="secondary" label="Edit About me" onPress={() => { setDraft(about); setError(null); }} />
+      </View>
+    </View>
   );
 }
 
@@ -1045,15 +1098,8 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                     {data.network.hosting ? ` · last VPN or hosting network: ${data.network.hosting.org}` : ''}
                   </Txt>
                 ) : null}
-                <View style={{ gap: 6 }}>
-                  <Txt bold>About me</Txt>
-                  {p.about ? (
-                    <Translatable text={p.about} lang={data.aboutLang} load={() => api.translate(siteId, { memberId: data.profile.id, field: 'about' })}>
-                      {(text) => <Highlighted text={text} matches={findContactInfo(text)} />}
-                    </Translatable>
-                  ) : <Txt sub size={15}>Empty.</Txt>}
-                  {data.aboutLang ? <Txt sub size={13}>{`Written in ${languageName(data.aboutLang)}. Checks and flags always use the original words.`}</Txt> : null}
-                </View>
+                <AboutReview api={api} siteId={siteId} memberId={data.profile.id} about={p.about} lang={data.aboutLang}
+                  onDone={(msg) => { setDone(msg); reload(); onChanged?.(); }} />
                 {data.answers.length ? (
                   <View style={{ gap: 4 }}>
                     <Txt bold>Profile answers</Txt>

@@ -467,6 +467,9 @@ export class AdminController {
   @Delete('sites/:site/members/:id/watch') async memberUnwatch(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
     return this.p.adminSetWatch(await this.admin(a), s, id, null);
   }
+  @Patch('sites/:site/members/:id/about') async memberAbout(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { redact?: boolean; text?: string }) {
+    return this.p.adminUpdateMemberAbout(await this.admin(a), s, id, b?.redact === true ? { redact: true } : { text: b?.text as string });
+  }
   @Patch('sites/:site/members/:id/basics') async memberBasics(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { displayName?: string; birthYear?: number }) {
     return this.p.adminUpdateMemberBasics(await this.admin(a), s, id, {
       ...(typeof b.displayName === 'string' ? { displayName: b.displayName } : {}),

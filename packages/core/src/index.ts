@@ -1,5 +1,6 @@
 export * from './types';
 export * from './rules';
+export * from './hidden-contact';
 export * from './calendar';
 export * from './photo-text';
 export * from './niche';

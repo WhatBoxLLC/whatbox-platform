@@ -14,6 +14,9 @@ export const IS_PREVIEW = !API_URL;
 /** The web app is open on the WhatBox admin address (admin.whatboxdating.com), which only shows the admin. */
 export const ON_ADMIN_HOST = Platform.OS === 'web' && typeof window !== 'undefined' && /^admin\./i.test(window.location?.hostname ?? '');
 
+/** The WhatBox admin's own browser icons (public/whatbox, made by scripts/make-whatbox-icons.mjs). Never a site's. */
+export const WHATBOX_ICONS = { icon: '/whatbox/icon-32.png', appleTouch: '/whatbox/apple-touch-icon.png' };
+
 /** A site's logo or icon file on the API (apps/api/src/brand.ts), or null in the preview, which has no file storage. */
 export function brandFileUrl(slug: string, file: string, v: number): string | null {
   return API_URL ? `${API_URL.replace(/\/$/, '')}/v1/brand/${encodeURIComponent(slug)}/${file}?v=${v}` : null;

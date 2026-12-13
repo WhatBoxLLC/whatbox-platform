@@ -28,9 +28,10 @@ function parseHome(home: ContentPage | undefined) {
 
 // Fallback copy for a site whose admin removed the home page.
 function fallback(site: PublicSite): string {
+  const by = site.signIn?.phone ? 'email or phone' : 'email';
   return site.mode === 'sensitive'
-    ? '- No public profiles. Members are only visible after you sign in.\n\n- Every account is verified by email or phone before it can browse.'
-    : '- Every account is verified by email or phone before it can browse.\n\n- Your profile is only public if you choose a public teaser.';
+    ? `- No public profiles. Members are only visible after you sign in.\n\n- Every account is verified by ${by} before it can browse.`
+    : `- Every account is verified by ${by} before it can browse.\n\n- Your profile is only public if you choose a public teaser.`;
 }
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -92,9 +93,9 @@ export default async function Home() {
             <div className="card join">
               <h2>Join free</h2>
               <p className="muted" style={{ margin: 0 }}>We send a 6-digit code to confirm it is really you. Joining takes about two minutes.</p>
-              <a className="btn primary" href={`${APP_URL}/join`}>Join with email or phone</a>
+              <a className="btn primary" href={`${APP_URL}/join`}>{site.signIn?.phone ? 'Join with email or phone' : 'Join with email'}</a>
               <a className="btn secondary" href={`${APP_URL}/join?mode=signin`}>I already have an account</a>
-              <small className="muted">Your email or number is never shown to other members.</small>
+              <small className="muted">{site.signIn?.phone ? 'Your email or number is never shown to other members.' : 'Your email is never shown to other members.'}</small>
               <AppBadges site={site} compact />
             </div>
           </div>

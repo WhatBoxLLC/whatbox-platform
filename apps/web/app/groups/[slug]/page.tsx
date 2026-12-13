@@ -56,7 +56,7 @@ export default async function GroupPage({ params }: Props) {
       <aside className="notice"><strong>Private by design.</strong> Nobody can see who is in this group. Events, announcements and the group chat are only for members an organizer has let in.</aside>
       <section className="card join-card" aria-labelledby="join-h">
         <h2 id="join-h">Ask to join</h2>
-        <p className="muted" style={{ margin: 0 }}>Make a free {site.name} account, then send your request. An organizer will look at it soon. Your email or number is never shown to other members.</p>
+        <p className="muted" style={{ margin: 0 }}>Make a free {site.name} account, then send your request. An organizer will look at it soon. {site.signIn?.phone ? 'Your email or number is never shown to other members.' : 'Your email is never shown to other members.'}</p>
         <a className="btn primary" href={`${app}/groups/${g.slug}`}>Ask to join {g.name}</a>
       </section>
       {g.website ? <p className="muted">The group&apos;s own site: <a href={g.website} rel="noopener">{g.website.replace(/^https:\/\//, '')}</a></p> : null}

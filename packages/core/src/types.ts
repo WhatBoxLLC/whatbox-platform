@@ -1075,8 +1075,9 @@ export interface PublicSite {
   googleTags?: { ga4Id?: string; adsId?: string; adsJoinLabel?: string; restricted: boolean };
   /** Present only when the owner turned the Meta Pixel on. restricted: sensitive/niche/adult site, PageView and Join-click Lead only. */
   metaPixel?: { pixelId: string; restricted: boolean };
-  /** Sign-in options besides the emailed code. Passkeys need server support (not in the preview). */
-  signIn?: { password: boolean; passkeys: boolean };
+  /** Sign-in options besides the emailed code. Passkeys need server support (not in the preview).
+   *  phone: text-message codes, offered only once an SMS number is set for the site. */
+  signIn?: { password: boolean; passkeys: boolean; phone?: boolean };
   /** The uploaded logo and icons. Files are at /v1/brand/<slug>/<file> on the API and /brand/<file> on the public site. */
   brand: PublicBrand;
 }

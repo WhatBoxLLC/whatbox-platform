@@ -2,6 +2,7 @@
 import { DevKeyProvider, SiteCrypto } from './crypto';
 import { MemoryControlRepo, MemorySiteRepo, type ControlSnapshot, type SiteSnapshot } from './memory-repo';
 import type { IdVerifier } from './id-check';
+import type { Site } from './types';
 import type { AiAdmin, Clock, IdTokenVerifier, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoChecker, PhotoStore, SecurityChange, TextChecker, Translator } from './repo';
 import type { LanguageDetector } from './language';
 import type { IpIntel } from './network-risk';
@@ -38,6 +39,7 @@ export async function createMemoryPlatform(opts: {
   passkeys?: PasskeyVerifier; // tests only: the preview has no passkeys
   passwords?: PasswordHasher;
   photos?: PhotoStore; // tests only; the preview keeps data URIs
+  canText?: (site: Site) => boolean; // tests only: whether a text-message number is set (the preview says yes)
   photoChecker?: PhotoChecker;
   textChecker?: TextChecker; // tests only: stands in for the WhatBox AI text check
   translator?: Translator; // "See translation": tests pass a fake; the preview uses previewTranslator
@@ -76,6 +78,7 @@ export async function createMemoryPlatform(opts: {
     async sendCode({ site, channel, target, code }) { sentCodes.push({ site: site.slug, channel, target, code }); },
     async sendSafetyNotice({ site, email, displayName }) { sentNotices.push({ site: site.slug, email, displayName }); },
     async sendSecurityNotice({ site, email, change }) { sentSecurity.push({ site: site.slug, email, change }); },
+    ...(opts.canText ? { canText: opts.canText } : {}),
   };
 
   const platform = new Platform({

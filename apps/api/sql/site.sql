@@ -336,3 +336,14 @@ CREATE TABLE IF NOT EXISTS ai_lessons (
   created_at  timestamptz NOT NULL,
   doc         jsonb NOT NULL
 );
+
+-- "See translation": each text translated once per language and reused. Erased with the member who wrote
+-- the text; translations older than 180 days are dropped by the clean-up job.
+CREATE TABLE IF NOT EXISTS translations (
+  id          text PRIMARY KEY,            -- tr_ + HMAC of the target language and text (site key)
+  member_id   text NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  at          timestamptz NOT NULL,
+  doc         jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS translations_at_idx ON translations (at);
+CREATE INDEX IF NOT EXISTS translations_member_idx ON translations (member_id);

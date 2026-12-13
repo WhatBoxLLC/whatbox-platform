@@ -19,6 +19,16 @@ function makeRequest(baseUrl: string, headers: () => Record<string, string>) {
   };
 }
 
+// A logo upload. The web passes a data: or blob: URI and keeps the original file (and its transparency);
+// native passes a file:// URI.
+async function logoForm(uri: string, clean: boolean) {
+  const fd = new FormData();
+  fd.append('clean', clean ? 'true' : 'false');
+  if (typeof document !== 'undefined') fd.append('file', await (await fetch(uri)).blob(), 'logo');
+  else fd.append('file', { uri, name: 'logo.png', type: 'image/png' } as unknown as Blob);
+  return fd;
+}
+
 // Server-sent events over XMLHttpRequest: works in browsers and React Native alike, and unlike
 // EventSource it can send the Authorization header. Reconnects with backoff until unsubscribed.
 function streamEvents(url: string, headers: () => Record<string, string>, onEvent: (ev: MemberEvent) => void): () => void {
@@ -144,6 +154,8 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     decideGroupRequest: (id, memberId, decision) => req('POST', g(id) + '/requests/' + encodeURIComponent(memberId), { decision }),
     groupRoster: (id) => req('GET', g(id) + '/roster'),
     removeGroupMember: (id, memberId) => req('DELETE', g(id) + '/roster/' + encodeURIComponent(memberId)),
+    updateGroupPage: (id, patch) => req('PATCH', g(id), patch),
+    setGroupLogo: async (id, uri, clean) => uri ? req('POST', g(id) + '/logo', await logoForm(uri, clean)) : req('DELETE', g(id) + '/logo'),
     setGroupModerator: (id, memberId, on) => req('POST', g(id) + '/roster/' + encodeURIComponent(memberId) + '/moderator', { on }),
     saveGroupEvent: (id, e) => req('PUT', g(id) + '/events', e),
     like: (id, on) => req(on ? 'POST' : 'DELETE', `/v1/members/${id}/like`),
@@ -151,10 +163,11 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     discover: () => req('GET', '/v1/discover'),
     block: (id, on) => req(on ? 'POST' : 'DELETE', `/v1/members/${id}/block`),
     report: (id, reason, about) => req('POST', `/v1/members/${id}/report`, { reason, ...about }),
+    translate: (ref) => req('POST', '/v1/translate', ref),
     activity: (kind) => req('GET', '/v1/activity/' + kind),
     subscribe: (onEvent) => {
       if (typeof XMLHttpRequest === 'undefined' || !token) return () => {};
-      return streamEvents(baseUrl.replace(/\/$/, '') + '/v1/events', () => ({
+      return streamEvents(baseUrl.replace(/\/$/, '') + '/v1/live', () => ({
         'X-Site': siteKey, 'X-Client-Platform': platform, ...(token ? { Authorization: 'Bearer ' + token } : {}),
       }), onEvent);
     },
@@ -182,13 +195,18 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     me: () => req('GET', '/v1/admin/me'),
     site: (id) => req('GET', s(id)),
     updateSite: (id, patch) => req('PATCH', s(id), patch),
+    setBrand: async (id, kind, uri, clean) => uri
+      ? req('POST', s(id) + '/brand/' + kind, await logoForm(uri, clean))
+      : req('DELETE', s(id) + '/brand/' + kind),
     saveField: (id, def) => req('PUT', s(id) + '/fields/' + def.key, def),
     deleteField: (id, key) => req('DELETE', s(id) + '/fields/' + key),
     stats: (id) => req('GET', s(id) + '/stats'),
     dashboard: (id, days) => req('GET', s(id) + '/dashboard?days=' + days),
     dashboardAll: (days) => req('GET', '/v1/admin/dashboard?days=' + days),
     dashboardDetail: (id, metric, from, to) => req('GET', s(id) + '/dashboard/detail?metric=' + metric + '&from=' + from + (to ? '&to=' + to : '')),
-    moderation: (id, status, o) => req('GET', s(id) + '/moderation?status=' + status + (o?.kind ? '&kind=' + encodeURIComponent(o.kind) : '') + (o?.confidence ? '&confidence=' + encodeURIComponent(o.confidence) : '')),
+    moderation: (id, status, o) => req('GET', s(id) + '/moderation?status=' + status + (o?.kind ? '&kind=' + encodeURIComponent(o.kind) : '') + (o?.confidence ? '&confidence=' + encodeURIComponent(o.confidence) : '') + (o?.level ? '&level=' + encodeURIComponent(o.level) : '') + (o?.type ? '&type=' + encodeURIComponent(o.type) : '')),
+    moderationLevels: (id) => req('GET', s(id) + '/moderation-levels'),
+    moderationCounts: (id) => req('GET', s(id) + '/moderation-counts'),
     riskBuckets: (id) => req('GET', s(id) + '/moderation-risk'),
     bulkRisk: (id, confidence, decision, expected) => req('POST', s(id) + '/moderation-risk', { confidence, decision, expected }),
     decide: (id, item, decision, text) => req('POST', s(id) + '/moderation/' + item, { decision, text }),
@@ -209,10 +227,14 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     memberProfile: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m)),
     setMemberStatus: (id, m, status, o) => req('PATCH', s(id) + '/members/' + m, { status, ...o }),
     memberConversations: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/conversations'),
+    memberLikes: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/likes'),
     memberConversation: (id, m, o) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/conversations/' + encodeURIComponent(o)),
+    translate: (id, ref) => req('POST', s(id) + '/translate', ref),
     setMemberTier: (id, m, tier) => req('PATCH', s(id) + '/members/' + m + '/tier', { tier }),
+    setMemberWatch: (id, m, w) => w ? req('PUT', s(id) + '/members/' + encodeURIComponent(m) + '/watch', w) : req('DELETE', s(id) + '/members/' + encodeURIComponent(m) + '/watch'),
     memberIdCheck: (id, m, action) => req('POST', s(id) + '/members/' + m + '/id-check', { action }),
     updateMemberBasics: (id, m, p) => req('PATCH', s(id) + '/members/' + encodeURIComponent(m) + '/basics', p),
+    updateMemberAbout: (id, m, c) => req('PATCH', s(id) + '/members/' + encodeURIComponent(m) + '/about', c),
     audit: (siteId) => req('GET', '/v1/admin/audit' + (siteId ? '?site=' + encodeURIComponent(siteId) : '')),
     platform: (month) => req('GET', '/v1/admin/platform' + (month ? '?month=' + encodeURIComponent(month) : '')),
     createSite: (input) => req('POST', '/v1/admin/platform/sites', input),
@@ -237,7 +259,12 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     groups: (id) => req('GET', s(id) + '/groups'),
     saveGroup: (id, grp) => req('PUT', s(id) + '/groups', grp),
     deleteGroup: (id, gid) => req('DELETE', s(id) + '/groups/' + encodeURIComponent(gid)),
+    setGroupLogo: async (id, gid, uri, clean) => uri
+      ? req('POST', s(id) + '/groups/' + encodeURIComponent(gid) + '/logo', await logoForm(uri, clean))
+      : req('DELETE', s(id) + '/groups/' + encodeURIComponent(gid) + '/logo'),
     groupMembers: (id, gid) => req('GET', s(id) + '/groups/' + encodeURIComponent(gid) + '/members'),
+    groupPosts: (id, gid) => req('GET', s(id) + '/groups/' + encodeURIComponent(gid) + '/posts'),
+    removeGroupPost: (id, gid, pid) => req('DELETE', s(id) + '/groups/' + encodeURIComponent(gid) + '/posts/' + encodeURIComponent(pid)),
     setGroupRole: (id, gid, memberId, role) => req('PUT', s(id) + '/groups/' + encodeURIComponent(gid) + '/members/' + encodeURIComponent(memberId), { role }),
   };
 }

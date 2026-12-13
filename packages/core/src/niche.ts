@@ -94,7 +94,7 @@ export function outsideNiche(site: Site, m: Pick<Member, 'fields'>): boolean {
 
 export interface NicheFlag {
   /** Stable code, so the same concern isn't raised twice. */
-  code: 'stature_short' | 'stature_tall' | 'stature_mixed' | 'disability_mixed' | 'disability_all' | 'couple_third' | 'fetish' | 'ai_gawker' | 'group_chat_contact' | 'group_chat_scam' | 'id_age' | 'id_reuse' | 'taught';
+  code: 'stature_short' | 'stature_tall' | 'stature_borderline' | 'stature_mixed' | 'disability_mixed' | 'disability_all' | 'couple_third' | 'fetish' | 'ai_gawker' | 'group_chat_contact' | 'group_chat_scam' | 'id_age' | 'id_reuse' | 'taught';
   reason: string;
   signals: string[];
 }
@@ -110,6 +110,9 @@ export const STATURE_LIMITS = {
   littleMin: { woman: 157, man: 163, other: 160 },
   /** Says short stature (no dwarfism), but at least: women 5'5", men 5'9", everyone else 5'7". */
   shortMin: { woman: 165, man: 175, other: 170 },
+  /** The medical cutoff for adult dwarfism, the same for men and women (4' 10"). Little people a little above it, and
+   *  "average height" members at or below it, are a low-risk second look (Jeff, Dec 5 2026). */
+  dwarfismMax: 147,
 };
 const forGender = (g: Gender, t: { woman: number; man: number; other: number }) => (isWomanish(g) ? t.woman : isManish(g) ? t.man : t.other);
 
@@ -128,8 +131,14 @@ export function profileFlags(site: Site, m: Pick<Member, 'fields' | 'gender'>): 
     if (stature === 'Average height' && h !== undefined && h <= STATURE_LIMITS.averageMax) {
       out.push({ code: 'stature_short', reason: 'Says average height, but is very short', signals: facts });
     }
-    if ((stature === 'Little person' || (namesType && stature !== 'Average height')) && h !== undefined && h >= forGender(m.gender, STATURE_LIMITS.littleMin)) {
+    if (stature === 'Average height' && h !== undefined && h > STATURE_LIMITS.averageMax && h <= STATURE_LIMITS.dwarfismMax) {
+      out.push({ code: 'stature_borderline', reason: 'Says average height, but is within the medical range for dwarfism (4′ 10″ or shorter)', signals: facts });
+    }
+    const little = stature === 'Little person' || (namesType && stature !== 'Average height');
+    if (little && h !== undefined && h >= forGender(m.gender, STATURE_LIMITS.littleMin)) {
       out.push({ code: 'stature_tall', reason: 'Says little person, but height is average', signals: facts });
+    } else if (little && h !== undefined && h > STATURE_LIMITS.dwarfismMax) {
+      out.push({ code: 'stature_borderline', reason: 'Says little person, but is a little taller than the medical cutoff for dwarfism (4′ 10″, 147 cm)', signals: facts });
     } else if (stature === 'Short stature' && h !== undefined && h >= forGender(m.gender, STATURE_LIMITS.shortMin)) {
       out.push({ code: 'stature_tall', reason: 'Says short stature, but height is average', signals: facts });
     }
@@ -153,7 +162,7 @@ export function profileFlags(site: Site, m: Pick<Member, 'fields' | 'gender'>): 
 /** Picking this many categories (of 12) looks like ticking every box, a pattern Jeff saw from gawkers on the old site. */
 export const DISABILITY_ALL_MIN = 8;
 
-const GENDER_LABEL: Record<string, string> = { woman: 'Woman', man: 'Man', nonbinary: 'Non-Binary', trans_mtf: 'Trans M2F', trans_ftm: 'Trans F2M' };
+export const GENDER_LABEL: Record<string, string> = { woman: 'Woman', man: 'Man', nonbinary: 'Non-Binary', trans_mtf: 'Trans M2F', trans_ftm: 'Trans F2M' };
 
 // Wording. Written to catch the obvious cases; an admin reviews every hit, so a false positive costs a click.
 const PARTNER = '(?:wife|husband|hubby|partner|girlfriend|boyfriend|gf|bf|fianc[eé]e?)';
@@ -255,7 +264,7 @@ export const AUTO_STATURE_LIMITS = {
 };
 
 export interface NicheAutoSuspend {
-  code: 'slur' | 'stature_far' | 'devotee';
+  code: 'slur' | 'stature_far' | 'devotee' | 'too_tall';
   /** Shown to admins on the member and in the audit log. */
   text: string;
   signals: string[];
@@ -304,7 +313,12 @@ export function autoSuspendReasons(site: Site, m: Pick<Member, 'fields' | 'gende
     const stature = typeof m.fields.stature === 'string' ? m.fields.stature : undefined;
     const type = typeof m.fields.dwarfism_type === 'string' ? m.fields.dwarfism_type : undefined;
     const namesType = !!type && !NOT_A_TYPE.has(type);
-    if (h !== undefined) {
+    if (h !== undefined && Math.round(h / 2.54) >= TALL_MIN_INCHES) {
+      // Jeff (Dec 12 2026): DateALittle is for little people and short-statured people while it grows. Members
+      // 5'10" or taller can join, but are suspended at once, so the account (and its email) stays known and blocked.
+      out.push({ code: 'too_tall', text: `Suspended automatically: height ${formatHeight(h, 'imperial')} is 5'10" or taller. DateALittle is for little people and short-statured people.`,
+        signals: [`Height: ${formatHeight(h, 'imperial')} (${h} cm)`, `Stature: ${stature ?? 'not answered'}`, `Gender: ${GENDER_LABEL[m.gender] ?? m.gender}`] });
+    } else if (h !== undefined) {
       const ht = `${formatHeight(h, 'imperial')} (${h} cm)`;
       const facts = [`Stature: ${stature ?? 'not answered'}`, ...(type ? [`Type of dwarfism: ${type}`] : []), `Height: ${ht}`, `Gender: ${GENDER_LABEL[m.gender] ?? m.gender}`];
       if ((stature === 'Little person' || (namesType && stature !== 'Average height')) && h >= AUTO_STATURE_LIMITS.littleMin) {
@@ -321,3 +335,63 @@ export function autoSuspendReasons(site: Site, m: Pick<Member, 'fields' | 'gende
 
 /** Stable key for a set of hard-rule hits, so a reinstate holds until the profile says something new. */
 export const autoSuspendKey = (hits: NicheAutoSuspend[]) => hits.flatMap((h) => [h.code, ...h.signals]).sort().join('|');
+
+// ---------------- Inactive clean-up exception (Dec 2026) ----------------
+
+/** Jeff (Dec 6 2026): the inactive clean-up on DateALittle keeps members who state dwarfism or short stature AND are 5'6" or shorter. */
+export const INACTIVE_KEEP_MAX_INCHES = 66;
+
+const NOT_A_DISABILITY = new Set<string>(['No disability', 'Prefer not to say']);
+
+/** How an HFriends member answered "About my disability", for the inactive clean-up. Gawker patterns as in profileFlags. */
+export function disabilityPick(m: Pick<Member, 'fields'>): 'specific' | 'gawker_all' | 'gawker_mixed' | 'no_disability' | 'prefer_not' | 'nothing' {
+  const a = m.fields.accessibility;
+  const v = Array.isArray(a) ? (a as string[]) : typeof a === 'string' ? [a] : [];
+  const real = v.filter((c) => !NOT_A_DISABILITY.has(c));
+  if (!v.length) return 'nothing';
+  if (v.includes('No disability') && real.length) return 'gawker_mixed';
+  if (real.length >= DISABILITY_ALL_MIN) return 'gawker_all';
+  if (real.length) return 'specific';
+  return v.includes('No disability') ? 'no_disability' : 'prefer_not';
+}
+
+/**
+ * Whether an inactive member is kept by the niche exception.
+ * DateALittle: 'short' when they say little person or short stature, or name a type of dwarfism, and the height shows
+ * as 5'6" or less; 'short_no_height' when they say so but gave no height.
+ * HFriends (Jeff, Dec 6 2026): 'disability' when they select a specific disability (disabilityPick 'specific'); the
+ * gawker patterns (8+ boxes, or "No disability" plus others), "Prefer not to say" and nothing selected are not kept. Otherwise null; other sites have no exception.
+ */
+export function inactiveKeep(site: Site, m: Pick<Member, 'fields'>, maxInches = INACTIVE_KEEP_MAX_INCHES): 'short' | 'short_no_height' | 'disability' | null {
+  const kind = site.settings.niche?.kind;
+  if (kind === 'disability') return disabilityPick(m) === 'specific' ? 'disability' : null;
+  if (kind !== 'dwarfism') return null;
+  const stature = typeof m.fields.stature === 'string' ? m.fields.stature : undefined;
+  const type = typeof m.fields.dwarfism_type === 'string' ? m.fields.dwarfism_type : undefined;
+  const says = stature === 'Little person' || stature === 'Short stature' || (!!type && !NOT_A_TYPE.has(type));
+  if (!says) return null;
+  const h = typeof m.fields.height === 'number' && m.fields.height > 0 ? m.fields.height : undefined;
+  if (h === undefined) return 'short_no_height';
+  return Math.round(h / 2.54) <= maxInches ? 'short' : null;
+}
+
+// ---------------- Tall members clean-up (Dec 2026) ----------------
+
+/** Jeff (Dec 12 2026): DateALittle only. Members whose height shows as 5'10" or taller come off the site, so it really
+ *  caters to little people and short-statured people while it grows. Height shows rounded to the inch (cmToFeetInches). */
+export const TALL_MIN_INCHES = 70;
+
+/** Height in whole inches as the profile shows it, or undefined when none was given. */
+export function shownInches(cm: unknown): number | undefined {
+  return typeof cm === 'number' && cm > 0 ? Math.round(cm / 2.54) : undefined;
+}
+
+const LP_WORDS = /\b(?:little (?:people|person|ladies|lady|guys?|men|women)|LPs?|dwarf(?:s|ism)?|achondroplasia|short[- ]stature|midgets?)\b/i;
+const CLOSE_WORDS = /\b(?:my|our) (?:late |ex[- ]?)?(?:wife|husband|hubby|partner|girlfriend|boyfriend|fianc[eé]e?|spouse|son|daughter|kids?|child(?:ren)?|mom|mother|dad|father|brother|sister|sibling|nephew|niece|grand(?:son|daughter|kids?|children))\b/i;
+
+/** What a tall member's About me says about little people: 'close' when it also names a partner or family member
+ *  (maybe the partner or parent of someone with dwarfism), 'mentions' otherwise, null when it says nothing. */
+export function lpMention(about: unknown): 'close' | 'mentions' | null {
+  if (typeof about !== 'string' || !LP_WORDS.test(about)) return null;
+  return CLOSE_WORDS.test(about) ? 'close' : 'mentions';
+}

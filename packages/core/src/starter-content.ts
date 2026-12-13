@@ -8,9 +8,11 @@ import { afterhArticles } from './articles/afterh';
 import { afterhDatingArticles } from './articles/afterh-dating';
 import { afterhHealthArticles } from './articles/afterh-health';
 import { afterhLocalPages } from './articles/afterh-local';
-import { afterhHomeAndFaq, afterhLandingPages, afterhLegacyHomeAndFaq } from './articles/afterh-landing';
+import { afterhHomeAndFaq, afterhHomeAndFaqV1, afterhLandingPages, afterhLegacyHomeAndFaq } from './articles/afterh-landing';
 import { hfriendsArticles } from './articles/hfriends';
+import { hfriendsLocalPages } from './articles/hfriends-local';
 import { datealittleArticles } from './articles/datealittle';
+import { datealittleLocalPages } from './articles/datealittle-local';
 import { swingandscoreArticles } from './articles/swingandscore';
 import { player2datingArticles } from './articles/player2dating';
 
@@ -296,6 +298,7 @@ function hfriends(site: Site): Draft[] {
     },
     scamGuide(n),
     ...hfriendsArticles(site),
+    ...hfriendsLocalPages(site),
   ];
 }
 
@@ -400,6 +403,7 @@ function datealittle(site: Site): Draft[] {
     },
     scamGuide(n),
     ...datealittleArticles(site),
+    ...datealittleLocalPages(site),
   ];
 }
 
@@ -634,7 +638,7 @@ export async function addPolicyNotices(
  */
 function previousStarterVersions(site: Site): Map<string, Draft[]> {
   const out = new Map<string, Draft[]>();
-  const old = site.slug === 'afterh' ? afterhLegacyHomeAndFaq(site) : [];
+  const old = site.slug === 'afterh' ? [...afterhLegacyHomeAndFaq(site), ...afterhHomeAndFaqV1(site)] : [];
   for (const d of old) out.set(d.slug, [...(out.get(d.slug) ?? []), d]);
   return out;
 }

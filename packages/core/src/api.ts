@@ -4,14 +4,16 @@
 import { RuleError } from './rules';
 import type { AccessRow, AdminLessons, AiLessonView, LessonPatch, LessonScan, Platform, ProfilePatch, TeachInput } from './services';
 import type { LessonPattern } from './teach';
+import type { ModerationCounts } from './moderation-level';
 import type { RenderedMail } from './mail';
 import type { SecurityInfo, SignInOptions } from './signin';
+import type { BrandKind } from './types';
 import type { OwnerAccount,
-  ActivityKind, ActivityList, AdminConversationRow, AdminMemberProfile, AdminMemberRow, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
+  ActivityKind, ActivityList, AdminConversationRow, AdminLikeRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, MemberWatch, WatchReason, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
   Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, MemberHome, NewsItem, NewsPost, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard, KpiDetail, KpiMetric,
-  AiCallerPatch, AiCallerRow, AiOverview,
-  AdminGroupRow, Group, GroupChat, GroupJoinRequest, GroupMembership, GroupRole, GroupRosterRow, GroupSummary, GroupView,
+  AiCallerPatch, AiCallerRow, AiOverview, TranslateRef, Translation,
+  AdminGroupRow, Group, GroupChat, GroupPagePatch, AdminGroupPost, GroupJoinRequest, GroupMembership, GroupRole, GroupRosterRow, GroupSummary, GroupView,
 } from './types';
 
 export class ApiError extends Error {
@@ -99,6 +101,9 @@ export interface MemberApi {
   groupRoster(id: string): Promise<GroupRosterRow[]>;
   removeGroupMember(id: string, memberId: string): Promise<GroupRosterRow[]>;
   setGroupModerator(id: string, memberId: string, on: boolean): Promise<GroupRosterRow[]>;
+  updateGroupPage(id: string, patch: GroupPagePatch): Promise<GroupView>;
+  /** Organizer: upload a logo (a data:, blob: or file:// URI), or null to remove it. clean clears a plain background. */
+  setGroupLogo(id: string, uri: string | null, clean: boolean): Promise<GroupView>;
   saveGroupEvent(id: string, e: Partial<SiteEvent>): Promise<GroupView>;
   like(id: string, on: boolean): Promise<{ liked: boolean; mutual: boolean; vip: boolean }>;
   pass(id: string): Promise<{ ok: boolean }>;
@@ -106,6 +111,8 @@ export interface MemberApi {
   block(id: string, on: boolean): Promise<{ blocked: boolean }>;
   /** Report a member, or one message they sent you, or one of their photos. */
   report(id: string, reason: string, about?: { messageId?: string; photoId?: string }): Promise<{ ok: boolean }>;
+  /** "See translation": a profile's About me / answer, or a message, in my main language. Changes nothing stored. */
+  translate(ref: TranslateRef): Promise<Translation>;
   activity(kind: ActivityKind): Promise<ActivityList>;
   // Live updates while the app is open. Returns an unsubscribe function.
   subscribe(onEvent: (ev: MemberEvent) => void): () => void;
@@ -130,6 +137,8 @@ export interface AdminApi {
   me(): Promise<{ admin: { id: string; email: string; name: string; role: 'platform' | 'owner'; accountName?: string }; sites: AdminSiteSummary[] }>;
   site(siteId: string): Promise<Site>;
   updateSite(siteId: string, patch: SitePatch): Promise<Site>;
+  /** Upload the site's logo, app icon or tab icon (a data:, blob: or file:// URI), or null to remove it. clean clears a plain background. */
+  setBrand(siteId: string, kind: BrandKind, uri: string | null, clean: boolean): Promise<Site>;
   saveField(siteId: string, def: ProfileFieldDef): Promise<Site>;
   deleteField(siteId: string, key: string): Promise<Site>;
   stats(siteId: string): Promise<SiteStats>;
@@ -139,7 +148,11 @@ export interface AdminApi {
   dashboardAll(days: number): Promise<NetworkDashboard>;
   /** The rows behind one number: one day (from) or a range (from..to), one site. */
   dashboardDetail(siteId: string, metric: KpiMetric, from: string, to?: string): Promise<KpiDetail>;
-  moderation(siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts?: { kind?: string; confidence?: string }): Promise<ModerationView[]>;
+  moderation(siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts?: { kind?: string; confidence?: string; level?: string; type?: string }): Promise<ModerationView[]>;
+  /** Waiting items of every kind by risk level. */
+  moderationLevels(siteId: string): Promise<Record<'high' | 'medium' | 'low', number>>;
+  /** Waiting items by risk level ('all' too) and type: photos, profiles, messages, other. */
+  moderationCounts(siteId: string): Promise<ModerationCounts>;
   /** Waiting possible-scammer items by confidence. */
   riskBuckets(siteId: string): Promise<Record<'high' | 'medium' | 'low' | 'unsorted', number>>;
   /** Looks fine (approve) or suspend (reject) every waiting possible-scammer item in one bucket. expected = the count the admin saw. */
@@ -155,7 +168,7 @@ export interface AdminApi {
   deleteLesson(siteId: string, id: string): Promise<{ ok: boolean }>;
   /** Members whose username or About me has these words now. apply (saved lessons only) puts them up for review. */
   scanLesson(siteId: string, input: { id?: string; pattern?: LessonPattern; apply?: boolean }): Promise<LessonScan>;
-  members(siteId: string, opts: { search?: string; page?: number; status?: MemberStatus }): Promise<{ total: number; page: number; rows: AdminMemberRow[] }>;
+  members(siteId: string, opts: { search?: string; page?: number; status?: AdminMemberFilter }): Promise<{ total: number; page: number; rows: AdminMemberRow[]; comeback?: ImportedComeback; watched?: number }>;
   // Announcement emails (e.g. the relaunch note)
   campaigns(siteId: string): Promise<CampaignView[]>;
   saveCampaign(siteId: string, c: Partial<Campaign>): Promise<CampaignView>;
@@ -167,12 +180,20 @@ export interface AdminApi {
   setMemberStatus(siteId: string, memberId: string, status: MemberStatus, opts?: { reason?: SuspendReason; notifyContacts?: boolean }): Promise<SuspendResult>;
   /** Read-only safety review of a member's messages. Every call is written to the audit log. */
   memberConversations(siteId: string, memberId: string): Promise<AdminConversationRow[]>;
+  /** Everyone the member liked, newest first. Written to the audit log. */
+  memberLikes(siteId: string, memberId: string): Promise<AdminLikeRow[]>;
   memberConversation(siteId: string, memberId: string, otherId: string): Promise<AdminMessageRow[]>;
+  /** "See translation" in the admin's profile and message views (into English). */
+  translate(siteId: string, ref: TranslateRef): Promise<Translation>;
   setMemberTier(siteId: string, memberId: string, tier: Tier): Promise<{ ok: boolean }>;
+  /** Watch an account (gut feeling it's fake), update the reason/note, or stop watching (null). Admins only; the member sees nothing. */
+  setMemberWatch(siteId: string, memberId: string, watch: { reason: WatchReason; note?: string } | null): Promise<{ ok: boolean; watch?: MemberWatch }>;
   /** ID badge: allow one more check, take the badge away, or give it back. */
   memberIdCheck(siteId: string, memberId: string, action: 'allow_retry' | 'revoke' | 'restore'): Promise<{ ok: boolean }>;
   /** Members can't change their display name or birth year once set; admins can. */
   updateMemberBasics(siteId: string, memberId: string, patch: { displayName?: string; birthYear?: number }): Promise<{ ok: boolean }>;
+  /** Fix About me from the member's profile: remove only the contact details, or save corrected text. */
+  updateMemberAbout(siteId: string, memberId: string, change: { redact: true } | { text: string }): Promise<{ ok: boolean; about: string; closed: number }>;
   pages(siteId: string): Promise<ContentPage[]>;
   savePage(siteId: string, page: ContentPage): Promise<ContentPage[]>;
   deletePage(siteId: string, slug: string): Promise<ContentPage[]>;
@@ -185,8 +206,11 @@ export interface AdminApi {
   groups(siteId: string): Promise<AdminGroupRow[]>;
   saveGroup(siteId: string, g: Partial<Group>): Promise<AdminGroupRow[]>;
   deleteGroup(siteId: string, id: string): Promise<AdminGroupRow[]>;
+  setGroupLogo(siteId: string, groupId: string, uri: string | null, clean: boolean): Promise<AdminGroupRow[]>;
   groupMembers(siteId: string, groupId: string): Promise<AdminGroupMember[]>;
   setGroupRole(siteId: string, groupId: string, memberId: string, role: GroupRole | null): Promise<AdminGroupMember[]>;
+  groupPosts(siteId: string, groupId: string): Promise<AdminGroupPost[]>;
+  removeGroupPost(siteId: string, groupId: string, postId: string): Promise<AdminGroupPost[]>;
 
   audit(siteId?: string): Promise<AuditEntry[]>;
 
@@ -281,12 +305,19 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     groupRoster: (id) => wrap(async () => platform.groupRoster(await ctx(), id)),
     removeGroupMember: (id, memberId) => wrap(async () => platform.removeGroupMember(await ctx(), id, memberId)),
     setGroupModerator: (id, memberId, on) => wrap(async () => platform.setGroupModerator(await ctx(), id, memberId, on)),
+    updateGroupPage: (id, patch) => wrap(async () => platform.updateGroupPage(await ctx(), id, patch)),
+    // The preview has no image processing or storage; removing works, uploading needs the real API.
+    setGroupLogo: (id, uri) => wrap(async () => {
+      if (uri) throw new RuleError('no_storage', 'Logos can be uploaded on the live site.', 400);
+      return platform.setGroupLogo(await ctx(), id, null);
+    }),
     saveGroupEvent: (id, e) => wrap(async () => platform.saveGroupEvent(await ctx(), id, e)),
     like: (id, on) => wrap(async () => platform.like(await ctx(), id, on)),
     pass: (id) => wrap(async () => platform.pass(await ctx(), id)),
     discover: () => wrap(async () => platform.discover(await ctx())),
     block: (id, on) => wrap(async () => platform.block(await ctx(), id, on)),
     report: (id, r, about) => wrap(async () => platform.report(await ctx(), id, r, about)),
+    translate: (ref) => wrap(async () => platform.translate(await ctx(), ref)),
     activity: (k) => wrap(async () => platform.activity(await ctx(), k)),
     favorite: (id, on) => wrap(async () => platform.favorite(await ctx(), id, on)),
     subscribe: (onEvent) => {
@@ -325,6 +356,10 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     }),
     site: (s) => wrap(async () => platform.adminSite(await admin(), s)),
     updateSite: (s, p) => wrap(async () => platform.adminUpdateSite(await admin(), s, p)),
+    setBrand: (s, kind, uri) => wrap(async () => {
+      if (uri) throw new RuleError('no_storage', 'Logos can be uploaded on the live site.', 400);
+      return platform.adminSetBrand(await admin(), s, kind, null);
+    }),
     saveField: (s, d) => wrap(async () => platform.adminSaveField(await admin(), s, d)),
     deleteField: (s, k) => wrap(async () => platform.adminDeleteField(await admin(), s, k)),
     stats: (s) => wrap(async () => platform.adminStats(await admin(), s)),
@@ -333,6 +368,8 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     dashboardDetail: (s, m, f, t) => wrap(async () => platform.adminKpiDetail(await admin(), s, m, f, t)),
     moderation: (s, st, o) => wrap(async () => platform.adminModeration(await admin(), s, st, o)),
     riskBuckets: (s) => wrap(async () => platform.adminRiskBuckets(await admin(), s)),
+    moderationLevels: (s) => wrap(async () => platform.adminModerationLevels(await admin(), s)),
+    moderationCounts: (s) => wrap(async () => platform.adminModerationCounts(await admin(), s)),
     bulkRisk: (s, c, d, n) => wrap(async () => platform.adminBulkRisk(await admin(), s, c, d, n)),
     decide: (s, i, d, text) => wrap(async () => platform.adminDecide(await admin(), s, i, d, text)),
     recheckModeration: (s) => wrap(async () => platform.adminRecheckModeration(await admin(), s)),
@@ -352,10 +389,14 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     pauseCampaign: (s, id) => wrap(async () => platform.adminCampaignPause(await admin(), s, id)),
     setMemberStatus: (s, m, st, o) => wrap(async () => platform.adminSetMemberStatus(await admin(), s, m, st, o)),
     memberConversations: (s, m) => wrap(async () => platform.adminMemberConversations(await admin(), s, m)),
+    memberLikes: (s, m) => wrap(async () => platform.adminMemberLikes(await admin(), s, m)),
     memberConversation: (s, m, o) => wrap(async () => platform.adminMemberConversation(await admin(), s, m, o)),
+    translate: (s, ref) => wrap(async () => platform.adminTranslate(await admin(), s, ref)),
     setMemberTier: (s, m, t) => wrap(async () => platform.adminSetMemberTier(await admin(), s, m, t)),
+    setMemberWatch: (s, m, w) => wrap(async () => platform.adminSetWatch(await admin(), s, m, w)),
     memberIdCheck: (s, m, a) => wrap(async () => platform.adminIdCheckAction(await admin(), s, m, a)),
     updateMemberBasics: (s, m, p) => wrap(async () => platform.adminUpdateMemberBasics(await admin(), s, m, p)),
+    updateMemberAbout: (s, m, c) => wrap(async () => platform.adminUpdateMemberAbout(await admin(), s, m, c)),
     audit: (siteId) => wrap(async () => platform.adminAudit(await admin(), siteId)),
     platform: (month) => wrap(async () => platform.platformOverview(await admin(), month)),
     createSite: (input) => wrap(async () => platform.platformCreateSite(await admin(), input)),
@@ -380,7 +421,13 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     groups: (s) => wrap(async () => platform.adminGroups(await admin(), s)),
     saveGroup: (s, g) => wrap(async () => platform.adminSaveGroup(await admin(), s, g)),
     deleteGroup: (s, id) => wrap(async () => platform.adminDeleteGroup(await admin(), s, id)),
+    setGroupLogo: (s, id, uri) => wrap(async () => {
+      if (uri) throw new RuleError('no_storage', 'Logos can be uploaded on the live site.', 400);
+      return platform.adminSetGroupLogo(await admin(), s, id, null);
+    }),
     groupMembers: (s, g) => wrap(async () => platform.adminGroupMembers(await admin(), s, g)),
     setGroupRole: (s, g, m, role) => wrap(async () => platform.adminSetGroupRole(await admin(), s, g, m, role)),
+    groupPosts: (s, g) => wrap(async () => platform.adminGroupPosts(await admin(), s, g)),
+    removeGroupPost: (s, g, p) => wrap(async () => platform.adminRemoveGroupPost(await admin(), s, g, p)),
   };
 }

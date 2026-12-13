@@ -104,7 +104,7 @@ export default async function ContentPage({ params }: Props) {
       {isLanding ? (
         <section className="card join-card" aria-labelledby="join-h">
           <h2 id="join-h">Join {site.name} free</h2>
-          <p className="muted" style={{ margin: 0 }}>Verify with a one-time code and make your profile in about two minutes. Your email or number is never shown to other members.</p>
+          <p className="muted" style={{ margin: 0 }}>Verify with a one-time code and make your profile in about two minutes. {site.signIn?.phone ? 'Your email or number is never shown to other members.' : 'Your email is never shown to other members.'}</p>
           <a className="btn primary" href={`${app}/join`}>Join free</a>
         </section>
       ) : null}

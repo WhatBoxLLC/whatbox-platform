@@ -46,7 +46,7 @@ async function member(mp: Awaited<ReturnType<typeof createMemoryPlatform>>, slug
   const api = createLocalMemberApi(mp.platform, slug, 'web');
   const st = await api.startVerification('email', email);
   api.setToken((await api.verify(st.challengeId, st.devCode!)).token);
-  await api.updateMe({ displayName: name, birthYear: 1990, gender: 'man', seeking: ['woman'], postal: '80202', about, fields: slug === 'afterh' ? { hsv_status: ['HSV-2'] } : {} });
+  await api.updateMe({ displayName: name, birthYear: 1990, gender: 'man', seeking: ['woman'], postal: '80202', ...(about ? { about } : {}), fields: slug === 'afterh' ? { hsv_status: ['HSV-2'] } : {} });
   return { api, id: (await api.me()).member.id };
 }
 
@@ -58,9 +58,9 @@ test('admin teaches a missed username and phrase: review, new profiles, messages
   const slug = sites[0].slug;
   const other = sites.find((s) => s.id !== site)!;
 
-  const bad = await member(mp, slug, 'bad@example.com', '7in19YO', 'Fun guy');
+  const bad = await member(mp, slug, 'bad@example.com', '7in19YO', 'Fun guy who loves the outdoors.');
   const twin = await member(mp, slug, 'twin@example.com', '8in22yo');
-  const fine = await member(mp, slug, 'fine@example.com', 'Mike', 'Hiking and coffee');
+  const fine = await member(mp, slug, 'fine@example.com', 'Mike', 'Hiking and coffee most weekends.');
 
   // the username lesson: the reported member goes up for review, and the scan finds the look-alike
   const r = await admin.teach(site, { where: 'name', memberId: bad.id, issues: ['sexual'], note: 'Coded: inches and age. Never a real name.', pattern: { text: '7in19YO', mode: 'shape' } });
@@ -93,7 +93,7 @@ test('admin teaches a missed username and phrase: review, new profiles, messages
 
   // turned off: no longer used
   await admin.updateLesson(site, lesson.id, { active: false });
-  const later = await member(mp, slug, 'later@example.com', 'Ann', 'dtf');
+  const later = await member(mp, slug, 'later@example.com', 'Ann', 'Looking for someone dtf tonight');
   assert.equal((await review(later.id)).length, 0);
 
   // lessons stay on their site

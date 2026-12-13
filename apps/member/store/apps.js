@@ -6,16 +6,19 @@ module.exports = {
     name: 'AfterH',
     bundleId: 'com.whatbox.afterh',
     ground: '#F6F3EE', accent: '#22655F', second: '#D98A5F',
+    iconBackground: '#FFFFFF', // behind afterh/mark.png (A + H in the circle, Dec 12 2026)
   },
   hfriends: {
     name: 'HFriends',
     bundleId: 'com.whatbox.hfriends',
     ground: '#F2F6FA', accent: '#2F5D8A', second: '#E0B23C',
+    iconBackground: '#FFFFFF', // behind hfriends/mark.png (H in a blue and gold ring, Dec 13 2026)
   },
   datealittle: {
     name: 'DateALittle',
     bundleId: 'com.whatbox.datealittle',
     ground: '#FBF5F8', accent: '#7A4E8C', second: '#3E9C8C',
+    iconBackground: '#FFFFFF', // behind datealittle/mark.png (heart in a D, Dec 13 2026)
   },
   player2dating: {
     name: 'Player2Dating',

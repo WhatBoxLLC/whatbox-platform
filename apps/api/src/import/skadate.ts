@@ -112,7 +112,7 @@ export async function extractSkadate(url: string, outDir: string, opts: { photos
         location: place,
         about: joinAbout([d.get(Q.aboutMe)?.t ?? '', d.get(Q.ownWords)?.t ?? ''], d.get(Q.meet)?.t),
         fields,
-        createdAt: isoDate(u.joinStamp) ?? info.extractedAt,
+        createdAt: isoDate(u.joinStamp) ?? isoDate(u.activityStamp) ?? new Date(0).toISOString(), // never the import day
         lastActiveAt: isoDate(u.activityStamp) ?? isoDate(u.joinStamp) ?? info.extractedAt,
         flags,
         photos: [],

@@ -1,4 +1,4 @@
-// Events the site runs: upcoming first (featured on top), or past ones. Members only.
+// Events planned by members and local groups (not run by the site): upcoming first (featured on top), or past ones. Members only.
 import type { EventView } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -18,7 +18,7 @@ export default function Events() {
       <View style={{ maxWidth: 900, width: '100%', alignSelf: 'center', paddingHorizontal: 20, paddingTop: 24, gap: 18 }}>
         <View style={{ gap: 4 }}>
           <H size={30}>Events</H>
-          <Txt sub>Gatherings run by {site.name}. Only members can see these.</Txt>
+          <Txt sub>{`Get-togethers planned by members and local groups, not by ${site.name}. Only members can see them.`}</Txt>
         </View>
         <EventsGroupsSwitch value="events" />
         <Segmented value={when} onChange={setWhen} options={[{ value: 'upcoming', label: 'Upcoming' }, { value: 'past', label: 'Past' }]} />
@@ -48,7 +48,7 @@ function EventRow({ e }: { e: EventView }) {
               {cancelled ? <Badge label="Cancelled" tone="alert" /> : null}
               {e.featured && !cancelled ? <Badge label="Featured" /> : null}
               {e.groupName ? <Badge label={e.groupName} /> : null}
-              {e.myRsvp === 'going' ? <Badge label="You're going" tone="online" /> : e.myRsvp === 'interested' ? <Badge label="Interested" /> : null}
+              {e.myRsvp === 'going' ? <Badge label="You're going" tone="online" /> : e.myRsvp === 'interested' ? <Badge label="Interested" /> : e.myRsvp === 'cant' ? <Badge label="Can't go" tone="dark" /> : null}
             </View>
             <H size={19} level={2}>{e.title}</H>
             <Txt sub size={14}>{eventWhen(e)}</Txt>

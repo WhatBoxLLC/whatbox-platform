@@ -1,15 +1,18 @@
-import { agesLabel, ApiError, type CoupleMix, DEFAULT_NOTIFY, DEFAULT_STRICT, GENDERS, placeLabel, type NotifyPrefs, type AccessRow, type Gender, type Member, type HiddenPrefs, type StrictPrefs } from '@whatbox/core';
+import { agesLabel, ApiError, type CoupleMix, DEFAULT_NOTIFY, DEFAULT_STRICT, GENDERS, placeLabel, type NotifyPrefs, type AccessRow, type Gender, type GroupSummary, type Member, type HiddenPrefs, type StrictPrefs } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useBilling } from '../../lib/billing';
 import { useSession } from '../../lib/session';
+import { usDate } from '../../lib/dates';
 import { FieldsEditor } from '../../ui/FieldsEditor';
 import { CoupleBasics, CoupleFields, partnerDraft, partnerPatch, SeekingBoth, type PartnerDraft } from '../../ui/CoupleEditor';
 import { Avatar, Badge, Btn, Card, ChipPicker, ErrorText, Field, H, Notice, relTime, Segmented, Toggle, Txt, useTheme } from '../../ui/kit';
 import { LocationPicker, type PickedLocation } from '../../ui/LocationPicker';
+import { AboutField, ABOUT_SHORT_ERROR, aboutShort } from '../../ui/AboutField';
 import { DISTANCE_STEPS, distanceLabel } from '../../lib/distance';
-import { TIERS, type Tier, type TierPerms, type Units } from '@whatbox/core';
+import { memberLanguages, TIERS, type Tier, type TierPerms, type Units } from '@whatbox/core';
+import { LanguagePicker } from '../../ui/LanguagePicker';
 import { PhotoManager } from '../../ui/PhotoManager';
 import { SecurityCard } from '../../ui/SecurityCard';
 import { IdCheckCard } from '../../ui/IdCheck';
@@ -37,12 +40,36 @@ export default function Me() {
         <Segmented<Tab> value={tab} onChange={setTab} options={[
           { value: 'profile', label: 'Profile' }, { value: 'photos', label: 'Photos' }, { value: 'access', label: 'Requests' }, { value: 'settings', label: 'Settings' },
         ]} />
+        {tab === 'profile' && site.groups && !(site.hideOptions && me.member.hideFromGroups) ? <MyGroups /> : null}
         {tab === 'profile' ? <ProfileTab /> : null}
         {tab === 'photos' ? <Card><PhotoManager /></Card> : null}
         {tab === 'access' ? <AccessTab /> : null}
         {tab === 'settings' ? <SettingsTab /> : null}
       </View>
     </ScrollView>
+  );
+}
+
+/** Groups I'm in, with Manage for the ones I organize or moderate. Hidden when the site has groups off. */
+function MyGroups() {
+  const { api } = useSession();
+  const [list, setList] = useState<GroupSummary[] | null>(null);
+  useEffect(() => { api.groups().then((l) => setList(l.filter((g) => g.myStatus === 'approved'))).catch(() => setList([])); }, [api]);
+  if (!list) return null;
+  return (
+    <Card style={{ gap: 10 }}>
+      <H size={18} level={2}>Your groups</H>
+      {list.length === 0 ? <Txt sub size={14}>You aren&apos;t in a local group yet.</Txt> : list.map((g) => (
+        <View key={g.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <Pressable accessibilityRole="link" style={{ flex: 1, minWidth: 160 }} onPress={() => router.push(`/groups/${g.id}`)}>
+            <Txt bold>{g.name}</Txt>
+            <Txt sub size={13}>{g.myRole === 'owner' ? 'Organizer' : g.myRole === 'moderator' ? 'Moderator' : 'Member'} · {g.area}</Txt>
+          </Pressable>
+          {g.myRole === 'owner' || g.myRole === 'moderator' ? <Btn size="sm" icon="settings" label="Manage group" onPress={() => router.push(`/groups/${g.id}/manage`)} /> : null}
+        </View>
+      ))}
+      <Btn size="sm" kind="ghost" label="Find local groups" style={{ alignSelf: 'flex-start' }} onPress={() => router.push('/groups')} />
+    </Card>
   );
 }
 
@@ -92,7 +119,7 @@ function ProfileTab() {
         </View>
       ) : <Field label="Display name" value={name} onChangeText={setName} maxLength={24} />}
       {site.couples ? <CoupleBasics kind={kind} onKind={setKind} partner={partner} onPartner={setPartner} yearLocked={m.profileComplete && !!m.partner?.birthYear} /> : null}
-      <Field label={site.couples && kind === 'couple' ? 'About us' : 'About me'} value={about} onChangeText={setAbout} multiline style={{ minHeight: 120, textAlignVertical: 'top' }} hint="Contact details here are flagged for review." />
+      <AboutField label={site.couples && kind === 'couple' ? 'About us' : 'About me'} value={about} onChange={setAbout} note="Contact details here are flagged for review." />
       <LocationPicker current={{ city: m.city, region: m.region, country: m.country, postal: m.postal }} onChange={setLoc} />
       <H size={18} level={2}>Who you want to meet</H>
       <Txt sub size={14} style={{ marginTop: -12 }}>Discover and Browse start from these. Each one is flexible unless you turn on its "Only show" switch: when you run out of people, we widen it a little and label those people.</Txt>
@@ -130,6 +157,7 @@ function ProfileTab() {
       <ErrorText error={error} />
       <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
       <Btn label="Save changes" busy={busy} onPress={async () => {
+        if (aboutShort(about)) { setError(ABOUT_SHORT_ERROR); return; }
         setBusy(true); setError(null); setMsg(null);
         try {
           setMe(await api.updateMe({ displayName: name, about, ...(loc ? { location: loc.input } : {}), seeking, ageMin: Number(ageMin) || m.ageMin, ageMax: Number(ageMax) || m.ageMax, maxMiles: miles, strict, hiddenPrefs: hidden, showEvents, fields,
@@ -245,9 +273,9 @@ function MembershipCard() {
       {sub && !billing.selfServe ? (
         <View style={{ gap: 6 }}>
           <Txt sub size={13}>{sub.status === 'cancelled'
-            ? `Cancelled. ${ms.tiers[sub.tier].label} stays on${sub.currentPeriodEnd ? ' until ' + new Date(sub.currentPeriodEnd).toLocaleDateString() : ' to the end of the period'}.`
+            ? `Cancelled. ${ms.tiers[sub.tier].label} stays on${sub.currentPeriodEnd ? ' until ' + usDate(sub.currentPeriodEnd) : ' to the end of the period'}.`
             : sub.status === 'past_due' ? 'Your last payment did not go through. Update it with your payment provider.'
-            : `${ms.tiers[sub.tier].label} renews${sub.currentPeriodEnd ? ' on ' + new Date(sub.currentPeriodEnd).toLocaleDateString() : ' monthly'}.`}</Txt>
+            : `${ms.tiers[sub.tier].label} renews${sub.currentPeriodEnd ? ' on ' + usDate(sub.currentPeriodEnd) : ' monthly'}.`}</Txt>
           {sub.status === 'active' || sub.status === 'past_due' ? <Btn size="sm" kind="secondary" label="Cancel membership" style={{ alignSelf: 'flex-start' }} busy={busy === 'cancel'} onPress={async () => { setBusy('cancel'); try { await billing.cancel(); } finally { setBusy(null); } }} /> : null}
         </View>
       ) : null}
@@ -289,9 +317,25 @@ function SettingsTab() {
   return (
     <View style={{ gap: 16 }}>
       <IdCheckCard />
+      {site.hideOptions ? (
+        <Card style={{ gap: 8 }}>
+          <H size={18} level={2}>Dating and groups</H>
+          <Txt sub size={14}>{`Here for friends and not dating, or the other way round? Both switches are off unless you turn them on, and you can switch back any time.`}</Txt>
+          <Toggle label="Hide my profile from Dating" hint="You won't show up in Browse or Discover, and you can only message people you've already talked with. Browse and Discover are closed for you while this is on."
+            value={!!m.hideFromDating} onChange={async (v) => setMe(await api.updateMe({ hideFromDating: v }))} />
+          {site.groups ? (
+            <Toggle label="Hide my profile from Groups" hint="Other group members won't see you, and group pages, chat and group events close for you until you turn this off. Your groups' organizers and moderators can still see you're a member."
+              value={!!m.hideFromGroups} onChange={async (v) => setMe(await api.updateMe({ hideFromGroups: v }))} />
+          ) : null}
+        </Card>
+      ) : null}
       <Card style={{ gap: 8 }}>
         <H size={18} level={2}>Content</H>
         <Toggle label="Hide explicit photos" hint={site.explicitPhotosAllowed ? 'When on, explicit private photos show as a placeholder.' : `${site.name} does not allow explicit photos, so this has no effect here.`} value={m.hideExplicit} onChange={async (v) => setMe(await api.updateMe({ hideExplicit: v }))} />
+      </Card>
+      <Card style={{ gap: 8 }}>
+        <H size={18} level={2}>Languages</H>
+        <LanguagePicker value={memberLanguages(m)} onChange={async (v) => setMe(await api.updateMe({ languages: v }))} />
       </Card>
       <Card style={{ gap: 8 }}>
         <H size={18} level={2}>Units</H>

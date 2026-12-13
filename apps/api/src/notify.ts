@@ -49,6 +49,10 @@ export class AcsNotifier implements Notifier, MailSender {
     this.sms = new SmsClient(connectionString);
   }
 
+  canText(site: Site) {
+    return !!(this.smsFrom[site.id] ?? this.smsFrom['*']);
+  }
+
   async sendCode({ site, channel, target, code }: Parameters<Notifier['sendCode']>[0]) {
     if (channel === 'email') {
       const from = this.siteSender(site);

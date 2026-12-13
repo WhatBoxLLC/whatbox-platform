@@ -4,8 +4,10 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Linking, Pressable, ScrollView, View } from 'react-native';
 import { useBilling } from '../../../../lib/billing';
+import { usDate } from '../../../../lib/dates';
 import { dateBlock, eventPlace, eventWhen } from '../../../../lib/events';
 import { useSession } from '../../../../lib/session';
+import { GroupBanner, GroupLogo, isWideLogo, useLogoAspect } from '../../../../ui/GroupLogo';
 import { Avatar, Badge, Btn, Card, ErrorText, Field, H, Icon, Loading, Notice, relTime, Txt, useTheme, useWide } from '../../../../ui/kit';
 
 export default function GroupScreen() {
@@ -15,6 +17,7 @@ export default function GroupScreen() {
   const t = useTheme();
   const wide = useWide(900);
   const [g, setG] = useState<GroupView | null>(null);
+  const logoAspect = useLogoAspect(g?.logoUrl, g?.logoAspect);
   const [answers, setAnswers] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -49,7 +52,7 @@ export default function GroupScreen() {
       ) : g.retryAfter ? (
         <>
           <H size={18} level={2}>Request declined</H>
-          <Txt sub size={14}>You can ask again after {new Date(g.retryAfter).toLocaleDateString()}.</Txt>
+          <Txt sub size={14}>You can ask again after {usDate(g.retryAfter)}.</Txt>
         </>
       ) : (
         <>
@@ -78,7 +81,7 @@ export default function GroupScreen() {
           <Btn label="Open chat" icon="chat" onPress={() => router.push(`/groups/${g.id}/chat`)} />
         </>
       ) : g.chat.pausedUntil ? (
-        <Notice tone="warn" icon="lock" title="Chat paused">{`Your group chat is paused until ${new Date(g.chat.pausedUntil).toLocaleDateString()} after repeated attempts to share contact details.`}</Notice>
+        <Notice tone="warn" icon="lock" title="Chat paused">{`Your group chat is paused until ${usDate(g.chat.pausedUntil)} after repeated attempts to share contact details.`}</Notice>
       ) : (
         <>
           <Txt sub size={14}>{g.chatRecent ? `${g.chatRecent} post${g.chatRecent === 1 ? '' : 's'} this week. ` : ''}{g.chat.reason}</Txt>
@@ -95,17 +98,24 @@ export default function GroupScreen() {
           <Icon name="back" size={18} color={t.accent} stroke={2.2} />
           <Txt bold size={15} color={t.accent}>All groups</Txt>
         </Pressable>
-        <View style={{ gap: 6 }}>
-          <H size={32}>{g.name}</H>
-          <Txt sub>{g.area}{g.meets ? ` · ${g.meets}` : ''}</Txt>
+        <View style={{ backgroundColor: g.color ?? t.accent, borderRadius: 20, padding: 20, gap: 6 }}>
+          {g.logoUrl && isWideLogo(logoAspect) ? <GroupBanner url={g.logoUrl} aspect={logoAspect!} name={g.name} /> : null}
+          <View style={{ flexDirection: 'row', gap: 18, alignItems: 'center', marginTop: g.logoUrl && isWideLogo(logoAspect) ? 8 : 0 }}>
+            {g.logoUrl && !isWideLogo(logoAspect) ? <GroupLogo url={g.logoUrl} aspect={logoAspect} size={wide ? 132 : 96} name={g.name} /> : null}
+            <View style={{ flex: 1, gap: 6 }}>
+              <H size={32} style={{ color: "#FFFFFF" }}>{g.name}</H>
+              <Txt color="#FFFFFF">{g.area}{g.meets ? ` · ${g.meets}` : ''}</Txt>
+            </View>
+          </View>
+          {g.isModerator ? (
+            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+              <Btn kind="secondary" icon="settings" label={g.pendingRequests ? `Manage group · ${g.pendingRequests} waiting` : 'Manage group'} onPress={() => router.push(`/groups/${g.id}/manage`)} />
+              <Btn kind="secondary" label="Edit page and look" onPress={() => router.push(`/groups/${g.id}/manage?section=page`)} />
+            </View>
+          ) : null}
         </View>
-        {g.isModerator ? (
-          <Pressable accessibilityRole="link" onPress={() => router.push(`/groups/${g.id}/manage`)}>
-            <Notice tone={g.pendingRequests || g.modStepDownAt ? 'warn' : 'info'} icon="settings" title="Moderator tools">
-              {g.pendingRequests ? `${g.pendingRequests} join request${g.pendingRequests === 1 ? '' : 's'} waiting. Tap to review, post an event or an announcement.` : 'Review join requests, post events and announcements, manage members.'}
-              {g.modStepDownAt ? ` You haven't moderated in a while. Post, review a request or plan an event by ${new Date(g.modStepDownAt).toLocaleDateString()} to stay a moderator.` : ''}
-            </Notice>
-          </Pressable>
+        {g.isModerator && g.modStepDownAt ? (
+          <Notice tone="warn" icon="settings" title="Still moderating?">{`You haven't moderated in a while. Review a request, post or plan an event by ${usDate(g.modStepDownAt)} to stay a moderator.`}</Notice>
         ) : null}
         <View style={{ flexDirection: wide ? 'row' : 'column', gap: 28, alignItems: 'flex-start' }}>
           <View style={{ flex: 3, width: '100%', gap: 16 }}>
@@ -120,6 +130,10 @@ export default function GroupScreen() {
 
             {approved ? (
               <>
+                <Pressable accessibilityRole="link" onPress={() => router.push('/groups/guide')} style={{ flexDirection: 'row', gap: 8, alignItems: 'center', alignSelf: 'flex-start' }}>
+                  <Icon name="file" size={18} color={t.accent} />
+                  <Txt bold color={t.accent}>How groups work</Txt>
+                </Pressable>
                 <H size={22} level={2}>Announcements</H>
                 {g.announcements.length ? g.announcements.map((a) => (
                   <Card key={a.id} style={{ gap: 8 }}>

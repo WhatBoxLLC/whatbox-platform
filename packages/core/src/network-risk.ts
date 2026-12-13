@@ -7,8 +7,9 @@
 // whether the network is Tor or a hosting provider. The IP itself is never stored.
 // Flags are hints for a person to review in Owner Admin. The one exception is countryRule() below: a
 // sign-in from a country on the site's high-risk list suspends the account at once (Jeff, Dec 1 2026).
-import { sexualName, sexualWordingIn } from './photo-text';
+import { sexualName, sexualWordingMatches } from './photo-text';
 import { fakeFlags, type FakeInput } from './fake-profile';
+import { heightFlags, type HeightInput } from './height-check';
 import { countryName } from './geo';
 import type { Member } from './types';
 
@@ -39,7 +40,8 @@ export interface MemberNetwork {
 }
 
 export type RiskCode = 'country_mismatch' | 'scam_hub' | 'tor' | 'hosting' | 'shared_signup' | 'random_name' | 'dropped_i' | 'spelling' | 'scam_phrases'
-  | 'pro_photos' | 'some_pro_photos' | 'outreach_burst' | 'fake_pattern' | 'photo_reused' | 'sexual_name' | 'sexual_text';
+  | 'pro_photos' | 'some_pro_photos' | 'outreach_burst' | 'fake_pattern' | 'photo_reused' | 'sexual_name' | 'sexual_text'
+  | 'impossible_height' | 'rare_height';
 export interface RiskFlag { code: RiskCode; text: string; /** true when it goes to the moderation queue */ review: boolean }
 export type RiskConfidence = 'high' | 'medium' | 'low';
 
@@ -52,6 +54,9 @@ export type RiskInput = Pick<Member, 'country' | 'network'> & {
    *  photos, outreach and photoReused: the fake-profile hints (fake-profile.ts). */
   risk?: { sharedSignup?: number } & FakeInput['risk'];
   gender?: FakeInput['gender'];
+  /** Profile answers (only height is read here) and a couple's second person. */
+  fields?: HeightInput['fields'];
+  partner?: HeightInput['partner'];
 };
 
 /** How much each hint counts. 2 or more goes to the queue; 4+ is high confidence, 3 medium, 2 low. */
@@ -62,6 +67,9 @@ const WEIGHT: Record<RiskCode, number> = {
   pro_photos: 2, some_pro_photos: 1, outreach_burst: 2, fake_pattern: 1, photo_reused: 3,
   // a sexual username ("7in19YO") or sexual solicitation in About me ("DTF") goes to review on its own
   sexual_name: 2, sexual_text: 2,
+  // height-check.ts: a height no living person has goes to review on its own (medium) and makes any other hint high;
+  // a record-book height (possible, but a handful of people worldwide) is a note that adds to other hints
+  impossible_height: 3, rare_height: 1,
 };
 export const REVIEW_SCORE = 2;
 export function riskScore(flags: RiskFlag[]): number { return flags.reduce((n, f) => n + WEIGHT[f.code], 0); }
@@ -112,6 +120,13 @@ const US_TERRITORIES = new Set(['US', 'PR', 'GU', 'VI', 'AS', 'MP', 'UM']);
  *  list for countryRule(); Platform Admin can change the list per site. */
 export const DEFAULT_HIGH_RISK_COUNTRIES = ['NG', 'GH', 'TG', 'BJ', 'CI', 'CM', 'SN'];
 const SCAM_HUBS = new Set(DEFAULT_HIGH_RISK_COUNTRIES);
+/** Every country and territory in Africa except South Africa (Jeff, Dec 12 2026: no members from Africa other than
+ *  South Africa on AfterH and DateALittle). Includes Western Sahara and the island territories (Réunion, Mayotte, St Helena). */
+export const AFRICA_EXCEPT_ZA = ['AO', 'BF', 'BI', 'BJ', 'BW', 'CD', 'CF', 'CG', 'CI', 'CM', 'CV', 'DJ', 'DZ', 'EG', 'EH', 'ER', 'ET', 'GA', 'GH', 'GM',
+  'GN', 'GQ', 'GW', 'KE', 'KM', 'LR', 'LS', 'LY', 'MA', 'MG', 'ML', 'MR', 'MU', 'MW', 'MZ', 'NA', 'NE', 'NG', 'RE', 'RW', 'SC', 'SD', 'SH', 'SL', 'SN',
+  'SO', 'SS', 'ST', 'SZ', 'TD', 'TG', 'TN', 'TZ', 'UG', 'YT', 'ZM', 'ZW'];
+/** Named lists the "block countries" clean-up can add to a site's high-risk list. */
+export const COUNTRY_PRESETS: Record<string, string[]> = { africa: AFRICA_EXCEPT_ZA, china: ['CN'] };
 const list = (codes: string[]) => codes.length <= 1 ? codes.map(name).join('') : codes.slice(0, -1).map(name).join(', ') + ' and ' + name(codes[codes.length - 1]);
 
 /**
@@ -123,7 +138,7 @@ const list = (codes: string[]) => codes.length <= 1 ? codes.map(name).join('') :
  */
 export function riskFlags(m: RiskInput): RiskFlag[] {
   const out: RiskFlag[] = [
-    ...networkFlags(m), ...fakeFlags(m).map((f) => ({ ...f, review: true })), ...nameFlags(m), ...writingFlags(m.about ?? '', m.country),
+    ...networkFlags(m), ...fakeFlags(m).map((f) => ({ ...f, review: true })), ...heightFlags(m).map((f) => ({ ...f, review: true })), ...nameFlags(m), ...writingFlags(m.about ?? '', m.country),
   ];
   // Scored together (WEIGHT): a mismatch, Tor, a random name or a shared sign-up address goes to review on
   // its own; a VPN or a writing hint needs a second hint before it does. Below that they stay notes.
@@ -259,6 +274,8 @@ const SCAM_PHRASES: [RegExp, string][] = [
   [/\b(honest|caring|loving|god|serious)[\s,]+(and\s+)?(caring|loving|honest|understanding|romantic)\s+(man|woman|lady|gentleman)\b/i, 'stock self-description'],
   [/\bi am (a )?(new|newbie) (here|on this site)\b/i, '"new here" opener'],
   [/\b(age|distance|colou?r|race) (is|does) not (a )?matter\b|\bage is just a number\b/i, '"age doesn\'t matter"'],
+  // Jeff, Dec 4 2026: native English speakers say "seeking a ..." or "looking for", rarely "seeking for"
+  [/\bseeking\s+for\b(?!\s+now\b)/i, '"seeking for"'],
 ];
 
 export function writingFlags(about: string, country?: string): RiskFlag[] {
@@ -273,8 +290,8 @@ export function writingFlags(about: string, country?: string): RiskFlag[] {
   }
   const hits = SCAM_PHRASES.filter(([re]) => re.test(text)).map(([, label]) => label);
   if (hits.length) out.push({ code: 'scam_phrases', review: false, text: `Wording common in scam profiles: ${hits.join(', ')}.` });
-  const sexual = sexualWordingIn(text);
-  if (sexual.length) out.push({ code: 'sexual_text', review: true, text: `About me asks for sex or uses sexual code words (${sexual.join(', ')}).` });
+  const sexual = sexualWordingMatches(text);
+  if (sexual.length) out.push({ code: 'sexual_text', review: true, text: `About me asks for sex or uses sexual code words: ${sexual.map((x) => `${x.label} ("${x.text.slice(0, 40)}")`).join(', ')}.` });
   return out;
 }
 
@@ -282,6 +299,7 @@ const REASON: Record<RiskCode, string> = {
   country_mismatch: 'country mismatch', scam_hub: 'scam-hub country', tor: 'Tor', hosting: 'VPN or hosting', shared_signup: 'shared sign-up address', random_name: 'random username', dropped_i: 'dropped "I"', spelling: 'British spelling', scam_phrases: 'scam wording',
   pro_photos: 'all photos professional', some_pro_photos: 'professional photos', outreach_burst: 'mass liking', fake_pattern: 'fake-profile pattern', photo_reused: 'photo on another account',
   sexual_name: 'sexual username', sexual_text: 'sexual wording',
+  impossible_height: 'impossible height', rare_height: 'extremely rare height',
 };
 /** Short labels for the moderation queue's reason chips. */
 export function riskReasons(flags: RiskFlag[]): string[] { return flags.map((f) => REASON[f.code]); }

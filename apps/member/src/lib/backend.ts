@@ -2,7 +2,7 @@
 // Without it (the clickable preview), the same core services run in the browser on seeded
 // demo data, saved to this browser's storage.
 import {
-  createHttpAdminApi, createHttpMemberApi, createLocalAdminApi, createLocalMemberApi, createMemoryPlatform,
+  createHttpAdminApi, createHttpMemberApi, createLocalAdminApi, createLocalMemberApi, createMemoryPlatform, previewTranslator,
   type AdminApi, type MemberApi, type MemoryPlatform, type MemoryPlatformSnapshot,
 } from '@whatbox/core';
 import { Platform } from 'react-native';
@@ -13,6 +13,11 @@ export const DEFAULT_SITE = process.env.EXPO_PUBLIC_SITE || 'afterh';
 export const IS_PREVIEW = !API_URL;
 /** The web app is open on the WhatBox admin address (admin.whatboxdating.com), which only shows the admin. */
 export const ON_ADMIN_HOST = Platform.OS === 'web' && typeof window !== 'undefined' && /^admin\./i.test(window.location?.hostname ?? '');
+
+/** A site's logo or icon file on the API (apps/api/src/brand.ts), or null in the preview, which has no file storage. */
+export function brandFileUrl(slug: string, file: string, v: number): string | null {
+  return API_URL ? `${API_URL.replace(/\/$/, '')}/v1/brand/${encodeURIComponent(slug)}/${file}?v=${v}` : null;
+}
 const SNAP_KEY = 'whatbox.preview.v5';
 const clientPlatform = Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web';
 
@@ -30,6 +35,7 @@ function local(): Promise<MemoryPlatform> {
         snapshot,
         exposeDevCodes: true,
         demoAnalytics: true, // placeholder traffic and activity for the admin dashboard
+        translator: previewTranslator, // shows where "See translation" puts the text
         onChange: () => {
           if (saveTimer) clearTimeout(saveTimer);
           saveTimer = setTimeout(() => { storage.set(SNAP_KEY, JSON.stringify(mp.snapshot())); }, 250);

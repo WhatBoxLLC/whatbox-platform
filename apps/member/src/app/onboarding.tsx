@@ -3,6 +3,7 @@ import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { takeReturnTo } from '../lib/after-sign-in';
+import { trackSignUpDone } from '../lib/meta-pixel';
 import { IS_PREVIEW } from '../lib/backend';
 import { useSession } from '../lib/session';
 import { AuthFrame } from '../ui/AuthFrame';
@@ -11,6 +12,8 @@ import { FieldsEditor } from '../ui/FieldsEditor';
 import { Btn, ChipPicker, ErrorText, Eyebrow, Field, H, Notice, Txt } from '../ui/kit';
 import { PhotoManager } from '../ui/PhotoManager';
 import { LocationPicker, type PickedLocation } from '../ui/LocationPicker';
+import { AboutField, ABOUT_SHORT_ERROR, aboutShort } from '../ui/AboutField';
+import { deviceLanguage, LanguagePicker } from '../ui/LanguagePicker';
 
 const DISTANCES: { label: string; value: number | null }[] = [
   { label: '10 mi / 15 km', value: 10 }, { label: '25 mi / 40 km', value: 25 }, { label: '50 mi / 80 km', value: 50 }, { label: '100 mi / 160 km', value: 100 }, { label: 'Anywhere', value: null },
@@ -33,8 +36,9 @@ export default function Onboarding() {
   const [ageMin, setAgeMin] = useState('');
   const [ageMax, setAgeMax] = useState('');
   const [miles, setMiles] = useState<number | null>(50);
+  const [languages, setLanguages] = useState<string[]>(() => me?.member.languages?.length ? me.member.languages : [deviceLanguage()]);
   const [fields, setFields] = useState<Member['fields']>(me?.member.fields ?? {});
-  const [about, setAbout] = useState('');
+  const [about, setAbout] = useState(me?.member.about ?? '');
   // Couple sites only
   const [kind, setKind] = useState<'single' | 'couple'>(me?.member.kind ?? 'couple');
   const [partner, setPartner] = useState<PartnerDraft>(partnerDraft(me?.member.partner));
@@ -46,7 +50,12 @@ export default function Onboarding() {
 
   async function save(next: number, patch: Parameters<typeof api.updateMe>[0]) {
     setBusy(true); setError(null);
-    try { setMe(await api.updateMe(patch)); setStep(next); }
+    try {
+      const wasComplete = me!.member.profileComplete;
+      const updated = await api.updateMe(patch);
+      setMe(updated); setStep(next);
+      if (!wasComplete && updated.member.profileComplete) trackSignUpDone(site, api.siteKey);
+    }
     catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); }
     finally { setBusy(false); }
   }
@@ -87,6 +96,7 @@ export default function Onboarding() {
           <LocationPicker onChange={setLoc} />
           <ChipPicker label="How far away?" options={DISTANCES.map((d) => d.label)} value={DISTANCES.find((d) => d.value === miles)?.label} onChange={(l: string) => setMiles(DISTANCES.find((d) => d.label === l)!.value)} />
           <Txt sub size={13} style={{ marginTop: -8 }}>Browse and Discover start from these choices. You can change them any time.</Txt>
+          <LanguagePicker value={languages} onChange={setLanguages} />
           <ErrorText error={error} />
           <Btn label="Continue" size="lg" busy={busy} onPress={() => {
             if (!gender || !(seeking.length || (site.couples && seekingCouples.length))) { setError('Choose who you are and who you want to meet.'); return; }
@@ -94,7 +104,7 @@ export default function Onboarding() {
             if (!loc) { setError('Tell us where you live so we can show people near you.'); return; }
             const [dMin, dMax] = defaultAges(year);
             const couple = site.couples ? { kind, seekingCouples, ...(kind === 'couple' ? { partner: partnerPatch(partner) } : {}) } : {};
-            save(3, { displayName: name, birthYear: Number(year), gender, seeking, ...couple, location: loc.input, ageMin: Number(ageMin) || dMin, ageMax: Number(ageMax) || dMax, maxMiles: miles });
+            save(3, { displayName: name, birthYear: Number(year), gender, seeking, ...couple, location: loc.input, ageMin: Number(ageMin) || dMin, ageMax: Number(ageMax) || dMax, maxMiles: miles, languages });
           }} />
         </View>
       ) : null}
@@ -104,12 +114,12 @@ export default function Onboarding() {
           <View style={{ gap: 8 }}>
             <Eyebrow>Step 3 of 4</Eyebrow>
             <H size={32}>{site.couples && kind === 'couple' ? 'About you two' : 'About you'}</H>
-            <Txt sub>Share as much or as little as you like. You can change this later.</Txt>
+            <Txt sub>About me is required. The rest is up to you, and you can change it all later.</Txt>
           </View>
           {site.couples ? <CoupleFields fields={site.fields} value={fields} onChange={setFields} kind={kind} partner={partner} onPartner={setPartner} /> : <FieldsEditor fields={site.fields} value={fields} onChange={setFields} />}
-          <Field label={site.couples && kind === 'couple' ? 'About us' : 'About me'} value={about} onChangeText={setAbout} multiline numberOfLines={5} style={{ minHeight: 120, textAlignVertical: 'top' }} placeholder="What should people know about you?" hint="Phone numbers, emails and links are not allowed here." />
+          <AboutField label={site.couples && kind === 'couple' ? 'About us' : 'About me'} value={about} onChange={setAbout} note="Phone numbers, emails and links are not allowed here." />
           <ErrorText error={error} />
-          <Btn label="Continue" size="lg" busy={busy} onPress={() => save(4, { fields, about, ...(site.couples && kind === 'couple' ? { partner: partnerPatch(partner) } : {}) })} />
+          <Btn label="Continue" size="lg" busy={busy} onPress={() => aboutShort(about) ? setError(ABOUT_SHORT_ERROR) : save(4, { fields, about, ...(site.couples && kind === 'couple' ? { partner: partnerPatch(partner) } : {}) })} />
         </View>
       ) : null}
 

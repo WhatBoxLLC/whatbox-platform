@@ -4,6 +4,7 @@
 //  - the site's postal address (US CAN-SPAM law)
 //  - sensitive sites: nothing in the subject, preview line or footer says what the site is about
 import type { Campaign, Site } from './types';
+import { brandUrl } from './brand';
 
 /** WhatBox LLC's postal address, the default footer address on WhatBox's own sites (Jeff, Nov 29 2026). */
 export const WHATBOX_MAILING_ADDRESS = 'WhatBox, LLC\n3400 N. Central Expy. 110-316\nRichardson, TX 75080';
@@ -80,6 +81,16 @@ export function siteAppUrl(site: Site) {
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const fill = (s: string, name: string) => s.replace(/\{name\}/g, name);
 
+/** The email header: the uploaded logo (a link to the public site's /brand/logo.png, with the name as its
+ *  alt text for clients that block images), or the site name in the accent color. */
+export function mailLogo(site: Site): string {
+  const b = site.theme.brand;
+  const src = b?.logoKey ? brandUrl(site, 'logo.png') : '';
+  if (!src) return esc(site.name);
+  const h = 40, w = Math.min(Math.round(h * (b?.logoAspect ?? 3)), 240);
+  return `<img src="${esc(src)}" alt="${esc(site.name)}" width="${w}" height="${Math.round(w / (b?.logoAspect ?? 3))}" style="display:block;border:0;outline:none;height:auto;max-width:${w}px;">`;
+}
+
 export interface RenderedMail { subject: string; html: string; text: string; headers: Record<string, string> }
 
 export function renderCampaign(site: Site, c: Pick<Campaign, 'subject' | 'preheader' | 'heading' | 'body' | 'buttonLabel'>, o: {
@@ -97,7 +108,7 @@ export function renderCampaign(site: Site, c: Pick<Campaign, 'subject' | 'prehea
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">${esc(fill(c.preheader, name))}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${t.ground};"><tr><td align="center" style="padding:24px 12px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:${t.surface};border-radius:16px;">
-<tr><td style="padding:28px 28px 8px;font:700 22px/1.3 Arial,Helvetica,sans-serif;color:${t.accent};">${esc(site.name)}</td></tr>
+<tr><td style="padding:28px 28px 8px;font:700 22px/1.3 Arial,Helvetica,sans-serif;color:${t.accent};">${mailLogo(site)}</td></tr>
 <tr><td style="padding:8px 28px 0;font:700 24px/1.3 Arial,Helvetica,sans-serif;color:${t.ink};">${esc(heading)}</td></tr>
 ${paras.map((p) => `<tr><td style="padding:14px 28px 0;font:16px/1.6 Arial,Helvetica,sans-serif;color:${t.ink};">${esc(p).replace(/\n/g, '<br>')}</td></tr>`).join('\n')}
 <tr><td style="padding:24px 28px 28px;"><a href="${esc(o.signInUrl)}" style="display:inline-block;background:${t.accent};color:#ffffff;text-decoration:none;font:700 16px/1 Arial,Helvetica,sans-serif;padding:15px 22px;border-radius:10px;">${esc(c.buttonLabel)}</a></td></tr>

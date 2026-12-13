@@ -6,7 +6,8 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { eventWhen } from '../../../lib/events';
 import { useSession } from '../../../lib/session';
 import { EventsGroupsSwitch } from '../../../ui/EventsGroupsSwitch';
-import { Badge, Card, H, Icon, Loading, Notice, Txt, useTheme } from '../../../ui/kit';
+import { GroupLogo } from '../../../ui/GroupLogo';
+import { Badge, Btn, Card, H, Icon, Loading, Notice, Txt, useTheme } from '../../../ui/kit';
 
 export default function Groups() {
   const { api, site } = useSession();
@@ -23,6 +24,13 @@ export default function Groups() {
           <Txt sub>Local social groups on {site.name}. Only members can see who is in a group, and only after a moderator lets them in.</Txt>
         </View>
         <EventsGroupsSwitch value="groups" />
+        {list?.some((g) => g.myStatus === 'approved') ? (
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <Btn size="sm" kind="ghost" icon="file" label="How groups work" onPress={() => router.push('/groups/guide')} />
+            {list.some((g) => g.myRole === 'owner' || g.myRole === 'moderator')
+              ? <Btn size="sm" kind="ghost" icon="file" label="Guide for organizers and moderators" onPress={() => router.push('/groups/guide?for=organizers')} /> : null}
+          </View>
+        ) : null}
         {error ? <Notice tone="error">{error}</Notice> : null}
         {!list ? <Loading /> : list.length === 0 ? (
           <Notice tone="info" icon="users">No groups yet. Check back soon.</Notice>
@@ -45,9 +53,7 @@ function GroupRow({ g }: { g: GroupSummary }) {
     <Pressable accessibilityRole="link" accessibilityLabel={g.name} onPress={() => router.push(`/groups/${g.id}`)}>
       <Card style={{ gap: 6 }}>
         <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-          <View style={{ width: 48, height: 48, borderRadius: 14, backgroundColor: t.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="users" size={24} color={t.accent} />
-          </View>
+          <GroupLogo url={g.logoUrl} aspect={g.logoAspect} size={56} color={g.color} name={g.name} />
           <View style={{ flex: 1, gap: 2 }}>
             <H size={19} level={3}>{g.name}</H>
             <Txt sub size={14}>{g.area}{g.meets ? ` · ${g.meets}` : ''}</Txt>
@@ -56,6 +62,9 @@ function GroupRow({ g }: { g: GroupSummary }) {
         </View>
         {g.summary ? <Txt size={15}>{g.summary}</Txt> : null}
         {g.nextEvent ? <Txt sub size={14}>Next: {g.nextEvent.title}, {eventWhen(g.nextEvent, { short: true })}</Txt> : null}
+        {g.myRole === 'owner' || g.myRole === 'moderator' ? (
+          <Btn size="sm" kind="secondary" icon="settings" label="Manage group" style={{ alignSelf: 'flex-start' }} onPress={() => router.push(`/groups/${g.id}/manage`)} />
+        ) : null}
       </Card>
     </Pressable>
   );

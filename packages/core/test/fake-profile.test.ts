@@ -56,7 +56,7 @@ async function setup(pro: { score: number; cues: string[] }) {
     const s = await api.startVerification('email', email);
     const { token } = await api.verify(s.challengeId, s.devCode!);
     api.setToken(token);
-    const me = await api.updateMe({ displayName: name, birthYear: 1990, gender, seeking: [gender === 'woman' ? 'man' : 'woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
+    const me = await api.updateMe({ about: "Easygoing, kind and always up for a good chat.", displayName: name, birthYear: 1990, gender, seeking: [gender === 'woman' ? 'man' : 'woman'], postal: '80202', fields: { hsv_status: ['HSV-1'] } });
     const ctx = () => mp.platform.memberCtx(site, token, 'web');
     const add = async (fingerprint?: string) => mp.platform.addPhoto(await ctx(), { kind: 'public', file: { data: new Uint8Array([1]), contentType: 'image/jpeg' }, fingerprint });
     return { api, id: me.member.id, add, ctx };
@@ -91,7 +91,7 @@ test('a new woman with all-professional photos who likes many men goes to the to
   assert.equal(items.length, 1, 'the same item is updated, not a second one');
   assert.equal(items[0].confidence, 'high');
   assert.ok(items[0].reasons.includes('fake-profile pattern'));
-  assert.match(items[0].summary, /Liked or messaged 15 people within 24 hours on day 1/);
+  assert.match(items[0].summary, /Liked 15 people within 24 hours on day 1/);
   assert.match(items[0].summary, /women usually reach out to 8 or fewer/);
 });
 
@@ -143,4 +143,47 @@ test('scoring photos already on the site queues the all-professional profiles', 
   assert.equal((await t.repo.listPhotos(her.id))[0].fingerprint, 'a1b2c3d4e5f60718');
   const again = await t.mp.platform.scorePhotosOnSite(site, { dryRun: true, fetchPhoto, fingerprintOf: async () => 'x' });
   assert.equal(again.photos['to score now'], undefined, 'nothing left to do');
+});
+
+test('mass-liking: likes and first messages are counted separately, old records are filled in, admins can see who was liked', async () => {
+  const t = await setup({ score: 0.1, cues: [] });
+  const her = await t.join('liker@example.com', 'woman', 'Paula');
+  for (const id of t.men.slice(0, 14)) await her.api.like(id, true);
+  await her.api.send(t.men[14], 'Hi there, how is your week going?');
+  let items = await t.risk();
+  assert.match(items[0].summary, /Liked 14 people and sent first messages to 1 person \(15 different people\)/);
+
+  // a burst recorded before the split: no likes/messages counts
+  const m = (await t.repo.getMember(her.id))!;
+  const { likes: _l, messages: _m, ...old } = m.risk!.outreach!;
+  await t.repo.saveMember({ ...m, risk: { ...m.risk, outreach: old } });
+  await t.repo.saveModeration({ ...items[0], summary: 'Liked or messaged 15 people within 24 hours on day 1 of their account.' });
+  items = await t.risk(); // opening the queue fills the counts in
+  assert.match(items[0].summary, /Liked 14 people and sent first messages to 1 person/);
+  assert.equal((await t.repo.getMember(her.id))!.risk!.outreach!.likes, 14);
+
+  const likes = await t.admin.memberLikes('site_afterh', her.id);
+  assert.equal(likes.length, 14);
+  assert.ok(likes.every((l) => l.otherName && l.otherGender === 'man' && !l.likedBack));
+  assert.ok(likes[0].at >= likes[13].at, 'newest first');
+});
+
+test('re-checking flags queues profiles that a new rule now catches, and respects "Looks fine"', async () => {
+  const t = await setup({ score: 0.1, cues: [] });
+  const her = await t.join('seeker@example.com', 'woman', 'Grace');
+  const m = (await t.repo.getMember(her.id))!;
+  // written before the rule: saved straight to the database, so nothing was checked
+  await t.repo.saveMember({ ...m, about: 'Am seeking for a God fearing man', network: { countries: [{ code: 'NG', count: 1, lastAt: new Date().toISOString() }] }, country: 'US' });
+  const site = await t.mp.platform.resolveSite('afterh');
+  const dry = await t.mp.platform.recheckRiskFlags(site, { dryRun: true });
+  assert.equal(dry.members['with scam wording'], 1);
+  assert.equal((await t.risk()).length, 0);
+  await t.mp.platform.recheckRiskFlags(site, { dryRun: false });
+  const items = await t.risk();
+  assert.equal(items.length, 1);
+  assert.match(items[0].summary + JSON.stringify(items[0].flags), /seeking for/);
+  await t.admin.decide('site_afterh', items[0].id, 'approve');
+  const again = await t.mp.platform.recheckRiskFlags(site, { dryRun: false });
+  assert.equal(again.members['with scam wording'], undefined, 'Looks fine is respected');
+  assert.equal((await t.risk()).length, 0);
 });

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   ApiError, cleanHitPath, createLocalAdminApi, createLocalMemberApi, createMemoryPlatform, DEMO_MEMBER_EMAIL, DEMO_OWNER_EMAIL, isBotAgent,
-  referrerHost, reportDay, reportDayStart, validateGoogleTags,
+  referrerHost, reportDay, reportDayStart, validateGoogleTags, validateMetaPixel,
 } from '../src/index';
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
@@ -111,6 +111,26 @@ test('Google tags: validated, off by default, reach the public site only when tu
   const tags = (await pub()).googleTags!;
   assert.equal(tags.ga4Id, 'G-TEST1234');
   assert.equal(tags.restricted, true); // AfterH is a sensitive site: no ad personalization
+});
+
+test('Meta Pixel: validated, off by default, restricted on sensitive and niche sites', async () => {
+  assert.throws(() => validateMetaPixel({ pixelId: 'abc123' }), /long number/);
+  assert.throws(() => validateMetaPixel({ enabled: true }), /first/);
+  assert.equal(validateMetaPixel({ pixelId: ' 1234567890 12345 ' }).pixelId, '123456789012345');
+  const mp = await createMemoryPlatform();
+  const owner = await adminFor(mp, DEMO_OWNER_EMAIL);
+  const pub = (slug: string) => createLocalMemberApi(mp.platform, slug, 'web').site();
+  assert.equal((await pub('afterh')).metaPixel, undefined);
+  await owner.updateSite('site_afterh', { settings: { metaPixel: { enabled: false, pixelId: '123456789012345' } } });
+  assert.equal((await pub('afterh')).metaPixel, undefined);
+  await owner.updateSite('site_afterh', { settings: { metaPixel: { enabled: true, pixelId: '123456789012345' } } });
+  assert.deepEqual((await pub('afterh')).metaPixel, { pixelId: '123456789012345', restricted: true });
+  // Turning the Pixel on leaves Google tags alone
+  assert.equal((await pub('afterh')).googleTags, undefined);
+  await owner.updateSite('site_hfriends', { settings: { metaPixel: { enabled: true, pixelId: '223456789012345' } } });
+  assert.equal((await pub('hfriends')).metaPixel!.restricted, true); // niche site (disabilities)
+  await owner.updateSite('site_datealittle', { settings: { metaPixel: { enabled: true, pixelId: '323456789012345' } } });
+  assert.equal((await pub('datealittle')).metaPixel!.restricted, true); // niche site (dwarfism)
 });
 
 test('drill-down: the members, messages and pages behind a number, for one site only', async () => {

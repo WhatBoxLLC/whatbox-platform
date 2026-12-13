@@ -7,12 +7,29 @@ name: Apply moderation rules
 #   - photos waiting for review that pass WhatBox AI are approved; never-checked ones are checked now
 # Task score-photos (Dec 2026): professional-photo score + picture fingerprint for photos uploaded before the
 #   fake-profile checks, then members who now look fake go to the Possible scammer queue. Dry run shows the cost.
+# Task recheck-flags: re-runs today's possible-scammer hints (e.g. a new scam phrase, or impossible heights) on every active member.
 # Task niche (Dec 2026, DateALittle and HFriends): where the last 30 days of sign-ups came from, then the gawker and
 #   fetish rules over every member (hard rules suspend, the rest queue and limit). "ai" also scores each About me
 #   with WhatBox AI. Choose site datealittle or hfriends.
 # Task check-content (Dec 2026): members with a sexual username ("7in19YO") or sexual wording in About me go to the
 #   review queue; live photos WhatBox AI never checked (most came over from the old sites) are checked now, and a
 #   phone number, handle or sexual text written on one hides it for review. "recheck" re-checks every live photo.
+# Task member-dates (Dec 2026): imported members' join dates should be when they joined the old site, so they never
+#   count or show as new sign-ups. The dry run reports how they look (counts and join years); apply repairs them.
+# Task inactive-members (Dec 2026): active members who haven't used the site for 24+ months come off it (soft delete,
+#   erased 6 months later, signing in brings them back); their waiting queue items close. Paid/VIP kept; on DateALittle
+#   members who state dwarfism or short stature and are 5'6" or shorter are kept; on HFriends, members who select a disability.
+# Task tall-members (Dec 2026, DateALittle only): active members whose height shows as 5'10" or taller are suspended
+#   (so their email stays blocked; new sign-ups at that height are suspended at once too); their waiting queue items close.
+#   Members an earlier run soft-deleted for height are suspended instead. tall_keep keeps groups (paid, verified, close, mentions, short-partner).
+# Task block-countries (Dec 2026, AfterH and DateALittle): adds all of Africa except South Africa, and China, to the site's
+#   high-risk country list (new sign-ins from there are suspended), then suspends members already here who signed in from
+#   there or whose profile says so. VPN users and possible travelers go to the queue instead.
+# Task contact-text (Dec 2026): About me read with the hidden-contact checks (a phone number's digits scattered one by one
+#   through the text, emails broken up or spelled out). Members caught only by these new checks go to the review queue as
+#   "contact info in profile"; nothing is changed or suspended. Reports counts and display names.
+# Task profile-gaps (Dec 2026): counts only, changes nothing in either mode. Members who'd be stopped on the "Quick update"
+#   screen at their next sign-in (About me under 25 characters, missing gender/birth year/location, required questions), by reason.
 # dry-run changes nothing and reports what would happen (counts only). Uses the import job's container.
 on:
   workflow_dispatch:
@@ -30,7 +47,7 @@ on:
       task:
         description: Which clean-up
         type: choice
-        options: [rules, score-photos, niche, check-content]
+        options: [rules, score-photos, niche, check-content, member-dates, recheck-flags, inactive-members, tall-members, block-countries, profile-gaps, contact-text]
         default: rules
       mode:
         description: What to do
@@ -45,6 +62,18 @@ on:
         description: "Task niche: also score each About me with WhatBox AI"
         type: boolean
         default: false
+      remove_no_height:
+        description: "Task inactive-members: also remove those who state dwarfism or short stature but gave no height"
+        type: boolean
+        default: false
+      tall_keep:
+        description: "Task tall-members: keep these groups (comma list of paid, verified, close, mentions, short-partner)"
+        type: string
+        default: ""
+      country_lists:
+        description: "Task block-countries: country lists to add (africa = all of Africa except South Africa; china)"
+        type: string
+        default: "africa,china"
       recheck:
         description: "Task check-content: also re-check photos WhatBox AI already passed"
         type: boolean
@@ -72,6 +101,9 @@ jobs:
       TASK: ${{ inputs.task }}
       AI: ${{ inputs.ai }}
       RECHECK: ${{ inputs.recheck }}
+      REMOVE_NO_HEIGHT: ${{ inputs.remove_no_height }}
+      TALL_KEEP: ${{ inputs.tall_keep }}
+      COUNTRY_LISTS: ${{ inputs.country_lists }}
     steps:
       - uses: azure/login@v2
         with:
@@ -93,10 +125,23 @@ jobs:
           az extension add --name containerapp --upgrade --only-show-errors
           job="whatbox-$ENV-import"
           report="reports/rules-$SITE-${{ github.run_id }}.json"
-          if [ "$TASK" = score-photos ]; then
-            args=(score-photos --site "$SITE" --report-blob "$report")
+          if [ "$TASK" = score-photos ] || [ "$TASK" = recheck-flags ]; then
+            args=("$TASK" --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = check-content ]; then
             args=(check-content --site "$SITE" --recheck "$RECHECK" --report-blob "$report")
+          elif [ "$TASK" = inactive-members ]; then
+            args=(inactive-members --site "$SITE" --months 24 --remove-no-height "$REMOVE_NO_HEIGHT" --report-blob "$report")
+          elif [ "$TASK" = tall-members ]; then
+            args=(tall-members --site "$SITE" --report-blob "$report")
+            [ -n "$TALL_KEEP" ] && args+=(--keep "$TALL_KEEP")
+          elif [ "$TASK" = block-countries ]; then
+            args=(block-countries --site "$SITE" --lists "$COUNTRY_LISTS" --report-blob "$report")
+          elif [ "$TASK" = contact-text ]; then
+            args=(contact-text --site "$SITE" --report-blob "$report")
+          elif [ "$TASK" = profile-gaps ]; then
+            args=(profile-gaps --site "$SITE" --report-blob "$report")
+          elif [ "$TASK" = member-dates ]; then
+            args=(member-dates --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = niche ]; then
             args=(niche-rules --site "$SITE" --ai "$AI" --report-blob "$report")
           else

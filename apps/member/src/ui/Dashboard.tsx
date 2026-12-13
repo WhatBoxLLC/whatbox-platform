@@ -644,19 +644,21 @@ function WaitingBySite({ sites, onClose, onModeration }: { sites: SiteDashboard[
   const t = useTheme();
   const rows = [...sites].sort((a, b) => b.moderationWaiting - a.moderationWaiting);
   const total = rows.reduce((a, s) => a + s.moderationWaiting, 0);
+  const photos = rows.reduce((a, s) => a + (s.moderationWaitingPhotos ?? 0), 0);
   return (
-    <Sheet title="Waiting for review" sub={`${num(total)} across all sites`} onClose={onClose}>
+    <Sheet title="Waiting for review" sub={`${num(total)} across all sites${photos ? `, ${num(photos)} of them photos` : ''}`} onClose={onClose}>
       <Card pad={0} style={{ overflow: 'hidden' }}>
         {rows.map((s, i) => (
           <Pressable key={s.siteId} onPress={onModeration ? () => onModeration(s.siteId) : undefined} disabled={!onModeration}
             accessibilityRole={onModeration ? 'button' : undefined} accessibilityLabel={onModeration ? `Open the ${s.name} moderation queue` : undefined}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderTopWidth: i ? 1 : 0, borderColor: t.line }}>
             <Txt bold size={15} color={onModeration ? t.accent : undefined} style={{ flex: 1 }}>{s.name}{onModeration ? ' ›' : ''}</Txt>
+            {s.moderationWaitingPhotos ? <Txt sub size={13}>{num(s.moderationWaitingPhotos)} photo{s.moderationWaitingPhotos === 1 ? '' : 's'}</Txt> : null}
             <Txt bold size={15}>{num(s.moderationWaiting)}</Txt>
           </Pressable>
         ))}
       </Card>
-      <Txt sub size={13}>Open a site to work through its own queue.</Txt>
+      <Txt sub size={13}>Open a site to work through its own queue. It opens on the type you reviewed last (Photos at first).</Txt>
     </Sheet>
   );
 }

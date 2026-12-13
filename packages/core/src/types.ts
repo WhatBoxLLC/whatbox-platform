@@ -4,6 +4,7 @@
 import type { OutreachBurst, PhotoLook } from './fake-profile';
 import type { MemberNetwork, RiskFlag, Suspension } from './network-risk';
 import type { IdCheck, IdCheckView, IdVerificationSettings } from './id-check';
+import type { ReachStats, ReachStyle, ReachStyleSettings } from './reach-style';
 
 export type SiteMode = 'standard' | 'sensitive' | 'adult';
 export type ClientPlatform = 'web' | 'ios' | 'android';
@@ -25,6 +26,37 @@ export interface SiteTheme {
   style?: SiteLandingStyle; // public site layout; sensitive sites are always 'discreet'
   heroImage?: string; // landing photo (https URL or a path on the public site); replaces the illustration. Never on sensitive sites.
   heroAlt?: string; // its description for screen readers
+  /** The site's own logo, favicon and app icon. Set only through the brand uploads, never a theme patch. */
+  brand?: SiteBrand;
+}
+
+/** A site's uploaded logo and icons, stored as PNGs in the site's own photo storage.
+ *  The public site serves them (and every favicon and app-icon size made from them) at /brand/<file>. */
+export interface SiteBrand {
+  /** The full logo (wordmark), transparent PNG, shown in the site header and announcement emails. */
+  logoKey?: string;
+  /** Width / height of the logo. */
+  logoAspect?: number;
+  /** The square mark used for the app icon and large icons (home screen, PWA). Transparent PNG. */
+  iconKey?: string;
+  /** Optional simpler mark for the browser tab (16–48 px). Falls back to the icon. */
+  faviconKey?: string;
+  /** Color behind the mark on icons. Default white. */
+  iconBackground?: string;
+  /** Goes up on every change, so browsers and email clients fetch the new files. */
+  v: number;
+}
+
+export type BrandKind = 'logo' | 'icon' | 'favicon';
+
+/** What the public site and apps need to know about the brand files. */
+export interface PublicBrand {
+  v: number;
+  /** A logo was uploaded: show /brand/logo.png instead of the text name. */
+  logo?: { aspect: number };
+  /** An icon (or favicon) was uploaded; otherwise icons are made from the site colors. */
+  icon: boolean;
+  iconBackground: string;
 }
 
 /** Public site layouts: discreet (sensitive sites), accessible (larger text, strong focus, plain shapes), warm (rounded, playful),
@@ -82,6 +114,8 @@ export interface SiteSettings {
   };
   /** Optional Google Analytics / Google Ads tags. Off unless the owner turns them on. */
   googleTags?: GoogleTags;
+  /** Optional Meta (Facebook) Pixel. Off unless the owner turns it on. */
+  metaPixel?: MetaPixel;
   /** Postal address printed in every announcement email (the US CAN-SPAM law requires one). */
   mailingAddress?: string;
   /** Niche sites (DateALittle, HFriends): who Browse shows by default, and which review checks run. */
@@ -90,8 +124,12 @@ export interface SiteSettings {
   couples?: boolean;
   /** Regional groups (e.g. AfterH's DFW Friends). Off unless set. */
   groups?: GroupSettings;
+  /** Members may hide their profile from Dating and/or from Groups (visibility.ts). Off unless set; on for AfterH. */
+  hideOptions?: boolean;
   /** "ID verified" badge (photo ID + selfie with an outside vendor, see id-check.ts). Off unless set. */
   idVerification?: IdVerificationSettings;
+  /** "Reach-out style" on profiles (see reach-style.ts): shown to other members, never to the member. Off unless set. */
+  reachStyle?: ReachStyleSettings;
 }
 
 export interface GroupSettings {
@@ -121,6 +159,16 @@ export interface GoogleTags {
   ga4Id?: string; // Google Analytics 4 measurement ID, e.g. G-ABC123XYZ
   adsId?: string; // Google Ads tag ID, e.g. AW-123456789
   adsJoinLabel?: string; // conversion label fired when a visitor clicks Join on the public site
+}
+
+/**
+ * Meta (Facebook) Pixel for one site. Same rules as Google tags: public pages only (never the member app
+ * or the native apps), only after the visitor accepts cookies. It sends a PageView, plus a Lead when a
+ * visitor clicks Join. On sensitive and niche sites, nothing else: no automatic events, no extra details.
+ */
+export interface MetaPixel {
+  enabled: boolean;
+  pixelId?: string; // digits only, e.g. 123456789012345
 }
 
 export type Units = 'imperial' | 'metric';
@@ -279,7 +327,9 @@ export interface Partner {
   fields: Record<string, string | string[] | number | boolean>; // answers to perPerson fields only
 }
 /** One person in a couple, as other members see them. */
-export interface PersonView { name?: string; gender: Gender; age: number; details: { key: string; label: string; value: string }[] }
+export interface PersonView { name?: string; gender: Gender; age: number; details: ProfileDetail[] }
+/** One answer on a profile. lang: written in a language the viewer doesn't read, so they're offered "See translation". */
+export interface ProfileDetail { key: string; label: string; value: string; lang?: string }
 /** deleted: the member deleted their account (or their email hard-bounced). Hidden from everyone at once,
  *  never emailed, kept for DELETED_RETENTION_DAYS so they can come back, then erased for good. */
 export type MemberStatus = 'active' | 'suspended' | 'deleted';
@@ -288,7 +338,12 @@ export const DELETED_RETENTION_DAYS = 183; // about 6 months
 export const GROUP_MOD_NUDGE_DAYS = 30;
 /** ...and stepped down to member after this many. Organizers are never stepped down automatically. */
 export const GROUP_MOD_STEP_DOWN_DAYS = 60;
-export type DeletedReason = 'member' | 'bounced' | 'admin';
+/** 'inactive': an imported member who never signed in during the come-back window after the relaunch email. */
+export type DeletedReason = 'member' | 'bounced' | 'admin' | 'inactive' | 'off_niche' | 'country';
+/** About me is required on every site, at least this many characters (Jeff, Dec 4 2026). */
+export const ABOUT_MIN = 25;
+/** Imported members get this long after a site's relaunch email starts to sign in once; then they come off the site. */
+export const IMPORTED_COMEBACK_DAYS = 183; // about 6 months
 
 export interface Member {
   id: string;
@@ -335,8 +390,14 @@ export interface Member {
   groupChatPausedUntil?: string;
   /** Niche sites: Browse and Discover also show members outside the niche (e.g. average height). Off by default. */
   showEveryone?: boolean;
+  /** Off the dating side: not in Browse/Discover, can only reach people they've talked with (visibility.ts). Off by default. */
+  hideFromDating?: boolean;
+  /** Out of groups until they turn it off; moderators still see them (visibility.ts). Off by default. */
+  hideFromGroups?: boolean;
   about: string;
   fields: Record<string, string | string[] | number | boolean>;
+  /** Languages they read: main first, then an optional second. Missing means English. See language.ts. */
+  languages?: string[];
   status: MemberStatus;
   tier: Tier;
   hideExplicit: boolean; // member's own filter for explicit content
@@ -345,6 +406,8 @@ export interface Member {
   identityHashes?: string[]; // HMACs of "apple:<sub>" / "google:<sub>" for social sign-in
   /** Set on members brought over from an old site: which source systems and when. */
   imported?: { sources: string[]; at: string };
+  /** An admin restored this imported member after they were taken off for not coming back: never taken off again for that. */
+  keepImported?: boolean;
   /** When the account was deleted (status 'deleted') and why. Purged DELETED_RETENTION_DAYS later. */
   deletedAt?: string;
   deletedReason?: DeletedReason;
@@ -369,6 +432,8 @@ export interface Member {
   };
   /** Why the account is suspended: the high-risk country rule or an admin. Cleared on reinstate. */
   suspension?: Suspension;
+  /** An admin's "keep an eye on this one" marker (gut feeling it's fake). Admins only: it changes nothing for the member. */
+  watch?: MemberWatch;
   /** Niche sites (niche.ts): review flags that limit the account while they wait (hidden from Browse and Discover,
    *  first messages held), and the hard-rule evidence an admin reinstated, so it isn't suspended again for it. */
   nicheReview?: { hold?: string[]; holdAt?: string; allowKey?: string; ai?: { score: number; at: string } };
@@ -378,6 +443,25 @@ export interface Member {
   lastActiveAt: string;
   /** When contacts were last sent a safety notice about this member (sent once). */
   safetyNoticeAt?: string;
+}
+
+/** Why an admin is watching an account. */
+export type WatchReason = 'famous' | 'photos' | 'fake' | 'scam' | 'other';
+export const WATCH_REASONS: { value: WatchReason; label: string; hint: string }[] = [
+  { value: 'famous', label: 'Looks like a famous person', hint: 'Photos or details of someone known from TV, film or social media.' },
+  { value: 'photos', label: "Photos of someone else", hint: 'Stolen or stock photos, or a model.' },
+  { value: 'fake', label: 'Gut feeling: fake', hint: "Nothing provable yet, it just doesn't add up." },
+  { value: 'scam', label: 'Possible scammer', hint: 'Not enough to suspend yet.' },
+  { value: 'other', label: 'Other', hint: '' },
+];
+/** An admin's watch marker on a member. Flag only: the member sees nothing and nothing is limited. */
+export interface MemberWatch {
+  reason: WatchReason;
+  /** The admin's own words, e.g. "photos are of a reality-TV star". */
+  note?: string;
+  /** The admin who set it (email) and when. Updated when the note or reason changes. */
+  by: string;
+  at: string;
 }
 
 export type PhotoKind = 'main' | 'public' | 'private';
@@ -555,7 +639,7 @@ export interface MyStats {
 }
 export interface MemberHome { news: NewsItem[]; moreNews: number; stats: MyStats }
 
-export type RsvpStatus = 'going' | 'interested';
+export type RsvpStatus = 'going' | 'interested' | 'cant';
 export interface EventRsvp { eventId: string; memberId: string; status: RsvpStatus; at: string }
 export interface EventView extends SiteEvent {
   /** The group's name, for a group event. */
@@ -564,8 +648,10 @@ export interface EventView extends SiteEvent {
   goingCount: number;
   interestedCount: number;
   myRsvp: RsvpStatus | null;
-  /** The street address is only sent to members who said they're going. */
+  /** The street address is only sent to members who said they're going (and to whoever posted it and the group's organizer and moderators). */
   addressHidden: boolean;
+  /** Single event: a link to this event's calendar file (.ics) for Apple Calendar. */
+  calendarFileUrl?: string;
   /** Members going who chose to show events on their profile. Others are only counted. */
   attendees: { id: string; displayName: string; mainPhoto?: PhotoView }[];
 }
@@ -586,6 +672,12 @@ export interface Group {
   meets?: string; // e.g. "About twice a month"
   website?: string; // the group's own site, https only
   questions: string[]; // asked when someone requests to join (up to 3)
+  /** The group's color, one of GROUP_COLORS. Shown on its card and page. */
+  color?: string;
+  /** The group's logo in photo storage: a PNG, at most 512 px on its longest side. */
+  logoKey?: string;
+  /** The logo's width divided by its height: wide images show as a banner. */
+  logoAspect?: number;
   /** Listed in the public groups directory with its own page. Off: members of the site can still find it. */
   publicPage: boolean;
   status: 'active' | 'hidden';
@@ -593,6 +685,24 @@ export interface Group {
   updatedAt: string;
 }
 export type GroupRole = 'member' | 'moderator' | 'owner';
+/** Colors an organizer can pick for their group. Dark enough for white text on top. */
+/** US states (plus DC) and Canadian provinces and territories, for event and group location pickers. */
+export const STATES_PROVINCES: { code: string; name: string; country: 'US' | 'CA' }[] = [
+  ...([['AL','Alabama'],['AK','Alaska'],['AZ','Arizona'],['AR','Arkansas'],['CA','California'],['CO','Colorado'],['CT','Connecticut'],['DE','Delaware'],['DC','District of Columbia'],['FL','Florida'],['GA','Georgia'],['HI','Hawaii'],['ID','Idaho'],['IL','Illinois'],['IN','Indiana'],['IA','Iowa'],['KS','Kansas'],['KY','Kentucky'],['LA','Louisiana'],['ME','Maine'],['MD','Maryland'],['MA','Massachusetts'],['MI','Michigan'],['MN','Minnesota'],['MS','Mississippi'],['MO','Missouri'],['MT','Montana'],['NE','Nebraska'],['NV','Nevada'],['NH','New Hampshire'],['NJ','New Jersey'],['NM','New Mexico'],['NY','New York'],['NC','North Carolina'],['ND','North Dakota'],['OH','Ohio'],['OK','Oklahoma'],['OR','Oregon'],['PA','Pennsylvania'],['PR','Puerto Rico'],['RI','Rhode Island'],['SC','South Carolina'],['SD','South Dakota'],['TN','Tennessee'],['TX','Texas'],['UT','Utah'],['VT','Vermont'],['VA','Virginia'],['WA','Washington'],['WV','West Virginia'],['WI','Wisconsin'],['WY','Wyoming']] as const)
+    .map(([code, name]) => ({ code, name, country: 'US' as const })),
+  ...([['AB','Alberta'],['BC','British Columbia'],['MB','Manitoba'],['NB','New Brunswick'],['NL','Newfoundland and Labrador'],['NS','Nova Scotia'],['NT','Northwest Territories'],['NU','Nunavut'],['ON','Ontario'],['PE','Prince Edward Island'],['QC','Quebec'],['SK','Saskatchewan'],['YT','Yukon']] as const)
+    .map(([code, name]) => ({ code, name, country: 'CA' as const })),
+];
+/** Group logos: what the organizer is told to upload, and the size we keep. */
+export const GROUP_LOGO = { recommended: 600, minimum: 128, stored: 1200, note: 'Best: a square logo at least 600 × 600 pixels, PNG or JPG, on a plain white or transparent background. A wide image (like a skyline photo, at least 1200 × 400) shows as a banner across the top of the group page. We resize it for the web and can clear a plain background for you.' };
+export const GROUP_COLORS: { value: string; label: string }[] = [
+  { value: '#22655F', label: 'Teal' }, { value: '#2D5E8C', label: 'Blue' }, { value: '#5B4B8A', label: 'Purple' },
+  { value: '#9A3B5A', label: 'Rose' }, { value: '#A4512A', label: 'Rust' }, { value: '#3F6B35', label: 'Green' }, { value: '#3E4A52', label: 'Slate' },
+];
+/** What the organizer and moderators can change on their group's page. Only the organizer can rename it. */
+/** Owner Admin's view of a group post. */
+export interface AdminGroupPost { id: string; kind: 'chat' | 'announcement'; body: string; at: string; memberId: string; displayName: string; role: GroupRole | null }
+export interface GroupPagePatch { name?: string; summary?: string; description?: string; meets?: string; website?: string; questions?: string[]; color?: string }
 export type GroupMemberStatus = 'pending' | 'approved' | 'declined';
 export interface GroupMembership {
   groupId: string;
@@ -629,6 +739,11 @@ export interface GroupSummary {
   country: string;
   summary: string;
   meets?: string;
+  color?: string;
+  /** Short-lived link to the group's logo, when it has one. */
+  logoUrl?: string;
+  /** Width / height of the logo, when known. */
+  logoAspect?: number;
   myStatus: GroupMemberStatus | null;
   myRole: GroupRole | null;
   nextEvent?: { id: string; title: string; startsAt: string; timezone?: string };
@@ -682,8 +797,10 @@ export interface GroupJoinRequest {
   city: string;
   answers: { question: string; answer: string }[];
   at: string;
+  /** They hid their profile from Groups: they won't see the group until they turn Groups back on. */
+  hiddenFromGroups?: boolean;
 }
-export interface GroupRosterRow { memberId: string; displayName: string; mainPhoto?: PhotoView; role: GroupRole; since: string; /** Moderators and organizers: days since their last moderation action. */ quietDays?: number }
+export interface GroupRosterRow { memberId: string; displayName: string; mainPhoto?: PhotoView; role: GroupRole; since: string; /** Moderators and organizers: days since their last moderation action. */ quietDays?: number; /** They hid their profile from Groups (only moderators and admins see this row then). */ hiddenFromGroups?: boolean }
 /** The public page: never who is in the group. */
 export interface PublicGroup {
   slug: string;
@@ -696,9 +813,12 @@ export interface PublicGroup {
   description: string;
   meets?: string;
   website?: string;
+  logoUrl?: string;
+  logoAspect?: number;
   updatedAt: string;
 }
 export interface AdminGroupRow extends Group {
+  logoUrl?: string; // logoAspect comes from Group
   members: number;
   pending: number;
   moderators: { memberId: string; displayName: string; role: GroupRole; quietDays: number }[];
@@ -799,6 +919,8 @@ export interface HiddenPrefs { seeking?: boolean; ages?: boolean }
 
 export interface MemberProfile extends MemberCard {
   about: string;
+  /** About me is written in a language the viewer doesn't read (this one), so they're offered "See translation". */
+  aboutLang?: string;
   gender: Gender;
   /** Left out when the member keeps who they're looking for private. */
   seeking?: Gender[];
@@ -813,7 +935,7 @@ export interface MemberProfile extends MemberCard {
   /** Events they're going to or went to. Only when they chose to show them. */
   events?: ProfileEvent[];
   // No join date or last-active date here: members never see them. Admins get them on AdminMemberProfile.
-  details: { key: string; label: string; value: string }[];
+  details: ProfileDetail[];
   /** Red notices for viewers, e.g. a member who marked "Other" as their status. */
   cautions: string[];
   interests: string[];
@@ -831,12 +953,15 @@ export interface MemberProfile extends MemberCard {
   favoritedByMe: boolean;
   canMessage: boolean;
   messageLockReason?: string;
+  /** How they reach out ("Selective", "Casts a wide net"...). Only for other members, never on their own
+   *  profile or preview, and only when the site turns it on and there is enough recent activity. */
+  reachStyle?: ReachStyle;
 }
 
 export interface CheckoutStart { checkoutUrl: string; subscriptionId: string }
 
 export interface MyProfile {
-  member: Omit<Member, 'emailHash' | 'emailEnc' | 'phoneHash' | 'phoneEnc' | 'network' | 'risk' | 'idCheck'> & { contact: string; unitsResolved: Units };
+  member: Omit<Member, 'emailHash' | 'emailEnc' | 'phoneHash' | 'phoneEnc' | 'network' | 'risk' | 'idCheck' | 'watch'> & { contact: string; unitsResolved: Units };
   perms: TierPerms; // what I can do right now (full access while the paywall is off)
   paywallEnabled: boolean;
   subscription?: { tier: 'paid' | 'vip'; status: SubscriptionStatus; currentPeriodEnd?: string; provider: string };
@@ -865,6 +990,8 @@ export interface MessageView {
   sealed: boolean; // my tier can't read it yet
   fromVip: boolean;
   notice?: string;
+  /** Written in a language I don't read (this one): offer "See translation". */
+  lang?: string;
 }
 
 export interface ConversationView {
@@ -940,12 +1067,19 @@ export interface PublicSite {
   couples: boolean;
   /** Regional groups are on. */
   groups: boolean;
+  /** Members can hide their profile from Dating and/or Groups. */
+  hideOptions: boolean;
   /** ID verified badges are on; browseFilter: Browse can show only ID-verified members. */
   idVerification?: { browseFilter: boolean };
   /** Present only when the owner turned Google tags on. restricted: sensitive site, no ad personalization or Google signals. */
   googleTags?: { ga4Id?: string; adsId?: string; adsJoinLabel?: string; restricted: boolean };
-  /** Sign-in options besides the emailed code. Passkeys need server support (not in the preview). */
-  signIn?: { password: boolean; passkeys: boolean };
+  /** Present only when the owner turned the Meta Pixel on. restricted: sensitive/niche/adult site, PageView and Join-click Lead only. */
+  metaPixel?: { pixelId: string; restricted: boolean };
+  /** Sign-in options besides the emailed code. Passkeys need server support (not in the preview).
+   *  phone: text-message codes, offered only once an SMS number is set for the site. */
+  signIn?: { password: boolean; passkeys: boolean; phone?: boolean };
+  /** The uploaded logo and icons. Files are at /v1/brand/<slug>/<file> on the API and /brand/<file> on the public site. */
+  brand: PublicBrand;
 }
 
 export interface SearchFilters {
@@ -1005,6 +1139,7 @@ export interface SiteKpiRaw {
   photos: DayCount[];
   moderationAdded: DayCount[];
   moderationWaiting: number;
+  moderationWaitingPhotos?: number; // photos among them (Photos first in Moderation)
   traffic: TrafficDay[];
   topPages: { path: string; views: number }[];
   referrers: { host: string; views: number }[];
@@ -1028,6 +1163,7 @@ export interface SiteDashboard {
   signupsCompleted: number;
   imported: { total: number; returned: number; days: DayCount[] };
   moderationWaiting: number;
+  moderationWaitingPhotos?: number; // photos among them (Photos first in Moderation)
   topPages: { path: string; views: number }[];
   referrers: { host: string; views: number }[];
   trafficSince?: string; // first day with any page views counted
@@ -1078,10 +1214,14 @@ export interface NetworkDashboard {
   members: number;
   active: { day: number; week: number; month: number; period: number }; // period: since the first day of the chosen range
   moderationWaiting: number;
+  moderationWaitingPhotos?: number; // photos among them (Photos first in Moderation)
   sites: SiteDashboard[];
 }
 
 export interface AdminMemberRow {
+  /** The member's own Dating / Groups switches (visibility.ts). */
+  hiddenFromDating?: boolean;
+  hiddenFromGroups?: boolean;
   id: string;
   displayName: string;
   age: number;
@@ -1092,6 +1232,10 @@ export interface AdminMemberRow {
   purgeAt?: string; // when a deleted account is erased for good
   emailBounced?: boolean;
   optedOut?: boolean;
+  /** Brought over from an old site. */
+  imported?: boolean;
+  /** Imported and hasn't signed in since: when they come off the site unless they do. */
+  removeAt?: string;
   tier: Tier;
   createdAt: string;
   lastActiveAt: string;
@@ -1101,9 +1245,31 @@ export interface AdminMemberRow {
   flags: RiskFlag[];
   /** Why they are suspended, when they are. */
   suspension?: Suspension;
+  /** An admin is watching this account. */
+  watch?: MemberWatch;
+}
+
+/** Admin Members filter: a status, 'notback' for imported members who haven't signed in since the import,
+ *  or 'watched' for accounts an admin is keeping an eye on. */
+export type AdminMemberFilter = MemberStatus | 'notback' | 'watched';
+/** Imported members and the relaunch come-back window (admin Members tab). */
+export interface ImportedComeback {
+  /** When the relaunch email started going out; the countdown starts then. Missing: no email has gone out yet. */
+  startedAt?: string;
+  /** Imported members who haven't signed in by then come off the site (soft-deleted, so signing in still brings them back). */
+  deadline?: string;
+  /** Imported, active, and not signed in since the import. */
+  waiting: number;
+  /** Imported members who have signed in on the new site. */
+  cameBack: number;
+  /** Taken off the site because they didn't come back (erased for good 6 months later). */
+  removed: number;
 }
 
 export interface AdminMemberProfile {
+  /** The member's own switches (visibility.ts), shown only while the site offers them. */
+  hiddenFromDating?: boolean;
+  hiddenFromGroups?: boolean;
   /** Niche sites: hidden from Browse/Discover with first messages held while a gawker/fetish review waits. */
   limited?: boolean;
   /** Exactly what other members see (approved photos only, private photos locked). */
@@ -1123,13 +1289,17 @@ export interface AdminMemberProfile {
   /** Niche review flags (answers that don't add up, fetish or "third" wording). Empty on non-niche sites. */
   nicheFlags: { code: string; reason: string; signals: string[] }[];
   /** Every profile answer, including ones not shown on the profile (hidden: true), e.g. type of dwarfism or disability categories. */
-  answers: { key: string; label: string; value: string; hidden: boolean }[];
+  answers: { key: string; label: string; value: string; hidden: boolean; lang?: string }[];
+  /** About me is not in English (this language): offer "See translation". */
+  aboutLang?: string;
   /** Reports other members made about this person, newest first. */
   reports: { count: number; recent: { reason: string; at: string; reporterName: string; about?: 'message' | 'photo' }[] };
   /** Set once their contacts were sent a safety notice. */
   safetyNoticeAt?: string;
   /** Why they are suspended, when they are (the high-risk country rule or an admin). */
   suspension?: Suspension;
+  /** An admin is watching this account (gut feeling it's fake). */
+  watch?: MemberWatch;
   /** High-risk countries an admin allowed for this member. */
   allowCountries?: string[];
   flags: RiskFlag[];
@@ -1140,6 +1310,8 @@ export interface AdminMemberProfile {
   /** Admin only, so an admin can correct it. Members never see each other's birth year. */
   birthYear?: number;
   /** ID check result, when the site offers it and the member started one. */
+  /** Reach-out style with the counts behind it (admins only; members see just the label). */
+  reach?: { style?: ReachStyle; stats: ReachStats; enabled: boolean };
   idCheck?: { status: IdCheck['status']; verified: boolean; startedAt: string; decidedAt?: string; triesLeft: number; ageGap?: number; sameIdAs?: { id: string; displayName: string }[]; revokedAt?: string; erased: boolean };
 }
 
@@ -1176,13 +1348,19 @@ export interface ModerationView extends ModerationItem {
   /** takedown items: the members (and their photos) the request names or links to. */
   takedownMatches?: TakedownMatch[];
   photo?: PhotoView;
+  /** photo items: the photo no longer exists (the member deleted it), so there is nothing to review. */
+  photoGone?: boolean;
   messageBody?: string;
   /** Profile items: the member's whole About me as it is now (the summary is cut at 280 characters). */
   profileText?: string;
   /** Profile items: where the contact check finds contact details in profileText today. */
-  contactMatches?: { start: number; end: number; kind: 'email' | 'url' | 'phone' | 'handle' }[];
+  contactMatches?: { start: number; end: number; kind: 'email' | 'url' | 'phone' | 'handle'; scattered?: boolean }[];
   /** Risk items: today's hints for the member (they can change after the item was raised). */
   flags?: RiskFlag[];
+  /** Every item: how risky it is (moderation-level.ts), for sorting the queue. */
+  level: 'high' | 'medium' | 'low';
+  /** The member is on the watch list: shown on the item so the admin looks closer. */
+  watch?: MemberWatch;
 }
 
 /** approve/reject as before; redact removes only the contact details; edit saves the admin's corrected text. */
@@ -1197,9 +1375,23 @@ export interface SuspendResult { ok: boolean; notified: number; noEmail: number 
 export interface AdminConversationRow {
   otherId: string; otherName: string; sent: number; received: number; held: number; flagged: number; lastAt: string;
 }
+/** One like a member sent, for the admin. likedBack: the other person liked them first. */
+export interface AdminLikeRow {
+  otherId: string; otherName: string; otherGender?: Gender; at: string; mutual?: boolean; likedBack?: boolean;
+}
 export interface AdminMessageRow {
   id: string; fromId: string; body: string; at: string; flags: MessageFlag[]; held: boolean; readAt?: string;
+  /** Not in English (this language): the admin is offered "See translation". */
+  lang?: string;
 }
+
+/** What to translate: a profile's About me or answer ('about', a field key, or 'partner.<key>' on couple
+ *  profiles), or a message. The server looks the text up itself, so only text the reader may see is translated. */
+export type TranslateRef = { memberId: string; field: string } | { messageId: string };
+/** A translation for one reader. The stored text never changes. */
+export interface Translation { text: string; from: string; fromName: string; to: string; toName: string }
+/** A cached translation, in the site's own database. Erased with the member who wrote the text. */
+export interface CachedTranslation { id: string; memberId: string; at: string; from: string; to: string; text: string }
 
 // ---------- Places (worldwide) ----------
 export interface GeoPlace { id: string; name: string; region: string; country: string; lat: number; lng: number; postal?: string }

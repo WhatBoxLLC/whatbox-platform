@@ -6,7 +6,7 @@ import type { AiLesson, SharedPattern } from './teach';
 import { pruneNetwork } from './network-risk';
 import { addDays, reportDay, reportDayStart } from './analytics';
 import type { AdminChallenge, AdminSession, ControlRepo, MailKind, MailLogEntry, MemberCredential, MemberQuery, MemberSession, SiteRepo } from './repo';
-import type { Campaign, MailSend, MailSendStatus, MemberStatus, UsageKind, AuditEntry, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost,
+import type { CachedTranslation, Campaign, MailSend, MailSendStatus, MemberStatus, UsageKind, AuditEntry, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost,
   AdminUser, OwnerAccount, Block, Favorite, Pass, ContactOptIn, ContentPage, Like, Member, Message, ModerationItem, Photo,
   PrivateAccess, SiteKpiRaw, TrafficDay, TrafficHit, KpiDetailRaw, KpiMetric, PushToken, Report, Subscription, ReviewStatus, Site, VerificationChallenge, View,
 } from './types';
@@ -118,6 +118,7 @@ export interface SiteSnapshot {
   analytics?: MemoryAnalytics;
   campaigns?: Campaign[]; mailSends?: MailSend[];
   lessons?: AiLesson[];
+  translations?: CachedTranslation[];
 }
 export interface MemoryAnalytics {
   activeDays: string[]; // "day|memberId"
@@ -136,6 +137,9 @@ function countByDay<T>(rows: T[], day: (r: T) => string | undefined, since: stri
   for (const r of rows) { const d = day(r); if (d && d >= since) m.set(d, (m.get(d) ?? 0) + 1); }
   return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([d, n]) => ({ day: d, n }));
 }
+
+/** Imported, active, and hasn't signed in on the new site since the import (and no admin chose to keep them). */
+const notBack = (m: Member) => m.status === 'active' && !!m.imported && m.lastActiveAt <= m.imported.at && !m.keepImported;
 
 export class MemorySiteRepo implements SiteRepo {
   d: SiteSnapshot = {
@@ -176,6 +180,7 @@ export class MemorySiteRepo implements SiteRepo {
     const d = this.d;
     const pair = (a: string, b: string) => a === id || b === id;
     d.members = d.members.filter((m) => m.id !== id);
+    d.translations = (d.translations ?? []).filter((t) => t.memberId !== id);
     d.photos = d.photos.filter((p) => p.memberId !== id);
     d.access = d.access.filter((x) => !pair(x.ownerId, x.viewerId));
     d.likes = d.likes.filter((x) => !pair(x.fromId, x.toId));
@@ -214,6 +219,14 @@ export class MemorySiteRepo implements SiteRepo {
       ),
     );
   }
+  async importedComeback() {
+    const imp = this.d.members.filter((m) => !!m.imported);
+    return {
+      waiting: imp.filter(notBack).length,
+      cameBack: imp.filter((m) => m.lastActiveAt > m.imported!.at).length,
+      removed: imp.filter((m) => m.status === 'deleted' && m.deletedReason === 'inactive').length,
+    };
+  }
   async listDeletedBefore(before: string) {
     return this.d.members.filter((m) => m.status === 'deleted' && !!m.deletedAt && m.deletedAt < before).map((m) => m.id);
   }
@@ -242,15 +255,20 @@ export class MemorySiteRepo implements SiteRepo {
     for (const r of this.d.mailSends ?? []) if (r.campaignId === campaignId) out[r.status] = (out[r.status] ?? 0) + 1;
     return out;
   }
-  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus) {
+  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts: { notBack?: boolean; watched?: boolean } = {}) {
     let rows = [...this.d.members].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     if (status) rows = rows.filter((m) => m.status === status);
+    if (opts.notBack) rows = rows.filter(notBack);
+    // newest marker first, so the account just flagged is at the top
+    if (opts.watched) rows = rows.filter((m) => !!m.watch).sort((a, b) => b.watch!.at.localeCompare(a.watch!.at));
     if (search) {
       const s = search.toLowerCase();
       rows = rows.filter((m) => m.displayName.toLowerCase().includes(s) || m.city.toLowerCase().includes(s));
     }
     return { total: rows.length, rows: clone(rows.slice(offset, offset + limit)) };
   }
+
+  async countWatched() { return this.d.members.filter((m) => !!m.watch).length; }
 
   async listPhotos(memberId: string) {
     return clone(this.d.photos.filter((p) => p.memberId === memberId).sort((a, b) => a.sort - b.sort));
@@ -352,10 +370,10 @@ export class MemorySiteRepo implements SiteRepo {
   async countReports(t: string) { return this.d.reports.filter((r) => r.targetId === t).length; }
   async saveModeration(i: ModerationItem) { this.upsert(this.d.moderation, i, (x) => x.id === i.id); }
   async getModeration(id: string) { return clone(this.d.moderation.find((m) => m.id === id) ?? null); }
-  async listModeration(status: ReviewStatus | 'all', opts: { kind?: string; confidence?: string; limit?: number } = {}) {
+  async listModeration(status: ReviewStatus | 'all', opts: { kind?: string; kinds?: string[]; confidence?: string; limit?: number } = {}) {
     return clone(
       this.d.moderation
-        .filter((m) => (status === 'all' || m.status === status) && (!opts.kind || m.kind === opts.kind) && (opts.confidence === undefined || (m.confidence ?? '') === opts.confidence))
+        .filter((m) => (status === 'all' || m.status === status) && (!opts.kind || m.kind === opts.kind) && (!opts.kinds || opts.kinds.includes(m.kind)) && (opts.confidence === undefined || (m.confidence ?? '') === opts.confidence))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .slice(0, opts.limit ?? 200),
     );
@@ -379,6 +397,8 @@ export class MemorySiteRepo implements SiteRepo {
   async getLesson(id: string) { return clone((this.d.lessons ?? []).find((l) => l.id === id) ?? null); }
   async saveLesson(l: AiLesson) { this.d.lessons ??= []; this.upsert(this.d.lessons, l, (x) => x.id === l.id); }
   async deleteLesson(id: string) { this.d.lessons = (this.d.lessons ?? []).filter((l) => l.id !== id); }
+  async getTranslation(id: string) { return clone((this.d.translations ?? []).find((t) => t.id === id) ?? null); }
+  async saveTranslation(t: CachedTranslation) { this.d.translations ??= []; this.upsert(this.d.translations, t, (x) => x.id === t.id); }
   async listNews() { return clone(this.d.news!); }
   async getNews(id: string) { return clone(this.d.news!.find((p) => p.id === id) ?? null); }
   async saveNews(p: NewsPost) { this.upsert(this.d.news!, p, (x) => x.id === p.id); }
@@ -594,6 +614,7 @@ export class MemorySiteRepo implements SiteRepo {
       photos: countByDay(d.photos.filter((p) => !p.id.startsWith('ph_imp_')), (p) => p.createdAt && dayOf(p.createdAt), since),
       moderationAdded: countByDay(d.moderation.filter((i) => !i.id.startsWith('mod_imp_')), (i) => dayOf(i.createdAt), since),
       moderationWaiting: d.moderation.filter((i) => i.status === 'pending').length,
+      moderationWaitingPhotos: d.moderation.filter((i) => i.status === 'pending' && i.kind === 'photo').length,
       traffic: a.traffic.filter((t) => t.day >= since).sort((x, y) => x.day.localeCompare(y.day)).map((t) => ({ ...t })),
       topPages: sum(a.pages.filter((p) => p.day >= topSince), (p) => p.path, (p) => p.views, 10).map(([path, views]) => ({ path, views })),
       referrers: sum(a.refs.filter((r) => r.day >= topSince), (r) => r.host, (r) => r.views, 10).map(([host, views]) => ({ host, views })),

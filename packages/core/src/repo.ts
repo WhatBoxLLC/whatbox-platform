@@ -2,7 +2,7 @@
 // a control database); the clickable preview implements them in memory.
 import type { OutreachNorm } from './fake-profile';
 import type { AiLesson, SharedPattern } from './teach';
-import type { OwnerAccount,
+import type { CachedTranslation, OwnerAccount,
   AdminUser, AiCallerPatch, AiCallerRow, AiOverview, AuditEntry, Campaign, MailSend, MailSendStatus, MemberStatus, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost, Block, Favorite, MemberEvent, Pass, ContactOptIn, ContentPage, Gender, Like, Member, Message, ModerationItem,
   Photo, PhotoRating, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, TrafficHit, KpiDetailRaw, KpiMetric, UsageKind, VerificationChallenge, View,
 } from './types';
@@ -103,8 +103,13 @@ export interface SiteRepo {
   deleteMember(id: string): Promise<void>; // the member and everything that references them
   saveMember(m: Member): Promise<void>;
   queryMembers(q: MemberQuery): Promise<Member[]>;
-  listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus): Promise<{ total: number; rows: Member[] }>;
+  /** Newest join date first. notBack: only imported members who are active and haven't signed in since the import. */
+  listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts?: { notBack?: boolean; watched?: boolean }): Promise<{ total: number; rows: Member[] }>;
+  /** Accounts an admin is watching (any status). */
+  countWatched(): Promise<number>;
   listDeletedBefore(beforeIso: string): Promise<string[]>; // ids of deleted accounts due to be erased
+  /** Imported members: active and not back since the import, signed in since, and taken off for not coming back. */
+  importedComeback(): Promise<{ waiting: number; cameBack: number; removed: number }>;
   deleteSessionsOf(memberId: string): Promise<void>;
 
   // photos
@@ -157,13 +162,16 @@ export interface SiteRepo {
   saveModeration(item: ModerationItem): Promise<void>;
   getModeration(id: string): Promise<ModerationItem | null>;
   /** Newest first, at most 200 (or limit). kind/confidence narrow it to one kind of item or one confidence bucket. */
-  listModeration(status: ReviewStatus | 'all', opts?: { kind?: string; confidence?: string; limit?: number }): Promise<ModerationItem[]>;
+  listModeration(status: ReviewStatus | 'all', opts?: { kind?: string; kinds?: string[]; confidence?: string; limit?: number }): Promise<ModerationItem[]>;
   /** Waiting items of one kind, counted by confidence ('' for none). */
   countPendingByConfidence(kind: string): Promise<Record<string, number>>;
   // Members with something waiting in the moderation queue (all of them, not just the first page), by kind.
   pendingModerationMembers(): Promise<{ memberId: string; kind: string }[]>;
   // "Missed by WhatBox AI" lessons (teach.ts), newest first
   listLessons(): Promise<AiLesson[]>;
+  // "See translation" cache (language.ts), keyed by an HMAC of the target language and text
+  getTranslation(id: string): Promise<CachedTranslation | null>;
+  saveTranslation(t: CachedTranslation): Promise<void>;
   getLesson(id: string): Promise<AiLesson | null>;
   saveLesson(l: AiLesson): Promise<void>;
   deleteLesson(id: string): Promise<void>;
@@ -263,6 +271,8 @@ export interface SiteRepo {
 export interface Notifier {
   // Sends a verification code. Dev/preview implementations just record it.
   sendCode(args: { site: Site; channel: 'email' | 'phone'; target: string; code: string }): Promise<void>;
+  /** Whether text-message codes can go out for this site (an SMS number is set). Missing means yes (dev and preview). */
+  canText?(site: Site): boolean;
   sendAdminCode?(args: { email: string; code: string }): Promise<void>;
   /** "A password was added to your account": sent whenever sign-in options change. */
   sendSecurityNotice?(args: { site: Site; email: string; change: SecurityChange }): Promise<void>;
@@ -307,6 +317,12 @@ export interface AiAdmin {
   addCaller(input: { name: string; billable: boolean; rateCents?: number }): Promise<{ caller: AiCallerRow; key: string }>;
   updateCaller(id: string, patch: AiCallerPatch): Promise<{ caller: AiCallerRow }>;
   replaceKey(id: string): Promise<{ caller: AiCallerRow; key: string }>;
+}
+
+// Machine translation for "See translation" (Azure AI Translator in the API). Nothing is kept by the service.
+export interface Translator {
+  /** to: one of LANGUAGES' codes. Returns the translation and the language it found. */
+  translate(text: string, to: string): Promise<{ text: string; from: string }>;
 }
 
 // Verifies an Apple or Google ID token for one site (its own client IDs) and returns the stable user id.

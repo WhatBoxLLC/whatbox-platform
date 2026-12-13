@@ -24,7 +24,7 @@ export default function Landing() {
 
   const bullets = [
     sensitive ? 'No public profiles. Members are only visible after you sign in.' : 'Your profile is only public if you choose a public teaser.',
-    'Every account is verified by email or phone before it can browse.',
+    `Every account is verified by ${site.signIn?.phone ? 'email or phone' : 'email'} before it can browse.`,
     'Discreet billing name and private photos you control.',
   ];
   const features: [IconName, string, string][] = [
@@ -78,7 +78,7 @@ export default function Landing() {
           <H size={32} level={2}>How it works</H>
           <View style={{ flexDirection: wide ? 'row' : 'column', gap: 20 }}>
             {[
-              ['Verify', 'Confirm your email or phone with a one-time code. It keeps out bots and most scammers before they reach anyone.'],
+              ['Verify', `Confirm your ${site.signIn?.phone ? 'email or phone' : 'email'} with a one-time code. It keeps out bots and most scammers before they reach anyone.`],
               ['Make a profile', 'Share as much or as little as you like. Add a main photo, up to six public photos and up to six private ones.'],
               ['Connect', 'Browse members near you, send a like, and start a conversation when it feels right.'],
             ].map(([h, b], i) => (

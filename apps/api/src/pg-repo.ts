@@ -1,6 +1,6 @@
 // PostgreSQL implementations of the core repositories.
 // PgControlRepo talks to the shared control database; each PgSiteRepo talks to one site's own database.
-import type { OwnerAccount, AiLesson, SharedPattern,
+import type { CachedTranslation, OwnerAccount, AiLesson, SharedPattern,
   Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus,
   AdminChallenge, AdminSession, AdminUser, Block, MemberCredential, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
   Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, KpiDetailRaw, KpiMetric, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
@@ -10,6 +10,9 @@ import { addDays, NETWORK_KEEP_DAYS, REPORT_TIME_ZONE, reportDayStart, sameFinge
 
 const docs = <T>(rows: { doc: T }[]) => rows.map((r) => r.doc);
 const sessionRow = (r: any): MemberSession => ({ ...(r.doc ?? {}), token: r.token, memberId: r.member_id, expiresAt: new Date(r.expires_at).toISOString() });
+
+/** Imported, active, and hasn't signed in on the new site since the import. */
+const NOT_BACK = "status='active' AND doc ? 'imported' AND last_active_at <= (doc->'imported'->>'at')::timestamptz AND coalesce(doc->>'keepImported', '') <> 'true'";
 
 export class PgControlRepo implements ControlRepo {
   constructor(private db: Pool) {}
@@ -168,7 +171,7 @@ export class PgSiteRepo implements SiteRepo {
       `INSERT INTO members (id,status,profile_complete,display_name,gender,birth_year,lat,lng,city,premium,email_hash,phone_hash,created_at,last_active_at,doc,identity_hashes)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
        ON CONFLICT (id) DO UPDATE SET status=$2,profile_complete=$3,display_name=$4,gender=$5,birth_year=$6,lat=$7,lng=$8,city=$9,
-         premium=$10,email_hash=$11,phone_hash=$12,last_active_at=$14,doc=$15,identity_hashes=$16`,
+         premium=$10,email_hash=$11,phone_hash=$12,created_at=$13,last_active_at=$14,doc=$15,identity_hashes=$16`,
       [m.id, m.status, m.profileComplete, m.displayName, m.gender, m.birthYear, m.lat, m.lng, m.city, m.tier === 'paid' || m.tier === 'vip',
         m.emailHash ?? null, m.phoneHash ?? null, m.createdAt, m.lastActiveAt, m, m.identityHashes ?? []],
     );
@@ -189,16 +192,29 @@ export class PgSiteRepo implements SiteRepo {
     const sql = `SELECT doc FROM members WHERE ${where.join(' AND ')} ORDER BY last_active_at DESC LIMIT 2000`;
     return docs<Member>((await this.db.query(sql, args)).rows);
   }
-  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus) {
+  async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts: { notBack?: boolean; watched?: boolean } = {}) {
     const args: unknown[] = [limit, offset];
-    const conds: string[] = [];
+    const conds: string[] = opts.notBack ? [NOT_BACK] : [];
+    if (opts.watched) conds.push(`doc ? 'watch'`);
     if (search) { args.push('%' + search.toLowerCase() + '%'); conds.push(`(lower(display_name) LIKE $${args.length} OR lower(city) LIKE $${args.length})`); }
     if (status) { args.push(status); conds.push(`status = $${args.length}`); }
     const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
-    const rows = (await this.db.query(`SELECT doc, count(*) OVER() AS total FROM members ${where} ORDER BY created_at DESC LIMIT $1 OFFSET $2`, args)).rows;
+    const rows = (await this.db.query(`SELECT doc, count(*) OVER() AS total FROM members ${where} ORDER BY ${opts.watched ? `doc->'watch'->>'at' DESC` : 'created_at DESC'} LIMIT $1 OFFSET $2`, args)).rows;
     return { total: Number(rows[0]?.total ?? 0), rows: rows.map((r) => r.doc as Member) };
   }
 
+  async countWatched() {
+    return Number((await this.db.query(`SELECT count(*) AS n FROM members WHERE doc ? 'watch'`)).rows[0]?.n ?? 0);
+  }
+
+  async importedComeback() {
+    const r = (await this.db.query(
+      `SELECT count(*) FILTER (WHERE ${NOT_BACK}) AS waiting,
+              count(*) FILTER (WHERE last_active_at > (doc->'imported'->>'at')::timestamptz) AS back,
+              count(*) FILTER (WHERE status='deleted' AND doc->>'deletedReason'='inactive') AS removed
+       FROM members WHERE doc ? 'imported'`)).rows[0];
+    return { waiting: Number(r.waiting), cameBack: Number(r.back), removed: Number(r.removed) };
+  }
   async listDeletedBefore(before: string) {
     const r = await this.db.query(`SELECT id FROM members WHERE status='deleted' AND (doc->>'deletedAt') < $1`, [before]);
     return r.rows.map((x: any) => x.id as string);
@@ -329,6 +345,7 @@ export class PgSiteRepo implements SiteRepo {
     await this.db.query('DELETE FROM challenges WHERE expires_at < $1', [now]);
     await this.db.query("DELETE FROM subscriptions WHERE status='pending' AND created_at < $1::timestamptz - interval '2 days'", [now]);
     await this.db.query("DELETE FROM webhook_events WHERE at < $1::timestamptz - interval '90 days'", [now]);
+    await this.db.query("DELETE FROM translations WHERE at < $1::timestamptz - interval '180 days'", [now]);
     // Sign-in countries are only kept while recent (see NETWORK_KEEP_DAYS); members who stopped signing in lose them.
     await this.db.query(
       `UPDATE members SET doc = doc - 'network' WHERE doc ? 'network' AND GREATEST(doc#>>'{network,countries,0,lastAt}', doc#>>'{network,hosting,lastAt}', doc#>>'{network,torAt}')::timestamptz < $1::timestamptz - make_interval(days => $2)`,
@@ -433,11 +450,12 @@ export class PgSiteRepo implements SiteRepo {
     const r = await this.db.query(`SELECT DISTINCT doc->>'memberId' AS member_id, doc->>'kind' AS kind FROM moderation WHERE status='pending' AND coalesce(doc->>'memberId','') <> ''`);
     return r.rows.map((x: any) => ({ memberId: x.member_id as string, kind: x.kind as string }));
   }
-  async listModeration(status: ReviewStatus | 'all', opts: { kind?: string; confidence?: string; limit?: number } = {}) {
+  async listModeration(status: ReviewStatus | 'all', opts: { kind?: string; kinds?: string[]; confidence?: string; limit?: number } = {}) {
     const r = await this.db.query(
       `SELECT doc FROM moderation WHERE ($1::text = 'all' OR status = $1) AND ($2::text IS NULL OR doc->>'kind' = $2)
-         AND ($3::text IS NULL OR coalesce(doc->>'confidence', '') = $3) ORDER BY created_at DESC LIMIT $4`,
-      [status, opts.kind ?? null, opts.confidence ?? null, Math.min(Math.max(1, opts.limit ?? 200), 1000)]);
+         AND ($3::text IS NULL OR coalesce(doc->>'confidence', '') = $3) AND ($5::text[] IS NULL OR doc->>'kind' = ANY($5::text[]))
+         ORDER BY created_at DESC LIMIT $4`,
+      [status, opts.kind ?? null, opts.confidence ?? null, Math.min(Math.max(1, opts.limit ?? 200), 1000), opts.kinds ?? null]);
     return docs<ModerationItem>(r.rows);
   }
   async countPendingByConfidence(kind: string) {
@@ -452,6 +470,12 @@ export class PgSiteRepo implements SiteRepo {
     await this.db.query('INSERT INTO ai_lessons (id, created_at, doc) VALUES ($1,$2,$3) ON CONFLICT (id) DO UPDATE SET doc=EXCLUDED.doc', [l.id, l.createdAt, l]);
   }
   async deleteLesson(id: string) { await this.db.query('DELETE FROM ai_lessons WHERE id=$1', [id]); }
+
+  // ---- "See translation" cache (dropped after 180 days by cleanup; translating again then is cheap)
+  async getTranslation(id: string) { return (await this.db.query('SELECT doc FROM translations WHERE id=$1', [id])).rows[0]?.doc ?? null; }
+  async saveTranslation(t: CachedTranslation) {
+    await this.db.query('INSERT INTO translations (id, member_id, at, doc) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO UPDATE SET at=EXCLUDED.at, doc=EXCLUDED.doc', [t.id, t.memberId, t.at, t]);
+  }
 
   // ---- site news
   async listNews() { return docs<NewsPost>((await this.db.query('SELECT doc FROM news ORDER BY created_at DESC')).rows); }
@@ -635,7 +659,8 @@ export class PgSiteRepo implements SiteRepo {
          (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $1::timestamptz - interval '7 days') AS d7,
          (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $1::timestamptz - interval '30 days') AS d30,
          (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $2::timestamptz) AS dp,
-         (SELECT count(*) FROM moderation WHERE status='pending') AS waiting`, [nowIso, reportDayStart(topSince)]);
+         (SELECT count(*) FROM moderation WHERE status='pending') AS waiting,
+         (SELECT count(*) FROM moderation WHERE status='pending' AND doc->>'kind'='photo') AS waiting_photos`, [nowIso, reportDayStart(topSince)]);
     const since0 = reportDayStart(since);
     return {
       members: Number(head.members),
@@ -652,6 +677,7 @@ export class PgSiteRepo implements SiteRepo {
       photos: days(await q(`SELECT ${D("(doc->>'createdAt')::timestamptz")} AS day, count(*) AS n FROM photos WHERE id NOT LIKE 'ph\\_imp\\_%' AND (doc->>'createdAt')::timestamptz >= $1 GROUP BY 1 ORDER BY 1`, [since0])),
       moderationAdded: days(await q(`SELECT ${D('created_at')} AS day, count(*) AS n FROM moderation WHERE id NOT LIKE 'mod\\_imp\\_%' AND created_at >= $1 GROUP BY 1 ORDER BY 1`, [since0])),
       moderationWaiting: Number(head.waiting),
+      moderationWaitingPhotos: Number(head.waiting_photos),
       traffic: (await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, views, visitors, visits FROM traffic_daily WHERE day >= $1 ORDER BY 1`))
         .map((r: any) => ({ day: r.day, views: Number(r.views), visitors: Number(r.visitors), visits: Number(r.visits) })),
       topPages: (await q('SELECT path, sum(views)::int AS views FROM traffic_pages WHERE day >= $1 GROUP BY path ORDER BY 2 DESC, 1 LIMIT 10', [topSince]))
@@ -666,7 +692,7 @@ export class PgSiteRepo implements SiteRepo {
       `SELECT
          (SELECT count(*) FROM members WHERE status <> 'deleted') AS members,
          (SELECT count(*) FROM members WHERE last_active_at >= $1::timestamptz - interval '1 day') AS active_today,
-         (SELECT count(*) FROM members WHERE created_at >= $1::timestamptz - interval '7 days') AS new_week,
+         (SELECT count(*) FROM members WHERE NOT (doc ? 'imported') AND created_at >= $1::timestamptz - interval '7 days') AS new_week,
          (SELECT count(*) FROM members WHERE premium) AS paid,
          (SELECT count(*) FROM messages WHERE at >= $1::timestamptz - interval '1 day') AS messages_today`, [nowIso])).rows[0];
     return {

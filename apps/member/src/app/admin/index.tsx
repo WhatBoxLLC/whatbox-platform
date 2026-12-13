@@ -11,7 +11,7 @@ import { router } from 'expo-router';
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Image, Modal, Platform, Pressable, ScrollView, type ScrollViewInstance, Text, TextInput, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { adminApi, IS_PREVIEW } from '../../lib/backend';
+import { adminApi, IS_PREVIEW, ON_ADMIN_HOST } from '../../lib/backend';
 import { storage } from '../../lib/storage';
 import { usDate, usDateTime, usMonthYear } from '../../lib/dates';
 import { PlatformPanel, WhatBoxAiPanel } from '../../ui/PlatformPanel';
@@ -112,7 +112,7 @@ function AdminLogin({ api, onIn }: { api: AdminApi; onIn: (token: string) => Pro
             <Btn label="Sign in" busy={busy} onPress={() => run(async () => { const r = await api.verify(challenge.challengeId, code); await onIn(r.token); })} />
           </>
         )}
-        <Btn label="Back to the member site" kind="ghost" size="sm" onPress={() => router.replace('/')} />
+        {ON_ADMIN_HOST ? null : <Btn label="Back to the member site" kind="ghost" size="sm" onPress={() => router.replace('/')} />}
       </Card>
     </ScrollView>
   );

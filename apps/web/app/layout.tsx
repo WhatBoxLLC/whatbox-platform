@@ -88,6 +88,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
               <a className="hide-sm" href="/#privacy">{style === 'discreet' ? 'Privacy' : style === 'accessible' ? 'Built for everyone' : 'Why us'}</a>
               <a className="hide-sm" href="/guides">Resources</a>
               <a className="btn secondary" href={`${app}/join?mode=signin`}>Sign in</a>
+              <a className="btn primary" href={`${app}/join`}>Join free</a>
             </nav>
           </div>
         </header>
@@ -118,7 +119,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             <small>© {new Date().getFullYear()} WhatBox, LLC</small>
           </div>
         </footer>
-        <Measure api={(process.env.PUBLIC_API_URL ?? process.env.API_URL ?? 'http://localhost:4000').replace(/\/$/, '')} site={site.slug} tags={site.googleTags} pixel={site.metaPixel} />
+        <Measure api={(process.env.PUBLIC_API_URL ?? process.env.API_URL ?? 'http://localhost:4000').replace(/\/$/, '')} site={site.slug} tags={site.googleTags} pixel={site.metaPixel} consent={site.cookieConsent} />
       </body>
     </html>
   );

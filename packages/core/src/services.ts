@@ -19,7 +19,7 @@ import { profileCompletion, requiredGaps } from './completion';
 import { reachSettings, reachStats, reachStyleOf, reachStyleView, REACH_WINDOW_DAYS, validateReachSettings, type ReachStats } from './reach-style';
 import { idCheckView, idRef, idSettings, idTriesLeft, isIdVerified, parseIdRef, type IdCheck, type IdResult, type IdVerifier, type IdVerificationSettings } from './id-check';
 import {
-  buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, publicMetaPixel, validateMetaPixel, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
+  buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, publicMetaPixel, cookieNoticeOf, validateMetaPixel, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
 } from './analytics';
 import type { AiAdmin, ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoCheck, PhotoChecker, PhotoStore, SecurityChange, TextChecker, SignInMethod, SiteProvisioner, SiteRepo, Translator } from './repo';
 import { checkLanguages, languageName, type LanguageDetector, memberLanguages, normalizeLanguage, offerTranslation, simpleDetector } from './language';
@@ -277,6 +277,7 @@ export class Platform {
       ...(idSettings(site).enabled ? { idVerification: { browseFilter: idSettings(site).browseFilter } } : {}),
       googleTags: publicGoogleTags(site),
       metaPixel: publicMetaPixel(site),
+      ...(cookieNoticeOf(site) === 'auto' ? { cookieConsent: 'auto' as const } : {}),
       signIn: { password: true, passkeys: !!this.deps.passkeys, phone: this.canText(site) },
       brand: publicBrand(site),
     };
@@ -5615,6 +5616,9 @@ export class Platform {
       const { membership, mode, googleTags, metaPixel, idVerification, reachStyle, ...rest } = patch.settings;
       if (googleTags) site.settings.googleTags = validateGoogleTags(googleTags, site.settings.googleTags);
       if (metaPixel) site.settings.metaPixel = validateMetaPixel(metaPixel, site.settings.metaPixel);
+      if ('cookieNotice' in rest && rest.cookieNotice !== undefined && !['ask', 'paused', 'auto'].includes(rest.cookieNotice)) {
+        throw new RuleError('bad_cookie_notice', 'Choose ask, paused or auto for the cookie popup.');
+      }
       if (reachStyle) site.settings.reachStyle = validateReachSettings(reachStyle, site.settings.reachStyle);
       if (idVerification) site.settings.idVerification = validateIdSettings(idVerification, site.settings.idVerification);
       if (mode && mode !== site.settings.mode && admin.role !== 'platform') {

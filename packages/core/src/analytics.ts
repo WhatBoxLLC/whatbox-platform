@@ -1,7 +1,7 @@
 // Admin dashboard helpers: cleaning up page views before they are counted, and turning one site's
 // raw daily counts into chart series and period totals. Pure functions, shared by the API and the preview.
 import { RuleError } from './rules';
-import type { DayCount, GoogleTags, MetaPixel, KpiDay, KpiMetric, NetworkDashboard, Site, SiteDashboard, SiteKpiRaw } from './types';
+import type { CookieNotice, DayCount, GoogleTags, MetaPixel, KpiDay, KpiMetric, NetworkDashboard, Site, SiteDashboard, SiteKpiRaw } from './types';
 
 /** 1 = Today. */
 export const DASHBOARD_DAYS = [1, 7, 30, 90] as const;
@@ -102,6 +102,7 @@ export function validateGoogleTags(input: Partial<GoogleTags> | undefined, curre
 /** What the public site needs to load Google tags, or undefined when they are off. */
 export function publicGoogleTags(site: Site) {
   const g = site.settings.googleTags;
+  if (site.settings.cookieNotice === 'paused') return undefined;
   if (!g?.enabled || (!g.ga4Id && !g.adsId)) return undefined;
   return { ga4Id: g.ga4Id, adsId: g.adsId, adsJoinLabel: g.adsJoinLabel, restricted: site.settings.mode !== 'standard' };
 }
@@ -128,8 +129,15 @@ export function pixelRestricted(site: Site): boolean {
 /** What the public site needs to load the Meta Pixel, or undefined when it is off. */
 export function publicMetaPixel(site: Site) {
   const m = site.settings.metaPixel;
+  if (site.settings.cookieNotice === 'paused') return undefined;
   if (!m?.enabled || !m.pixelId) return undefined;
   return { pixelId: m.pixelId, restricted: pixelRestricted(site) };
+}
+
+/** Cookie popup setting: ask (default), paused (no popup, trackers off) or auto (no popup, trackers on). */
+export function cookieNoticeOf(site: Site): CookieNotice {
+  const c = site.settings.cookieNotice;
+  return c === 'paused' || c === 'auto' ? c : 'ask';
 }
 
 // ---------- Dashboard ----------

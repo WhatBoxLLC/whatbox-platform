@@ -9,6 +9,7 @@ import { useSession } from '../../lib/session';
 import { MyStatsCard, NewsList, ProfileCard } from '../../ui/HomeExtras';
 import { Badge, Btn, Card, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide, type IconName } from '../../ui/kit';
 import { IdBadge } from '../../ui/IdCheck';
+import { HiddenCard, useHiddenFromDating } from '../../ui/HiddenNotice';
 
 const SWIPE_AT = 110;
 
@@ -24,7 +25,9 @@ export default function Discover() {
   const [home, setHome] = useState<MemberHome | null>(null);
   const side = useWide(1000); // news and numbers beside the stack; on phones they go above and below it
 
-  const load = useCallback(async () => { setDeck(await api.discover()); setPhoto(0); }, [api]);
+  // Hidden from Dating (their own switch): no stack, but news and numbers still show.
+  const offDating = useHiddenFromDating();
+  const load = useCallback(async () => { if (offDating) { setDeck([]); return; } setDeck(await api.discover()); setPhoto(0); }, [api, offDating]);
   useEffect(() => { load(); }, [load]);
   // Never let the home extras hold up or break Discover.
   const loadHome = useCallback(() => { api.home().then(setHome, () => setHome(null)); }, [api]);
@@ -119,7 +122,7 @@ export default function Discover() {
           <Notice tone="info" icon="star">{`${ms.tiers.vip.label} members' likes go to the top of the list, and anyone can read and answer their messages.`}</Notice>
         ) : null}
 
-        {!deck ? <Loading /> : !top ? (
+        {offDating ? <HiddenCard what="dating" /> : !deck ? <Loading /> : !top ? (
           <Card style={{ alignItems: 'center', gap: 8, paddingVertical: 40 }}>
             <Icon name="users" size={30} color={t.sub} />
             <Txt bold>You're out of people who match your preferences</Txt>
@@ -128,7 +131,7 @@ export default function Discover() {
           </Card>
         ) : (
           <>
-            <View style={{ height: 520 }}>
+            <View style={{ height: side ? 600 : 580 }}>
               {deck[1] ? (
                 <View style={{ position: 'absolute', inset: 0, transform: [{ scale: 0.96 }, { translateY: 10 }], opacity: 0.7 } as any}>
                   <PhotoTile photo={deck[1].mainPhoto} radius={24} style={{ flex: 1 }} />
@@ -136,7 +139,7 @@ export default function Discover() {
               ) : null}
               <Animated.View {...pan.panHandlers} style={{ position: 'absolute', inset: 0, transform: [{ translateX: pos.x }, { translateY: pos.y }, { rotate }], borderRadius: 24, overflow: 'hidden', backgroundColor: t.surface, shadowColor: '#1E2629', shadowOpacity: 0.16, shadowRadius: 24, shadowOffset: { width: 0, height: 10 } } as any}>
                 <Pressable style={{ flex: 1 }} accessibilityLabel={`Next photo of ${top.displayName}`} onPress={() => setPhoto((i) => (photos.length ? (i + 1) % photos.length : 0))}>
-                  <PhotoTile photo={photos[photo]} radius={0} style={{ flex: 1 }} silhouette="70%">
+                  <PhotoTile photo={photos[photo]} radius={0} style={{ flex: 1 }} silhouette="70%" fit="contain">
                     {photos.length > 1 ? (
                       <View style={{ position: 'absolute', top: 10, left: 12, right: 12, flexDirection: 'row', gap: 4 }}>
                         {photos.map((_, i) => <View key={i} style={{ flex: 1, height: 3, borderRadius: 2, backgroundColor: i === photo ? '#FFFFFF' : 'rgba(255,255,255,0.45)' }} />)}

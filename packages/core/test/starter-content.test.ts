@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { afterhHomeAndFaqV1 } from '../src/articles/afterh-landing';
 import { addStarterPages, HOME_SLUG, seedSites, starterPages, upgradeSiteTheme, type ContentPage } from '../src/index';
 
 function memRepo(initial: ContentPage[] = []) {
@@ -42,4 +43,16 @@ test('older sites get a layout style; sensitive sites stay discreet', () => {
   assert.equal(hfriends.theme.style, 'accessible');
   assert.equal(hfriends.theme.bodyFont, 'Atkinson Hyperlegible');
   assert.equal(upgradeSiteTheme(hfriends), false);
+});
+
+test('AfterH home and FAQ pick up the "here for friends" lines unless an admin edited them', async () => {
+  const site = seedSites(now).find((s) => s.slug === 'afterh')!;
+  const v1 = afterhHomeAndFaqV1(site).map((d) => ({ ...d, published: true, updatedAt: 'x' }) as ContentPage);
+  const repo = memRepo([v1[0], { ...v1[1], body: v1[1].body + '\nEdited.' }]);
+  site.starterPages = [HOME_SLUG, 'faq'];
+  const wrote = await addStarterPages(site, repo, now);
+  assert.ok(wrote.includes(HOME_SLUG) && !wrote.includes('faq'));
+  assert.match(repo.pages.get(HOME_SLUG)!.body, /Here for friends, not dating\?/);
+  assert.match(starterPages(site, now).find((p) => p.slug === 'faq')!.body, /Can I join just to make friends\?/);
+  assert.ok(!repo.pages.get('faq')!.body.includes('just to make friends'));
 });

@@ -1,26 +1,44 @@
 'use client';
-// Page view counting and (optional) Google tags for the public pages.
+// Page view counting and (optional) Google tags / Meta Pixel for the public pages.
 //
 // 1. Every page view is sent to WhatBox's own API with sendBeacon: the path and the referring site,
 //    nothing else. No cookies, no local storage, no third party. This is what the admin dashboard shows.
 // 2. Google Analytics / Google Ads load only if the site owner turned them on in Owner Admin AND the
 //    visitor pressed "Accept" on the cookie notice. The choice is remembered on this device only.
 //    These pages are public; the member app and native apps never load Google tags.
+// 3. The Meta (Facebook) Pixel follows the same rules: owner turns it on, visitor accepts cookies, public
+//    pages only. It sends PageView and, on a Join click, Lead. Nothing else: no advanced matching (no
+//    emails or names), no custom data. On restricted sites (sensitive, niche, adult) Meta's automatic
+//    events (button clicks, page metadata) are also switched off.
+// 4. The site owner can switch the cookie popup off (Owner Admin → Site settings → Cookie popup). Paused:
+//    the API sends no tags or Pixel at all, so nothing loads. Auto (consent="auto"): they load without asking.
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 type Tags = { ga4Id?: string; adsId?: string; adsJoinLabel?: string; restricted: boolean };
+type Pixel = { pixelId: string; restricted: boolean };
 const CONSENT_KEY = 'wb_cookie_choice';
 
 declare global {
-  interface Window { dataLayer?: unknown[]; gtag?: (...args: unknown[]) => void }
+  interface Window { dataLayer?: unknown[]; gtag?: (...args: unknown[]) => void; fbq?: any; _fbq?: any }
 }
 
-function readChoice(): 'yes' | 'no' | null {
-  try { const v = window.localStorage.getItem(CONSENT_KEY); return v === 'yes' || v === 'no' ? v : null; } catch { return null; }
+// Stored choice: 'no', or 'yes:google,meta' listing who the visitor accepted. A plain 'yes' is from before
+// the Meta Pixel existed and covers Google only, so adding a Pixel later asks once more. 'no' always sticks.
+type Vendor = 'google' | 'meta';
+function readChoice(need: Vendor[]): 'yes' | 'no' | null {
+  try {
+    const v = window.localStorage.getItem(CONSENT_KEY);
+    if (v === 'no') return 'no';
+    if (v === 'yes' || v?.startsWith('yes:')) {
+      const ok = v === 'yes' ? ['google'] : v.slice(4).split(',');
+      return need.every((x) => ok.includes(x)) ? 'yes' : null;
+    }
+    return null;
+  } catch { return null; }
 }
-function saveChoice(v: 'yes' | 'no') {
-  try { window.localStorage.setItem(CONSENT_KEY, v); } catch { /* private mode: ask again next time */ }
+function saveChoice(v: 'yes' | 'no', vendors: Vendor[]) {
+  try { window.localStorage.setItem(CONSENT_KEY, v === 'no' ? 'no' : 'yes:' + vendors.join(',')); } catch { /* private mode: ask again next time */ }
 }
 
 let googleLoaded = false;
@@ -46,15 +64,66 @@ function loadGoogle(tags: Tags) {
   // where Google tags never run).
   if (tags.adsId && tags.adsJoinLabel) {
     document.addEventListener('click', (e) => {
-      const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
-      if (a && /\/join(\?|$)/.test(a.href) && !/mode=signin/.test(a.href)) {
-        window.gtag?.('event', 'conversion', { send_to: `${tags.adsId}/${tags.adsJoinLabel}`, transport_type: 'beacon' });
-      }
+      if (isJoinClick(e)) window.gtag?.('event', 'conversion', { send_to: `${tags.adsId}/${tags.adsJoinLabel}`, transport_type: 'beacon' });
     }, { capture: true });
   }
 }
 
-export function Measure({ api, site, tags }: { api: string; site: string; tags?: Tags }) {
+/** A real Join link (not the sign-in one). Sign-up itself happens in the member app, where no trackers run. */
+function isJoinClick(e: Event) {
+  const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+  return !!a && /\/join(\?|$)/.test(a.href) && !/mode=signin/.test(a.href);
+}
+
+let metaLoaded = false;
+let metaLastPath = '';
+function loadMeta(px: Pixel) {
+  if (metaLoaded) return;
+  metaLoaded = true;
+  // Meta's standard loader, written out: queues calls until fbevents.js arrives.
+  const n: any = function (...args: unknown[]) { n.callMethod ? n.callMethod.apply(n, args) : n.queue.push(args); };
+  if (!window.fbq) {
+    window.fbq = n; window._fbq = n;
+    n.push = n; n.loaded = true; n.version = '2.0'; n.queue = [];
+    const s = document.createElement('script');
+    s.async = true;
+    s.src = 'https://connect.facebook.net/en_US/fbevents.js';
+    document.head.appendChild(s);
+  }
+  const fbq = window.fbq;
+  // Restricted sites: no automatic events (they read button text and page details).
+  if (px.restricted) fbq('set', 'autoConfig', false, px.pixelId);
+  fbq('init', px.pixelId); // no advanced matching: never an email, phone or name
+  trackMetaPage();
+  document.addEventListener('click', (e) => {
+    if (!isJoinClick(e)) return;
+    window.fbq?.('track', 'Lead'); // no parameters, on every site
+    // Tell the member app this visitor accepted Meta, so it may send one CompleteRegistration when
+    // sign-up finishes (it is another address, so it can't read this page's cookie choice).
+    const a = (e.target as Element).closest('a[href]') as HTMLAnchorElement;
+    try { const u = new URL(a.href); u.searchParams.set('fb', '1'); a.href = u.toString(); } catch { /* leave the link */ }
+  }, { capture: true });
+}
+/** Visitor said "No thanks": tell the member app (another address) not to load the Pixel at sign-up either. */
+let optOutHooked = false;
+function hookJoinOptOut() {
+  if (optOutHooked) return;
+  optOutHooked = true;
+  document.addEventListener('click', (e) => {
+    if (!isJoinClick(e)) return;
+    const a = (e.target as Element).closest('a[href]') as HTMLAnchorElement;
+    try { const u = new URL(a.href); u.searchParams.set('fb', '0'); a.href = u.toString(); } catch { /* leave the link */ }
+  }, { capture: true });
+}
+function trackMetaPage() {
+  if (!metaLoaded || !window.fbq) return;
+  const p = window.location.pathname;
+  if (p === metaLastPath) return;
+  metaLastPath = p;
+  window.fbq('track', 'PageView');
+}
+
+export function Measure({ api, site, tags, pixel, consent }: { api: string; site: string; tags?: Tags; pixel?: Pixel; consent?: 'auto' }) {
   const path = usePathname();
   const [ask, setAsk] = useState(false);
 
@@ -64,21 +133,28 @@ export function Measure({ api, site, tags }: { api: string; site: string; tags?:
       if (navigator.sendBeacon) navigator.sendBeacon(api + '/v1/hit', body);
       else fetch(api + '/v1/hit', { method: 'POST', body, keepalive: true, credentials: 'omit', mode: 'no-cors' }).catch(() => {});
     } catch { /* never break the page */ }
+    trackMetaPage(); // later pages viewed without a full reload
   }, [api, site, path]);
 
+  const any = !!(tags || pixel);
+  const vendors: Vendor[] = [...(tags ? ['google' as const] : []), ...(pixel ? ['meta' as const] : [])];
+  const load = () => { if (tags) loadGoogle(tags); if (pixel) loadMeta(pixel); };
   useEffect(() => {
-    if (!tags) return;
-    const c = readChoice();
-    if (c === 'yes') loadGoogle(tags);
+    if (!any) return;
+    const c = readChoice(vendors);
+    if (c === 'no') { if (pixel) hookJoinOptOut(); return; }
+    if (consent === 'auto') { load(); return; } // popup off: load without asking (an earlier "No thanks" still sticks)
+    if (c === 'yes') load();
     else if (c === null) setAsk(true);
-  }, [tags]);
+  }, [tags, pixel, consent]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!tags || !ask) return null;
-  const choose = (v: 'yes' | 'no') => { saveChoice(v); setAsk(false); if (v === 'yes') loadGoogle(tags); };
+  if (!any || !ask) return null;
+  const choose = (v: 'yes' | 'no') => { saveChoice(v, vendors); setAsk(false); if (v === 'yes') load(); else if (pixel) hookJoinOptOut(); };
+  const who = tags && pixel ? 'Google and Meta (Facebook)' : pixel ? 'Meta (Facebook)' : 'Google';
   return (
     <div className="consent" role="dialog" aria-label="Cookie choice" aria-live="polite">
       <p>
-        We&apos;d like to use Google cookies to see which pages and ads bring people here. They&apos;re only used on
+        We&apos;d like to use {who} cookies to see which pages and ads bring people here. They&apos;re only used on
         these public pages, never once you sign in.
       </p>
       <div className="consent-actions">

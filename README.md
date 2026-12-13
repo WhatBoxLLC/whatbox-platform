@@ -6,7 +6,7 @@ Each site has its own database and encryption key; nothing is shared between sit
 ```
 packages/core   rules, services and storage interfaces shared by everything
 apps/api        NestJS API on PostgreSQL (control DB + one DB per site)
-apps/member     Expo app: iOS, Android and web, plus Owner/Platform Admin at /admin
+apps/member     Expo app: iOS, Android and web, plus Owner/Platform Admin at admin.whatboxdating.com
 apps/web        Next.js public pages per site (SEO), picked by domain
 apps/ai         WhatBox AI: shared photo checks (adult content, contact info) for every site and app
 infra           Azure: Bicep, Dockerfiles, scripts (see infra/README.md)

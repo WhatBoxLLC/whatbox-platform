@@ -195,6 +195,7 @@ export class PgSiteRepo implements SiteRepo {
   async listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts: ListMembersOpts = {}) {
     const args: unknown[] = [limit, offset];
     const conds: string[] = opts.notBack ? [NOT_BACK] : [];
+    if (opts.watched) conds.push(`doc ? 'watch'`);
     if (opts.noAbout) {
       const na = opts.noAbout;
       if (!na.includeImported) conds.push("NOT doc ? 'imported'");
@@ -206,8 +207,12 @@ export class PgSiteRepo implements SiteRepo {
     if (search) { args.push('%' + search.toLowerCase() + '%'); conds.push(`(lower(display_name) LIKE $${args.length} OR lower(city) LIKE $${args.length})`); }
     if (status) { args.push(status); conds.push(`status = $${args.length}`); }
     const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
-    const rows = (await this.db.query(`SELECT doc, count(*) OVER() AS total FROM members ${where} ORDER BY created_at DESC LIMIT $1 OFFSET $2`, args)).rows;
+    const rows = (await this.db.query(`SELECT doc, count(*) OVER() AS total FROM members ${where} ORDER BY ${opts.watched ? `doc->'watch'->>'at' DESC` : 'created_at DESC'} LIMIT $1 OFFSET $2`, args)).rows;
     return { total: Number(rows[0]?.total ?? 0), rows: rows.map((r) => r.doc as Member) };
+  }
+
+  async countWatched() {
+    return Number((await this.db.query(`SELECT count(*) AS n FROM members WHERE doc ? 'watch'`)).rows[0]?.n ?? 0);
   }
 
   async importedComeback() {
@@ -453,11 +458,12 @@ export class PgSiteRepo implements SiteRepo {
     const r = await this.db.query(`SELECT DISTINCT doc->>'memberId' AS member_id, doc->>'kind' AS kind FROM moderation WHERE status='pending' AND coalesce(doc->>'memberId','') <> ''`);
     return r.rows.map((x: any) => ({ memberId: x.member_id as string, kind: x.kind as string }));
   }
-  async listModeration(status: ReviewStatus | 'all', opts: { kind?: string; confidence?: string; limit?: number } = {}) {
+  async listModeration(status: ReviewStatus | 'all', opts: { kind?: string; kinds?: string[]; confidence?: string; limit?: number } = {}) {
     const r = await this.db.query(
       `SELECT doc FROM moderation WHERE ($1::text = 'all' OR status = $1) AND ($2::text IS NULL OR doc->>'kind' = $2)
-         AND ($3::text IS NULL OR coalesce(doc->>'confidence', '') = $3) ORDER BY created_at DESC LIMIT $4`,
-      [status, opts.kind ?? null, opts.confidence ?? null, Math.min(Math.max(1, opts.limit ?? 200), 1000)]);
+         AND ($3::text IS NULL OR coalesce(doc->>'confidence', '') = $3) AND ($5::text[] IS NULL OR doc->>'kind' = ANY($5::text[]))
+         ORDER BY created_at DESC LIMIT $4`,
+      [status, opts.kind ?? null, opts.confidence ?? null, Math.min(Math.max(1, opts.limit ?? 200), 1000), opts.kinds ?? null]);
     return docs<ModerationItem>(r.rows);
   }
   async countPendingByConfidence(kind: string) {
@@ -661,7 +667,8 @@ export class PgSiteRepo implements SiteRepo {
          (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $1::timestamptz - interval '7 days') AS d7,
          (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $1::timestamptz - interval '30 days') AS d30,
          (SELECT count(*) FROM members WHERE ${SEEN} AND last_active_at >= $2::timestamptz) AS dp,
-         (SELECT count(*) FROM moderation WHERE status='pending') AS waiting`, [nowIso, reportDayStart(topSince)]);
+         (SELECT count(*) FROM moderation WHERE status='pending') AS waiting,
+         (SELECT count(*) FROM moderation WHERE status='pending' AND doc->>'kind'='photo') AS waiting_photos`, [nowIso, reportDayStart(topSince)]);
     const since0 = reportDayStart(since);
     return {
       members: Number(head.members),
@@ -678,6 +685,7 @@ export class PgSiteRepo implements SiteRepo {
       photos: days(await q(`SELECT ${D("(doc->>'createdAt')::timestamptz")} AS day, count(*) AS n FROM photos WHERE id NOT LIKE 'ph\\_imp\\_%' AND (doc->>'createdAt')::timestamptz >= $1 GROUP BY 1 ORDER BY 1`, [since0])),
       moderationAdded: days(await q(`SELECT ${D('created_at')} AS day, count(*) AS n FROM moderation WHERE id NOT LIKE 'mod\\_imp\\_%' AND created_at >= $1 GROUP BY 1 ORDER BY 1`, [since0])),
       moderationWaiting: Number(head.waiting),
+      moderationWaitingPhotos: Number(head.waiting_photos),
       traffic: (await q(`SELECT to_char(day, 'YYYY-MM-DD') AS day, views, visitors, visits FROM traffic_daily WHERE day >= $1 ORDER BY 1`))
         .map((r: any) => ({ day: r.day, views: Number(r.views), visitors: Number(r.visitors), visits: Number(r.visits) })),
       topPages: (await q('SELECT path, sum(views)::int AS views FROM traffic_pages WHERE day >= $1 GROUP BY path ORDER BY 2 DESC, 1 LIMIT 10', [topSince]))

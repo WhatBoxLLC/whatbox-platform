@@ -6,6 +6,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useSession } from '../../../../lib/session';
 import { Avatar, Badge, Btn, Card, Check, Chip, ErrorText, Field, H, Icon, Loading, Notice, relTime, Txt, useTheme } from '../../../../ui/kit';
+import { GroupLogoPicker } from '../../../../ui/GroupLogo';
+import { DatePick, DurationPick, RegionPick, TimePick } from '../../../../ui/DateTimePick';
 import { SaveState } from '../../../../ui/unsaved';
 
 type Section = 'requests' | 'members' | 'chat' | 'post' | 'event' | 'page';
@@ -41,6 +43,9 @@ export default function ManageGroup() {
         <View style={{ gap: 4 }}>
           <H size={28}>Manage group</H>
           <Txt sub size={14}>{organizer ? 'You are the organizer. You choose the moderators and can change everything here.' : 'You are a moderator. The organizer and the site admins can change your role.'}</Txt>
+          <Pressable accessibilityRole="link" onPress={() => router.push('/groups/guide?for=organizers')} style={{ alignSelf: 'flex-start', minHeight: 32, justifyContent: 'center' }}>
+            <Txt bold size={14} color={t.accent}>Read the guide for organizers and moderators</Txt>
+          </Pressable>
         </View>
         <View role="tablist" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {sections.map((s) => <Chip key={s.value} label={s.label} selected={section === s.value} onPress={() => setSection(s.value)} />)}
@@ -76,6 +81,7 @@ function Requests({ id, onCount }: { id: string; onCount: (n: number) => void })
             <View style={{ flex: 1 }}>
               <Txt bold>{r.displayName}, {r.age}</Txt>
               <Txt sub size={14}>{r.city} · asked {relTime(r.at)}</Txt>
+              {r.hiddenFromGroups ? <Txt sub size={13}>Hidden from groups right now. They&apos;ll see the group once they turn Groups back on.</Txt> : null}
             </View>
           </Pressable>
           {r.answers.map((a, i) => (
@@ -114,9 +120,12 @@ function Announce({ id, onDone }: { id: string; onDone: (g: GroupView) => void }
   );
 }
 
+const todayYmd = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
 function EventForm({ id, onDone }: { id: string; onDone: (g: GroupView) => void }) {
   const { api } = useSession();
-  const [f, setF] = useState({ title: '', date: '', time: '19:00', venue: '', address: '', city: '', region: '', summary: '', details: '', price: 'Free', online: false });
+  const [hours, setHours] = useState(2);
+  const [f, setF] = useState({ title: '', date: '', time: '19:00', venue: '', address: '', city: '', region: '', country: 'US', summary: '', details: '', price: 'Free', online: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof typeof f) => (v: string) => setF({ ...f, [k]: v });
@@ -125,18 +134,19 @@ function EventForm({ id, onDone }: { id: string; onDone: (g: GroupView) => void 
     <Card style={{ gap: 12 }}>
       <Txt sub size={14}>Only this group&apos;s members see the event. The street address shows only to members who say they&apos;re going.</Txt>
       <Field label="Title" value={f.title} onChangeText={set('title')} placeholder="Bowling night" />
-      <View style={{ flexDirection: 'row', gap: 10 }}>
-        <View style={{ flex: 1 }}><Field label="Date" value={f.date} onChangeText={set('date')} placeholder="2026-12-12" /></View>
-        <View style={{ flex: 1 }}><Field label="Start time" value={f.time} onChangeText={set('time')} placeholder="19:00" /></View>
+      <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
+        <View style={{ flex: 1, minWidth: 220 }}><DatePick label="Date" value={f.date} onChange={set('date')} min={todayYmd()} /></View>
+        <View style={{ flex: 1, minWidth: 220 }}><TimePick label="Start time" value={f.time} onChange={set('time')} /></View>
       </View>
+      <DurationPick value={hours} onChange={setHours} />
       <Check label="Online event" value={f.online} onChange={(v) => setF({ ...f, online: v })} />
       {!f.online ? (
         <>
           <Field label="Place name" value={f.venue} onChangeText={set('venue')} placeholder="Main Event Bowling" />
           <Field label="Street address (going members only)" value={f.address} onChangeText={set('address')} />
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <View style={{ flex: 2 }}><Field label="City" value={f.city} onChangeText={set('city')} /></View>
-            <View style={{ flex: 1 }}><Field label="State" value={f.region} onChangeText={set('region')} /></View>
+          <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
+            <View style={{ flex: 1, minWidth: 200 }}><Field label="City" value={f.city} onChangeText={set('city')} /></View>
+            <View style={{ flex: 1, minWidth: 220 }}><RegionPick value={f.region} country={f.country} onChange={(region, country) => setF({ ...f, region, country: country || f.country })} /></View>
           </View>
         </>
       ) : null}
@@ -147,11 +157,11 @@ function EventForm({ id, onDone }: { id: string; onDone: (g: GroupView) => void 
       <Btn label="Post event" busy={busy} onPress={async () => {
         setBusy(true); setError(null);
         const starts = new Date(`${f.date}T${f.time || '19:00'}`);
-        if (isNaN(starts.getTime())) { setError('Enter the date as YYYY-MM-DD and the time as HH:MM.'); setBusy(false); return; }
+        if (!f.date || isNaN(starts.getTime())) { setError('Pick the date and start time.'); setBusy(false); return; }
         try {
           onDone(await api.saveGroupEvent(id, {
-            title: f.title, startsAt: starts.toISOString(), timezone: tz, online: f.online, venue: f.venue, address: f.address,
-            city: f.city, region: f.region, country: 'US', summary: f.summary, details: f.details, price: f.price,
+            title: f.title, startsAt: starts.toISOString(), endsAt: new Date(starts.getTime() + hours * 3600_000).toISOString(), timezone: tz, online: f.online, venue: f.venue, address: f.address,
+            city: f.city, region: f.region, country: f.country, summary: f.summary, details: f.details, price: f.price,
           }));
         } catch (x) { setError(x instanceof ApiError ? x.message : 'Could not save.'); } finally { setBusy(false); }
       }} />
@@ -183,6 +193,7 @@ function Roster({ id, organizer }: { id: string; organizer: boolean }) {
           <Pressable accessibilityRole="link" style={{ flex: 1, minWidth: 140 }} onPress={() => router.push(`/member/${r.memberId}`)}>
             <Txt bold>{r.displayName}</Txt>
             {r.role === 'moderator' && (r.quietDays ?? 0) >= GROUP_MOD_NUDGE_DAYS ? <Txt sub size={13}>{`No moderation in ${r.quietDays} days`}</Txt> : null}
+            {r.hiddenFromGroups ? <Txt sub size={13}>Hidden from groups: other members don&apos;t see them until they turn Groups back on.</Txt> : null}
           </Pressable>
           {r.role !== 'member' ? <Badge label={r.role === 'owner' ? 'Organizer' : 'Moderator'} /> : null}
           {organizer && r.role === 'member' ? <Btn size="sm" kind="secondary" label="Make moderator" onPress={() => run(() => api.setGroupModerator(id, r.memberId, true))} /> : null}
@@ -238,7 +249,7 @@ function PageForm({ g, organizer, onDone }: { g: GroupView; organizer: boolean; 
   const set = (k: keyof typeof f) => (v: string) => setF({ ...f, [k]: v });
   return (
     <Card style={{ gap: 12 }}>
-      <Txt sub size={14}>{organizer ? 'This is what members see on the group page. If the group has a public page, the name, area and description show there too. Never name members.' : 'You can change the words. The organizer sets the name, color, website and join questions.'}</Txt>
+      <Txt sub size={14}>{organizer ? 'This is what members see on the group page. If the group has a public page, the name, area and description show there too. Never name members.' : 'You can change the words. The organizer sets the name, logo, color, website and join questions.'}</Txt>
       <Field label="Group name" value={f.name} onChangeText={set('name')} maxLength={80} editable={organizer} hint={organizer ? 'Its web address stays the same, so links you shared keep working.' : undefined} />
       <Field label="One-line summary" value={f.summary} onChangeText={set('summary')} maxLength={200} />
       <Field label="About the group" value={f.description} onChangeText={set('description')} multiline style={{ minHeight: 160, textAlignVertical: 'top' }} hint="Separate paragraphs with a blank line." />
@@ -247,6 +258,9 @@ function PageForm({ g, organizer, onDone }: { g: GroupView; organizer: boolean; 
         <>
           <Field label="The group's own website (optional)" value={f.website} onChangeText={set('website')} placeholder="https://dfwfriends.org" autoCapitalize="none" />
           <Field label="Questions people answer when they ask to join (one per line, up to 3)" value={f.questions} onChangeText={set('questions')} multiline style={{ minHeight: 80, textAlignVertical: 'top' }} />
+          <GroupLogoPicker url={g.logoUrl} aspect={g.logoAspect} name={g.name} color={g.color}
+            upload={async (uri, clean) => onDone(await api.setGroupLogo(g.id, uri, clean))}
+            remove={async () => onDone(await api.setGroupLogo(g.id, null, false))} />
           <View style={{ gap: 8 }}>
             <Txt bold size={15}>Color</Txt>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ApiError, coupleMix, createLocalMemberApi, createMemoryPlatform, seeks } from '../src/index';
+import { ApiError, coupleMix, createLocalMemberApi, createMemoryPlatform, seedSites, seeks, upgradeSiteFields } from '../src/index';
 
 async function join(mp: Awaited<ReturnType<typeof createMemoryPlatform>>, site: string, email: string, platform: 'web' | 'ios' = 'web') {
   const m = createLocalMemberApi(mp.platform, site, platform);
@@ -67,7 +67,7 @@ test('a couple signs up with details for each partner, and singles find them in 
 
 test('couple profiles stay off on other sites, and adult sites refuse the apps', async () => {
   const mp = await createMemoryPlatform();
-  const a = await join(mp, 'afterh', 'x@example.com');
+  const a = await join(mp, 'hfriends', 'x@example.com');
   assert.equal((await a.site()).couples, false);
   await assert.rejects(a.updateMe({ kind: 'couple' }), (e: ApiError) => e.code === 'no_couples');
   await assert.rejects(a.updateMe({ seeking: [] }), (e: ApiError) => e.code === 'bad_seeking');
@@ -84,4 +84,45 @@ test('SwingAndScore uses the evening look, and sites saved with the first look m
   assert.equal(upgradeSiteTheme(s), true);
   assert.equal(s.theme.style, 'evening');
   assert.equal(upgradeSiteTheme(s), false);
+});
+
+test('AfterH has couple profiles: each partner gives their own status, and Other on either shows the caution', async () => {
+  const mp = await createMemoryPlatform();
+  const c = await join(mp, 'afterh', 'pair@example.com');
+  assert.equal((await c.site()).couples, true);
+  await c.updateMe({
+    about: 'Easygoing, kind and always up for a good chat.',
+    displayName: 'RiverPair', birthYear: year - 44, gender: 'man', kind: 'couple',
+    partner: { name: 'Sam', gender: 'woman', birthYear: year - 41, fields: { hsv_status: ['Other'], height: 165 } },
+    seeking: ['woman'], seekingCouples: ['mf'], location: { country: 'US', postal: '80202' },
+    fields: { hsv_status: ['HSV-2'], height: 180, kids: 'Adult children' },
+  });
+  const w = await join(mp, 'afterh', 'solo@example.com');
+  await w.updateMe({ about: 'Easygoing, kind and always up for a good chat.', displayName: 'Solo', birthYear: year - 42, gender: 'woman', kind: 'single', seeking: ['man'], seekingCouples: ['mf'], location: { country: 'US', postal: '80202' }, fields: { hsv_status: ['HSV-1'] } });
+  const card = (await w.search({ withinMiles: 25, everyone: true })).people.find((p) => p.displayName === 'RiverPair');
+  assert.ok(card?.couple);
+  assert.ok((await w.search({ withinMiles: 25, everyone: true, fields: { hsv_status: ['Other'] } })).people.some((p) => p.id === card!.id), 'partner status filters');
+  const prof = await w.profile(card!.id);
+  assert.ok(prof.people![1].details.some((d) => d.key === 'hsv_status'));
+  assert.ok(prof.cautions?.length, 'caution for the partner marked Other');
+  assert.ok(prof.details.some((d) => d.key === 'kids'), 'kids is shared');
+
+  // A single who never picked couples doesn't see them.
+  const s2 = await join(mp, 'afterh', 'nocouples@example.com');
+  await s2.updateMe({ about: 'Easygoing, kind and always up for a good chat.', displayName: 'NoCouples', birthYear: year - 42, gender: 'woman', kind: 'single', seeking: ['man'], location: { country: 'US', postal: '80202' }, fields: { hsv_status: ['HSV-1'] } });
+  assert.ok(!(await s2.search({ withinMiles: 25, everyone: true })).people.some((p) => p.couple));
+});
+
+test('a stored AfterH site turns couples on once; turning it off later sticks', () => {
+  const s = structuredClone(seedSites(new Date()).find((x) => x.slug === 'afterh')!);
+  s.settings.couples = false;
+  for (const f of s.fields) delete f.perPerson;
+  s.upgrades = [];
+  assert.equal(upgradeSiteFields(s), true);
+  assert.equal(s.settings.couples, true);
+  for (const k of ['hsv_status', 'height', 'smoking', 'friendly_420']) assert.equal(s.fields.find((f) => f.key === k)?.perPerson, true, k);
+  assert.ok(!s.fields.find((f) => f.key === 'kids')?.perPerson);
+  s.settings.couples = false;
+  upgradeSiteFields(s);
+  assert.equal(s.settings.couples, false);
 });

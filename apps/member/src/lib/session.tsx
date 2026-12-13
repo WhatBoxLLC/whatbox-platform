@@ -2,7 +2,7 @@ import type { MemberApi, MemberEvent, MyProfile, PublicSite } from '@whatbox/cor
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { registerForPush } from './push';
 import { Platform } from 'react-native';
-import { DEFAULT_SITE, IS_PREVIEW, memberApi } from './backend';
+import { brandFileUrl, DEFAULT_SITE, IS_PREVIEW, memberApi, ON_ADMIN_HOST } from './backend';
 import { storage, tabStorage } from './storage';
 
 interface SessionState {
@@ -33,7 +33,7 @@ function initialSite(): string {
     if (q) return q;
     // Production: app.afterh.com serves AfterH. The API matches the bare domain.
     const host = window.location.hostname;
-    if (!IS_PREVIEW && host && host !== 'localhost' && !/^[\d.]+$/.test(host) && !host.endsWith('.azurecontainerapps.io')) return host.replace(/^(app|www)\./, '');
+    if (!IS_PREVIEW && !ON_ADMIN_HOST && host && host !== 'localhost' && !/^[\d.]+$/.test(host) && !host.endsWith('.azurecontainerapps.io')) return host.replace(/^(app|www)\./, '');
   }
   return DEFAULT_SITE;
 }
@@ -70,7 +70,8 @@ export function SessionProvider({ children, fallback }: { children: ReactNode; f
       if (token) {
         try { profile = await a.me(); } catch { a.setToken(null); await storage.set(tokenKey(key), null); tabStorage.set(tokenKey(key), null); }
       }
-      setApi(a); setSite(s); setMe(profile); setSignedIn(!!profile); setSiteKey(key);
+      setApi(a); setSite(s); setMe(profile);
+      showSiteIcons(s); setSignedIn(!!profile); setSiteKey(key);
       if (profile?.member.profileComplete) a.unreadCount().then(setUnread).catch(() => {});
     } catch (e: any) {
       setError(e?.message ?? 'Could not load the site.');
@@ -130,4 +131,19 @@ export function useSession(): SessionState {
   const v = useContext(Ctx);
   if (!v) throw new Error('useSession outside SessionProvider');
   return v;
+}
+
+/** On the web, swap the build's generic favicon for this site's own icons. */
+function showSiteIcons(s: PublicSite) {
+  if (typeof document === 'undefined') return;
+  const v = s.brand?.v ?? 0;
+  const set = (rel: string, file: string, sizes?: string) => {
+    const href = brandFileUrl(s.slug, file, v);
+    if (!href) return;
+    let el = document.head.querySelector<HTMLLinkElement>(`link[rel="${rel}"]${sizes ? `[sizes="${sizes}"]` : ''}`);
+    if (!el) { el = document.createElement('link'); el.rel = rel; if (sizes) el.setAttribute('sizes', sizes); document.head.appendChild(el); }
+    el.href = href;
+  };
+  set('icon', 'icon-32.png');
+  set('apple-touch-icon', 'apple-touch-icon.png');
 }

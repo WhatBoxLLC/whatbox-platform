@@ -131,13 +131,18 @@ jobs:
           web_domains=$(domains "whatbox-$ENV-web")
           app_domains=$(domains "whatbox-$ENV-app")
           echo "keeping $(jq length <<<"$web_domains") public site and $(jq length <<<"$app_domains") member app domain(s)"
+          # The WhatBox admin address (admin.whatboxdating.com), once its certificate is bound. Until then
+          # the admin stays at app.<site domain>/admin, so nobody is ever locked out.
+          admin_host=$(jq -r '[.[] | select((.name | startswith("admin.")) and .bindingType == "SniEnabled") | .name][0] // ""' <<<"$app_domains")
+          echo "admin address: ${admin_host:-none yet (admin stays at app.<site>/admin)}"
           # Keep each site's email sender set by infra/scripts/email-domain.sh link.
           email_from=$(az containerapp list -g "$RG" --query "[?name=='whatbox-$ENV-api'] | [0].properties.template.containers[0].env[?name=='ACS_EMAIL_FROM_JSON'].value | [0]" -o tsv)
           echo "email senders: ${email_from:-default}"
           az deployment group create -g "$RG" -f infra/main.bicep --name "apps-$TAG" \
             -p env="$ENV" ${LOC:+location=$LOC} deployApps=true sharedEnvironmentId="${SHARED_ENV/#none/}" imageTag="$TAG" deployerObjectId="${{ steps.base.outputs.deployer }}" postgresAdminPassword="$PG_PW" \
                paypalJson="$PAYPAL_JSON" idVerifyJson="$IDV_JSON" oauthClientsJson="$OAUTH_JSON" expoAccessToken="$EXPO_TOKEN" \
-               seedAdminEmail="$ADMIN_EMAIL" linkedEmailDomainIds='${{ steps.base.outputs.email_links }}' emailFromJson="$email_from" webCustomDomains="$web_domains" appCustomDomains="$app_domains" -o none
+               seedAdminEmail="$ADMIN_EMAIL" linkedEmailDomainIds='${{ steps.base.outputs.email_links }}' emailFromJson="$email_from" webCustomDomains="$web_domains" appCustomDomains="$app_domains" \
+               adminHost="$admin_host" keepSiteAdmin=${{ vars.KEEP_SITE_ADMIN == 'true' }} -o none
         env:
           PG_PW: ${{ secrets.PG_ADMIN_PASSWORD }}
           PAYPAL_JSON: ${{ secrets.PAYPAL_JSON || '{}' }}

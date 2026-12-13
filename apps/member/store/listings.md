@@ -13,7 +13,7 @@ Google limits: title 30, short description 80 characters.
   AfterH is a dating app for people living with HSV-1 or HSV-2. Everyone here already knows,
   so you can skip the disclosure worry and get to the good part.
 
-  - Every member confirms their email or phone before they can browse.
+  - Every member confirms their email before they can browse.
   - No public profiles. Members are only visible after you sign in.
   - Private photos you share one person at a time, and can take back.
   - Block and report from any profile. Reports are private.

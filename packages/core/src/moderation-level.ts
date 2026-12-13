@@ -48,3 +48,25 @@ export function moderationLevel(i: Pick<ModerationItem, 'kind' | 'reasons' | 'co
     default: return 'medium';
   }
 }
+
+/**
+ * What a waiting item is about, for the second filter inside each risk level (Jeff, Dec 12):
+ * Photos first (they tell the most and approving them puts photos in Browse sooner), then Profiles, Messages, Other.
+ *  - photos: new uploads waiting for a decision.
+ *  - profiles: About me text and account reviews (answers that don't add up, gawker/fetish wording, heights).
+ *  - messages: held messages.
+ *  - other: possible scammers (sign-in signals), member reports, removal requests and lost-email moves.
+ */
+export type ModerationType = 'photos' | 'profiles' | 'messages' | 'other';
+export const MODERATION_TYPES: ModerationType[] = ['photos', 'profiles', 'messages', 'other'];
+export const MODERATION_TYPE_KINDS: Record<ModerationType, ModerationItem['kind'][]> = {
+  photos: ['photo'],
+  profiles: ['profile', 'member'],
+  messages: ['message'],
+  other: ['risk', 'report', 'email', 'takedown'],
+};
+export function moderationType(kind: ModerationItem['kind']): ModerationType {
+  return MODERATION_TYPES.find((t) => MODERATION_TYPE_KINDS[t].includes(kind)) ?? 'other';
+}
+/** Waiting counts for every risk level ('all' = every level) by type. */
+export type ModerationCounts = Record<ModerationLevel | 'all', Record<ModerationType, number>>;

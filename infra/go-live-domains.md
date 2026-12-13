@@ -65,3 +65,25 @@ prod deploy identity has Contributor on that one environment only. When Azure ra
 set the GitHub `prod` variable `AZURE_SHARED_ENVIRONMENT_ID` to `none`, run **Custom domains → remove**
 on prod, redeploy prod (it creates `whatbox-prod-env`), then **add** and **bind** on prod again and
 update the A/CNAME records to prod's new values from **records**.
+
+## The admin address: admin.whatboxdating.com (2026-12-02)
+
+Owner and Platform Admin live on WhatBox's own address instead of `app.<site>/admin`, so member
+site domains never show or hint at the admin. One admin serves every site; owners still see only
+their own sites. `admin.whatboxdating.com` is not a site domain: don't list it on any site.
+
+1. Custom domains → **records**, domains `admin:admin.whatboxdating.com`. Add both records at
+   whatboxdating.com's DNS host now (it's a new name, so nothing changes for anyone):
+   - TXT `asuid.admin` = the verification value
+   - CNAME `admin` → the member app's Azure address (`whatbox-<env>-app.<…>.azurecontainerapps.io`)
+2. Custom domains → **add**, then **bind**, with `admin:admin.whatboxdating.com`.
+3. Deploy to Azure. The deploy sees the bound admin address and then:
+   - serves the admin at `https://admin.whatboxdating.com` (every other page there goes to `/admin`,
+     and it's marked noindex);
+   - lets the API accept calls from it;
+   - answers `/admin` on member site domains (`app.afterh.com/admin`) with a plain "Page not found".
+4. Until step 3 the admin stays at `app.<site>/admin`, so there's no gap. The app's default Azure
+   address (`whatbox-<env>-app.<…>.azurecontainerapps.io/admin`) always keeps working as a fallback.
+5. To keep `/admin` on site domains too, set the GitHub variable `KEEP_SITE_ADMIN=true` and redeploy.
+
+Admins sign in once on the new address (sign-in is by emailed code, stored per address).

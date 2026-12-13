@@ -1,12 +1,13 @@
 // NestJS HTTP layer. Controllers are thin: resolve the site and session, call the shared Platform.
 import {
   ArgumentsHost, Body, Catch, Controller, Delete, ExceptionFilter, Get, Global, Headers, HttpException, Inject, Module,
-  Param, Patch, Post, Put, Query, Req, UploadedFile, UseInterceptors,
+  Param, Patch, Post, Put, Query, Req, Res, UploadedFile, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { fingerprint, normalizeImage } from './photos';
+import { fingerprint, makeLogo, normalizeImage } from './photos';
+import { brandAsset } from './brand';
 import { safeReturnUrl } from './payments';
-import { type ActivityKind, type GroupPagePatch, type Campaign, type MemberStatus, type AdminMemberFilter, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type NewsPost, type Tier, type Group, type GroupRole, type TeachInput, type LessonPatch, type LessonPattern, type TranslateRef } from '@whatbox/core';
+import { type ActivityKind, type BrandKind, BRAND_KINDS, type GroupPagePatch, type Campaign, type MemberStatus, type AdminMemberFilter, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type NewsPost, type Tier, type Group, type GroupRole, type TeachInput, type LessonPatch, type LessonPattern, type TranslateRef, type WatchReason } from '@whatbox/core';
 import type { Request, Response } from 'express';
 
 export const PLATFORM = 'PLATFORM';
@@ -56,6 +57,15 @@ export class PublicController extends SiteScoped {
   @Get('site/pages') async pages(@Req() r: Request) { return this.p.publicPages(await this.site(r)); }
   // The public groups directory: a group's name and area, never who is in it.
   @Get('site/groups') async groups(@Req() r: Request) { return this.p.publicGroups(await this.site(r)); }
+  // The site's logo and every favicon / app icon size, made from its uploads (packages/core/src/brand.ts).
+  // Public on purpose: browsers, phones and email clients fetch these without signing in. ?v= changes on
+  // every upload, so they can be cached for a long time.
+  @Get('brand/:site/:file') async brand(@Param('site') slug: string, @Param('file') file: string, @Res() res: Response) {
+    const site = await this.p.resolveSite(slug);
+    const made = await brandAsset(this.p, site, file);
+    if (!made) { res.status(404).set('Cache-Control', 'public, max-age=300').json({ code: 'not_found', message: 'No such file.' }); return; }
+    res.set({ 'Content-Type': made.type, 'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800', 'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin' }).send(made.data);
+  }
   @Get('site/pages/:slug') async page(@Req() r: Request, @Param('slug') slug: string) {
     return (await this.p.publicPage(await this.site(r), slug)) ?? null;
   }
@@ -108,7 +118,7 @@ export class EventsController extends SiteScoped {
   constructor(@Inject(PLATFORM) p: Platform) { super(p); }
   @Get() async list(@Req() r: Request, @Query('when') when?: string) { return this.p.events(await this.ctx(r), when === 'past' ? 'past' : 'upcoming'); }
   @Get(':id') async one(@Req() r: Request, @Param('id') id: string) { return this.p.event(await this.ctx(r), id); }
-  @Put(':id/rsvp') async rsvp(@Req() r: Request, @Param('id') id: string, @Body() b: { status: 'going' | 'interested' | null }) {
+  @Put(':id/rsvp') async rsvp(@Req() r: Request, @Param('id') id: string, @Body() b: { status: 'going' | 'interested' | 'cant' | null }) {
     return this.p.rsvp(await this.ctx(r), id, b?.status ?? null);
   }
 }
@@ -141,6 +151,15 @@ export class GroupsController extends SiteScoped {
   @Delete(':id/roster/:member') async removeMember(@Req() r: Request, @Param('id') id: string, @Param('member') m: string) {
     return this.p.removeGroupMember(await this.ctx(r), id, m);
   }
+  // The organizer's logo: resized to a PNG here (and a plain background cleared unless clean=false).
+  @Post(':id/logo')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
+  async logo(@Req() r: Request, @Param('id') id: string, @UploadedFile() file: { buffer: Buffer } | undefined, @Body() b: { clean?: string }) {
+    const ctx = await this.ctx(r);
+    if (!file?.buffer?.length) throw new RuleError('no_file', 'Choose an image to upload.');
+    return this.p.setGroupLogo(ctx, id, await makeLogo(file.buffer, b?.clean !== 'false'));
+  }
+  @Delete(':id/logo') async delLogo(@Req() r: Request, @Param('id') id: string) { return this.p.setGroupLogo(await this.ctx(r), id, null); }
   @Patch(':id') async updatePage(@Req() r: Request, @Param('id') id: string, @Body() b: GroupPagePatch) {
     return this.p.updateGroupPage(await this.ctx(r), id, b ?? {});
   }
@@ -356,8 +375,11 @@ export class AdminController {
     return this.p.adminKpiDetail(await this.admin(a), s, m as KpiMetric, String(from ?? ''), to || undefined);
   }
   @Get('dashboard') async dashboardAll(@Headers('authorization') a: string, @Query('days') d?: string) { return this.p.adminDashboardAll(await this.admin(a), Number(d)); }
-  @Get('sites/:site/moderation') async mod(@Headers('authorization') a: string, @Param('site') s: string, @Query('status') st = 'pending', @Query('kind') kind?: string, @Query('confidence') confidence?: string, @Query('level') level?: string) {
-    return this.p.adminModeration(await this.admin(a), s, st as any, { kind: kind || undefined, confidence: confidence || undefined, level: level || undefined });
+  @Get('sites/:site/moderation') async mod(@Headers('authorization') a: string, @Param('site') s: string, @Query('status') st = 'pending', @Query('kind') kind?: string, @Query('confidence') confidence?: string, @Query('level') level?: string, @Query('type') type?: string) {
+    return this.p.adminModeration(await this.admin(a), s, st as any, { kind: kind || undefined, confidence: confidence || undefined, level: level || undefined, type: type || undefined });
+  }
+  @Get('sites/:site/moderation-counts') async modCounts(@Headers('authorization') a: string, @Param('site') s: string) {
+    return this.p.adminModerationCounts(await this.admin(a), s);
   }
   @Get('sites/:site/moderation-levels') async modLevels(@Headers('authorization') a: string, @Param('site') s: string) {
     return this.p.adminModerationLevels(await this.admin(a), s);
@@ -438,6 +460,16 @@ export class AdminController {
     if (!action) throw new RuleError('bad_action', 'Unknown action.');
     return this.p.adminIdCheckAction(await this.admin(a), s, id, action);
   }
+  // Watch list: an admin's "this one is probably fake" marker. Flag only, members never see it.
+  @Put('sites/:site/members/:id/watch') async memberWatch(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { reason?: string; note?: string }) {
+    return this.p.adminSetWatch(await this.admin(a), s, id, { reason: String(b?.reason ?? '') as WatchReason, ...(typeof b?.note === 'string' ? { note: b.note } : {}) });
+  }
+  @Delete('sites/:site/members/:id/watch') async memberUnwatch(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminSetWatch(await this.admin(a), s, id, null);
+  }
+  @Patch('sites/:site/members/:id/about') async memberAbout(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { redact?: boolean; text?: string }) {
+    return this.p.adminUpdateMemberAbout(await this.admin(a), s, id, b?.redact === true ? { redact: true } : { text: b?.text as string });
+  }
   @Patch('sites/:site/members/:id/basics') async memberBasics(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { displayName?: string; birthYear?: number }) {
     return this.p.adminUpdateMemberBasics(await this.admin(a), s, id, {
       ...(typeof b.displayName === 'string' ? { displayName: b.displayName } : {}),
@@ -462,6 +494,30 @@ export class AdminController {
   @Get('sites/:site/groups') async groups(@Headers('authorization') a: string, @Param('site') s: string) { return this.p.adminGroups(await this.admin(a), s); }
   @Put('sites/:site/groups') async saveGroup(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: Partial<Group>) {
     return this.p.adminSaveGroup(await this.admin(a), s, b ?? {});
+  }
+  // Site logo, app icon and browser-tab icon. Saves at once; the icon sizes are made from it on request.
+  @Post('sites/:site/brand/:kind')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
+  async brand(@Headers('authorization') a: string, @Param('site') s: string, @Param('kind') kind: string, @UploadedFile() file: { buffer: Buffer } | undefined, @Body() b: { clean?: string }) {
+    const admin = await this.admin(a);
+    if (!BRAND_KINDS.includes(kind as BrandKind)) throw new RuleError('bad_kind', 'Unknown image type.');
+    if (!file?.buffer?.length) throw new RuleError('no_file', 'Choose an image to upload.');
+    const box = kind === 'logo' ? { width: 1600, height: 800 } : { width: 1024, height: 1024 };
+    return this.p.adminSetBrand(admin, s, kind as BrandKind, await makeLogo(file.buffer, b?.clean !== 'false', { box, png: true }));
+  }
+  @Delete('sites/:site/brand/:kind') async delBrand(@Headers('authorization') a: string, @Param('site') s: string, @Param('kind') kind: string) {
+    if (!BRAND_KINDS.includes(kind as BrandKind)) throw new RuleError('bad_kind', 'Unknown image type.');
+    return this.p.adminSetBrand(await this.admin(a), s, kind as BrandKind, null);
+  }
+  @Post('sites/:site/groups/:id/logo')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
+  async groupLogo(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @UploadedFile() file: { buffer: Buffer } | undefined, @Body() b: { clean?: string }) {
+    const admin = await this.admin(a);
+    if (!file?.buffer?.length) throw new RuleError('no_file', 'Choose an image to upload.');
+    return this.p.adminSetGroupLogo(admin, s, id, await makeLogo(file.buffer, b?.clean !== 'false'));
+  }
+  @Delete('sites/:site/groups/:id/logo') async delGroupLogo(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminSetGroupLogo(await this.admin(a), s, id, null);
   }
   @Delete('sites/:site/groups/:id') async delGroup(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
     return this.p.adminDeleteGroup(await this.admin(a), s, id);

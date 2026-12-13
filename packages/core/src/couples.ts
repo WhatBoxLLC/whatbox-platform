@@ -1,6 +1,7 @@
 // Couple profiles: one account for two people, in any combination. Only on sites with settings.couples
 // (SwingAndScore). Person one is the member's own gender, birth year and fields; person two is member.partner.
 import { COUPLE_MIXES, type CoupleMix, type Gender, type Member, type ProfileFieldDef, type Site } from './types';
+import { friendly420Field, smokingField } from './lifestyle';
 
 export const couplesOn = (site: Site) => !!site.settings.couples;
 export const isCouple = (m: Pick<Member, 'kind' | 'partner'>): boolean => m.kind === 'couple' && !!m.partner;
@@ -41,6 +42,25 @@ export function fieldValues(def: ProfileFieldDef, m: Pick<Member, 'kind' | 'part
   return out.filter((v) => v !== undefined && v !== '');
 }
 
+// ---------- Couples on mainstream sites ----------
+
+/** Sites that turned couple profiles on later (Jeff, Dec 12 2026: AfterH), and the questions each partner answers. */
+export const LATER_COUPLE_SITES: Record<string, string[]> = { afterh: ['hsv_status', 'height', 'smoking', 'friendly_420'] };
+const COUPLES_MARK = 'couples-v1';
+
+/**
+ * Once per site: turns couple profiles on and makes each partner answer their own status, height, smoking and 420.
+ * Marked as done, so an admin who later turns couples off, or changes a question, keeps the change.
+ */
+export function upgradeCoupleSites(site: Site): boolean {
+  const each = LATER_COUPLE_SITES[site.slug];
+  if (!each || site.upgrades?.includes(COUPLES_MARK)) return false;
+  site.settings = { ...site.settings, couples: true };
+  for (const f of site.fields) if (each.includes(f.key)) f.perPerson = true;
+  site.upgrades = [...(site.upgrades ?? []), COUPLES_MARK];
+  return true;
+}
+
 // ---------- SwingAndScore profile fields ----------
 
 /** Lifestyle fields for a swingers site. Body details are per person; the rest describe the profile. */
@@ -50,7 +70,8 @@ export function lifestyleFields(start = 1): ProfileFieldDef[] {
     { key: 'orientation', label: 'Orientation', type: 'select', options: ['Straight', 'Bi-curious', 'Bisexual', 'Gay or lesbian', 'Pansexual', 'Prefer not to say'], filterable: true, showOnProfile: true, perPerson: true, section: 'details', order: o++ },
     { key: 'height', label: 'Height', type: 'height', showOnProfile: true, perPerson: true, section: 'details', order: o++ },
     { key: 'body_type', label: 'Body type', type: 'select', options: ['Slim', 'Athletic', 'Average', 'A few extra pounds', 'Curvy', 'Muscular', 'Large'], filterable: true, showOnProfile: true, perPerson: true, section: 'details', order: o++ },
-    { key: 'smoking', label: 'Smoking', type: 'select', options: ['Never', 'Sometimes', 'Regularly'], filterable: true, showOnProfile: true, perPerson: true, section: 'details', order: o++ },
+    smokingField(o++, true),
+    friendly420Field(o++, true),
     { key: 'experience', label: 'Experience', type: 'select', options: ['New to the lifestyle', 'Some experience', 'Experienced'], filterable: true, showOnProfile: true, section: 'details', order: o++ },
     { key: 'host_travel', label: 'Meeting up', type: 'select', options: ['Can host', 'Can travel', 'Can host or travel', 'Public places first'], filterable: true, showOnProfile: true, section: 'details', order: o++ },
     { key: 'safer_sex', label: 'Safer sex', type: 'select', options: ['Always protection', 'Discuss first', 'Prefer not to say'], showOnProfile: true, section: 'details', order: o++ },

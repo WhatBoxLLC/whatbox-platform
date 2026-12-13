@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import { json, text } from 'express';
+import { json, text, type NextFunction, type Request as ExpressRequest, type Response as ExpressResponse } from 'express';
 import { buildModule, ErrorFilter } from './app';
 import { config } from './config';
 import { createPlatform } from './db';
@@ -105,8 +105,28 @@ async function main() {
       res.status(200).json({ ok: true });
     } catch { res.status(400).json({ ok: false }); }
   });
+  // An event's calendar file for Apple Calendar (and Outlook on a computer). The link is signed for one
+  // member and one event, since a calendar app can't send the member's sign-in.
+  http.get('/v1/calendar/:site/:file', async (req, res) => {
+    try {
+      const m = /^([A-Za-z0-9_-]+)\.ics$/.exec(req.params.file);
+      if (!m) throw new Error('bad');
+      const site = await platform.resolveSite(req.params.site);
+      const f = await platform.eventCalendarFile(site, m[1], String(req.query.m ?? ''), String(req.query.t ?? ''));
+      res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+      res.setHeader('Content-Disposition', `inline; filename="${f.name}.ics"`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Robots-Tag', 'noindex');
+      res.status(200).send(f.ics);
+    } catch { res.status(404).type('text/plain').send('This calendar link is not valid any more. Open the event on the site and add it again.'); }
+  });
   // Live events (server-sent events). Clients connect with their normal session header.
-  http.get('/v1/events', async (req, res) => {
+  // It lives at /v1/live. /v1/events is the site's events list (EventsController); older apps still open the
+  // stream there, so a request that asks for text/event-stream on /v1/events is a stream and anything else
+  // falls through to the list. (Before this, the stream answered every GET /v1/events and the Events page
+  // never finished loading.)
+  const live = async (req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
+    if (req.path === '/v1/events' && !String(req.headers.accept ?? '').includes('text/event-stream')) { next(); return; }
     let site, ctx;
     try {
       site = await platform.resolveSite((req.headers['x-site'] as string) || req.hostname);
@@ -128,7 +148,9 @@ async function main() {
       try { await platform.memberCtx(site, token, 'web'); } catch { res.end(); }
     }, 5 * 60_000);
     req.on('close', () => { off(); clearInterval(beat); clearInterval(check); });
-  });
+  };
+  http.get('/v1/live', live);
+  http.get('/v1/events', live);
 
   if (photos instanceof LocalPhotoStore) {
     // Dev only: serves signed photo URLs from disk. In Azure, browsers fetch from Blob storage directly.

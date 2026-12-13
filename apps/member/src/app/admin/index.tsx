@@ -1,17 +1,19 @@
 // Owner Admin: one login, a site switcher, and per-site moderation, members, fields, pages and settings.
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
-  ApiError, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, findContactInfo, isoToZoned, zonedToIso,
+  ApiError, cookieNoticeOf, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, describeContactMatches, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
+  type MemberWatch, type WatchReason, WATCH_REASONS, type ModerationCounts, type ModerationType, MODERATION_TYPES,
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse, languageName, type Translation,
 } from '@whatbox/core';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Image, Modal, Platform, Pressable, ScrollView, type ScrollViewInstance, Text, TextInput, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { adminApi, IS_PREVIEW } from '../../lib/backend';
+import { adminApi, IS_PREVIEW, ON_ADMIN_HOST } from '../../lib/backend';
 import { storage } from '../../lib/storage';
+import { usDate, usDateTime, usMonthYear } from '../../lib/dates';
 import { PlatformPanel, WhatBoxAiPanel } from '../../ui/PlatformPanel';
 import { AuditList } from '../../ui/AuditList';
 import { PhotoViewer } from '../../ui/PhotoViewer';
@@ -20,6 +22,10 @@ import { NewsList } from '../../ui/HomeExtras';
 import { NetworkDashboardView, SiteDashboardView, type OpenConversation } from '../../ui/Dashboard';
 import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
 import { Translatable } from '../../ui/Translatable';
+import { GroupLogo, GroupLogoPicker } from '../../ui/GroupLogo';
+import { BrandSection } from '../../ui/BrandSection';
+import { DatePick, DURATIONS, DurationPick, PlacePick, TimePick } from '../../ui/DateTimePick';
+import { MemberGroupGuide, OrganizerGroupGuide } from '../../ui/GroupGuides';
 import {
   Avatar, Badge, Btn, Card, Check, Chip, ChipPicker, ErrorText, Field, fonts, H, Icon, Loading, Notice, PhotoTile,
   relTime, Segmented, ThemeOverrideProvider, Toggle, Txt, useTheme, useWide, type IconName,
@@ -106,7 +112,7 @@ function AdminLogin({ api, onIn }: { api: AdminApi; onIn: (token: string) => Pro
             <Btn label="Sign in" busy={busy} onPress={() => run(async () => { const r = await api.verify(challenge.challengeId, code); await onIn(r.token); })} />
           </>
         )}
-        <Btn label="Back to the member site" kind="ghost" size="sm" onPress={() => router.replace('/')} />
+        {ON_ADMIN_HOST ? null : <Btn label="Back to the member site" kind="ghost" size="sm" onPress={() => router.replace('/')} />}
       </Card>
     </ScrollView>
   );
@@ -139,7 +145,9 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
   const [netMember, setNetMember] = useState<{ siteId: string; memberId: string } | null>(null);
   // A conversation opened from the dashboard's Messages sent list. It steps aside while a profile is open on top.
   const [convo, setConvo] = useState<OpenConversation | null>(null);
-  const pickTab = (k: Tab) => { if (k === tab && !platformView) return; if (!confirmLeave()) return; setTab(k); setPlatformView(false); };
+  // Picking the tab you're already on starts that tab over (back to its list), like a fresh visit.
+  const [tabVisit, setTabVisit] = useState(0);
+  const pickTab = (k: Tab) => { if (!confirmLeave()) return; if (k === tab && !platformView) { setTabVisit((n) => n + 1); return; } setTab(k); setPlatformView(false); };
   const [site, setSite] = useState<Site | null>(null);
   const [stats, setStats] = useState<SiteStats | null>(null);
   const reloadStats = useCallback(() => { if (siteId) api.stats(siteId).then(setStats); }, [api, siteId]);
@@ -238,7 +246,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
             {current?.mode === 'sensitive' ? <Badge label="Sensitive site" tone="dark" /> : null}
           </View>
           {!site || !siteId ? <Loading /> : (
-            <>
+            <Fragment key={tabVisit}>
               {tab === 'overview' ? <><SiteDashboardView api={api} siteId={siteId} onModeration={() => setTab('moderation')} onOpenMember={setDashMember} onOpenConversation={setConvo} memberOpen={!!dashMember || !!convo} />
                 <ConversationPanel api={api} convo={dashMember ? null : convo} onClose={() => setConvo(null)} onOpenMember={(_, member) => setDashMember(member)} />
                 <MemberProfilePanel api={api} siteId={siteId} memberId={dashMember} onClose={() => setDashMember(null)} /><Overview stats={stats} site={site} go={pickTab} /><AuditList api={api} siteId={siteId} refreshKey={site} /></> : null}
@@ -252,7 +260,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
               {tab === 'groups' ? <Groups api={api} site={site} onSite={setSite} /> : null}
               {tab === 'pages' ? <Pages api={api} site={site} /> : null}
               {tab === 'settings' ? <Settings api={api} site={site} onSite={setSite} role={me.admin.role} /> : null}
-            </>
+            </Fragment>
           )}
           </>)}
         </View>
@@ -292,7 +300,8 @@ function Overview({ stats, site }: { stats: SiteStats | null; site: Site; go: (t
         <Txt sub size={15}>Mode: {site.settings.mode}. Photos are {site.settings.photoModeration === 'pre' ? 'hidden until approved' : 'visible right away and reviewed after'}. Payments: {site.settings.paymentProvider}.</Txt>
         <Txt sub size={15}>Paywall: {ms.paywallEnabled ? `on, with ${TIERS.map((x) => ms.tiers[x].label).join(', ')} levels` : 'off, so every member has full access'}.</Txt>
         <Txt sub size={15}>Public teasers: {site.settings.mode === 'sensitive' ? 'never (sensitive site)' : site.settings.publicTeasers ? 'members can opt in' : 'off'}.</Txt>
-        <Txt sub size={15}>Google tags: {site.settings.googleTags?.enabled ? 'on for the public pages, after cookie consent' : 'off'}.</Txt>
+        <Txt sub size={15}>Google tags: {site.settings.googleTags?.enabled ? COOKIE_STATUS[cookieNoticeOf(site)] : 'off'}.</Txt>
+        <Txt sub size={15}>Meta Pixel: {site.settings.metaPixel?.enabled ? COOKIE_STATUS[cookieNoticeOf(site)] : 'off'}.</Txt>
       </Card>
     </View>
   );
@@ -310,24 +319,40 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
   const [suspendFor, setSuspendFor] = useState<string | null>(null);
   const [nicheRun, setNicheRun] = useState<{ busy: boolean; note?: string }>({ busy: false });
   const [openId, setOpenId] = useState<string | null>(null);
+  const [watchFor, setWatchFor] = useState<string | null>(null);
   // Every item has a risk level, so the whole queue can be narrowed to High, Medium or Low.
   // Possible scammers at the chosen level can also be decided all at once (they run into the hundreds after the old-site check).
   const [bucket, setBucket] = useState<'' | Bucket>('');
-  const [levels, setLevels] = useState<Record<Bucket, number> | null>(null);
+  const [counts, setCounts] = useState<ModerationCounts | null>(null);
   const [buckets, setBuckets] = useState<Record<Bucket | 'unsorted', number> | null>(null);
+  // Inside a level, review one type at a time. Photos come first: they tell the most, and approving them
+  // gets photos into Browse sooner (Jeff, Dec 12). The last choice is remembered on this device (null = not read yet).
+  const [type, setTypeState] = useState<ModType | null>(null);
+  useEffect(() => { storage.get(MOD_TYPE_KEY).then((v) => setTypeState(v === '' || MODERATION_TYPES.includes(v as ModerationType) ? (v as ModType) : 'photos')); }, []);
+  const setType = (v: ModType) => { setTypeState(v); storage.set(MOD_TYPE_KEY, v); };
   const load = useCallback(() => {
+    if (type === null) return;
     setItems(null);
-    api.moderation(siteId, status, bucket ? { level: bucket } : undefined).then(setItems);
-    api.moderationLevels(siteId).then(setLevels, () => setLevels(null));
+    const o = { ...(bucket ? { level: bucket } : {}), ...(type ? { type } : {}) };
+    api.moderation(siteId, status, Object.keys(o).length ? o : undefined).then(setItems);
+    api.moderationCounts(siteId).then(setCounts, () => setCounts(null));
     api.riskBuckets(siteId).then(setBuckets, () => setBuckets(null));
-  }, [api, siteId, status, bucket]);
+  }, [api, siteId, status, bucket, type]);
   useEffect(() => { load(); }, [load]);
+  const levelTotal = (l: Bucket | 'all') => counts ? MODERATION_TYPES.reduce((a, ty) => a + counts[l][ty], 0) : 0;
+  const inLevel = counts ? counts[bucket || 'all'] : null;
   const decide = async (id: string, d: ModerationDecision, text?: string) => { await api.decide(siteId, id, d, text); load(); onChange(); };
   // Suspending closes all of the member's waiting items on the server (a report counts as acted on), so just reload.
   const suspendForm = (i: ModerationView) => (
     <SuspendForm api={api} siteId={siteId} memberId={i.memberId} name={i.memberName} onCancel={() => setSuspendFor(null)}
       onDone={(msg) => { setSuspendFor(null); setRecheck({ busy: false, note: `${msg} Their other waiting items were closed.` }); load(); onChange(); }} />
   );
+  // Watch… on an item: flag the member without deciding the item (the item stays waiting).
+  const watchBtn = (i: ModerationView) => i.memberId && !i.watch ? <Btn size="sm" kind="soft" icon="eye" label="Watch…" onPress={() => setWatchFor(i.id)} /> : null;
+  const watchForm = (i: ModerationView) => watchFor === i.id ? (
+    <WatchForm api={api} siteId={siteId} memberId={i.memberId} name={i.memberName} onCancel={() => setWatchFor(null)}
+      onDone={(msg, w) => { setWatchFor(null); setRecheck({ busy: false, note: msg }); setItems((xs) => xs?.map((x) => x.memberId === i.memberId ? { ...x, watch: w } : x) ?? xs); }} />
+  ) : null;
   const labels: Record<ModerationView['kind'], [string, string, string]> = {
     photo: ['Photo', 'Approve', 'Reject photo'],
     message: ['Held message', 'Release to recipient', 'Keep blocked'],
@@ -363,11 +388,16 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
       </View>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <Txt sub size={14}>Risk:</Txt>
-        <Chip label={levels ? `All levels (${levels.high + levels.medium + levels.low})` : 'All levels'} selected={!bucket} onPress={() => setBucket('')} />
-        {(['high', 'medium', 'low'] as Bucket[]).map((b) => <Chip key={b} label={levels ? `${BUCKET_LABEL[b]} (${levels[b]})` : BUCKET_LABEL[b]} selected={bucket === b} onPress={() => setBucket(b)} />)}
-        {levels ? <Txt sub size={12}>Counts are items waiting.</Txt> : null}
+        <Chip label={counts ? `All levels (${levelTotal('all')})` : 'All levels'} selected={!bucket} onPress={() => setBucket('')} />
+        {(['high', 'medium', 'low'] as Bucket[]).map((b) => <Chip key={b} label={counts ? `${BUCKET_LABEL[b]} (${levelTotal(b)})` : BUCKET_LABEL[b]} selected={bucket === b} onPress={() => setBucket(b)} />)}
+        {counts ? <Txt sub size={12}>Counts are items waiting.</Txt> : null}
       </View>
-      {bucket && buckets && buckets[bucket] > 0 ? (
+      {type !== null ? (
+        <Segmented<ModType> value={type} onChange={setType}
+          options={[...MODERATION_TYPES.map((ty) => ({ value: ty as ModType, label: inLevel ? `${MOD_TYPE_LABEL[ty]} (${inLevel[ty]})` : MOD_TYPE_LABEL[ty] })),
+            { value: '' as ModType, label: inLevel ? `All (${MODERATION_TYPES.reduce((a, ty) => a + inLevel[ty], 0)})` : 'All' }]} />
+      ) : null}
+      {bucket && buckets && buckets[bucket] > 0 && (type === '' || type === 'other') ? (
         <ScamBuckets api={api} siteId={siteId} buckets={buckets} bucket={bucket} onDone={() => { load(); onChange(); }} />
       ) : null}
       {stale ? (
@@ -384,7 +414,11 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
         </View>
       ) : null}
       {nicheRun.note ? <Notice tone="success" icon="check">{nicheRun.note}</Notice> : null}
-      {!items ? <Loading /> : items.length === 0 ? <Notice tone="success" icon="check">Nothing waiting. New uploads, held messages, reports and sign-in location flags land here.</Notice> : items.map((i) => (
+      {!items ? <Loading /> : items.length === 0 ? (
+        <Notice tone="success" icon="check">{type || bucket
+          ? `No ${type ? MOD_TYPE_LABEL[type].toLowerCase() : 'items'} ${status === 'pending' ? 'waiting' : 'here'}${bucket ? ` at ${BUCKET_LABEL[bucket]} risk` : ''}.${type && inLevel && MODERATION_TYPES.some((ty) => inLevel[ty] > 0) ? ` Still waiting here: ${MODERATION_TYPES.filter((ty) => inLevel[ty] > 0).map((ty) => `${MOD_TYPE_LABEL[ty]} ${inLevel[ty]}`).join(', ')}.` : ''}`
+          : 'Nothing waiting. New uploads, held messages, reports and sign-in location flags land here.'}</Notice>
+      ) : items.map((i) => (
         <Card key={i.id} style={{ flexDirection: 'row', gap: 16, flexWrap: 'wrap' }}>
           {i.photo ? (
             <Pressable onPress={() => setBig(i.photo!)} accessibilityRole="button" accessibilityLabel="View photo larger">
@@ -402,7 +436,9 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
               <Txt sub size={14}>{i.kind === 'report' || i.kind === 'member' ? 'about' : i.kind === 'email' ? 'for' : 'from'} {i.memberName} · {relTime(i.createdAt)}</Txt>
               {i.status !== 'pending' ? <Badge label={i.status} tone="dark" /> : null}
               {i.level ? <Badge label={`${BUCKET_LABEL[i.level]} risk`} tone={i.level === 'high' ? 'alert' : i.level === 'medium' ? 'accent' : 'dark'} /> : null}
+              {i.watch ? <Badge label="Watching" tone="alert" /> : null}
             </View>
+            {i.watch ? <Txt size={13} color={t.alert}>{`You're watching ${i.memberName}: ${watchLine(i.watch)}`}</Txt> : null}
             {i.messageBody ? <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Txt size={15}>"{i.messageBody}"</Txt></View> : null}
             {i.kind === 'profile' && i.profileText !== undefined
               ? (
@@ -421,7 +457,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                   <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>{i.reasons.map((r) => <Badge key={r} label={r} tone="accent" />)}</View>
                   {i.status === 'pending' ? (
                     <ActionRow
-                      left={<Btn size="sm" label="See profile" kind="secondary" onPress={() => setOpenId(i.memberId)} />}
+                      left={<><Btn size="sm" label="See profile" kind="secondary" onPress={() => setOpenId(i.memberId)} />{watchBtn(i)}</>}
                       right={<>
                         <Btn size="sm" label={labels.risk[2]} kind="danger" onPress={() => decide(i.id, 'reject')} />
                         <Btn size="sm" label={labels.risk[1]} onPress={() => decide(i.id, 'approve')} />
@@ -467,6 +503,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                       left={i.memberId ? <>
                         <Btn size="sm" label="See profile" kind="secondary" onPress={() => setOpenId(i.memberId)} />
                         {i.kind === 'photo' || i.kind === 'message' ? <Btn size="sm" label="Suspend member…" kind="secondary" onPress={() => setSuspendFor(i.id)} /> : null}
+                        {watchBtn(i)}
                       </> : null}
                       right={i.kind === 'report' ? <>
                         <Btn size="sm" label="Suspend member…" kind="danger" onPress={() => setSuspendFor(i.id)} />
@@ -479,6 +516,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                   ) : i.kind === 'member' ? <Btn size="sm" label="See profile" kind="secondary" style={{ alignSelf: 'flex-start' }} onPress={() => setOpenId(i.memberId)} /> : null}
                 </>
               )}
+            {watchForm(i)}
             {i.status !== 'pending' && !i.photoGone ? <Txt sub size={13}>Decided by {i.decidedBy} {i.decidedAt ? relTime(i.decidedAt) : ''}</Txt> : null}
           </View>
         </Card>
@@ -490,6 +528,9 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
 }
 
 type Bucket = 'high' | 'medium' | 'low';
+type ModType = ModerationType | ''; // '' = all types
+const MOD_TYPE_KEY = 'whatbox.admin.moderationType';
+const MOD_TYPE_LABEL: Record<ModerationType, string> = { photos: 'Photos', profiles: 'Profiles', messages: 'Messages', other: 'Other' };
 const BUCKET_LABEL: Record<Bucket, string> = { high: 'High', medium: 'Medium', low: 'Low' };
 const BUCKET_HELP: Record<Bucket, string> = {
   high: 'Several signs together, e.g. signs in from another country plus a random username or scam wording.',
@@ -596,7 +637,8 @@ function ProfileTextReview({ item, onDecide, onProfile, approveLabel, rejectLabe
   const t = useTheme();
   const text = item.profileText ?? '';
   const matches = item.contactMatches ?? [];
-  const [open, setOpen] = useState(text.length <= COLLAPSE_AT);
+  // digits scattered through the text are only readable together, so show it all
+  const [open, setOpen] = useState(text.length <= COLLAPSE_AT || matches.some((m) => m.scattered));
   const [draft, setDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -628,7 +670,7 @@ function ProfileTextReview({ item, onDecide, onProfile, approveLabel, rejectLabe
     return (
       <View style={{ gap: 8 }}>
         <Field label={'Edit "About me"'} value={draft} onChangeText={setDraft} multiline style={{ minHeight: 200, textAlignVertical: 'top' }}
-          hint={live.length ? `Still found: ${live.map((m) => KIND_LABEL[m.kind]).join(', ')}.` : 'No contact info found in this version.'} />
+          hint={live.length ? `Still found: ${[...new Set(live.map((m) => KIND_LABEL[m.kind]))].join(', ')}.` : 'No contact info found in this version.'} />
         {live.length ? <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Highlighted text={draft} matches={live} /></View> : null}
         <ErrorText error={error} />
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
@@ -652,7 +694,7 @@ function ProfileTextReview({ item, onDecide, onProfile, approveLabel, rejectLabe
         {item.reasons.map((r) => <Badge key={r} label={r} tone={/money|gift|crypto|scam|transfer|payment/.test(r) ? 'alert' : 'accent'} />)}
       </View>
       {matches.length ? (
-        <Txt size={14}>Found {matches.map((m) => `${KIND_LABEL[m.kind]} "${text.slice(m.start, m.end)}"`).join(', ')}. Highlighted above.</Txt>
+        <Txt size={14}>Found {describeContactMatches(text, matches, (k) => KIND_LABEL[k]).join(', ')}. Highlighted above.</Txt>
       ) : contactFlag ? (
         <Txt sub size={14}>The updated check finds no contact info in this text. It was flagged by the older, looser check, so "{approveLabel}" is likely right.</Txt>
       ) : null}
@@ -691,7 +733,7 @@ function TeachTab({ api, siteId }: { api: AdminApi; siteId: string }) {
 }
 
 const DELETED_BADGE: Record<NonNullable<AdminMemberRow['deletedReason']>, string> = {
-  member: 'Deleted by member', admin: 'Deleted by admin', bounced: 'Removed: email bounced', inactive: "Removed: didn't come back", no_about: 'Removed: no About me',
+  member: 'Deleted by member', admin: 'Deleted by admin', bounced: 'Removed: email bounced', inactive: "Removed: didn't come back", off_niche: 'Removed: outside the site niche', country: 'Removed: signs in from a blocked country', no_about: 'Removed: no About me',
 };
 
 /** "3 days ago" for recent dates; old-site join dates read better as a month and year. */
@@ -699,14 +741,14 @@ function joinedLabel(iso: string) {
   const days = (Date.now() - Date.parse(iso)) / 86_400_000;
   if (!Number.isFinite(days)) return 'unknown';
   if (Date.parse(iso) < Date.UTC(1996, 0, 1)) return 'date unknown';
-  return days > 60 ? new Date(iso).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : relTime(iso);
+  return days > 60 ? usMonthYear(iso) : relTime(iso);
 }
 
 /** Imported members and the 6-month come-back window that starts with the relaunch email. */
 function ComebackCard({ c, onShow }: { c: ImportedComeback; onShow: () => void }) {
   const t = useTheme();
   const daysLeft = c.deadline ? Math.ceil((Date.parse(c.deadline) - Date.now()) / 86_400_000) : null;
-  const fmt = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+  const fmt = usDate;
   return (
     <Card style={{ gap: 6 }}>
       <Txt bold>Members from the old site</Txt>
@@ -730,13 +772,14 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
   const t = useTheme();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<{ total: number; rows: AdminMemberRow[]; comeback?: ImportedComeback } | null>(null);
+  const [data, setData] = useState<{ total: number; rows: AdminMemberRow[]; comeback?: ImportedComeback; watched?: number } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [suspendFirst, setSuspendFirst] = useState(false);
   const [status, setStatus] = useState<AdminMemberFilter | undefined>(undefined);
   const load = useCallback(() => api.members(siteId, { search, page, status }).then(setData), [api, siteId, search, page, status]);
   useEffect(() => { load(); }, [load]);
   const filters: [AdminMemberFilter | undefined, string][] = [[undefined, 'All'], ['active', 'Active'], ['suspended', 'Suspended'], ['deleted', 'Deleted'],
+    ['watched', data?.watched ? `Watched (${data.watched})` : 'Watched'],
     ...(data?.comeback ? [['notback', 'Imported, not back yet'] as [AdminMemberFilter, string]] : [])];
   return (
     <View style={{ gap: 14 }}>
@@ -746,6 +789,8 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
         {filters.map(([k, label]) => <Chip key={label} label={label} selected={status === k} onPress={() => { setStatus(k); setPage(1); }} />)}
       </View>
       {status === 'notback' ? <Txt sub size={13}>Members brought over from the old site who haven't signed in on the new site yet. Signing in once keeps them.</Txt> : null}
+      {status === 'watched' ? <Txt sub size={13}>Accounts an admin thinks may be fake but hasn't suspended, newest first. Only admins see this; the members aren't told or limited. Open one to change the note or stop watching.</Txt> : null}
+      {status === 'watched' && data && !data.rows.length ? <Notice tone="info" icon="eye">Nobody is being watched. Open a profile and press Watch… when something doesn't add up.</Notice> : null}
       {status === 'deleted' ? <Txt sub size={13}>Deleted accounts are hidden from every member and never emailed. They are erased for good 6 months after deletion. A member who signs in again before then gets their account back.</Txt> : null}
       {!data ? <Loading /> : (
         <Card pad={0} style={{ overflow: 'hidden' }}>
@@ -756,14 +801,18 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
                   <Txt bold color={t.accent}>{m.displayName || 'No name yet'}{m.age ? `, ${m.age}` : ''}</Txt>
                   {m.tier !== 'free' ? <Badge label={m.tier === 'vip' ? '★ VIP' : 'Paid'} tone={m.tier === 'vip' ? 'alert' : 'accent'} /> : null}
                   {m.status === 'suspended' ? <Badge label={m.suspension?.by === 'auto' ? 'Suspended automatically' : 'Suspended'} tone="alert" /> : null}
+                  {m.watch ? <Badge label="Watching" tone="alert" /> : null}
+                  {m.hiddenFromDating ? <Badge label="Hidden from dating" tone="dark" /> : null}
+                  {m.hiddenFromGroups ? <Badge label="Hidden from groups" tone="dark" /> : null}
                   {m.status === 'deleted' ? <Badge label={DELETED_BADGE[m.deletedReason ?? 'member']} tone="dark" /> : null}
                   {m.emailBounced && m.status !== 'deleted' ? <Badge label="Email bounced" tone="alert" /> : null}
                   {m.optedOut ? <Badge label="No emails" tone="dark" /> : null}
                   {m.reports ? <Badge label={`${m.reports} report${m.reports > 1 ? 's' : ''}`} tone="alert" /> : null}
                   {m.flags.map((f) => <Badge key={f.code} label={RISK_BADGE[f.code]} tone={f.review ? 'alert' : 'dark'} />)}
                 </View>
-                <Txt sub size={13}>{m.city || 'No city yet'} · {m.photoCount} photos · joined {joinedLabel(m.createdAt)}{m.imported ? ' (old site)' : ''} · active {joinedLabel(m.lastActiveAt)}{m.purgeAt ? ` · erased for good on ${new Date(m.purgeAt).toLocaleDateString()}` : ''}</Txt>
-                {m.removeAt ? <Txt size={13} color={t.sub}>Hasn't signed in since the import. Comes off the site on {new Date(m.removeAt).toLocaleDateString()} unless they do.</Txt> : null}
+                <Txt sub size={13}>{m.city || 'No city yet'} · {m.photoCount} photos · joined {joinedLabel(m.createdAt)}{m.imported ? ' (old site)' : ''} · active {joinedLabel(m.lastActiveAt)}{m.purgeAt ? ` · erased for good on ${usDate(m.purgeAt)}` : ''}</Txt>
+                {m.watch ? <Txt size={13} color={t.alert}>{`Watching: ${watchLine(m.watch)} (${relTime(m.watch.at)})`}</Txt> : null}
+                {m.removeAt ? <Txt size={13} color={t.sub}>Hasn't signed in since the import. Comes off the site on {usDate(m.removeAt)} unless they do.</Txt> : null}
                 {m.status === 'suspended' && m.suspension ? <Txt size={13} color={t.alert}>{m.suspension.text}</Txt>
                   : m.flags[0] ? <Txt size={13} color={t.alert}>{m.flags[0].text}</Txt> : null}
               </Pressable>
@@ -822,6 +871,58 @@ function BasicsForm({ api, siteId, memberId, name, birthYear, onDone }: {
   );
 }
 
+/** About me on the admin's member profile: contact details highlighted, and fixed in place (remove only them, or edit the text). */
+function AboutReview({ api, siteId, memberId, about, lang, onDone }: {
+  api: AdminApi; siteId: string; memberId: string; about: string; lang?: string; onDone: (msg: string) => void;
+}) {
+  const t = useTheme();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useUnsavedGuard(draft !== null && draft.trim() !== about.trim());
+  const found = about ? findContactInfo(about) : [];
+  const save = async (change: { redact: true } | { text: string }) => {
+    setBusy(true); setError(null);
+    try {
+      const r = await api.updateMemberAbout(siteId, memberId, change);
+      setDraft(null);
+      onDone(('redact' in change ? 'Removed the contact info from About me.' : 'Saved About me.') + (r.closed ? ` ${r.closed === 1 ? 'Its queue item is' : `${r.closed} queue items are`} closed.` : ''));
+    } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); } finally { setBusy(false); }
+  };
+  if (draft !== null) {
+    const live = findContactInfo(draft);
+    return (
+      <View style={{ gap: 8 }}>
+        <Field label={'Edit "About me"'} value={draft} onChangeText={setDraft} multiline style={{ minHeight: 200, textAlignVertical: 'top' }}
+          hint={live.length ? `Still found: ${[...new Set(live.map((m) => KIND_LABEL[m.kind]))].join(', ')}.` : 'No contact info found in this version.'} />
+        {live.length ? <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Highlighted text={draft} matches={live} /></View> : null}
+        <ErrorText error={error} />
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          <Btn size="sm" label="Save About me" busy={busy} disabled={draft.trim() === about.trim()} onPress={() => save({ text: draft })} />
+          <Btn size="sm" kind="secondary" label="Cancel" onPress={() => { setDraft(null); setError(null); }} />
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View style={{ gap: 6 }}>
+      <Txt bold>About me</Txt>
+      {about ? (
+        <Translatable text={about} lang={lang} load={() => api.translate(siteId, { memberId, field: 'about' })}>
+          {(text) => <Highlighted text={text} matches={findContactInfo(text)} />}
+        </Translatable>
+      ) : <Txt sub size={15}>Empty.</Txt>}
+      {lang ? <Txt sub size={13}>{`Written in ${languageName(lang)}. Checks and flags always use the original words.`}</Txt> : null}
+      {found.length ? <Txt size={14}>Found {describeContactMatches(about, found, (k) => KIND_LABEL[k]).join(', ')}.</Txt> : null}
+      <ErrorText error={error} />
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        {found.length ? <Btn size="sm" kind="secondary" label="Remove only the contact info" busy={busy} onPress={() => save({ redact: true })} /> : null}
+        <Btn size="sm" kind="secondary" label="Edit About me" onPress={() => { setDraft(about); setError(null); }} />
+      </View>
+    </View>
+  );
+}
+
 /** ID check result (only the result is kept) with the two admin actions: another try, or take the badge away. */
 function AdminIdCheck({ api, siteId, memberId, c, onDone }: { api: AdminApi; siteId: string; memberId: string; c: NonNullable<AdminMemberProfile['idCheck']>; onDone: (msg: string) => void }) {
   const [busy, setBusy] = useState(false);
@@ -862,6 +963,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
   const [showMessages, setShowMessages] = useState(false);
   const [editingBasics, setEditingBasics] = useState(false);
   const [teach, setTeach] = useState<TeachTarget | null>(null);
+  const [watching, setWatching] = useState(false);
   // the report form and its result sit at the top of the panel; a photo or message report starts further down
   const scroller = useRef<ScrollViewInstance>(null);
   useEffect(() => { if (teach || done) scroller.current?.scrollTo({ y: 0, animated: true }); }, [teach, done]);
@@ -870,7 +972,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
     api.memberProfile(siteId, memberId).then(setData, (e) => setError(e instanceof ApiError ? e.message : 'Could not load the profile.'));
   }, [api, siteId, memberId]);
   useEffect(() => {
-    setData(null); setError(null); setDone(null); setShowMessages(false); setEditingBasics(false); setTeach(null); setSuspending(!!startSuspend);
+    setData(null); setError(null); setDone(null); setShowMessages(false); setEditingBasics(false); setTeach(null); setWatching(false); setSuspending(!!startSuspend);
     reload();
   }, [reload, startSuspend]);
   const p = data?.profile;
@@ -896,8 +998,11 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                     <Txt sub size={15}>{[p.city, p.region].filter(Boolean).join(', ') || 'No location yet'}</Txt>
                     <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                       {data.status === 'suspended' ? <Badge label={data.suspension?.by === 'auto' ? 'Suspended automatically' : 'Suspended'} tone="alert" /> : null}
+                      {data.watch ? <Badge label="Watching" tone="alert" /> : null}
+                      {data.hiddenFromDating ? <Badge label="Hidden from dating (member's choice)" tone="dark" /> : null}
+                      {data.hiddenFromGroups ? <Badge label="Hidden from groups (member's choice)" tone="dark" /> : null}
                       {data.limited && data.status === 'active' ? <Badge label="Limited until reviewed" tone="alert" /> : null}
-                      {data.status === 'deleted' ? <Badge label={`Deleted${data.purgeAt ? `, erased ${new Date(data.purgeAt).toLocaleDateString()}` : ''}`} tone="dark" /> : null}
+                      {data.status === 'deleted' ? <Badge label={`Deleted${data.purgeAt ? `, erased ${usDate(data.purgeAt)}` : ''}`} tone="dark" /> : null}
                       {data.emailBounced ? <Badge label="Email bounced" tone="alert" /> : null}
                       {data.optedOut ? <Badge label="No emails" tone="dark" /> : null}
                       {!data.profileComplete ? <Badge label="Profile not finished" tone="dark" /> : null}
@@ -912,7 +1017,21 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                 </View>
                 {done ? <Notice tone="success" icon="check">{done}</Notice> : null}
                 {data.status === 'suspended' && data.suspension ? (
-                  <Notice tone="warn">{`${data.suspension.text} ${data.suspension.by === 'auto' ? '' : `By ${data.suspension.by}, `}${new Date(data.suspension.at).toLocaleString()}.${data.suspension.reason === 'country' && data.suspension.country ? ` Reinstate if this is a real member: they can then sign in from ${countryName(data.suspension.country)} without being suspended again.` : data.suspension.reason === 'niche' ? ' Reinstate if this is a real member: the same answers and wording won\'t suspend them again.' : ''}`}</Notice>
+                  <Notice tone="warn">{`${data.suspension.text} ${data.suspension.by === 'auto' ? '' : `By ${data.suspension.by}, `}${usDateTime(data.suspension.at)}.${data.suspension.reason === 'country' && data.suspension.country ? ` Reinstate if this is a real member: they can then sign in from ${countryName(data.suspension.country)} without being suspended again.` : data.suspension.reason === 'niche' ? ' Reinstate if this is a real member: the same answers and wording won\'t suspend them again.' : ''}`}</Notice>
+                ) : null}
+                {data.watch && !watching ? (
+                  <Notice tone="warn" icon="eye" title={`Watching: ${WATCH_LABEL[data.watch.reason] ?? 'gut feeling'}`}>
+                    <Txt size={15}>{data.watch.note ? `"${data.watch.note}"` : 'No note.'}</Txt>
+                    <Txt sub size={13}>{`By ${data.watch.by}, ${relTime(data.watch.at)}. Only admins see this.`}</Txt>
+                    <Pressable onPress={() => setWatching(true)} accessibilityRole="button" style={{ marginTop: 6 }}>
+                      <Txt size={14} bold color={t.accent}>Change note or stop watching</Txt>
+                    </Pressable>
+                  </Notice>
+                ) : null}
+                {watching ? (
+                  <WatchForm api={api} siteId={siteId} memberId={data.profile.id} name={p.displayName} current={data.watch}
+                    onCancel={() => setWatching(false)}
+                    onDone={(msg) => { setWatching(false); setDone(msg); reload(); onChanged?.(); }} />
                 ) : null}
                 {data.allowCountries?.length ? <Txt sub size={13}>{`Allowed to sign in from ${data.allowCountries.map(countryName).join(', ')} (an admin reinstated them or marked it fine).`}</Txt> : null}
                 {suspending ? (
@@ -926,6 +1045,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                       : <Btn size="sm" kind="secondary" label="Reinstate" onPress={async () => { await api.setMemberStatus(siteId, data.profile.id, 'active'); setDone(`${p.displayName} is active again.`); reload(); onChanged?.(); }} />}
                     <Btn size="sm" kind="secondary" icon="chat" label={showMessages ? 'Hide messages' : 'Review messages'} onPress={() => setShowMessages(!showMessages)} />
                     <Btn size="sm" kind="secondary" label={editingBasics ? 'Cancel edit' : 'Fix name or birth year'} onPress={() => setEditingBasics(!editingBasics)} />
+                    {!data.watch && !watching ? <Btn size="sm" kind="soft" icon="eye" label="Watch…" onPress={() => setWatching(true)} /> : null}
                     <Btn size="sm" kind="soft" icon="flag" label="Missed by WhatBox AI…" onPress={() => setTeach({ where: 'name', memberId: data.profile.id, memberName: p.displayName })} />
                   </View>
                 )}
@@ -978,15 +1098,8 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                     {data.network.hosting ? ` · last VPN or hosting network: ${data.network.hosting.org}` : ''}
                   </Txt>
                 ) : null}
-                <View style={{ gap: 6 }}>
-                  <Txt bold>About me</Txt>
-                  {p.about ? (
-                    <Translatable text={p.about} lang={data.aboutLang} load={() => api.translate(siteId, { memberId: data.profile.id, field: 'about' })}>
-                      {(text) => <Highlighted text={text} matches={findContactInfo(text)} />}
-                    </Translatable>
-                  ) : <Txt sub size={15}>Empty.</Txt>}
-                  {data.aboutLang ? <Txt sub size={13}>{`Written in ${languageName(data.aboutLang)}. Checks and flags always use the original words.`}</Txt> : null}
-                </View>
+                <AboutReview api={api} siteId={siteId} memberId={data.profile.id} about={p.about} lang={data.aboutLang}
+                  onDone={(msg) => { setDone(msg); reload(); onChanged?.(); }} />
                 {data.answers.length ? (
                   <View style={{ gap: 4 }}>
                     <Txt bold>Profile answers</Txt>
@@ -1029,6 +1142,55 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
       </View>
       <PhotoLightbox photo={big} photos={data?.photos} caption={photoStatus} onClose={() => setBig(null)} />
     </Modal>
+  );
+}
+
+const WATCH_LABEL = Object.fromEntries(WATCH_REASONS.map((r) => [r.value, r.label])) as Record<WatchReason, string>;
+
+/** One line for a watch marker: the reason, the admin's note, and who set it when. */
+function watchLine(w: MemberWatch) {
+  return `${WATCH_LABEL[w.reason] ?? 'Watching'}${w.note ? `: "${w.note}"` : ''}`;
+}
+
+/** Watch an account the admin has a feeling about, or change the reason/note. Flag only: the member sees nothing. */
+function WatchForm({ api, siteId, memberId, name, current, onDone, onCancel }: {
+  api: AdminApi; siteId: string; memberId: string; name: string; current?: MemberWatch; onDone: (msg: string, watch?: MemberWatch) => void; onCancel: () => void;
+}) {
+  const t = useTheme();
+  const [reason, setReason] = useState<WatchReason>(current?.reason ?? 'fake');
+  const [note, setNote] = useState(current?.note ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const hint = WATCH_REASONS.find((r) => r.value === reason)?.hint;
+  const save = async () => {
+    setBusy(true); setError(null);
+    try {
+      const r = await api.setMemberWatch(siteId, memberId, { reason, note });
+      onDone(current ? `Watch note for ${name} updated.` : `You're watching ${name}. Nothing changes for them.`, r.watch);
+    } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); setBusy(false); }
+  };
+  const stop = async () => {
+    setBusy(true); setError(null);
+    try { await api.setMemberWatch(siteId, memberId, null); onDone(`Stopped watching ${name}.`); }
+    catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); setBusy(false); }
+  };
+  return (
+    <View style={{ gap: 10, backgroundColor: t.ground, borderRadius: 12, padding: 14 }}>
+      <Txt bold>{current ? `Watching ${name}` : `Watch ${name}`}</Txt>
+      <Txt sub size={14}>For accounts you think are fake but can't prove yet. Only admins see it: {name} isn't told, limited or hidden. Watched accounts get a badge in Members and Moderation, and the Watched list keeps them together.</Txt>
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        {WATCH_REASONS.map((r) => <Chip key={r.value} label={r.label} selected={reason === r.value} onPress={() => setReason(r.value)} />)}
+      </View>
+      {hint ? <Txt sub size={13}>{hint}</Txt> : null}
+      <Field label="Note (optional)" value={note} onChangeText={setNote} maxLength={500} multiline
+        placeholder="e.g. Photos are of a reality-TV star with dwarfism" />
+      <ErrorText error={error} />
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        <Btn size="sm" icon="eye" busy={busy} label={current ? 'Save' : 'Watch'} onPress={save} />
+        <Btn size="sm" kind="secondary" label="Cancel" onPress={onCancel} />
+        {current ? <Btn size="sm" kind="secondary" icon="eyeOff" busy={busy} label="Stop watching" onPress={stop} /> : null}
+      </View>
+    </View>
   );
 }
 
@@ -1105,13 +1267,13 @@ function LikesReview({ api, siteId, memberId, name }: { api: AdminApi; siteId: s
         <>
           <Txt sub size={13}>
             {first} liked first{rows.length - first ? `, ${rows.length - first} liked back someone who liked them first` : ''}.
-            {busiest ? ` Most in one day: ${busiest[1]} on ${new Date(busiest[0] + 'T12:00:00Z').toLocaleDateString()}.` : ''}
+            {busiest ? ` Most in one day: ${busiest[1]} on ${usDate(busiest[0])}.` : ''}
           </Txt>
           {(all ? rows : rows.slice(0, SHOW)).map((r) => (
             <View key={r.otherId} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4, borderTopWidth: 1, borderColor: t.line }}>
               <View style={{ flex: 1 }}>
                 <Txt size={15}>{r.otherName}{gender(r.otherGender) ? <Txt sub size={13}> · {gender(r.otherGender)}</Txt> : null}</Txt>
-                <Txt sub size={13}>{new Date(r.at).toLocaleString()}</Txt>
+                <Txt sub size={13}>{usDateTime(r.at)}</Txt>
               </View>
               {r.likedBack ? <Badge label="liked back" tone="dark" /> : r.mutual ? <Badge label="match" tone="accent" /> : null}
             </View>
@@ -1173,7 +1335,7 @@ function Thread({ msgs, memberId, name, otherName, onTeach, translate }: { msgs:
         return (
           <View key={m.id} style={{ alignSelf: mine ? 'flex-start' : 'flex-end', maxWidth: '85%', gap: 2 }}>
             <View style={{ backgroundColor: mine ? '#FFF4E5' : t.surface, borderRadius: 12, padding: 10, borderWidth: m.flags.length ? 1.5 : 1, borderColor: m.flags.length ? t.alert : t.line }}>
-              <Txt sub size={12}>{mine ? name : otherName} · {new Date(m.at).toLocaleString()}</Txt>
+              <Txt sub size={12}>{mine ? name : otherName} · {usDateTime(m.at)}</Txt>
               <Translatable text={m.body} lang={m.lang} load={() => translate(m.id)}>
                 {(text) => <Highlighted text={text} matches={text === m.body ? contact : findContactInfo(text)} />}
               </Translatable>
@@ -1459,14 +1621,15 @@ function Fields({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
 
 const ZONES = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'America/Toronto', 'America/Vancouver', 'Europe/London', 'Europe/Berlin', 'Australia/Sydney'];
 const localZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago'; } catch { return 'America/Chicago'; } };
-type EventForm = { id?: string; title: string; summary: string; details: string; startDate: string; startTime: string; endDate: string; endTime: string; timezone: string;
+type EventForm = { id?: string; title: string; summary: string; details: string; startDate: string; startTime: string; hours: number; endDate: string; endTime: string; timezone: string;
   online: boolean; venue: string; address: string; city: string; region: string; country: string; link: string; price: string; featured: boolean; status: AdminEventRow['status'] };
 
 function toForm(e?: AdminEventRow): EventForm {
   const tz = e?.timezone || localZone();
   const s = e ? isoToZoned(e.startsAt, tz) : { date: '', time: '19:00' };
   const en = e?.endsAt ? isoToZoned(e.endsAt, tz) : { date: '', time: '' };
-  return { id: e?.id, title: e?.title ?? '', summary: e?.summary ?? '', details: e?.details ?? '', startDate: s.date, startTime: s.time, endDate: en.date, endTime: en.time, timezone: tz,
+  const span = e?.endsAt ? (Date.parse(e.endsAt) - Date.parse(e.startsAt)) / 3600_000 : 2;
+  return { id: e?.id, title: e?.title ?? '', summary: e?.summary ?? '', details: e?.details ?? '', startDate: s.date, startTime: s.time, hours: DURATIONS.includes(span) ? span : 0, endDate: en.date, endTime: en.time, timezone: tz,
     online: e?.online ?? false, venue: e?.venue ?? '', address: e?.address ?? '', city: e?.city ?? '', region: e?.region ?? '', country: e?.country || 'US', link: e?.link ?? '',
     price: e?.price ?? 'Free', featured: e?.featured ?? false, status: e?.status ?? 'draft' };
 }
@@ -1488,11 +1651,12 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
     if (!f) return;
     setError(null);
     const startsAt = zonedToIso(f.startDate, f.startTime, f.timezone);
-    if (!startsAt) { setError('Enter the start date as YYYY-MM-DD and the time as HH:MM.'); return; }
+    if (!startsAt) { setError('Pick the start date and time.'); return; }
     let endsAt: string | undefined;
-    if (f.endDate || f.endTime) {
+    if (f.hours > 0) endsAt = new Date(Date.parse(startsAt) + f.hours * 3600_000).toISOString();
+    else if (f.endDate || f.endTime) {
       endsAt = zonedToIso(f.endDate || f.startDate, f.endTime || '23:59', f.timezone) ?? undefined;
-      if (!endsAt) { setError('Enter the end as YYYY-MM-DD and HH:MM, or leave it empty.'); return; }
+      if (!endsAt) { setError('Pick the end date and time, or clear them.'); return; }
     }
     setBusy(true);
     try {
@@ -1519,7 +1683,7 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
                   <Txt bold>{e.title}</Txt>{statusBadge(e)}{e.featured ? <Badge label="Featured" /> : null}{e.groupId ? <Badge label="Group event" /> : null}
                 </View>
                 <Txt sub size={13}>
-                  {new Date(e.startsAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: e.timezone })} · {e.online ? 'Online' : [e.city, e.region].filter(Boolean).join(', ')} · {e.goingCount} going, {e.interestedCount} interested
+                  {usDateTime(e.startsAt, e.timezone)} · {e.online ? 'Online' : [e.city, e.region].filter(Boolean).join(', ')} · {e.goingCount} going, {e.interestedCount} interested
                 </Txt>
               </View>
               <Btn size="sm" kind="secondary" label="Edit" onPress={() => open(toForm(e))} />
@@ -1537,14 +1701,16 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
       <H size={20} level={2}>{f.id ? 'Edit event' : 'New event'}</H>
       <Field label="Title" value={f.title} onChangeText={(v) => set({ title: v })} maxLength={120} />
       <Field label="One-line summary" value={f.summary} onChangeText={(v) => set({ summary: v })} maxLength={200} />
-      {row(<Field label="Starts (date)" value={f.startDate} onChangeText={(v) => set({ startDate: v })} placeholder="2026-12-12" />, <Field label="Start time" value={f.startTime} onChangeText={(v) => set({ startTime: v })} placeholder="18:00" />)}
-      {row(<Field label="Ends (date, optional)" value={f.endDate} onChangeText={(v) => set({ endDate: v })} placeholder="Same day if empty" />, <Field label="End time (optional)" value={f.endTime} onChangeText={(v) => set({ endTime: v })} placeholder="22:00" />)}
+      {row(<DatePick label="Starts (date)" value={f.startDate} onChange={(v) => set({ startDate: v })} />, <TimePick label="Start time" value={f.startTime} onChange={(v) => set({ startTime: v })} />)}
+      <DurationPick value={f.hours} onChange={(h) => set({ hours: h })} allowOther />
+      {f.hours === 0 ? row(<DatePick label="Ends (date)" value={f.endDate} onChange={(v) => set({ endDate: v })} min={f.startDate || undefined} placeholder="Same day" optional />, <TimePick label="End time" value={f.endTime} onChange={(v) => set({ endTime: v })} placeholder="No set end" optional />) : null}
       <ChipPicker label="Time zone (times are shown to members in this zone)" options={[...new Set([f.timezone, ...ZONES])]} value={f.timezone} onChange={(v: string) => set({ timezone: v })} />
       <Toggle label="Online event" value={f.online} onChange={(v) => set({ online: v })} />
       {!f.online ? (
         <>
           {row(<Field label="Venue" value={f.venue} onChangeText={(v) => set({ venue: v })} placeholder="Hotel or park name" />, <Field label="Street address (shown once a member says they’re going)" value={f.address} onChangeText={(v) => set({ address: v })} />)}
-          {row(<Field label="City" value={f.city} onChangeText={(v) => set({ city: v })} />, row(<Field label="State or region" value={f.region} onChangeText={(v) => set({ region: v })} />, <Field label="Country code" value={f.country} onChangeText={(v) => set({ country: v.toUpperCase().slice(0, 2) })} placeholder="US" />))}
+          <PlacePick country={f.country} region={f.region} onChange={(p) => set(p)} />
+          <Field label="City" value={f.city} onChangeText={(v) => set({ city: v })} />
         </>
       ) : null}
       {row(<Field label="Price" value={f.price} onChangeText={(v) => set({ price: v })} hint='e.g. "Free" or "$25 at the door"' />, <Field label="Tickets or info link (optional)" value={f.link} onChangeText={(v) => set({ link: v })} placeholder="https://" autoCapitalize="none" />)}
@@ -1574,6 +1740,8 @@ const toGroupForm = (g?: AdminGroupRow): GroupForm => ({
   questions: (g?.questions ?? ['How did you hear about the group?']).join('\n'), publicPage: g?.publicPage ?? true, hidden: g?.status === 'hidden', color: g?.color ?? '',
 });
 
+const slugify = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
 function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: Site) => void }) {
   const t = useTheme();
   const gs = { enabled: false, freeChat: false, paidShareContact: true, ...site.settings.groups };
@@ -1582,9 +1750,13 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
   const [orig, setOrig] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // What the last save did, shown until the next edit so a save never goes by without a word.
+  const [done, setDone] = useState<string | null>(null);
   const dirty = !!f && JSON.stringify(f) !== orig;
   useUnsavedGuard(dirty);
-  const open = (form: GroupForm) => { setError(null); setF(form); setOrig(JSON.stringify(form)); };
+  useEffect(() => { if (dirty) setDone(null); }, [dirty]);
+  const open = (form: GroupForm) => { setError(null); setDone(null); setF(form); setOrig(JSON.stringify(form)); };
+  const close = () => { setError(null); setDone(null); setF(null); };
   useEffect(() => { setRows(null); setF(null); api.groups(site.id).then(setRows).catch(() => setRows([])); }, [api, site.id]);
   const saveSettings = async (patch: Partial<typeof gs>) => {
     setError(null);
@@ -1602,11 +1774,14 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         <Toggle label="Paid and VIP members may share contact details in chat" hint="Free members never can: their post is stopped, two warnings, then chat pauses for 7 days and they show up in Moderation." value={gs.paidShareContact} onChange={(v) => saveSettings({ paidShareContact: v })} />
         <ErrorText error={error} />
       </Card>
+      {done ? <Notice tone="success" icon="check">{done}</Notice> : null}
       <Btn label="New group" icon="plus" style={{ alignSelf: 'flex-start' }} onPress={() => open(toGroupForm())} />
+      <GuidesCard siteName={site.name} />
       {rows.length ? (
         <Card pad={0} style={{ overflow: 'hidden' }}>
           {rows.map((g, i) => (
             <View key={g.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderTopWidth: i ? 1 : 0, borderColor: t.line, flexWrap: 'wrap' }}>
+              <GroupLogo url={g.logoUrl} aspect={g.logoAspect} size={40} color={g.color} name={g.name} />
               <View style={{ flex: 1, minWidth: 220, gap: 2 }}>
                 <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                   <Txt bold>{g.name}</Txt>
@@ -1634,23 +1809,44 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         meets: f.meets, website: f.website, questions: f.questions.split('\n'), publicPage: f.publicPage, status: f.hidden ? 'hidden' : 'active', color: f.color,
       });
       setRows(next);
-      const saved = next.find((g) => (f.id ? g.id === f.id : g.name === f.name.trim()));
-      if (saved) open(toGroupForm(saved)); else setF(null);
-    } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); } finally { setBusy(false); }
+      const known = new Set(rows.map((g) => g.id));
+      const saved = f.id ? next.find((g) => g.id === f.id) : (next.find((g) => !known.has(g.id)) ?? next.find((g) => g.name === f.name.trim()));
+      if (saved && !f.id) {
+        // A new group stays open: the logo and the organizer can only be added once it exists.
+        open(toGroupForm(saved));
+        setDone(`${saved.name} is created. Next, add its logo and make a member its organizer below. It's also in the Groups list now.`);
+      } else if (saved) {
+        open(toGroupForm(saved));
+        setDone(`Saved. ${saved.name} is up to date.`);
+      } else {
+        close();
+        setDone(`Saved ${f.name.trim()}.`);
+      }
+    } catch (e) {
+      setError(e instanceof ApiError ? `Not saved: ${e.message}` : "Not saved. Check your connection and press the button again.");
+    } finally { setBusy(false); }
   };
   return (
     <View style={{ gap: 14 }}>
       <Card style={{ gap: 14 }}>
         <H size={20} level={2}>{f.id ? 'Edit group' : 'New group'}</H>
+        {done ? <Notice tone="success" icon="check">{done}</Notice> : null}
         {row(<Field label="Name" value={f.name} onChangeText={(v) => set({ name: v })} maxLength={80} placeholder="DFW Friends" />,
-          <Field label="Web address" value={f.slug} onChangeText={(v) => set({ slug: v })} placeholder="Made from the name" hint={`/groups/${f.slug || 'dfw-friends'}`} autoCapitalize="none" />)}
+          <Field label="Web address (optional)" value={f.slug} onChangeText={(v) => set({ slug: v.toLowerCase().replace(/[^a-z0-9-]+/g, '-') })} placeholder={slugify(f.name) || 'dfw-friends'} autoCapitalize="none"
+            hint={`${(site.domains[0] ?? site.slug + '.com').replace(/^www\./, '')}/groups/${f.slug || slugify(f.name) || 'dfw-friends'}. Filled in from the name; change it only for a shorter link.${f.id ? ' Changing it breaks links already shared.' : ''}`} />)}
         <Field label="Area served" value={f.area} onChangeText={(v) => set({ area: v })} placeholder="Dallas-Fort Worth and North Texas" maxLength={120} />
-        {row(<Field label="Main city" value={f.city} onChangeText={(v) => set({ city: v })} />, row(<Field label="State or region" value={f.region} onChangeText={(v) => set({ region: v })} />, <Field label="Country code" value={f.country} onChangeText={(v) => set({ country: v.toUpperCase().slice(0, 2) })} placeholder="US" />))}
+        <PlacePick country={f.country} region={f.region} onChange={(p) => set(p)} />
+        <Field label="Main city" value={f.city} onChangeText={(v) => set({ city: v })} placeholder="Dallas" hint="Required. The city the group is based in or near." />
         <Field label="One-line summary" value={f.summary} onChangeText={(v) => set({ summary: v })} maxLength={200} />
         <Field label="About the group" value={f.description} onChangeText={(v) => set({ description: v })} multiline style={{ minHeight: 140, textAlignVertical: 'top' }} hint="Shown on the public page too. Separate paragraphs with a blank line. Never name members." />
         {row(<Field label="How often it meets (optional)" value={f.meets} onChangeText={(v) => set({ meets: v })} placeholder="About twice a month" />,
           <Field label="The group's own website (optional)" value={f.website} onChangeText={(v) => set({ website: v })} placeholder="https://dfwfriends.org" autoCapitalize="none" />)}
         <Field label="Questions people answer when they ask to join (one per line, up to 3)" value={f.questions} onChangeText={(v) => set({ questions: v })} multiline style={{ minHeight: 80, textAlignVertical: 'top' }} />
+        {f.id ? (
+          <GroupLogoPicker url={rows.find((r) => r.id === f.id)?.logoUrl} aspect={rows.find((r) => r.id === f.id)?.logoAspect} name={f.name} color={f.color || undefined}
+            upload={async (uri, clean) => setRows(await api.setGroupLogo(site.id, f.id!, uri, clean))}
+            remove={async () => setRows(await api.setGroupLogo(site.id, f.id!, null, false))} />
+        ) : <Txt sub size={13}>Create the group first, then you can add its logo.</Txt>}
         <View style={{ gap: 8 }}>
           <Txt bold size={15}>Color</Txt>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
@@ -1665,18 +1861,35 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         <Toggle label="Public page" hint="Listed in the public groups directory so people can find it in search. Shows the name, area and description only." value={f.publicPage} onChange={(v) => set({ publicPage: v })} />
         <Toggle label="Hidden" hint="Members can't find or open it. Use this instead of deleting a group that has members." value={f.hidden} onChange={(v) => set({ hidden: v })} />
         <ErrorText error={error} />
-        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <Btn label={f.id ? 'Save' : 'Create group'} busy={busy} onPress={save} />
-          <Btn label="Back" kind="secondary" onPress={() => confirmDiscard(dirty) && setF(null)} />
+          <Btn label="Back to all groups" kind="secondary" onPress={() => confirmDiscard(dirty) && close()} />
           {f.id ? <Btn label="Delete" kind="danger" busy={busy} onPress={async () => {
-            try { setRows(await api.deleteGroup(site.id, f.id!)); setF(null); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not delete.'); }
+            const name = f.name;
+            try { setRows(await api.deleteGroup(site.id, f.id!)); close(); setDone(`Deleted ${name}.`); } catch (e) { setError(e instanceof ApiError ? `Not deleted: ${e.message}` : 'Not deleted. Check your connection and try again.'); }
           }} /> : null}
-          <SaveState dirty={dirty} />
+          <SaveState dirty={dirty} saved={!!done && !dirty} />
         </View>
       </Card>
       {f.id ? <GroupPeople api={api} siteId={site.id} groupId={f.id} onChange={() => api.groups(site.id).then(setRows)} /> : null}
       {f.id ? <GroupPosts api={api} siteId={site.id} groupId={f.id} /> : null}
     </View>
+  );
+}
+
+/** Site admins see both group guides: the one members read and the one for organizers and moderators. */
+function GuidesCard({ siteName }: { siteName: string }) {
+  const [open, setOpen] = useState<'members' | 'organizers' | null>(null);
+  return (
+    <Card style={{ gap: 12 }}>
+      <H size={18} level={2}>Group guides</H>
+      <Txt sub size={14}>Members in a group see the members&apos; guide. Only organizers and moderators see theirs. You can read both here.</Txt>
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        <Btn size="sm" kind={open === 'members' ? 'primary' : 'secondary'} label="Members' guide" onPress={() => setOpen(open === 'members' ? null : 'members')} />
+        <Btn size="sm" kind={open === 'organizers' ? 'primary' : 'secondary'} label="Organizer and moderator guide" onPress={() => setOpen(open === 'organizers' ? null : 'organizers')} />
+      </View>
+      {open === 'members' ? <MemberGroupGuide siteName={siteName} /> : open === 'organizers' ? <OrganizerGroupGuide siteName={siteName} /> : null}
+    </Card>
   );
 }
 
@@ -1714,6 +1927,7 @@ function GroupPeople({ api, siteId, groupId, onChange }: { api: AdminApi; siteId
             <View key={p.memberId} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, borderBottomWidth: 1, borderColor: t.line, flexWrap: 'wrap' }}>
               <Txt bold style={{ flex: 1, minWidth: 140 }}>{p.displayName}</Txt>
               <Badge label={label(p)} tone={p.role === 'member' ? 'dark' : 'accent'} />
+              {p.hiddenFromGroups ? <Badge label="Hidden from groups" tone="dark" /> : null}
               {p.status === 'pending' ? <Btn size="sm" label="Let in" onPress={() => setRole(p.memberId, 'member')} /> : null}
               {p.status === 'approved' && p.role !== 'owner' ? <Btn size="sm" kind="ghost" label="Make organizer" onPress={() => setRole(p.memberId, 'owner')} /> : null}
               {p.status === 'approved' && p.role === 'member' ? <Btn size="sm" kind="ghost" label="Make moderator" onPress={() => setRole(p.memberId, 'moderator')} /> : null}
@@ -1829,8 +2043,8 @@ function News({ api, site }: { api: AdminApi; site: Site }) {
                 </View>
                 <Txt sub size={13}>
                   {`For: ${p.audienceLabel}`}
-                  {p.startsAt ? ` · from ${new Date(p.startsAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}` : p.publishedAt ? ` · posted ${new Date(p.publishedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}` : ''}
-                  {p.endsAt ? ` · until ${new Date(p.endsAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}` : ''}
+                  {p.startsAt ? ` · from ${usDate(p.startsAt)}` : p.publishedAt ? ` · posted ${usDate(p.publishedAt)}` : ''}
+                  {p.endsAt ? ` · until ${usDate(p.endsAt)}` : ''}
                 </Txt>
               </View>
               <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -1846,7 +2060,7 @@ function News({ api, site }: { api: AdminApi; site: Site }) {
                   <NewsList title="Site news" showAll items={[{ id: p.id, title: p.title, body: p.body, link: p.link, linkLabel: p.linkLabel, pinned: p.pinned, at: p.startsAt ?? p.publishedAt ?? p.createdAt, isNew: false }]} />
                 </View>
                 {p.link ? <Txt sub size={13}>{`Button goes to ${p.link}`}</Txt> : null}
-                <Txt sub size={13}>{`Last changed ${new Date(p.updatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`}</Txt>
+                <Txt sub size={13}>{`Last changed ${usDateTime(p.updatedAt)}`}</Txt>
               </View>
             ) : null}
             </View>
@@ -2065,12 +2279,19 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
           }} />
         </>
       ), 'These apply to every member, Premium included. Messages asking for money, gift cards or crypto are always held for review.')}
+      {section('Dating and groups', (
+        <Toggle label="Members can hide their profile from Dating or from Groups" hint={site.settings.hideOptions
+          ? 'On. Me → Settings shows "Hide my profile from Dating" and, with groups on, "Hide my profile from Groups". Both start off for every member.'
+          : 'Off. Turn on to let members use the site for friends and groups only, or dating only.'}
+          value={!!site.settings.hideOptions} onChange={(v) => save({ settings: { hideOptions: v } })} />
+      ), 'Hidden from Dating: not in Browse or Discover, and they can only message people they already talked with. Hidden from Groups: group pages close for them; organizers and moderators still see them, marked.')}
       {section('Photos', (
         <>
           <ChipPicker label="New photos" options={['Visible now, reviewed after', 'Hidden until approved']} value={site.settings.photoModeration === 'pre' ? 'Hidden until approved' : 'Visible now, reviewed after'} onChange={(v: string) => save({ settings: { photoModeration: v.startsWith('Hidden') ? 'pre' : 'post' } })} />
           <Toggle label="Allow explicit private photos" hint={site.settings.mode === 'adult' ? 'Web only. The apps always show a placeholder.' : 'Only adult sites can allow explicit photos.'} value={site.settings.explicitPhotosAllowed} onChange={(v) => save({ settings: { explicitPhotosAllowed: v } })} />
         </>
       ))}
+      <BrandSection api={api} site={site} onSite={onSite} />
       {section('Look and discovery', (
         <>
           <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
@@ -2096,7 +2317,9 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
       ))}
       <IdVerificationSection site={site} save={save} />
       <ReachStyleSection site={site} save={save} />
+      <CookieNoticeSection site={site} save={save} />
       <GoogleTagsSection site={site} save={save} />
+      <MetaPixelSection site={site} save={save} />
       {section('Site mode', (
         <ChipPicker options={['standard', 'sensitive', 'adult']} value={site.settings.mode} onChange={(v: any) => save({ settings: { mode: v } })} />
       ), role === 'platform' ? 'Only WhatBox can change this. Adult sites need an adult-friendly processor such as CCBill.' : 'Set by WhatBox. Ask your WhatBox contact to change it.')}
@@ -2143,6 +2366,30 @@ function ReachStyleSection({ site, save }: { site: Site; save: (p: Parameters<Ad
 }
 const joinLabels = (xs: string[]) => xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
 
+const COOKIE_STATUS = {
+  ask: 'on for the public pages, after cookie consent',
+  paused: 'paused while the cookie popup is off',
+  auto: 'on for the public pages, without asking (cookie popup off)',
+} as const;
+const COOKIE_CHOICES = [
+  { value: 'ask', label: 'Show the popup', hint: 'Visitors choose first. Google tags and the Meta Pixel load only after Accept.' },
+  { value: 'paused', label: 'Hide it, pause trackers', hint: 'No popup. Google tags and the Meta Pixel stay off until the popup is back. Visitor counts on the dashboard keep working.' },
+  { value: 'auto', label: 'Hide it, load trackers', hint: 'No popup. Google tags and the Meta Pixel load for every visitor without asking. Visitors in the EU/UK must be asked by law, and on health-related sites tracking without consent carries legal risk.' },
+] as const;
+
+function CookieNoticeSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
+  const cur = cookieNoticeOf(site);
+  const pick = COOKIE_CHOICES.find((c) => c.value === cur)!;
+  return (
+    <Card style={{ gap: 10 }}>
+      <H size={18} level={2}>Cookie popup</H>
+      <Txt sub size={14}>The popup asks visitors to accept Google and Meta cookies on the public pages. It only appears when Google tags or the Meta Pixel are on. You can hide it for a while and bring it back here any time.</Txt>
+      <ChipPicker options={COOKIE_CHOICES.map((c) => c.label)} value={pick.label} onChange={(v: string) => save({ settings: { cookieNotice: COOKIE_CHOICES.find((c) => c.label === v)!.value } })} />
+      <Txt sub size={12}>{pick.hint}</Txt>
+    </Card>
+  );
+}
+
 function GoogleTagsSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
   const g = site.settings.googleTags;
   const [form, setForm] = useState({ enabled: !!g?.enabled, ga4Id: g?.ga4Id ?? '', adsId: g?.adsId ?? '', adsJoinLabel: g?.adsJoinLabel ?? '' });
@@ -2168,6 +2415,34 @@ function GoogleTagsSection({ site, save }: { site: Site; save: (p: Parameters<Ad
       </View>
       <Toggle label="Load Google tags on the public pages" hint={form.enabled ? 'On. Visitors see a cookie choice first.' : 'Off. Nothing from Google loads.'} value={form.enabled} onChange={(v) => setForm({ ...form, enabled: v })} />
       <SaveBar dirty={dirty} values={form} onSave={() => save({ settings: { googleTags: form } })} />
+    </Card>
+  );
+}
+
+function MetaPixelSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
+  const m = site.settings.metaPixel;
+  const [form, setForm] = useState({ enabled: !!m?.enabled, pixelId: m?.pixelId ?? '' });
+  const mode = site.settings.mode;
+  const restricted = mode !== 'standard' || !!site.settings.niche;
+  const dirty = form.enabled !== !!m?.enabled || form.pixelId !== (m?.pixelId ?? '');
+  return (
+    <Card style={{ gap: 10 }}>
+      <H size={18} level={2}>Meta (Facebook) Pixel</H>
+      <Txt sub size={14}>Optional. Lets Facebook and Instagram ads count visits and Join clicks from this site. It loads only on the public pages, only after a visitor accepts cookies, and never once someone signs in or in the apps. It sends a page view and a "Lead" when a visitor clicks Join, with no email, name or other details.</Txt>
+      {restricted ? (
+        <Notice tone="warn" title={mode === 'adult' ? 'Adult site' : 'Think twice on this site'}>
+          <Txt size={14} color="#4A3410">
+            {mode === 'adult'
+              ? 'Meta restricts adult content, and ads for this site may be limited or refused. WhatBox sends only page views and Join clicks here, with Meta\'s automatic events off.'
+              : `With the Pixel on, Meta learns that a visitor opened ${site.name}, which can say something about their health${mode === 'sensitive' ? '' : ' or body'}. Meta may limit this site's events as health-related, and its rules do not allow ads that imply someone has a condition. WhatBox sends only page views and Join clicks here, with Meta's automatic events off. Many members of a site like this expect no trackers at all.`}
+          </Txt>
+        </Notice>
+      ) : null}
+      <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
+        <View style={{ flex: 1, minWidth: 220 }}><Field label="Meta Pixel ID" value={form.pixelId} onChangeText={(v) => setForm({ ...form, pixelId: v.replace(/\D/g, '') })} placeholder="123456789012345" keyboardType="number-pad" hint="Events Manager → Data sources → your Pixel" /></View>
+      </View>
+      <Toggle label="Load the Meta Pixel on the public pages" hint={form.enabled ? 'On. Visitors see a cookie choice first.' : 'Off. Nothing from Meta loads.'} value={form.enabled} onChange={(v) => setForm({ ...form, enabled: v })} />
+      <SaveBar dirty={dirty} values={form} onSave={() => save({ settings: { metaPixel: form } })} />
     </Card>
   );
 }

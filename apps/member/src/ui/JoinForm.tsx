@@ -22,6 +22,8 @@ export function JoinForm({ title = 'Join free', signIn = false }: { title?: stri
   const [error, setError] = useState<string | null>(null);
   const passkeys = signIn && !!site.signIn?.passkeys && passkeysSupported();
   const web = Platform.OS === 'web';
+  // Text-message codes show up only once the site has an SMS number.
+  const phoneOk = !!site.signIn?.phone;
 
   async function run(kind: 'code' | 'password' | 'passkey', fn: () => Promise<void>) {
     setError(null); setBusy(kind);
@@ -66,7 +68,7 @@ export function JoinForm({ title = 'Join free', signIn = false }: { title?: stri
           <Txt sub size={13} center>Works once you've added a passkey in Settings. Otherwise use your email below.</Txt>
         </View>
       ) : null}
-      {!pw ? <Segmented options={[{ value: 'email', label: 'Email' }, { value: 'phone', label: 'Phone' }]} value={channel} onChange={(v) => { setChannel(v); setError(null); }} /> : null}
+      {!pw && phoneOk ? <Segmented options={[{ value: 'email', label: 'Email' }, { value: 'phone', label: 'Phone' }]} value={channel} onChange={(v) => { setChannel(v); setError(null); }} /> : null}
       {channel === 'email' ? (
         <Field label="Email address" value={target} onChangeText={setTarget} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" autoComplete={pw ? 'username' : 'email'} textContentType={pw ? 'username' : 'emailAddress'} onSubmitEditing={pw ? undefined : send} />
       ) : (
@@ -95,7 +97,7 @@ export function JoinForm({ title = 'Join free', signIn = false }: { title?: stri
       <SocialSignIn />
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
         <Icon name="lock" size={16} color={t.sub} />
-        <Txt sub size={13}>Your email or number is never shown to other members.</Txt>
+        <Txt sub size={13}>{phoneOk ? 'Your email or number is never shown to other members.' : 'Your email is never shown to other members.'}</Txt>
       </View>
     </View>
   );

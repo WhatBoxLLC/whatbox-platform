@@ -1,7 +1,7 @@
 // Admin dashboard helpers: cleaning up page views before they are counted, and turning one site's
 // raw daily counts into chart series and period totals. Pure functions, shared by the API and the preview.
 import { RuleError } from './rules';
-import type { DayCount, GoogleTags, KpiDay, KpiMetric, NetworkDashboard, Site, SiteDashboard, SiteKpiRaw } from './types';
+import type { CookieNotice, DayCount, GoogleTags, MetaPixel, KpiDay, KpiMetric, NetworkDashboard, Site, SiteDashboard, SiteKpiRaw } from './types';
 
 /** 1 = Today. */
 export const DASHBOARD_DAYS = [1, 7, 30, 90] as const;
@@ -102,8 +102,42 @@ export function validateGoogleTags(input: Partial<GoogleTags> | undefined, curre
 /** What the public site needs to load Google tags, or undefined when they are off. */
 export function publicGoogleTags(site: Site) {
   const g = site.settings.googleTags;
+  if (site.settings.cookieNotice === 'paused') return undefined;
   if (!g?.enabled || (!g.ga4Id && !g.adsId)) return undefined;
   return { ga4Id: g.ga4Id, adsId: g.adsId, adsJoinLabel: g.adsJoinLabel, restricted: site.settings.mode !== 'standard' };
+}
+
+// ---------- Meta (Facebook) Pixel ----------
+
+export function validateMetaPixel(input: Partial<MetaPixel> | undefined, current?: MetaPixel): MetaPixel {
+  const t: MetaPixel = { enabled: false, ...current, ...input };
+  t.pixelId = (t.pixelId ?? '').replace(/\s+/g, '') || undefined;
+  if (t.pixelId && !/^\d{10,20}$/.test(t.pixelId)) throw new RuleError('bad_pixel', 'The Meta Pixel ID is a long number, like 123456789012345.');
+  if (t.enabled && !t.pixelId) throw new RuleError('no_pixel', 'Add the Meta Pixel ID first.');
+  t.enabled = !!t.enabled;
+  return t;
+}
+
+/**
+ * Sites where a Meta Pixel must stay minimal: sensitive (AfterH), adult, and niche sites whose audience
+ * shares a health condition or disability (DateALittle, HFriends). Meta treats these as health-related.
+ */
+export function pixelRestricted(site: Site): boolean {
+  return site.settings.mode !== 'standard' || !!site.settings.niche;
+}
+
+/** What the public site needs to load the Meta Pixel, or undefined when it is off. */
+export function publicMetaPixel(site: Site) {
+  const m = site.settings.metaPixel;
+  if (site.settings.cookieNotice === 'paused') return undefined;
+  if (!m?.enabled || !m.pixelId) return undefined;
+  return { pixelId: m.pixelId, restricted: pixelRestricted(site) };
+}
+
+/** Cookie popup setting: ask (default), paused (no popup, trackers off) or auto (no popup, trackers on). */
+export function cookieNoticeOf(site: Site): CookieNotice {
+  const c = site.settings.cookieNotice;
+  return c === 'paused' || c === 'auto' ? c : 'ask';
 }
 
 // ---------- Dashboard ----------
@@ -148,7 +182,7 @@ export function buildSiteDashboard(site: Site, raw: SiteKpiRaw, days: number, to
     siteId: site.id, name: site.name, slug: site.slug, mode: site.settings.mode, days, from, to: today, series, totals,
     members: raw.members, active: raw.active,
     signupsCompleted: raw.signupsCompleted.filter((r) => r.day >= from).reduce((a, r) => a + r.n, 0),
-    imported: raw.imported, moderationWaiting: raw.moderationWaiting, topPages: raw.topPages, referrers: raw.referrers,
+    imported: raw.imported, moderationWaiting: raw.moderationWaiting, moderationWaitingPhotos: raw.moderationWaitingPhotos ?? 0, topPages: raw.topPages, referrers: raw.referrers,
     trafficSince: raw.traffic.find((t) => t.views > 0)?.day,
   };
 }
@@ -177,6 +211,7 @@ export function combineDashboards(sites: SiteDashboard[], days: number, today: s
     members: sum((s) => s.members),
     active: { day: sum((s) => s.active.day), week: sum((s) => s.active.week), month: sum((s) => s.active.month), period: sum((s) => s.active.period) },
     moderationWaiting: sum((s) => s.moderationWaiting),
+    moderationWaitingPhotos: sum((s) => s.moderationWaitingPhotos ?? 0),
     sites,
   };
 }

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { awayLabel } from '../../../lib/distance';
 import { useSession } from '../../../lib/session';
+import { usDate } from '../../../lib/dates';
 import { IdBadge } from '../../../ui/IdCheck';
 import { Badge, Btn, Card, Chip, ErrorText, Field, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide } from '../../../ui/kit';
 import { PhotoArrows, PhotoViewer, useArrowKeys, useSwipe, viewablePhotos } from '../../../ui/PhotoViewer';
@@ -75,7 +76,7 @@ export default function ProfileScreen() {
           <View style={{ flex: 1, width: '100%', gap: 14 }}>
             <View {...swipe}>
               <Pressable onPress={() => big && !big.placeholder && setFull(big)} disabled={!big || !!big.placeholder} accessibilityRole="button" accessibilityLabel="View photo full size">
-                <PhotoTile photo={big} radius={22} style={{ height: wide ? 520 : 400 }} silhouette="80%">
+                <PhotoTile photo={big} radius={22} style={{ height: wide ? 560 : 440 }} silhouette="80%" fit="contain">
                   {big?.id === p.mainPhoto?.id ? <View style={{ position: 'absolute', left: 16, top: 16 }}><Badge label="Main photo" tone="online" /></View> : null}
                   {big && p.privatePhotos.some((x) => x.id === big.id) ? <View style={{ position: 'absolute', left: 16, top: 16 }}><Badge label="Private photo" tone="accent" /></View> : null}
                 </PhotoTile>
@@ -243,7 +244,7 @@ export default function ProfileScreen() {
                       <Icon name="calendar" size={18} color={t.accent} />
                       <View style={{ flex: 1 }}>
                         <Txt bold>{ev.title}</Txt>
-                        <Txt sub size={13}>{ev.past ? 'Went' : 'Going'} · {new Date(ev.startsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · {ev.online ? 'Online' : ev.city}</Txt>
+                        <Txt sub size={13}>{ev.past ? 'Went' : 'Going'} · {usDate(ev.startsAt)} · {ev.online ? 'Online' : ev.city}</Txt>
                       </View>
                     </Pressable>
                   ))}

@@ -107,6 +107,8 @@ export interface SiteRepo {
    *  noAbout: only members who joined here (not imported, unless includeImported) with an empty About me, joined before joinedBefore (and
    *  from joinedFrom), not seen since quietSince, and not kept by an admin (keepNoAbout). */
   listAllMembers(limit: number, offset: number, search?: string, status?: MemberStatus, opts?: ListMembersOpts): Promise<{ total: number; rows: Member[] }>;
+  /** Accounts an admin is watching (any status). */
+  countWatched(): Promise<number>;
   listDeletedBefore(beforeIso: string): Promise<string[]>; // ids of deleted accounts due to be erased
   /** Imported members: active and not back since the import, signed in since, and taken off for not coming back. */
   importedComeback(): Promise<{ waiting: number; cameBack: number; removed: number }>;
@@ -162,7 +164,7 @@ export interface SiteRepo {
   saveModeration(item: ModerationItem): Promise<void>;
   getModeration(id: string): Promise<ModerationItem | null>;
   /** Newest first, at most 200 (or limit). kind/confidence narrow it to one kind of item or one confidence bucket. */
-  listModeration(status: ReviewStatus | 'all', opts?: { kind?: string; confidence?: string; limit?: number }): Promise<ModerationItem[]>;
+  listModeration(status: ReviewStatus | 'all', opts?: { kind?: string; kinds?: string[]; confidence?: string; limit?: number }): Promise<ModerationItem[]>;
   /** Waiting items of one kind, counted by confidence ('' for none). */
   countPendingByConfidence(kind: string): Promise<Record<string, number>>;
   // Members with something waiting in the moderation queue (all of them, not just the first page), by kind.
@@ -271,6 +273,8 @@ export interface SiteRepo {
 export interface Notifier {
   // Sends a verification code. Dev/preview implementations just record it.
   sendCode(args: { site: Site; channel: 'email' | 'phone'; target: string; code: string }): Promise<void>;
+  /** Whether text-message codes can go out for this site (an SMS number is set). Missing means yes (dev and preview). */
+  canText?(site: Site): boolean;
   sendAdminCode?(args: { email: string; code: string }): Promise<void>;
   /** "A password was added to your account": sent whenever sign-in options change. */
   sendSecurityNotice?(args: { site: Site; email: string; change: SecurityChange }): Promise<void>;
@@ -365,5 +369,7 @@ export const systemClock: Clock = { now: () => new Date() };
 
 export interface ListMembersOpts {
   notBack?: boolean;
+  /** Only accounts an admin is watching, newest marker first. */
+  watched?: boolean;
   noAbout?: { joinedBefore: string; joinedFrom?: string; quietSince: string; includeImported?: boolean };
 }

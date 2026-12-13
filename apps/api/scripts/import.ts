@@ -33,6 +33,10 @@
 //     ("DTF"), and sends live photos WhatBox AI never checked (most came over from the old sites) through it now;
 //     a phone number, handle or sexual text on a photo hides it for review. --recheck true re-checks every live photo.
 //     npm run import -w @whatbox/api -- check-content --site afterh [--recheck true] [--dry-run]
+//   contact-text  (Dec 2026): About me read with the hidden-contact checks (phone digits scattered through the text,
+//     broken-up or spelled-out emails). Members caught only by these new checks go to the queue as "contact info in
+//     profile"; nothing is changed or suspended. Reports counts and display names.
+//     npm run import -w @whatbox/api -- contact-text --site hfriends [--dry-run]
 //   profile-gaps  (Dec 2026): counts only. Members who'd be stopped on the "Quick update" screen at sign-in, by reason.
 //     npm run import -w @whatbox/api -- profile-gaps --site afterh
 //   member-dates  (Dec 2026): imported members' join dates should be when they joined the OLD site, so they never
@@ -49,6 +53,14 @@
 //     members who state dwarfism or short stature and are 5'6" or shorter, on HFriends members who select a specific disability (not 8+ boxes) (--remove-no-height true also removes those
 //     who state it but gave no height). Suspended members are left alone. Try --dry-run first (counts only).
 //     npm run import -w @whatbox/api -- inactive-members --site datealittle [--months 24] [--remove-no-height true] [--dry-run]
+//   tall-members  (Dec 2026, DateALittle only): active members whose height shows as 5'10" or taller are suspended
+//     (hard rule 'too_tall', as for new sign-ups; earlier soft deletes for height become suspensions; queue items close). Report breaks them down for the edge cases.
+//     --keep paid,verified,close,mentions,short-partner keeps those groups. Suspended members are left alone.
+//     npm run import -w @whatbox/api -- tall-members --site datealittle [--keep paid,close] [--dry-run]
+//   block-countries  (Dec 2026): adds named country lists (africa = all of Africa except South Africa, china) to the
+//     site's high-risk list (new sign-ins from there are suspended), then suspends members already here who signed in
+//     from there or whose profile says so. VPN users and possible travelers go to the queue instead.
+//     npm run import -w @whatbox/api -- block-countries --site afterh --lists africa,china [--dry-run]
 //   setup-groups  turns regional groups on for a site and creates the groups in scripts/groups/<site>.json
 //     (skips any that already exist, so Owner Admin edits are kept). --emails lists a Platform Admin's email
 //     (who the change is recorded as) and the organizer's member email(s); the first active member found
@@ -136,7 +148,7 @@ async function argsFromBlob(): Promise<string[]> {
   const blob = importsContainer().getBlockBlobClient('jobs/next.json');
   const task = JSON.parse((await blob.downloadToBuffer()).toString('utf8')) as { args: string[] };
   await blob.delete(); // single use
-  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules', 'setup-groups', 'score-photos', 'niche-rules', 'check-content', 'member-dates', 'recheck-flags', 'inactive-members', 'profile-gaps', 'no-about'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules" | "setup-groups" | "score-photos" | "niche-rules" | "check-content" | "member-dates" | "recheck-flags" | "inactive-members" | "profile-gaps" | "no-about", ...]}');
+  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules', 'setup-groups', 'score-photos', 'niche-rules', 'check-content', 'member-dates', 'recheck-flags', 'inactive-members', 'tall-members', 'block-countries', 'profile-gaps', 'contact-text', 'no-about'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules" | "setup-groups" | "score-photos" | "niche-rules" | "check-content" | "member-dates" | "recheck-flags" | "inactive-members" | "tall-members" | "block-countries" | "profile-gaps" | "contact-text" | "no-about", ...]}');
   return task.args.map(String);
 }
 
@@ -284,6 +296,18 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
       const months = Number(a.months?.[0] ?? 24);
       if (!Number.isInteger(months) || months < 1) throw new Error('--months must be a whole number, 1 or more');
       await output(await platform.removeInactiveMembers(site, { dryRun, months, removeNoHeight: a['remove-no-height']?.[0] === 'true' }));
+    } else if (cmd === 'tall-members') {
+      const { platform } = createPlatform();
+      const keep = new Set((a.keep?.[0] ?? '').split(',').map((x) => x.trim()).filter(Boolean));
+      const bad = [...keep].filter((k) => !['paid', 'verified', 'close', 'mentions', 'short-partner'].includes(k));
+      if (bad.length) throw new Error(`--keep takes paid, verified, close, mentions, short-partner (not ${bad.join(', ')})`);
+      await output(await platform.removeTallMembers(site, { dryRun, keepPaid: keep.has('paid'), keepVerified: keep.has('verified'), keepClose: keep.has('close'), keepMentions: keep.has('mentions'), keepShortPartner: keep.has('short-partner') }));
+    } else if (cmd === 'block-countries') {
+      const { platform } = createPlatform();
+      await output(await platform.blockCountries(site, { dryRun, presets: (a.lists?.[0] ?? '').split(',').map((x) => x.trim()).filter(Boolean) }));
+    } else if (cmd === 'contact-text') {
+      const { platform } = createPlatform();
+      await output(await platform.checkContactTextOnSite(site, { dryRun }));
     } else if (cmd === 'profile-gaps') {
       const { platform } = createPlatform();
       await output(await platform.profileGapsReport(site));
@@ -296,7 +320,7 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
       const { platform } = createPlatform();
       await output(await platform.recheckRiskFlags(site, { dryRun }));
     } else {
-      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules | setup-groups | score-photos | recheck-flags | niche-rules | check-content | member-dates | inactive-members | profile-gaps | no-about (see the top of scripts/import.ts)');
+      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules | setup-groups | score-photos | recheck-flags | niche-rules | check-content | member-dates | inactive-members | tall-members | block-countries | profile-gaps | contact-text | no-about (see the top of scripts/import.ts)');
     }
   } finally {
     if (tmp) await rm(tmp, { recursive: true, force: true }); // the downloaded bundle holds member data

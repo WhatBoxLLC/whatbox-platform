@@ -3,22 +3,23 @@
 import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, placeLabel, unitsForCountry } from './geo';
-import { moderationLevel, MODERATION_LEVELS, type ModerationLevel } from './moderation-level';
+import { moderationLevel, MODERATION_LEVELS, MODERATION_TYPES, MODERATION_TYPE_KINDS, moderationType, type ModerationLevel, type ModerationCounts } from './moderation-level';
 import { HEIGHT_MAX_CM, HEIGHT_MIN_CM } from './height-check';
-import { countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
+import { COUNTRY_PRESETS, countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
 import { OUTREACH_WATCH_DAYS, type OutreachNorm, outreachLimit, photoLook, PRO_PHOTO_SCORE } from './fake-profile';
 import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShowsTo } from './news';
 import { takedownLookups, takedownSpamHints } from './takedown';
 import { type AiLesson, aiExamples, findLessons, findPattern, hitSignal, issueLabel, LESSON_EXAMPLE_MAX, LESSON_ISSUES, LESSON_NOTE_MAX, LESSON_WHERE, type LessonHit, type LessonIssue,
   type LessonPattern, type LessonWhere, patternProblem, type SharedPattern } from './teach';
-import { autoSuspendKey, autoSuspendReasons, disabilityPick, excerpt, inactiveKeep, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
+import { autoSuspendKey, autoSuspendReasons, disabilityPick, excerpt, GENDER_LABEL, inactiveKeep, lpMention, shownInches, TALL_MIN_INCHES, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
+import { DATING_HIDDEN_CONTACT, DATING_HIDDEN_MESSAGE, GROUPS_HIDDEN_MESSAGE, hiddenFromDating, hiddenFromGroups, hideOptionsOn } from './visibility';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
 import { normalizeFieldValue } from './seed';
 import { profileCompletion, requiredGaps } from './completion';
 import { reachSettings, reachStats, reachStyleOf, reachStyleView, REACH_WINDOW_DAYS, validateReachSettings, type ReachStats } from './reach-style';
 import { idCheckView, idRef, idSettings, idTriesLeft, isIdVerified, parseIdRef, type IdCheck, type IdResult, type IdVerifier, type IdVerificationSettings } from './id-check';
 import {
-  buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
+  buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, publicMetaPixel, cookieNoticeOf, validateMetaPixel, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
 } from './analytics';
 import type { AiAdmin, ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoCheck, PhotoChecker, PhotoStore, SecurityChange, TextChecker, SignInMethod, SiteProvisioner, SiteRepo, Translator } from './repo';
 import { checkLanguages, languageName, type LanguageDetector, memberLanguages, normalizeLanguage, offerTranslation, simpleDetector } from './language';
@@ -29,11 +30,15 @@ import {
 } from './signin';
 import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
 import { systemClock } from './repo';
-import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, IMPORTED_COMEBACK_DAYS, ABOUT_MIN, NO_ABOUT_DAYS, NO_ABOUT_QUIET_HOURS, NO_ABOUT_RULE_FROM, GROUP_COLORS, type GroupPagePatch, type AdminGroupPost, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs } from './types';
+import { BRAND_KINDS, publicBrand, publicTheme, validHex } from './brand';
+import type { BrandKind, SiteBrand } from './types';
+import { eventIcs } from './calendar';
+import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, IMPORTED_COMEBACK_DAYS, ABOUT_MIN, NO_ABOUT_DAYS, NO_ABOUT_QUIET_HOURS, NO_ABOUT_RULE_FROM, GROUP_COLORS, type GroupPagePatch, type AdminGroupPost, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs, WATCH_REASONS, type MemberWatch, type WatchReason } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals,
 } from './rules';
+import { findHiddenContact } from './hidden-contact';
 import type {
   AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminLikeRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
@@ -122,6 +127,9 @@ export interface ProfilePatch {
   showEvents?: boolean;
   /** Niche sites: Browse and Discover include members outside the niche too. */
   showEveryone?: boolean;
+  /** Sites with hide options (visibility.ts): stay off the dating side, or out of groups. */
+  hideFromDating?: boolean;
+  hideFromGroups?: boolean;
   about?: string;
   fields?: Member['fields'];
   hideExplicit?: boolean;
@@ -256,7 +264,7 @@ export class Platform {
   publicSite(site: Site): PublicSite {
     return {
       id: site.id, slug: site.slug, name: site.name, tagline: site.tagline, audience: site.audience,
-      theme: site.theme, mode: site.settings.mode, fields: [...site.fields].sort((a, b) => a.order - b.order),
+      theme: publicTheme(site.theme), mode: site.settings.mode, fields: [...site.fields].sort((a, b) => a.order - b.order),
       membership: site.settings.membership,
       billingDescriptor: site.settings.billingDescriptor,
       explicitPhotosAllowed: site.settings.explicitPhotosAllowed,
@@ -265,10 +273,22 @@ export class Platform {
       nicheIncludeLabel: site.settings.niche?.includeLabel,
       couples: couplesOn(site),
       groups: this.groupsOn(site),
+      hideOptions: hideOptionsOn(site),
       ...(idSettings(site).enabled ? { idVerification: { browseFilter: idSettings(site).browseFilter } } : {}),
       googleTags: publicGoogleTags(site),
-      signIn: { password: true, passkeys: !!this.deps.passkeys },
+      metaPixel: publicMetaPixel(site),
+      ...(cookieNoticeOf(site) === 'auto' ? { cookieConsent: 'auto' as const } : {}),
+      signIn: { password: true, passkeys: !!this.deps.passkeys, phone: this.canText(site) },
+      brand: publicBrand(site),
     };
+  }
+
+  /** A short-lived link to one of the site's uploaded brand images, for the API's /v1/brand files. */
+  brandSource(site: Site, kind: BrandKind): string | null {
+    const b = site.theme.brand;
+    const key = kind === 'logo' ? b?.logoKey : kind === 'icon' ? b?.iconKey : b?.faviconKey;
+    if (!key || !this.deps.photos) return null;
+    try { return this.deps.photos.readUrl(site, key); } catch { return null; }
   }
 
   // ---------------- Content removal requests (public form) ----------------
@@ -339,7 +359,13 @@ export class Platform {
 
   // ---------------- Verification and sessions ----------------
 
+  /** Text-message codes need an SMS number for the site. Until one is bought, the phone option stays hidden. */
+  private canText(site: Site): boolean {
+    return this.deps.notifier.canText ? this.deps.notifier.canText(site) : true;
+  }
+
   async startVerification(site: Site, channel: 'email' | 'phone', rawTarget: string, meta: { ip?: string } = {}) {
+    if (channel === 'phone' && !this.canText(site)) throw new RuleError('phone_unavailable', 'Text-message codes are not available yet. Please use your email address.');
     const target = normalizeTarget(channel, rawTarget);
     const repo = await this.repo(site);
     const crypto = this.crypto(site);
@@ -1053,7 +1079,7 @@ export class Platform {
 
   async myProfile(ctx: MemberCtx): Promise<MyProfile> {
     // network and risk are for admins only; showing them would tell a scammer what gave them away
-    const { emailHash, emailEnc, phoneHash, phoneEnc, network, risk, idCheck, ...rest } = ctx.me;
+    const { emailHash, emailEnc, phoneHash, phoneEnc, network, risk, idCheck, watch, ...rest } = ctx.me;
     const crypto = this.crypto(ctx.site);
     const contactRaw = emailEnc ? await crypto.decrypt(emailEnc) : phoneEnc ? await crypto.decrypt(phoneEnc) : '';
     const photos = await ctx.repo.listPhotos(ctx.me.id);
@@ -1113,6 +1139,8 @@ export class Platform {
     }
     if (typeof patch.showEvents === 'boolean') m.showEvents = patch.showEvents;
     if (typeof patch.showEveryone === 'boolean') m.showEveryone = patch.showEveryone;
+    if (typeof patch.hideFromDating === 'boolean') { if (patch.hideFromDating) m.hideFromDating = true; else delete m.hideFromDating; }
+    if (typeof patch.hideFromGroups === 'boolean') { if (patch.hideFromGroups) m.hideFromGroups = true; else delete m.hideFromGroups; }
     if (patch.hiddenPrefs) {
       const cur = { ...m.hiddenPrefs };
       for (const k of ['seeking', 'ages'] as const) if (typeof patch.hiddenPrefs[k] === 'boolean') cur[k] = patch.hiddenPrefs[k];
@@ -1410,6 +1438,7 @@ export class Platform {
   async requestAccess(ctx: MemberCtx, ownerId: string) {
     this.requireComplete(ctx);
     await this.other(ctx, ownerId);
+    await this.requireTalkedBefore(ctx, ownerId);
     if (!this.perms(ctx).requestPrivatePhotos) throw this.upgradeError(ctx, (p) => p.requestPrivatePhotos, 'request private photos');
     const existing = await ctx.repo.getAccess(ownerId, ctx.me.id);
     if (existing?.status === 'granted') return 'granted' as const;
@@ -1483,6 +1512,7 @@ export class Platform {
 
   async search(ctx: MemberCtx, f: SearchFilters): Promise<SearchResult> {
     this.requireComplete(ctx);
+    this.requireDating(ctx);
     const now = this.now();
     const year = now.getUTCFullYear();
     const ageMin = f.ageMin ?? ctx.me.ageMin;
@@ -1511,6 +1541,7 @@ export class Platform {
     if (within && bbox) rows = rows.filter((m) => milesBetween(ctx.me, m) <= within);
     if (!(f.everyone ?? ctx.me.showEveryone)) rows = rows.filter((m) => !outsideNiche(ctx.site, m));
     rows = rows.filter((m) => !m.nicheReview?.hold?.length); // waiting for a gawker/fetish review
+    rows = rows.filter((m) => !hiddenFromDating(ctx.site, m)); // chose to stay off the dating side
     if (f.fields) {
       for (const [key, wanted] of Object.entries(f.fields)) {
         if (!wanted?.length) continue;
@@ -1543,7 +1574,8 @@ export class Platform {
   async profile(ctx: MemberCtx, id: string): Promise<MemberProfile> {
     this.requireComplete(ctx);
     const m = await this.other(ctx, id);
-    await ctx.repo.recordView({ viewerId: ctx.me.id, viewedId: m.id, at: this.iso() });
+    // Off the dating side (e.g. opened from a group): no "viewed you" that would point someone back to them.
+    if (!hiddenFromDating(ctx.site, ctx.me)) await ctx.repo.recordView({ viewerId: ctx.me.id, viewedId: m.id, at: this.iso() });
     return this.buildProfile(ctx, m, false);
   }
 
@@ -1572,9 +1604,12 @@ export class Platform {
       for (const [i, who] of [{ name: undefined as string | undefined, gender: m.gender, birthYear: m.birthYear, fields: m.fields }, m.partner!].entries()) {
         const pd: PersonView['details'] = [];
         for (const def of [...ctx.site.fields].sort((a, b) => a.order - b.order)) {
-          if (!def.perPerson || def.showOnProfile === false) continue;
+          if (!def.perPerson) continue;
           const v = who.fields[def.key];
           if (v === undefined || v === '') continue;
+          // e.g. AfterH: either partner's status marked Other shows the caution
+          if (def.caution && (Array.isArray(v) ? v.includes(def.caution.option) : v === def.caution.option) && !cautions.includes(def.caution.message)) cautions.push(def.caution.message);
+          if (def.showOnProfile === false) continue;
           pd.push({ key: def.key, label: def.label, value: this.fieldText(ctx, def, v), ...this.langOf(lang(def, v)) });
         }
         people.push({ ...(i === 1 && who.name ? { name: who.name } : {}), gender: who.gender, age: ageFromBirthYear(who.birthYear, now), details: pd });
@@ -1668,11 +1703,15 @@ export class Platform {
     const goingIds = [...new Set(rsvps.filter((r) => r.status === 'going' && r.memberId !== ctx.me.id && !blocked.has(r.memberId)).map((r) => r.memberId))];
     const shown = (await ctx.repo.getMembers(goingIds)).filter((m) => m.showEvents && m.status === 'active' && m.profileComplete);
     const cards = new Map((await this.cards(ctx, shown)).map((c) => [c.id, c]));
+    const outOfGroups = new Set(shown.filter((m) => hiddenFromGroups(ctx.site, m)).map((m) => m.id)); // not listed on group events
     const now = this.iso();
+    // Whoever posted a group event, and that group's organizer and moderators, always see the address.
+    const modOf = new Set((await ctx.repo.listGroupMembershipsOf(ctx.me.id)).filter((m) => this.isGroupMod(m)).map((m) => m.groupId));
     return events.map((e) => {
       const mine = rsvps.filter((r) => r.eventId === e.id);
       const myRsvp = mine.find((r) => r.memberId === ctx.me.id)?.status ?? null;
-      const addressHidden = !!e.address && myRsvp !== 'going';
+      const runsIt = e.postedBy === ctx.me.id || (!!e.groupId && modOf.has(e.groupId));
+      const addressHidden = !!e.address && myRsvp !== 'going' && !runsIt;
       return {
         ...e,
         ...(e.groupId && groupNames.has(e.groupId) ? { groupName: groupNames.get(e.groupId) } : {}),
@@ -1682,7 +1721,7 @@ export class Platform {
         goingCount: mine.filter((r) => r.status === 'going').length,
         interestedCount: mine.filter((r) => r.status === 'interested').length,
         myRsvp,
-        attendees: mine.filter((r) => r.status === 'going' && cards.has(r.memberId)).slice(0, 24)
+        attendees: mine.filter((r) => r.status === 'going' && cards.has(r.memberId) && !(e.groupId && outOfGroups.has(r.memberId))).slice(0, 24)
           .map((r) => { const c = cards.get(r.memberId)!; return { id: c.id, displayName: c.displayName, mainPhoto: c.mainPhoto }; }),
       };
     });
@@ -1707,15 +1746,40 @@ export class Platform {
     this.requireComplete(ctx);
     const e = await ctx.repo.getEvent(id);
     if (!e || e.status === 'draft' || !(await this.canSeeEvent(ctx, e))) throw new RuleError('not_found', 'Event not found.', 404);
-    return (await this.eventViews(ctx, [e]))[0];
+    const v = (await this.eventViews(ctx, [e]))[0];
+    const api = this.deps.publicApiUrl?.replace(/\/$/, '');
+    if (api && v.status !== 'draft') {
+      v.calendarFileUrl = `${api}/v1/calendar/${ctx.site.slug}/${e.id}.ics?m=${encodeURIComponent(ctx.me.id)}&t=${await this.calendarSig(ctx.site, ctx.me.id, e.id)}`;
+    }
+    return v;
+  }
+
+  private async calendarSig(site: Site, memberId: string, eventId: string) {
+    return (await this.crypto(site).lookupHash(`calendar:${memberId}:${eventId}`)).slice(0, 32);
+  }
+
+  /** The .ics behind calendarFileUrl, opened by Apple Calendar (and Outlook on a computer) without signing in.
+   *  The link is the member's own: it still checks they can see the event and its address now. */
+  async eventCalendarFile(site: Site, eventId: string, memberId: string, sig: string): Promise<{ ics: string; name: string }> {
+    if (!memberId || !sig || sig !== (await this.calendarSig(site, memberId, eventId))) throw new RuleError('bad_link', 'This calendar link is not valid.', 404);
+    const repo = await this.repo(site);
+    const [e, m] = [await repo.getEvent(eventId), await repo.getMember(memberId)];
+    if (!e || e.status === 'draft' || !m || m.status !== 'active') throw new RuleError('not_found', 'Event not found.', 404);
+    const groups = await repo.listGroupMembershipsOf(memberId);
+    if (e.groupId && !groups.some((g) => g.groupId === e.groupId && g.status === 'approved')) throw new RuleError('not_found', 'Event not found.', 404);
+    const going = (await repo.listRsvpsFor([e.id])).some((r) => r.memberId === memberId && r.status === 'going');
+    const runsIt = e.postedBy === memberId || groups.some((g) => g.groupId === e.groupId && this.isGroupMod(g));
+    const shown = going || runsIt ? e : { ...e, address: undefined };
+    const name = e.title.replace(/[^A-Za-z0-9 -]+/g, '').trim().slice(0, 60) || 'event';
+    return { ics: eventIcs(shown, `${siteAppUrl(site)}/events/${e.id}`), name };
   }
 
   async rsvp(ctx: MemberCtx, id: string, status: RsvpStatus | null): Promise<EventView> {
     this.requireComplete(ctx);
     const e = await ctx.repo.getEvent(id);
     if (!e || e.status === 'draft' || !(await this.canSeeEvent(ctx, e))) throw new RuleError('not_found', 'Event not found.', 404);
-    if (status !== null && status !== 'going' && status !== 'interested') throw new RuleError('bad_rsvp', 'Choose going or interested.');
-    if (status && e.status === 'cancelled') throw new RuleError('cancelled', 'This event was cancelled.');
+    if (status !== null && status !== 'going' && status !== 'interested' && status !== 'cant') throw new RuleError('bad_rsvp', 'Choose going, interested or can\'t go.');
+    if (status && status !== 'cant' && e.status === 'cancelled') throw new RuleError('cancelled', 'This event was cancelled.');
     if (status && this.eventEnd(e) < this.iso()) throw new RuleError('past', 'This event has already happened.');
     await ctx.repo.setRsvp({ eventId: id, memberId: ctx.me.id, status, at: this.iso() } as EventRsvp);
     this.changed();
@@ -1792,10 +1856,11 @@ export class Platform {
   private requireGroups(ctx: MemberCtx) {
     this.requireComplete(ctx);
     if (!this.groupsOn(ctx.site)) throw new RuleError('not_found', 'Groups are not available on this site.', 404);
+    if (hiddenFromGroups(ctx.site, ctx.me)) throw new RuleError('groups_hidden', GROUPS_HIDDEN_MESSAGE, 403);
   }
 
   private async approvedGroupIds(ctx: MemberCtx): Promise<Set<string>> {
-    if (!this.groupsOn(ctx.site)) return new Set();
+    if (!this.groupsOn(ctx.site) || hiddenFromGroups(ctx.site, ctx.me)) return new Set();
     return new Set((await ctx.repo.listGroupMembershipsOf(ctx.me.id)).filter((m) => m.status === 'approved').map((m) => m.groupId));
   }
 
@@ -1875,7 +1940,9 @@ export class Platform {
     if (!live.length) return [];
     const blocked = await this.blockedIds(ctx);
     const ids = [...new Set(live.map((p) => p.memberId))].filter((id) => !blocked.has(id));
-    const members = (await ctx.repo.getMembers(ids)).filter((m) => m.status === 'active' || m.id === ctx.me.id);
+    // Members who hid from Groups drop out of the group's posts; its moderators still see them.
+    const mod = this.isGroupMod(await this.myMembership(ctx, groupId));
+    const members = (await ctx.repo.getMembers(ids)).filter((m) => (m.status === 'active' && (mod || !hiddenFromGroups(ctx.site, m))) || m.id === ctx.me.id);
     const cards = new Map((await this.cards(ctx, members)).map((c) => [c.id, c]));
     const roles = new Map((await ctx.repo.listGroupMembers(groupId)).filter((m) => m.status === 'approved').map((m) => [m.memberId, m.role]));
     return live.filter((p) => cards.has(p.memberId)).map((p) => {
@@ -1905,14 +1972,20 @@ export class Platform {
     const rank = (g: Group) => { const s = mine.get(g.id)?.status; return s === 'approved' ? 0 : s === 'pending' ? 1 : 2; };
     return groups
       .sort((a, b) => rank(a) - rank(b) || this.nearRank(ctx, a) - this.nearRank(ctx, b) || a.name.localeCompare(b.name))
-      .map((g) => this.groupSummary(g, mine.get(g.id) ?? null, events.find((e) => e.groupId === g.id)));
+      .map((g) => this.groupSummary(ctx.site, g, mine.get(g.id) ?? null, events.find((e) => e.groupId === g.id)));
   }
 
-  private groupSummary(g: Group, mem: GroupMembership | null, next?: SiteEvent): GroupSummary {
+  private groupLogoUrl(site: Site, g: Pick<Group, 'logoKey' | 'logoAspect'>): { logoUrl?: string; logoAspect?: number } {
+    if (!g.logoKey || !this.deps.photos) return {};
+    try { return { logoUrl: this.deps.photos.readUrl(site, g.logoKey), ...(g.logoAspect ? { logoAspect: g.logoAspect } : {}) }; } catch { return {}; }
+  }
+
+  private groupSummary(site: Site, g: Group, mem: GroupMembership | null, next?: SiteEvent): GroupSummary {
     return {
       id: g.id, slug: g.slug, name: g.name, area: g.area, city: g.city, region: g.region, country: g.country, summary: g.summary,
       ...(g.meets ? { meets: g.meets } : {}),
       ...(g.color ? { color: g.color } : {}),
+      ...this.groupLogoUrl(site, g),
       myStatus: mem?.status ?? null, myRole: mem?.status === 'approved' ? mem.role : null,
       ...(next ? { nextEvent: { id: next.id, title: next.title, startsAt: next.startsAt, ...(next.timezone ? { timezone: next.timezone } : {}) } } : {}),
     };
@@ -1939,7 +2012,7 @@ export class Platform {
     const pendingRequests = isModerator ? (await ctx.repo.listGroupMembers(g.id)).filter((m) => m.status === 'pending').length : 0;
     const retryAfter = mem?.status === 'declined' && mem.decidedAt ? new Date(Date.parse(mem.decidedAt) + 30 * 86_400_000).toISOString() : undefined;
     return {
-      ...this.groupSummary(g, mem, events.find((e) => e.status === 'published')),
+      ...this.groupSummary(ctx.site, g, mem, events.find((e) => e.status === 'published')),
       description: g.description, ...(g.website ? { website: g.website } : {}), questions: g.questions,
       events, announcements, chat: this.groupChatAccess(ctx, mem), chatRecent, isModerator, pendingRequests,
       ...(retryAfter && retryAfter > now ? { retryAfter } : {}),
@@ -2064,10 +2137,12 @@ export class Platform {
     const pending = (await ctx.repo.listGroupMembers(g.id)).filter((m) => m.status === 'pending').sort((a, b) => a.at.localeCompare(b.at));
     const members = (await ctx.repo.getMembers(pending.map((p) => p.memberId))).filter((m) => m.status === 'active');
     const cards = new Map((await this.cards(ctx, members)).map((c) => [c.id, c]));
+    const hidden = new Set(members.filter((m) => hiddenFromGroups(ctx.site, m)).map((m) => m.id));
     return pending.filter((p) => cards.has(p.memberId)).map((p) => {
       const c = cards.get(p.memberId)!;
       return {
         memberId: c.id, displayName: c.displayName, mainPhoto: c.mainPhoto, age: c.age, city: c.city, at: p.at,
+        ...(hidden.has(c.id) ? { hiddenFromGroups: true } : {}),
         answers: g.questions.map((q, i) => ({ question: q, answer: p.answers[i] ?? '' })),
       };
     });
@@ -2089,11 +2164,14 @@ export class Platform {
     const rows = (await ctx.repo.listGroupMembers(g.id)).filter((m) => m.status === 'approved');
     const members = (await ctx.repo.getMembers(rows.map((r) => r.memberId))).filter((m) => m.status === 'active');
     const cards = new Map((await this.cards(ctx, members)).map((c) => [c.id, c]));
+    // Only moderators get here, so members who hid from Groups stay listed for them, marked.
+    const hidden = new Set(members.filter((m) => hiddenFromGroups(ctx.site, m)).map((m) => m.id));
     const order: Record<GroupRole, number> = { owner: 0, moderator: 1, member: 2 };
     return rows.filter((r) => cards.has(r.memberId))
       .map((r) => ({
         memberId: r.memberId, displayName: cards.get(r.memberId)!.displayName, mainPhoto: cards.get(r.memberId)!.mainPhoto, role: r.role, since: r.decidedAt ?? r.at,
         ...(r.role !== 'member' ? { quietDays: this.modQuietDays(r) } : {}),
+        ...(hidden.has(r.memberId) ? { hiddenFromGroups: true } : {}),
       }))
       .sort((a, b) => order[a.role] - order[b.role] || a.displayName.localeCompare(b.displayName));
   }
@@ -2152,6 +2230,55 @@ export class Platform {
     return this.group(ctx, g.id);
   }
 
+  /** The organizer adds, replaces or removes the group's logo. The API has already resized it to a PNG
+   *  (and cleared a plain background when asked). Moderators can't: the look is the organizer's, like the color. */
+  async setGroupLogo(ctx: MemberCtx, id: string, file: { data: Uint8Array; contentType: string; width?: number; height?: number } | null): Promise<GroupView> {
+    const { g, mem } = await this.requireGroupMod(ctx, id);
+    if (mem.role !== 'owner') throw new RuleError('forbidden', 'Only the organizer can change the logo.', 403);
+    await this.storeGroupLogo(ctx.site, ctx.repo, g, file, false);
+    await this.touchMod(ctx, g.id);
+    this.changed();
+    return this.group(ctx, g.id);
+  }
+
+  /** Shared by organizers and the Owner Admin. The logo is public on the group's page, so WhatBox AI must
+   *  find it safe: no adult content, no phone numbers, emails, social handles or QR codes (a web address is
+   *  fine, the group's page links its own site anyway). If WhatBox AI is down, members are asked to try
+   *  later; admins are trusted to have looked at it. */
+  private async storeGroupLogo(site: Site, repo: SiteRepo, g: Group, file: { data: Uint8Array; contentType: string; width?: number; height?: number } | null, byAdmin: boolean) {
+    const old = g.logoKey;
+    const next: Group = { ...g, updatedAt: this.iso() };
+    if (file) {
+      if (!this.deps.photos) throw new RuleError('no_storage', 'Photo storage is not configured.', 500);
+      if (file.data.byteLength > PHOTO_MAX_BYTES) throw new RuleError('too_big', 'Logos can be up to 10 MB.', 413);
+      if (this.deps.photoChecker && aiPhotoCheckOn(site)) {
+        let ai: PhotoCheck | null = null;
+        try {
+          ai = await this.deps.photoChecker.check(site, file.data, ['adult', 'contact']);
+          await this.deps.control.recordUsage(site.id, 'ai_photo', 1, this.iso()).catch(() => {});
+        } catch {
+          if (!byAdmin) throw new RuleError('ai_unavailable', 'We could not check the logo just now. Try again in a few minutes.', 503);
+        }
+        if (ai) {
+          if (ai.rating !== 'safe') throw new RuleError('ai_explicit', 'This image looks too adult for a group logo. Groups are shown on the public site, so try a different image.');
+          const contact = ai.contactKinds.filter((k) => k !== 'url');
+          if (contact.length) throw new RuleError('contact', 'The logo seems to have contact details on it (a phone number, email, social handle or QR code). Use a version without them.');
+          if (ai.sexualText?.length) throw new RuleError('ai_explicit', 'The logo has wording that isn\'t allowed. Try a different image.');
+        }
+      }
+      if (file.width && file.height) next.logoAspect = Math.round((file.width / file.height) * 100) / 100; else delete next.logoAspect;
+      next.logoKey = `groups/${g.id.replace(/[^A-Za-z0-9_-]/g, '')}-${randomId('logo_').replace(/[^A-Za-z0-9_-]/g, '')}`;
+      await this.deps.photos.put(site, next.logoKey, file.data, file.contentType);
+      await this.deps.control.recordUsage(site.id, 'storage_mb', Math.max(1, Math.ceil(file.data.byteLength / 1_048_576)), this.iso()).catch(() => {});
+    } else {
+      delete next.logoKey;
+      delete next.logoAspect;
+    }
+    await repo.saveGroup(next);
+    if (old && old !== next.logoKey) await this.deps.photos?.delete(site, old).catch(() => {});
+    return next;
+  }
+
   /** The organizer makes an approved member a moderator, or a moderator a member again. */
   async setGroupModerator(ctx: MemberCtx, id: string, memberId: string, on: boolean): Promise<GroupRosterRow[]> {
     const { g, mem } = await this.requireGroupMod(ctx, id);
@@ -2191,7 +2318,8 @@ export class Platform {
       .sort((a, b) => a.country.localeCompare(b.country) || a.region.localeCompare(b.region) || a.name.localeCompare(b.name))
       .map((g) => ({
         slug: g.slug, name: g.name, area: g.area, city: g.city, region: g.region, country: g.country, summary: g.summary,
-        description: g.description, ...(g.meets ? { meets: g.meets } : {}), ...(g.website ? { website: g.website } : {}), updatedAt: g.updatedAt,
+        description: g.description, ...(g.meets ? { meets: g.meets } : {}), ...(g.website ? { website: g.website } : {}),
+        ...this.groupLogoUrl(site, g), updatedAt: g.updatedAt,
       }));
   }
 
@@ -2213,6 +2341,7 @@ export class Platform {
   async like(ctx: MemberCtx, id: string, on: boolean) {
     this.requireComplete(ctx);
     await this.other(ctx, id);
+    if (on) await this.requireTalkedBefore(ctx, id);
     // Priority comes from the sender's tier (VIP by default), not from a per-like purchase.
     const vip = on && this.isPriority(ctx);
     if (on) await ctx.repo.addLike({ fromId: ctx.me.id, toId: id, at: this.iso(), vip: vip || undefined });
@@ -2377,6 +2506,7 @@ export class Platform {
   // Quick review stack: photo one plus a short summary, best candidates first.
   async discover(ctx: MemberCtx, limit = 20): Promise<DiscoverCard[]> {
     this.requireComplete(ctx);
+    this.requireDating(ctx);
     const now = this.now();
     const year = now.getUTCFullYear();
     const since = new Date(now.getTime() - ctx.site.settings.discover.passCooldownDays * 86_400_000).toISOString();
@@ -2396,7 +2526,7 @@ export class Platform {
       const dLat = within / 69, dLng = within / (69 * Math.max(0.2, Math.cos((ctx.me.lat * Math.PI) / 180)));
       return { minLat: ctx.me.lat - dLat, maxLat: ctx.me.lat + dLat, minLng: ctx.me.lng - dLng, maxLng: ctx.me.lng + dLng };
     };
-    const inNiche = (m: Member) => (!!ctx.me.showEveryone || !outsideNiche(ctx.site, m)) && !m.nicheReview?.hold?.length;
+    const inNiche = (m: Member) => (!!ctx.me.showEveryone || !outsideNiche(ctx.site, m)) && !m.nicheReview?.hold?.length && !hiddenFromDating(ctx.site, m);
     const couples = couplesOn(ctx.site);
     const inPrefs = (m: Member) => seeks(ctx.me, m) && fitsAges(m, year, ctx.me.ageMin, ctx.me.ageMax) && (!miles || !hasLoc || milesBetween(ctx.me, m) <= miles);
     let rows = (await ctx.repo.queryMembers({
@@ -2719,11 +2849,23 @@ export class Platform {
 
   // ---------------- Messaging ----------------
 
+  /** Hidden from Dating: Browse and Discover are off for them too. */
+  private requireDating(ctx: MemberCtx) {
+    if (hiddenFromDating(ctx.site, ctx.me)) throw new RuleError('dating_hidden', DATING_HIDDEN_MESSAGE, 403);
+  }
+
+  /** Hidden from Dating: likes and private photo requests only go to people they've had a conversation with. */
+  private async requireTalkedBefore(ctx: MemberCtx, otherId: string) {
+    if (!hiddenFromDating(ctx.site, ctx.me)) return;
+    if (!(await ctx.repo.listMessagesBetween(ctx.me.id, otherId)).length) throw new RuleError('dating_hidden', DATING_HIDDEN_CONTACT, 403);
+  }
+
   private async messageLock(ctx: MemberCtx, otherId: string): Promise<string | undefined> {
     const blocks = await ctx.repo.listBlocksInvolving(ctx.me.id);
     if (blocks.some((b) => (b.blockerId === ctx.me.id && b.blockedId === otherId) || (b.blockerId === otherId && b.blockedId === ctx.me.id))) {
       return 'You cannot message this member.';
     }
+    if (hiddenFromDating(ctx.site, ctx.me) && !(await ctx.repo.listMessagesBetween(ctx.me.id, otherId)).length) return DATING_HIDDEN_CONTACT;
     if (!this.perms(ctx).startConversations) {
       // Free members can reply to anyone whose messages they can read (VIPs by default).
       const thread = await ctx.repo.listMessagesBetween(ctx.me.id, otherId);
@@ -3122,19 +3264,22 @@ export class Platform {
     }
   }
 
-  async adminModeration(admin: AdminUser, siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts: { kind?: string; confidence?: string; level?: string } = {}): Promise<ModerationView[]> {
+  async adminModeration(admin: AdminUser, siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts: { kind?: string; confidence?: string; level?: string; type?: string } = {}): Promise<ModerationView[]> {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     await this.closeItemsOfGoneMembers(repo);
     const level = MODERATION_LEVELS.find((l) => l === opts.level);
     if (opts.level && !level) throw new RuleError('bad_level', 'Choose high, medium or low.');
+    const type = MODERATION_TYPES.find((x) => x === opts.type);
+    if (opts.type && !type) throw new RuleError('bad_type', 'Choose photos, profiles, messages or other.');
     // A level is worked out from each item, so look further back and keep the newest 200 at that level.
-    const items = (await repo.listModeration(status, { kind: opts.kind || undefined, confidence: opts.confidence || undefined, ...(level ? { limit: 1000 } : {}) }))
+    const items = (await repo.listModeration(status, { kind: opts.kind || undefined, kinds: type ? MODERATION_TYPE_KINDS[type] : undefined, confidence: opts.confidence || undefined, ...(level ? { limit: 1000 } : {}) }))
       .filter((i) => !level || moderationLevel(i) === level).slice(0, 200);
     const members = new Map((await repo.getMembers(items.map((i) => i.memberId))).map((m) => [m.id, m]));
     const out: ModerationView[] = [];
     for (const i of items) {
-      const v: ModerationView = { ...i, memberName: members.get(i.memberId)?.displayName || 'New member', level: moderationLevel(i) };
+      const who = members.get(i.memberId);
+      const v: ModerationView = { ...i, memberName: who?.displayName || 'New member', level: moderationLevel(i), ...(who?.watch ? { watch: who.watch } : {}) };
       if (i.kind === 'photo') {
         const p = await repo.getPhoto(i.refId);
         if (p) v.photo = { id: p.id, kind: p.kind, rating: p.rating, status: p.status, url: this.fileUrl(site, p), tone: p.tone };
@@ -3289,6 +3434,19 @@ export class Platform {
     const site = await this.adminSite(admin, siteId);
     const out: Record<ModerationLevel, number> = { high: 0, medium: 0, low: 0 };
     for (const i of await (await this.repo(site)).listModeration('pending', { limit: 1000 })) out[moderationLevel(i)]++;
+    return out;
+  }
+
+  /** Waiting items by risk level and type (Photos / Profiles / Messages / Other), for the two filter rows at the top of Moderation. */
+  async adminModerationCounts(admin: AdminUser, siteId: string): Promise<ModerationCounts> {
+    const site = await this.adminSite(admin, siteId);
+    const zero = () => ({ photos: 0, profiles: 0, messages: 0, other: 0 });
+    const out: ModerationCounts = { all: zero(), high: zero(), medium: zero(), low: zero() };
+    for (const i of await (await this.repo(site)).listModeration('pending', { limit: 1000 })) {
+      const ty = moderationType(i.kind);
+      out.all[ty]++;
+      out[moderationLevel(i)][ty]++;
+    }
     return out;
   }
 
@@ -3769,6 +3927,8 @@ export class Platform {
       flags: riskFlags(m), network, country: m.country, birthYear: m.birthYear || undefined,
       nicheFlags: memberFlags(site, m),
       ...(m.nicheReview?.hold?.length ? { limited: true } : {}),
+      ...(hiddenFromDating(site, m) ? { hiddenFromDating: true } : {}),
+      ...(hiddenFromGroups(site, m) ? { hiddenFromGroups: true } : {}),
       answers: [...site.fields].sort((x, y) => x.order - y.order)
         .filter((def) => m.fields[def.key] !== undefined && m.fields[def.key] !== '')
         .map((def) => {
@@ -3779,6 +3939,7 @@ export class Platform {
       reports: { count: await repo.countReports(m.id), recent },
       ...(m.safetyNoticeAt ? { safetyNoticeAt: m.safetyNoticeAt } : {}),
       ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
+      ...(m.watch ? { watch: m.watch } : {}),
       ...(m.risk?.allowCountries?.length ? { allowCountries: m.risk.allowCountries } : {}),
       ...(m.idCheck && idSettings(site).enabled ? { idCheck: await this.adminIdCheckView(site, repo, m, m.idCheck) } : {}),
       reach: await this.adminReach(site, repo, m),
@@ -3885,8 +4046,9 @@ export class Platform {
     const repo = await this.repo(site);
     const page = Math.max(1, opts.page ?? 1);
     const notBack = opts.status === 'notback';
-    const status = !notBack && opts.status && ['active', 'suspended', 'deleted'].includes(opts.status) ? opts.status as MemberStatus : undefined;
-    const { total, rows } = await repo.listAllMembers(25, (page - 1) * 25, opts.search, status, { notBack });
+    const watched = opts.status === 'watched';
+    const status = !notBack && !watched && opts.status && ['active', 'suspended', 'deleted'].includes(opts.status) ? opts.status as MemberStatus : undefined;
+    const { total, rows } = await repo.listAllMembers(25, (page - 1) * 25, opts.search, status, { notBack, watched });
     const photos = await repo.listPhotosFor(rows.map((r) => r.id));
     const counts = await repo.importedComeback();
     const window = await this.comebackWindow(repo);
@@ -3901,9 +4063,13 @@ export class Platform {
         city: m.city, status: m.status, ...this.deletionInfo(m), tier: this.tierOf(m), createdAt: m.createdAt, lastActiveAt: m.lastActiveAt,
         photoCount: photos.filter((p) => p.memberId === m.id).length, reports: await repo.countReports(m.id), flags: riskFlags(m),
         ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
+        ...(m.watch ? { watch: m.watch } : {}),
+        ...(hiddenFromDating(site, m) ? { hiddenFromDating: true } : {}),
+        ...(hiddenFromGroups(site, m) ? { hiddenFromGroups: true } : {}),
       });
     }
-    return { total, page, rows: out, ...(comeback ? { comeback } : {}) };
+    const watchedCount = await repo.countWatched();
+    return { total, page, rows: out, watched: watchedCount, ...(comeback ? { comeback } : {}) };
   }
 
   /**
@@ -4104,6 +4270,47 @@ export class Platform {
     return { site: site.slug, activeMembers: active, wouldBeStopped: stopped, byReason, stoppedImported: imported, stoppedSeenLast90Days: recent, signUpNotFinished: unfinished };
   }
 
+  /**
+   * Clean-up task contact-text (Dec 2026): About me read with the hidden-contact checks (digits scattered through the
+   * text, broken-up email addresses). Active members caught only by those new checks go to the queue as
+   * "contact info in profile" (flag for review, nothing is changed or suspended). Dry run counts only.
+   * Names are display names, which members see on the site anyway, so admins can find them.
+   */
+  async checkContactTextOnSite(site: Site, opts: { dryRun: boolean }): Promise<{ site: string; dryRun: boolean; activeChecked: number; foundNow: number; newlyFound: number; alreadyQueued: number; queued: number; byKind: Record<string, number>; names: string[] }> {
+    const repo = await this.repo(site);
+    const byKind: Record<string, number> = {};
+    const names: string[] = [];
+    let checked = 0, foundNow = 0, newly = 0, already = 0, queued = 0;
+    const waiting = new Set((await repo.listModeration('pending', { kind: 'profile', limit: 100_000 }))
+      .filter((i) => i.reasons.includes('contact info in profile')).map((i) => i.memberId));
+    for (let offset = 0; ; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset);
+      for (const m of rows) {
+        if (m.status !== 'active' || !m.about?.trim()) continue;
+        checked++;
+        const now = findContactInfo(m.about);
+        if (!now.length) continue;
+        foundNow++;
+        if (findContactInfo(m.about, { hidden: false }).length) continue; // the old check already saw this one
+        newly++;
+        const kinds = new Set(findHiddenContact(m.about).map((h) => h.scattered ? 'phone, scattered digits' : h.kind === 'email' ? 'email, broken up or spelled out' : 'phone, digits and number words'));
+        for (const k of kinds) byKind[k] = (byKind[k] ?? 0) + 1;
+        if (names.length < 50) names.push(m.displayName || '(no name)');
+        if (waiting.has(m.id)) { already++; continue; }
+        if (!opts.dryRun) {
+          await repo.saveModeration({
+            id: randomId('mod_'), kind: 'profile', refId: m.id, memberId: m.id,
+            summary: m.about.slice(0, 280), reasons: ['contact info in profile'], status: 'pending', createdAt: this.iso(),
+          });
+        }
+        queued++;
+      }
+      if (rows.length < 500) break;
+    }
+    if (!opts.dryRun && queued) this.changed();
+    return { site: site.slug, dryRun: opts.dryRun, activeChecked: checked, foundNow, newlyFound: newly, alreadyQueued: already, queued, byKind, names };
+  }
+
   async fixImportedJoinDates(site: Site, opts: { dryRun: boolean }): Promise<{ site: string; dryRun: boolean; members: Record<string, number>; joinYears: Record<string, number> }> {
     const repo = await this.repo(site);
     const members: Record<string, number> = {}, joinYears: Record<string, number> = {};
@@ -4217,6 +4424,120 @@ export class Platform {
     return { site: site.slug, dryRun: opts.dryRun, cutoff, members, lastUsedYears: Object.fromEntries(Object.entries(lastUsedYears).sort()), queueItems };
   }
 
+  /**
+   * One-time clean-up (Jeff, Dec 12 2026), DateALittle only: active members whose height shows as 5'10" or taller
+   * are suspended (the same hard rule new sign-ups now meet, 'too_tall'), so the account and its email stay known and
+   * blocked for good; members the first version soft-deleted (reason 'off_niche') are suspended too, so signing in
+   * can't bring them back and they're never erased. Their waiting queue items close. Suspended members are left alone.
+   * The report breaks them down so Jeff can decide the edge cases: by gender, stature answer, last used, paid/VIP,
+   * ID verified, couples, and About me mentions of little people (partners/family). keep* options keep those groups.
+   * Samples carry no names, ids or text. Counts only otherwise.
+   */
+  async removeTallMembers(site: Site, opts: { dryRun: boolean; minInches?: number; keepPaid?: boolean; keepVerified?: boolean; keepClose?: boolean; keepMentions?: boolean; keepShortPartner?: boolean }): Promise<{
+    site: string; dryRun: boolean; minHeight: string; members: Record<string, number>; removed: Record<string, Record<string, number>>; queueItems: Record<string, number>; samples: Record<string, string>[];
+  }> {
+    if (site.settings.niche?.kind !== 'dwarfism') throw new Error('This clean-up is for DateALittle only.');
+    const min = opts.minInches ?? TALL_MIN_INCHES;
+    const repo = await this.repo(site);
+    const members: Record<string, number> = {}, queueItems: Record<string, number> = {};
+    const removed: Record<string, Record<string, number>> = { gender: {}, stature: {}, height: {}, lastUsed: {}, joined: {}, aboutMe: {}, tier: {}, other: {} };
+    const bump = (o: Record<string, number>, k: string, n = 1) => { o[k] = (o[k] ?? 0) + n; };
+    const ftIn = (i: number) => `${Math.floor(i / 12)}'${i % 12}"`;
+    const all: Member[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset);
+      all.push(...rows);
+      if (rows.length < 500) break;
+    }
+    const now = this.now().getTime(), month = 30.44 * 86_400_000;
+    const usedLabel = (m: Member) => {
+      const t = Date.parse(m.lastActiveAt);
+      if (!Number.isFinite(t) || t < Date.UTC(1996, 0, 1)) return 'no date';
+      const mo = (now - t) / month;
+      return mo <= 1 ? 'in the last month' : mo <= 12 ? '1-12 months ago' : mo <= 24 ? '12-24 months ago' : '24+ months ago';
+    };
+    const tall = (m: Member) => { const i = shownInches(m.fields.height); return i !== undefined && i >= min; };
+    const partnerShort = (m: Member) => { if (!isCouple(m)) return false; const i = shownInches(m.partner!.fields.height); return i !== undefined && i < min; };
+    const remove: Member[] = [];
+    const samples: Record<string, string>[] = [];
+    const sampleKinds = new Map<string, number>();
+    const earlier: Member[] = [];
+    for (const m of all) {
+      if (m.status === 'deleted' && m.deletedReason === 'off_niche') { earlier.push(m); bump(members, opts.dryRun ? 'removed earlier for height: would be suspended instead' : 'removed earlier for height: suspended instead'); continue; }
+      if (m.status === 'deleted') { bump(members, 'already deleted (not counted)'); continue; }
+      const i = shownInches(m.fields.height);
+      if (i === undefined) { bump(members, m.status === 'active' ? 'active, no height given (kept)' : 'suspended, no height given'); continue; }
+      if (!tall(m) && !(isCouple(m) && shownInches(m.partner!.fields.height)! >= min)) { bump(members, m.status === 'active' ? `active, under ${ftIn(min)} (kept)` : `suspended, under ${ftIn(min)}`); continue; }
+      if (m.status !== 'active') { bump(members, `${ftIn(min)} or taller but suspended (left suspended)`); continue; }
+      if (!tall(m)) { bump(members, `couple: partner ${ftIn(min)}+ but the main profile is shorter (kept)`); continue; }
+      bump(members, `active, ${ftIn(min)} or taller`);
+      const tier = this.tierOf(m);
+      const mention = lpMention(m.about);
+      const verified = isIdVerified(site, m);
+      if (opts.keepPaid && tier !== 'free') { bump(members, 'kept: paid or VIP'); continue; }
+      if (opts.keepVerified && verified) { bump(members, 'kept: ID verified'); continue; }
+      if (opts.keepShortPartner && partnerShort(m)) { bump(members, `kept: couple, partner under ${ftIn(min)}`); continue; }
+      if (opts.keepClose && mention === 'close') { bump(members, 'kept: About me names a partner/family member and little people'); continue; }
+      if (opts.keepMentions && mention === 'mentions') { bump(members, 'kept: About me mentions little people'); continue; }
+      remove.push(m);
+      bump(members, opts.dryRun ? 'would be suspended' : 'suspended');
+      bump(removed.gender, GENDER_LABEL[m.gender] ?? String(m.gender));
+      const stature = typeof m.fields.stature === 'string' ? m.fields.stature : 'not answered';
+      const type = typeof m.fields.dwarfism_type === 'string' ? m.fields.dwarfism_type : undefined;
+      bump(removed.stature, stature);
+      if (type && type !== 'Not sure / no diagnosis' && type !== 'Prefer not to say') bump(removed.stature, 'names a type of dwarfism (contradicts the height)');
+      bump(removed.height, i <= 71 ? `5'10"-5'11"` : i <= 74 ? `6'0"-6'2"` : `6'3" or taller`);
+      const used = usedLabel(m);
+      bump(removed.lastUsed, used);
+      bump(removed.joined, m.imported ? 'came over from the old site' : 'joined on the new site');
+      if (m.imported && Date.parse(m.lastActiveAt) > Date.parse(m.imported.at)) bump(removed.joined, 'old-site member who came back since the relaunch');
+      bump(removed.aboutMe, mention === 'close' ? 'names a partner/family member and little people' : mention === 'mentions' ? 'mentions little people' : 'no mention of little people');
+      bump(removed.tier, tier);
+      if (verified) bump(removed.other, 'ID verified');
+      if (isCouple(m)) bump(removed.other, partnerShort(m) ? `couple, partner under ${ftIn(min)}` : 'couple');
+      if (m.watch) bump(removed.other, 'marked Watching by an admin');
+      if (hiddenFromDating(site, m)) bump(removed.other, 'hid their profile from Dating');
+      // A few anonymous examples per kind (no names, ids or text), so the groups can be judged.
+      const kind = mention ?? (tier !== 'free' ? 'paid' : stature);
+      if ((sampleKinds.get(kind) ?? 0) < 3 && samples.length < 15) {
+        sampleKinds.set(kind, (sampleKinds.get(kind) ?? 0) + 1);
+        const age = m.birthYear ? new Date(now).getUTCFullYear() - m.birthYear : undefined;
+        samples.push({ gender: GENDER_LABEL[m.gender] ?? String(m.gender), age: age ? String(age) : '?', height: ftIn(i), stature, ...(type ? { dwarfismType: type } : {}),
+          lastUsed: used, from: m.imported ? 'old site' : 'new site', tier, aboutMe: mention ?? 'no mention', ...(isCouple(m) ? { couple: 'yes' } : {}) });
+      }
+    }
+    const ids = new Set(remove.map((m) => m.id));
+    for (const x of await repo.listModeration('pending', { limit: 100_000 })) {
+      bump(queueItems, 'waiting items on the site (all members)');
+      if (MEMBER_ITEM_KINDS.has(x.kind) && ids.has(x.memberId)) { bump(queueItems, `${opts.dryRun ? 'would close' : 'closed'}: ${x.kind}`); bump(queueItems, `${opts.dryRun ? 'would close' : 'closed'}: total`); }
+    }
+    if (!opts.dryRun && (remove.length || earlier.length)) {
+      const at = this.iso();
+      const suspend = async (cur: Member) => {
+        const hits = autoSuspendReasons(site, cur).filter((h) => h.code === 'too_tall');
+        const text = hits[0]?.text ?? `Suspended automatically: height is 5'10" or taller. DateALittle is for little people and short-statured people.`;
+        await repo.saveMember({ ...cur, status: 'suspended', deletedAt: undefined, deletedReason: undefined, suspension: { at, by: 'auto', reason: 'niche', text, key: autoSuspendKey(autoSuspendReasons(site, cur)) } });
+        await repo.deleteSessionsOf(cur.id);
+        try {
+          await this.deps.control.audit({ id: randomId('aud_'), at, actorId: 'system', actorEmail: 'Automatic rule', siteId: site.id, action: 'member.auto_suspend', target: cur.id, detail: 'niche: too_tall (height clean-up)' });
+        } catch (e) { console.error('[audit] write failed', (e as Error).message); }
+      };
+      for (const m of remove) {
+        const cur = await repo.getMember(m.id); // re-read: someone who changed their height just now is checked again
+        if (!cur || cur.status !== 'active' || !tall(cur)) { bump(members, 'skipped: changed during the run'); continue; }
+        await suspend(cur);
+      }
+      for (const m of earlier) {
+        const cur = await repo.getMember(m.id);
+        if (!cur || cur.status !== 'deleted' || cur.deletedReason !== 'off_niche') { bump(members, 'skipped: changed during the run'); continue; }
+        await suspend(cur);
+      }
+      await this.closeItemsOfGoneMembers(repo);
+      this.changed();
+    }
+    return { site: site.slug, dryRun: opts.dryRun, minHeight: ftIn(min), members, removed, queueItems, samples };
+  }
+
   async checkContentOnSite(site: Site, opts: {
     dryRun: boolean; recheck?: boolean; maxPhotos?: number;
     fetchPhoto: (url: string) => Promise<Uint8Array | null>;
@@ -4313,6 +4634,27 @@ export class Platform {
     return { site: site.slug, dryRun: opts.dryRun, members, photos };
   }
 
+  /**
+   * Jeff (Dec 12 2026): no members from Africa (except South Africa) or China on AfterH and DateALittle. Adds the named
+   * presets (COUNTRY_PRESETS) to the site's high-risk country list, so new sign-ins from there are suspended
+   * automatically from now on (countryRule: VPN users and possible travelers go to the queue instead), then runs the
+   * country rule over members already here: sign-ins on the new site, old-site records, and profile country.
+   * Suspended, not soft deleted: signing in would bring a deleted account back. A dry run changes neither.
+   */
+  async blockCountries(site: Site, opts: { dryRun: boolean; presets: string[] }): Promise<RulesReport & { listBefore: string[]; added: string[] }> {
+    const unknown = opts.presets.filter((p) => !COUNTRY_PRESETS[p]);
+    if (unknown.length || !opts.presets.length) throw new Error(`Unknown country list: ${unknown.join(', ') || '(none)'}. Use ${Object.keys(COUNTRY_PRESETS).join(', ')}.`);
+    const before = highRiskCountries(site);
+    const add = [...new Set(opts.presets.flatMap((p) => COUNTRY_PRESETS[p]))].filter((c) => !before.includes(c)).sort();
+    const list = [...before, ...add].sort();
+    if (!opts.dryRun && add.length) {
+      site.settings = { ...site.settings, highRiskCountries: list };
+      await this.deps.control.saveSite(site);
+    }
+    const report = await this.applyRulesToExisting(site, { dryRun: opts.dryRun, profileCountry: true, countries: list, membersOnly: true });
+    return { ...report, listBefore: before, added: add };
+  }
+
   // ---------------- One-time clean-up: today's rules on members and photos already here ----------------
 
   /**
@@ -4324,11 +4666,11 @@ export class Platform {
    * Photos waiting for review: ones WhatBox AI already passed are approved; ones never checked are sent to
    * WhatBox AI now (not in a dry run) and approved if they pass. Flagged ones stay. Run by the clean-up job.
    */
-  async applyRulesToExisting(site: Site, opts: { dryRun: boolean; profileCountry?: boolean; maxPhotos?: number; fetchPhoto?: (url: string) => Promise<Uint8Array | null> }): Promise<RulesReport> {
+  async applyRulesToExisting(site: Site, opts: { dryRun: boolean; profileCountry?: boolean; maxPhotos?: number; fetchPhoto?: (url: string) => Promise<Uint8Array | null>; countries?: string[]; membersOnly?: boolean }): Promise<RulesReport> {
     const repo = await this.repo(site);
     const report: RulesReport = { site: site.slug, dryRun: opts.dryRun, members: {}, suspendedFrom: {}, photos: {} };
     const bump = (o: Record<string, number>, k: string, n = 1) => { o[k] = (o[k] ?? 0) + n; };
-    const list = highRiskCountries(site);
+    const list = opts.countries ?? highRiskCountries(site);
     const now = this.now();
     const all: Member[] = [];
     for (let offset = 0; ; offset += 500) {
@@ -4380,6 +4722,7 @@ export class Platform {
       if (!opts.dryRun) await this.autoSuspend(site, repo, m, verdict.country, verdict.text);
     }
 
+    if (opts.membersOnly) return report;
     // Photos waiting for review
     const items = await repo.listModeration('pending', { kind: 'photo', limit: 100_000 });
     bump(report.photos, 'waiting for review', items.length);
@@ -5192,6 +5535,33 @@ export class Platform {
     return { ok: true };
   }
 
+  /**
+   * Watch an account an admin has a feeling about (e.g. photos of a reality-TV star), or stop watching it.
+   * Flag only: the member sees nothing, nothing is limited, and the account stays in Browse. Saving again
+   * updates the reason or note. Written to the audit log.
+   */
+  async adminSetWatch(admin: AdminUser, siteId: string, memberId: string, input: { reason: WatchReason; note?: string } | null): Promise<{ ok: boolean; watch?: MemberWatch }> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const m = await repo.getMember(memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    if (!input) {
+      if (!m.watch) return { ok: true };
+      const { watch, ...rest } = m; void watch;
+      await repo.saveMember(rest);
+      await this.audit(admin, 'member.unwatch', site.id, m.id);
+      this.changed();
+      return { ok: true };
+    }
+    if (!WATCH_REASONS.some((r) => r.value === input.reason)) throw new RuleError('bad_reason', 'Choose why you are watching this account.');
+    const note = (input.note ?? '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    const watch: MemberWatch = { reason: input.reason, ...(note ? { note } : {}), by: admin.email, at: this.iso() };
+    await repo.saveMember({ ...m, watch });
+    await this.audit(admin, m.watch ? 'member.watch_update' : 'member.watch', site.id, m.id, [input.reason, note].filter(Boolean).join(': '));
+    this.changed();
+    return { ok: true, watch };
+  }
+
   /** Fix a member's display name or birth year. Members can't change these once set; admins can. */
   async adminUpdateMemberBasics(admin: AdminUser, siteId: string, memberId: string, patch: { displayName?: string; birthYear?: number }) {
     const site = await this.adminSite(admin, siteId);
@@ -5215,6 +5585,43 @@ export class Platform {
     return { ok: true };
   }
 
+  /**
+   * Admin: fix About me from the member's profile, without a queue item. 'redact' removes only the contact details
+   * (scattered digits are just dropped); 'edit' saves the admin's text. Open "contact info" queue items for this
+   * member are closed once the new text is clean.
+   */
+  async adminUpdateMemberAbout(admin: AdminUser, siteId: string, memberId: string, change: { redact: true } | { text: string }): Promise<{ ok: boolean; about: string; closed: number }> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const m = await repo.getMember(memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    let about: string;
+    if ('redact' in change && change.redact) {
+      if (!findContactInfo(m.about).length) throw new RuleError('no_contact', 'No contact info found in About me.');
+      about = redactContactInfo(m.about);
+    } else {
+      const text = (change as { text?: unknown }).text;
+      if (typeof text !== 'string') throw new RuleError('bad_text', 'Send the corrected text.');
+      about = text.trim();
+      const max = Math.max(ABOUT_MAX, m.about.length);
+      if (about.length > max) throw new RuleError('about_long', `Keep it under ${max} characters.`);
+    }
+    let closed = 0;
+    if (about !== m.about) {
+      await repo.saveMember({ ...m, about });
+      if (!findContactInfo(about).length) {
+        const open = (await repo.listModeration('pending', { kind: 'profile', limit: 100_000 })).filter((i) => i.memberId === m.id && i.kind === 'profile' && i.reasons.includes('contact info in profile'));
+        for (const i of open) {
+          await repo.saveModeration({ ...i, status: 'approved', decidedAt: this.iso(), decidedBy: `${admin.email} (About me fixed on profile)` });
+          closed++;
+        }
+      }
+      await this.audit(admin, 'redact' in change ? 'member.about.redact' : 'member.about.edit', site.id, m.id, closed ? `${closed} queue item(s) closed` : undefined);
+      this.changed();
+    }
+    return { ok: true, about, closed };
+  }
+
   // Comp a member onto a tier (support, testing, or a promo).
   async adminSetMemberTier(admin: AdminUser, siteId: string, memberId: string, tier: Tier) {
     const site = await this.adminSite(admin, siteId);
@@ -5232,7 +5639,7 @@ export class Platform {
   async adminUpdateSite(
     admin: AdminUser,
     siteId: string,
-    patch: { name?: string; tagline?: string; theme?: Partial<SiteTheme>; settings?: Partial<Omit<SiteSettings, 'membership'>> & { membership?: MembershipPatch } },
+    patch: { name?: string; tagline?: string; theme?: Partial<Omit<SiteTheme, 'brand'>> & { brand?: { iconBackground?: string } }; settings?: Partial<Omit<SiteSettings, 'membership'>> & { membership?: MembershipPatch } },
   ): Promise<Site> {
     const site = await this.adminSite(admin, siteId);
     if (patch.name) site.name = patch.name;
@@ -5240,11 +5647,23 @@ export class Platform {
     if (patch.theme) {
       const img = patch.theme.heroImage;
       if (img && !/^(https:\/\/|\/(?!\/))\S+$/.test(img)) throw new RuleError('bad_image', 'Use an https:// address for the home page photo.');
-      site.theme = { ...site.theme, ...patch.theme };
+      // The logo and icons change only through their uploads; a theme patch may set just the icon background.
+      const { brand, ...rest } = patch.theme;
+      site.theme = { ...site.theme, ...rest };
+      if (brand && 'iconBackground' in brand) {
+        const bg = brand.iconBackground;
+        if (bg !== undefined && !validHex(bg)) throw new RuleError('bad_color', 'Use a hex color like #FFFFFF.');
+        site.theme.brand = { ...(site.theme.brand ?? { v: 0 }), iconBackground: bg, v: (site.theme.brand?.v ?? 0) + 1 };
+        if (bg === undefined) delete site.theme.brand.iconBackground;
+      }
     }
     if (patch.settings) {
-      const { membership, mode, googleTags, idVerification, reachStyle, ...rest } = patch.settings;
+      const { membership, mode, googleTags, metaPixel, idVerification, reachStyle, ...rest } = patch.settings;
       if (googleTags) site.settings.googleTags = validateGoogleTags(googleTags, site.settings.googleTags);
+      if (metaPixel) site.settings.metaPixel = validateMetaPixel(metaPixel, site.settings.metaPixel);
+      if ('cookieNotice' in rest && rest.cookieNotice !== undefined && !['ask', 'paused', 'auto'].includes(rest.cookieNotice)) {
+        throw new RuleError('bad_cookie_notice', 'Choose ask, paused or auto for the cookie popup.');
+      }
       if (reachStyle) site.settings.reachStyle = validateReachSettings(reachStyle, site.settings.reachStyle);
       if (idVerification) site.settings.idVerification = validateIdSettings(idVerification, site.settings.idVerification);
       if (mode && mode !== site.settings.mode && admin.role !== 'platform') {
@@ -5382,6 +5801,7 @@ export class Platform {
       const names = new Map((await repo.getMembers(mods.map((m) => m.memberId))).map((m) => [m.id, m.displayName]));
       out.push({
         ...g,
+        ...this.groupLogoUrl(site, g),
         members: rows.filter((r) => r.status === 'approved').length,
         pending: rows.filter((r) => r.status === 'pending').length,
         moderators: mods.map((m) => ({ memberId: m.memberId, displayName: names.get(m.memberId) ?? '(gone)', role: m.role, quietDays: this.modQuietDays(m) }))
@@ -5405,7 +5825,7 @@ export class Platform {
     if (all.some((g) => g.slug === slug && g.id !== prev?.id)) throw new RuleError('slug_taken', 'Another group already uses that web address.');
     const city = str(input.city, 80);
     const country = str(input.country, 2).toUpperCase();
-    if (!city || !/^[A-Z]{2}$/.test(country)) throw new RuleError('no_place', 'Add the main city and the two-letter country code.');
+    if (!city || !/^[A-Z]{2}$/.test(country)) throw new RuleError('no_place', 'Add the main city and pick the country.');
     const website = str(input.website, 300);
     if (website && !/^https:\/\/[^\s]+$/i.test(website)) throw new RuleError('bad_link', 'The website must start with https://');
     const questions = (Array.isArray(input.questions) ? input.questions : []).map((q) => str(q, 200)).filter(Boolean).slice(0, 3);
@@ -5418,10 +5838,56 @@ export class Platform {
       ...(website ? { website } : {}),
       questions, publicPage: input.publicPage !== false, status: input.status === 'hidden' ? 'hidden' : 'active',
       ...(() => { const c = input.color !== undefined ? input.color : prev?.color; return c && GROUP_COLORS.some((x) => x.value === c) ? { color: c } : {}; })(),
+      ...(prev?.logoKey ? { logoKey: prev.logoKey, ...(prev.logoAspect ? { logoAspect: prev.logoAspect } : {}) } : {}), // the logo has its own upload
       createdAt: prev?.createdAt ?? now, updatedAt: now,
     };
     await repo.saveGroup(g);
     await this.audit(admin, prev ? 'group.save' : 'group.create', site.id, g.id, g.name);
+    this.changed();
+    return this.adminGroups(admin, siteId);
+  }
+
+  /** Owner Admin and Platform Admin: upload (or remove, with null) the site's logo, app icon or favicon.
+   *  The file is already a trimmed PNG (the API's makeLogo). Every icon size is made from it on request. */
+  async adminSetBrand(admin: AdminUser, siteId: string, kind: BrandKind, file: { data: Uint8Array; contentType: string; width?: number; height?: number } | null): Promise<Site> {
+    const site = await this.adminSite(admin, siteId);
+    if (!BRAND_KINDS.includes(kind)) throw new RuleError('bad_kind', 'Unknown image type.');
+    if (file && !this.deps.photos) throw new RuleError('no_storage', 'Logos can be uploaded on the live site.', 400);
+    const brand: SiteBrand = { ...(site.theme.brand ?? { v: 0 }) };
+    const field = kind === 'logo' ? 'logoKey' : kind === 'icon' ? 'iconKey' : 'faviconKey';
+    const old = brand[field];
+    if (file) {
+      if (kind !== 'logo' && file.width && file.height && Math.max(file.width, file.height) / Math.min(file.width, file.height) > 1.6) {
+        throw new RuleError('not_square', 'Icons are square. This image is much wider than it is tall: use only the symbol part of the logo, not the whole wordmark.');
+      }
+      const key = `brand/${kind}-${randomId('').replace(/[^A-Za-z0-9_-]/g, '')}`;
+      await this.deps.photos!.put(site, key, file.data, file.contentType);
+      brand[field] = key;
+      if (kind === 'logo') {
+        if (file.width && file.height) brand.logoAspect = Math.round((file.width / file.height) * 1000) / 1000;
+        else delete brand.logoAspect;
+      }
+    } else {
+      delete brand[field];
+      if (kind === 'logo') delete brand.logoAspect;
+    }
+    brand.v = (brand.v ?? 0) + 1;
+    site.theme = { ...site.theme, brand };
+    await this.deps.control.saveSite(site);
+    if (old && old !== brand[field]) await this.deps.photos?.delete(site, old).catch(() => {});
+    await this.audit(admin, file ? `site.brand_${kind}` : `site.brand_${kind}_remove`, site.id);
+    this.changed();
+    return site;
+  }
+
+  /** Owner Admin and Platform Admin: the same logo upload organizers have. */
+  async adminSetGroupLogo(admin: AdminUser, siteId: string, id: string, file: { data: Uint8Array; contentType: string; width?: number; height?: number } | null): Promise<AdminGroupRow[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const g = await repo.getGroup(id);
+    if (!g) throw new RuleError('not_found', 'Group not found.', 404);
+    await this.storeGroupLogo(site, repo, g, file, true);
+    await this.audit(admin, file ? 'group.logo' : 'group.logo_remove', site.id, g.id, g.name);
     this.changed();
     return this.adminGroups(admin, siteId);
   }
@@ -5445,10 +5911,12 @@ export class Platform {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     const rows = await repo.listGroupMembers(groupId);
-    const names = new Map((await repo.getMembers(rows.map((r) => r.memberId))).map((m) => [m.id, m.displayName]));
+    const people = await repo.getMembers(rows.map((r) => r.memberId));
+    const names = new Map(people.map((m) => [m.id, m.displayName]));
+    const hidden = new Set(people.filter((m) => hiddenFromGroups(site, m)).map((m) => m.id));
     const order: Record<GroupRole, number> = { owner: 0, moderator: 1, member: 2 };
     return rows.filter((r) => names.has(r.memberId))
-      .map((r) => ({ memberId: r.memberId, displayName: names.get(r.memberId)!, role: r.role, status: r.status, since: r.decidedAt ?? r.at }))
+      .map((r) => ({ memberId: r.memberId, displayName: names.get(r.memberId)!, role: r.role, status: r.status, since: r.decidedAt ?? r.at, ...(hidden.has(r.memberId) ? { hiddenFromGroups: true } : {}) }))
       .sort((a, b) => order[a.role] - order[b.role] || a.status.localeCompare(b.status) || a.displayName.localeCompare(b.displayName));
   }
 

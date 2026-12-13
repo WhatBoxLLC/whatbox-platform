@@ -1354,7 +1354,7 @@ export interface ModerationView extends ModerationItem {
   /** Profile items: the member's whole About me as it is now (the summary is cut at 280 characters). */
   profileText?: string;
   /** Profile items: where the contact check finds contact details in profileText today. */
-  contactMatches?: { start: number; end: number; kind: 'email' | 'url' | 'phone' | 'handle' }[];
+  contactMatches?: { start: number; end: number; kind: 'email' | 'url' | 'phone' | 'handle'; scattered?: boolean }[];
   /** Risk items: today's hints for the member (they can change after the item was raised). */
   flags?: RiskFlag[];
   /** Every item: how risky it is (moderation-level.ts), for sorting the queue. */

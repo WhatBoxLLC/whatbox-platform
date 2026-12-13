@@ -63,7 +63,7 @@ export function contactInPhotoText(text: string): PhotoTextMatch[] {
     if (!seen.has(k)) { seen.add(k); out.push({ kind, text: s.trim().replace(/\s+/g, ' ') }); }
   };
   for (const t of [text, joined, fixed]) {
-    for (const m of findContactInfo(t)) add(m.kind, t.slice(m.start, m.end));
+    for (const m of findContactInfo(t, { hidden: false })) add(m.kind, t.slice(m.start, m.end));
   }
   for (const p of partialPhones(fixed)) add('phone', p);
   if (!out.some((m) => m.kind === 'phone') && INVITE_RE.test(fixed)) {

@@ -192,6 +192,8 @@ export interface AdminApi {
   memberIdCheck(siteId: string, memberId: string, action: 'allow_retry' | 'revoke' | 'restore'): Promise<{ ok: boolean }>;
   /** Members can't change their display name or birth year once set; admins can. */
   updateMemberBasics(siteId: string, memberId: string, patch: { displayName?: string; birthYear?: number }): Promise<{ ok: boolean }>;
+  /** Fix About me from the member's profile: remove only the contact details, or save corrected text. */
+  updateMemberAbout(siteId: string, memberId: string, change: { redact: true } | { text: string }): Promise<{ ok: boolean; about: string; closed: number }>;
   pages(siteId: string): Promise<ContentPage[]>;
   savePage(siteId: string, page: ContentPage): Promise<ContentPage[]>;
   deletePage(siteId: string, slug: string): Promise<ContentPage[]>;
@@ -394,6 +396,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     setMemberWatch: (s, m, w) => wrap(async () => platform.adminSetWatch(await admin(), s, m, w)),
     memberIdCheck: (s, m, a) => wrap(async () => platform.adminIdCheckAction(await admin(), s, m, a)),
     updateMemberBasics: (s, m, p) => wrap(async () => platform.adminUpdateMemberBasics(await admin(), s, m, p)),
+    updateMemberAbout: (s, m, c) => wrap(async () => platform.adminUpdateMemberAbout(await admin(), s, m, c)),
     audit: (siteId) => wrap(async () => platform.adminAudit(await admin(), siteId)),
     platform: (month) => wrap(async () => platform.platformOverview(await admin(), month)),
     createSite: (input) => wrap(async () => platform.platformCreateSite(await admin(), input)),

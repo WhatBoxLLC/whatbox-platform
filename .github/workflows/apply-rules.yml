@@ -25,6 +25,9 @@ name: Apply moderation rules
 # Task block-countries (Dec 2026, AfterH and DateALittle): adds all of Africa except South Africa, and China, to the site's
 #   high-risk country list (new sign-ins from there are suspended), then suspends members already here who signed in from
 #   there or whose profile says so. VPN users and possible travelers go to the queue instead.
+# Task contact-text (Dec 2026): About me read with the hidden-contact checks (a phone number's digits scattered one by one
+#   through the text, emails broken up or spelled out). Members caught only by these new checks go to the review queue as
+#   "contact info in profile"; nothing is changed or suspended. Reports counts and display names.
 # Task profile-gaps (Dec 2026): counts only, changes nothing in either mode. Members who'd be stopped on the "Quick update"
 #   screen at their next sign-in (About me under 25 characters, missing gender/birth year/location, required questions), by reason.
 # dry-run changes nothing and reports what would happen (counts only). Uses the import job's container.
@@ -44,7 +47,7 @@ on:
       task:
         description: Which clean-up
         type: choice
-        options: [rules, score-photos, niche, check-content, member-dates, recheck-flags, inactive-members, tall-members, block-countries, profile-gaps]
+        options: [rules, score-photos, niche, check-content, member-dates, recheck-flags, inactive-members, tall-members, block-countries, profile-gaps, contact-text]
         default: rules
       mode:
         description: What to do
@@ -133,6 +136,8 @@ jobs:
             [ -n "$TALL_KEEP" ] && args+=(--keep "$TALL_KEEP")
           elif [ "$TASK" = block-countries ]; then
             args=(block-countries --site "$SITE" --lists "$COUNTRY_LISTS" --report-blob "$report")
+          elif [ "$TASK" = contact-text ]; then
+            args=(contact-text --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = profile-gaps ]; then
             args=(profile-gaps --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = member-dates ]; then

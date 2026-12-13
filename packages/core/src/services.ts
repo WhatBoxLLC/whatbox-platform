@@ -38,6 +38,7 @@ import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
   ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals,
 } from './rules';
+import { findHiddenContact } from './hidden-contact';
 import type {
   AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminLikeRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
@@ -4268,6 +4269,47 @@ export class Platform {
     return { site: site.slug, activeMembers: active, wouldBeStopped: stopped, byReason, stoppedImported: imported, stoppedSeenLast90Days: recent, signUpNotFinished: unfinished };
   }
 
+  /**
+   * Clean-up task contact-text (Dec 2026): About me read with the hidden-contact checks (digits scattered through the
+   * text, broken-up email addresses). Active members caught only by those new checks go to the queue as
+   * "contact info in profile" (flag for review, nothing is changed or suspended). Dry run counts only.
+   * Names are display names, which members see on the site anyway, so admins can find them.
+   */
+  async checkContactTextOnSite(site: Site, opts: { dryRun: boolean }): Promise<{ site: string; dryRun: boolean; activeChecked: number; foundNow: number; newlyFound: number; alreadyQueued: number; queued: number; byKind: Record<string, number>; names: string[] }> {
+    const repo = await this.repo(site);
+    const byKind: Record<string, number> = {};
+    const names: string[] = [];
+    let checked = 0, foundNow = 0, newly = 0, already = 0, queued = 0;
+    const waiting = new Set((await repo.listModeration('pending', { kind: 'profile', limit: 100_000 }))
+      .filter((i) => i.reasons.includes('contact info in profile')).map((i) => i.memberId));
+    for (let offset = 0; ; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset);
+      for (const m of rows) {
+        if (m.status !== 'active' || !m.about?.trim()) continue;
+        checked++;
+        const now = findContactInfo(m.about);
+        if (!now.length) continue;
+        foundNow++;
+        if (findContactInfo(m.about, { hidden: false }).length) continue; // the old check already saw this one
+        newly++;
+        const kinds = new Set(findHiddenContact(m.about).map((h) => h.scattered ? 'phone, scattered digits' : h.kind === 'email' ? 'email, broken up or spelled out' : 'phone, digits and number words'));
+        for (const k of kinds) byKind[k] = (byKind[k] ?? 0) + 1;
+        if (names.length < 50) names.push(m.displayName || '(no name)');
+        if (waiting.has(m.id)) { already++; continue; }
+        if (!opts.dryRun) {
+          await repo.saveModeration({
+            id: randomId('mod_'), kind: 'profile', refId: m.id, memberId: m.id,
+            summary: m.about.slice(0, 280), reasons: ['contact info in profile'], status: 'pending', createdAt: this.iso(),
+          });
+        }
+        queued++;
+      }
+      if (rows.length < 500) break;
+    }
+    if (!opts.dryRun && queued) this.changed();
+    return { site: site.slug, dryRun: opts.dryRun, activeChecked: checked, foundNow, newlyFound: newly, alreadyQueued: already, queued, byKind, names };
+  }
+
   async fixImportedJoinDates(site: Site, opts: { dryRun: boolean }): Promise<{ site: string; dryRun: boolean; members: Record<string, number>; joinYears: Record<string, number> }> {
     const repo = await this.repo(site);
     const members: Record<string, number> = {}, joinYears: Record<string, number> = {};
@@ -5495,6 +5537,43 @@ export class Platform {
       this.changed();
     }
     return { ok: true };
+  }
+
+  /**
+   * Admin: fix About me from the member's profile, without a queue item. 'redact' removes only the contact details
+   * (scattered digits are just dropped); 'edit' saves the admin's text. Open "contact info" queue items for this
+   * member are closed once the new text is clean.
+   */
+  async adminUpdateMemberAbout(admin: AdminUser, siteId: string, memberId: string, change: { redact: true } | { text: string }): Promise<{ ok: boolean; about: string; closed: number }> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const m = await repo.getMember(memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    let about: string;
+    if ('redact' in change && change.redact) {
+      if (!findContactInfo(m.about).length) throw new RuleError('no_contact', 'No contact info found in About me.');
+      about = redactContactInfo(m.about);
+    } else {
+      const text = (change as { text?: unknown }).text;
+      if (typeof text !== 'string') throw new RuleError('bad_text', 'Send the corrected text.');
+      about = text.trim();
+      const max = Math.max(ABOUT_MAX, m.about.length);
+      if (about.length > max) throw new RuleError('about_long', `Keep it under ${max} characters.`);
+    }
+    let closed = 0;
+    if (about !== m.about) {
+      await repo.saveMember({ ...m, about });
+      if (!findContactInfo(about).length) {
+        const open = (await repo.listModeration('pending', { kind: 'profile', limit: 100_000 })).filter((i) => i.memberId === m.id && i.kind === 'profile' && i.reasons.includes('contact info in profile'));
+        for (const i of open) {
+          await repo.saveModeration({ ...i, status: 'approved', decidedAt: this.iso(), decidedBy: `${admin.email} (About me fixed on profile)` });
+          closed++;
+        }
+      }
+      await this.audit(admin, 'redact' in change ? 'member.about.redact' : 'member.about.edit', site.id, m.id, closed ? `${closed} queue item(s) closed` : undefined);
+      this.changed();
+    }
+    return { ok: true, about, closed };
   }
 
   // Comp a member onto a tier (support, testing, or a promo).

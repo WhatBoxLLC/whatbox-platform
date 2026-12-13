@@ -102,9 +102,9 @@ export default function EventScreen() {
             <Card style={{ gap: 12 }}>
               <H size={18} level={2}>{e.past ? 'This event has passed' : 'Are you going?'}</H>
               {open ? (
-                <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                <View style={{ gap: 8 }}>
                   {([['going', "I'm going"], ['interested', 'Interested'], ['cant', "Can't go"]] as const).map(([v, label]) => (
-                    <Btn key={v} flex label={e.myRsvp === v ? `${label} ✓` : label} kind={e.myRsvp === v ? 'primary' : 'secondary'} busy={busy} onPress={() => { setCal(false); set(e.myRsvp === v ? null : v); }} />
+                    <Btn key={v} label={e.myRsvp === v ? `${label} ✓` : label} kind={e.myRsvp === v ? 'primary' : 'secondary'} busy={busy} onPress={() => { setCal(false); set(e.myRsvp === v ? null : v); }} />
                   ))}
                 </View>
               ) : null}

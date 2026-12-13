@@ -271,6 +271,8 @@ export interface SiteRepo {
 export interface Notifier {
   // Sends a verification code. Dev/preview implementations just record it.
   sendCode(args: { site: Site; channel: 'email' | 'phone'; target: string; code: string }): Promise<void>;
+  /** Whether text-message codes can go out for this site (an SMS number is set). Missing means yes (dev and preview). */
+  canText?(site: Site): boolean;
   sendAdminCode?(args: { email: string; code: string }): Promise<void>;
   /** "A password was added to your account": sent whenever sign-in options change. */
   sendSecurityNotice?(args: { site: Site; email: string; change: SecurityChange }): Promise<void>;

@@ -276,7 +276,7 @@ export class Platform {
       ...(idSettings(site).enabled ? { idVerification: { browseFilter: idSettings(site).browseFilter } } : {}),
       googleTags: publicGoogleTags(site),
       metaPixel: publicMetaPixel(site),
-      signIn: { password: true, passkeys: !!this.deps.passkeys },
+      signIn: { password: true, passkeys: !!this.deps.passkeys, phone: this.canText(site) },
       brand: publicBrand(site),
     };
   }
@@ -357,7 +357,13 @@ export class Platform {
 
   // ---------------- Verification and sessions ----------------
 
+  /** Text-message codes need an SMS number for the site. Until one is bought, the phone option stays hidden. */
+  private canText(site: Site): boolean {
+    return this.deps.notifier.canText ? this.deps.notifier.canText(site) : true;
+  }
+
   async startVerification(site: Site, channel: 'email' | 'phone', rawTarget: string, meta: { ip?: string } = {}) {
+    if (channel === 'phone' && !this.canText(site)) throw new RuleError('phone_unavailable', 'Text-message codes are not available yet. Please use your email address.');
     const target = normalizeTarget(channel, rawTarget);
     const repo = await this.repo(site);
     const crypto = this.crypto(site);

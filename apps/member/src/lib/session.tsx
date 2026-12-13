@@ -133,9 +133,10 @@ export function useSession(): SessionState {
   return v;
 }
 
-/** On the web, swap the build's generic favicon for this site's own icons. */
+/** On the web, swap the build's generic favicon for this site's own icons. The WhatBox admin address
+ * shows WhatBox's icons instead (set by the admin screen), never the default site's. */
 function showSiteIcons(s: PublicSite) {
-  if (typeof document === 'undefined') return;
+  if (typeof document === 'undefined' || ON_ADMIN_HOST) return;
   const v = s.brand?.v ?? 0;
   const set = (rel: string, file: string, sizes?: string) => {
     const href = brandFileUrl(s.slug, file, v);

@@ -6,6 +6,7 @@
 //   - On member site domains (app.afterh.com) /admin is a plain 404 once ADMIN_HOST is set, unless
 //     SITE_ADMIN=on. The deploy only sets ADMIN_HOST after that address has its certificate, so there is
 //     never a moment with no working admin.
+//   - The admin address shows WhatBox's own icons (public/whatbox), never the default site's.
 //   - The app's default Azure address (*.azurecontainerapps.io) and localhost keep /admin as a fallback.
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -42,8 +43,10 @@ createServer((req, res) => {
     res.writeHead(404, { ...headers, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' }).end(req.method === 'HEAD' ? undefined : NOT_FOUND);
     return;
   }
+  // Browsers fetch /favicon.ico on their own: the admin address gets WhatBox's, never a site's.
+  const path = onAdminHost && url.pathname === '/favicon.ico' ? '/whatbox/favicon.ico' : url.pathname;
   let safe;
-  try { safe = decodeURIComponent(url.pathname); } catch { res.writeHead(400).end(); return; }
+  try { safe = decodeURIComponent(path); } catch { res.writeHead(400).end(); return; }
   let p = resolve(join(root, safe));
   if (p !== root && !p.startsWith(root + sep)) { res.writeHead(404, HEADERS).end(); return; }
   let st = file(p);

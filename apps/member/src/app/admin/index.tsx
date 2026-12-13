@@ -11,7 +11,7 @@ import { router } from 'expo-router';
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Image, Modal, Platform, Pressable, ScrollView, type ScrollViewInstance, Text, TextInput, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { adminApi, IS_PREVIEW, ON_ADMIN_HOST } from '../../lib/backend';
+import { adminApi, IS_PREVIEW, ON_ADMIN_HOST, WHATBOX_ICONS } from '../../lib/backend';
 import { storage } from '../../lib/storage';
 import { usDate, usDateTime, usMonthYear } from '../../lib/dates';
 import { PlatformPanel, WhatBoxAiPanel } from '../../ui/PlatformPanel';
@@ -51,7 +51,28 @@ const TABS: { key: Tab; label: string; icon: IconName }[] = [
   { key: 'settings', label: 'Site settings', icon: 'settings' },
 ];
 
+/** The admin is WhatBox's, not any one site's: show WhatBox's browser icons while it's open, and put the
+ * site's back on the way out (only possible on the fallback addresses that also serve member pages). */
+function useWhatBoxIcons() {
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const undo: (() => void)[] = [];
+    const set = (rel: string, href: string, type?: string) => {
+      const els = Array.from(document.head.querySelectorAll<HTMLLinkElement>(`link[rel="${rel}"]`));
+      els.forEach((el) => el.remove());
+      const el = document.createElement('link');
+      el.rel = rel; el.href = href; if (type) el.type = type;
+      document.head.appendChild(el);
+      undo.push(() => { el.remove(); els.forEach((old) => document.head.appendChild(old)); });
+    };
+    set('icon', WHATBOX_ICONS.icon, 'image/png');
+    set('apple-touch-icon', WHATBOX_ICONS.appleTouch);
+    return () => undo.forEach((f) => f());
+  }, []);
+}
+
 export default function AdminScreen() {
+  useWhatBoxIcons();
   return (
     <ThemeOverrideProvider value={ADMIN_THEME}>
       <View style={{ flex: 1, backgroundColor: ADMIN_THEME.ground }}>
@@ -122,9 +143,9 @@ function WhatBoxMark() {
   const t = useTheme();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <View style={{ width: 28, height: 28, borderRadius: 7, backgroundColor: t.accent, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 15 }}>W</Text>
-      </View>
+      {Platform.OS === 'web'
+        ? <Image source={{ uri: WHATBOX_ICONS.mark }} style={{ width: 28, height: 28 }} accessibilityIgnoresInvertColors aria-hidden />
+        : <View style={{ width: 28, height: 28, borderRadius: 7, backgroundColor: t.accent }} />}
       <Text style={{ fontFamily: fonts(t).heading, fontWeight: '700', fontSize: 17, color: t.ink }}>WhatBox</Text>
     </View>
   );

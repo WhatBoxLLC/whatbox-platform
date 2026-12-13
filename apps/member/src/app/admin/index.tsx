@@ -754,7 +754,7 @@ function TeachTab({ api, siteId }: { api: AdminApi; siteId: string }) {
 }
 
 const DELETED_BADGE: Record<NonNullable<AdminMemberRow['deletedReason']>, string> = {
-  member: 'Deleted by member', admin: 'Deleted by admin', bounced: 'Removed: email bounced', inactive: "Removed: didn't come back", off_niche: 'Removed: outside the site niche', country: 'Removed: signs in from a blocked country',
+  member: 'Deleted by member', admin: 'Deleted by admin', bounced: 'Removed: email bounced', inactive: "Removed: didn't come back", off_niche: 'Removed: outside the site niche', country: 'Removed: signs in from a blocked country', no_about: 'Removed: no About me',
 };
 
 /** "3 days ago" for recent dates; old-site join dates read better as a month and year. */

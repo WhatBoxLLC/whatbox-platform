@@ -19,9 +19,9 @@ import { profileCompletion, requiredGaps } from './completion';
 import { reachSettings, reachStats, reachStyleOf, reachStyleView, REACH_WINDOW_DAYS, validateReachSettings, type ReachStats } from './reach-style';
 import { idCheckView, idRef, idSettings, idTriesLeft, isIdVerified, parseIdRef, type IdCheck, type IdResult, type IdVerifier, type IdVerificationSettings } from './id-check';
 import {
-  buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, publicMetaPixel, cookieNoticeOf, validateMetaPixel, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
+  buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, publicMetaPixel, anonymousSignupEvent, cookieNoticeOf, validateMetaPixel, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
 } from './analytics';
-import type { AiAdmin, ControlRepo, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoCheck, PhotoChecker, PhotoStore, SecurityChange, TextChecker, SignInMethod, SiteProvisioner, SiteRepo, Translator } from './repo';
+import type { AiAdmin, ControlRepo, ConversionSender, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoCheck, PhotoChecker, PhotoStore, SecurityChange, TextChecker, SignInMethod, SiteProvisioner, SiteRepo, Translator } from './repo';
 import { checkLanguages, languageName, type LanguageDetector, memberLanguages, normalizeLanguage, offerTranslation, simpleDetector } from './language';
 import type { TranslateRef, Translation } from './types';
 import {
@@ -56,6 +56,7 @@ export interface PlatformDeps {
   notifier: Notifier;
   photos?: PhotoStore; // absent in the preview, which keeps data URIs
   textChecker?: TextChecker; // WhatBox AI gawker/fetish text check (niche sites); absent where not configured
+  conversions?: ConversionSender; // Meta Conversions API (sign-up counts with no personal details); absent where no token is set
   translator?: Translator; // "See translation" (Azure AI Translator); absent where not set up, which hides the links
   languageDetector?: LanguageDetector; // which language a text is in; the small built-in one when absent
   photoChecker?: PhotoChecker; // WhatBox AI; absent where not configured (then photos are reviewed by people only)
@@ -276,7 +277,7 @@ export class Platform {
       hideOptions: hideOptionsOn(site),
       ...(idSettings(site).enabled ? { idVerification: { browseFilter: idSettings(site).browseFilter } } : {}),
       googleTags: publicGoogleTags(site),
-      metaPixel: publicMetaPixel(site),
+      metaPixel: this.publicPixel(site),
       ...(cookieNoticeOf(site) === 'auto' ? { cookieConsent: 'auto' as const } : {}),
       signIn: { password: true, passkeys: !!this.deps.passkeys, phone: this.canText(site) },
       brand: publicBrand(site),
@@ -1099,6 +1100,7 @@ export class Platform {
 
   async updateProfile(ctx: MemberCtx, patch: ProfilePatch): Promise<MyProfile> {
     const m = ctx.me;
+    const wasComplete = m.profileComplete;
     const year = this.now().getUTCFullYear();
     // Display name and birth year are set once (sign-up, or first sign-in for imported members). After that only an
     // admin can change them, so nobody can reinvent themselves to dodge reports or blocks. Re-sending the same value is fine.
@@ -1195,6 +1197,8 @@ export class Platform {
     await ctx.repo.saveMember(m);
     if (nicheCheck && m.profileComplete) await this.nicheCheckMember(ctx.site, ctx.repo, m, { ai: patch.about !== undefined });
     if (m.profileComplete && (patch.about !== undefined || patch.displayName !== undefined)) await this.taughtCheckMember(ctx.site, ctx.repo, m);
+    // A new member just finished sign-up (imported members coming back don't count).
+    if (!wasComplete && m.profileComplete && !m.imported) this.countSignupOnServer(ctx.site);
     this.changed();
     return this.myProfile(ctx);
   }
@@ -5636,6 +5640,46 @@ export class Platform {
     return { ok: true };
   }
 
+  // ---------------- Meta Conversions API (server-side sign-up counts) ----------------
+
+  /** Sign-ups go to Meta from the server: the owner turned it on and the site's access token is set. */
+  serverSignupsOn(site: Site): boolean {
+    const m = site.settings.metaPixel;
+    return !!(m?.enabled && m.pixelId && m.serverSignups && this.deps.conversions?.ready(site.id));
+  }
+
+  private publicPixel(site: Site) {
+    const px = publicMetaPixel(site);
+    return px && this.serverSignupsOn(site) ? { ...px, serverSignups: true } : px;
+  }
+
+  /** One anonymous CompleteRegistration, whatever the visitor's cookie choice. Never holds up or breaks sign-up. */
+  private countSignupOnServer(site: Site) {
+    if (!this.serverSignupsOn(site)) return;
+    const ev = anonymousSignupEvent(this.now(), () => randomId());
+    this.deps.conversions!.send(site.id, site.settings.metaPixel!.pixelId!, [ev])
+      .catch((e) => console.warn(`meta sign-up count for ${site.slug} failed: ${(e as Error).message}`));
+  }
+
+  /** Owner Admin: is the access token set, and (with a code from Events Manager → Test events) send a test sign-up. */
+  async adminMetaServer(admin: AdminUser, siteId: string, testCode?: string): Promise<{ tokenSet: boolean; on: boolean; sent?: number }> {
+    const site = await this.adminSite(admin, siteId);
+    const tokenSet = !!this.deps.conversions?.ready(site.id);
+    const out = { tokenSet, on: this.serverSignupsOn(site) };
+    const code = testCode?.trim();
+    if (!code) return out;
+    if (!/^[A-Za-z0-9_-]{3,40}$/.test(code)) throw new RuleError('bad_test_code', 'The test code looks like TEST12345 (Events Manager → Test events).');
+    const px = site.settings.metaPixel?.pixelId;
+    if (!px) throw new RuleError('no_pixel', 'Add the Meta Pixel ID first.');
+    if (!tokenSet) throw new RuleError('no_token', 'The access token for this site isn\'t set yet.');
+    try {
+      const r = await this.deps.conversions!.send(site.id, px, [anonymousSignupEvent(this.now(), () => randomId())], code);
+      return { ...out, sent: r.received };
+    } catch (e) {
+      throw new RuleError('meta_error', `Meta didn't accept the test: ${(e as Error).message}`, 502);
+    }
+  }
+
   async adminUpdateSite(
     admin: AdminUser,
     siteId: string,
@@ -5664,6 +5708,7 @@ export class Platform {
       if ('cookieNotice' in rest && rest.cookieNotice !== undefined && !['ask', 'paused', 'auto'].includes(rest.cookieNotice)) {
         throw new RuleError('bad_cookie_notice', 'Choose ask, paused or auto for the cookie popup.');
       }
+      if (rest.cookieNotice !== undefined) rest.cookieNoticeSetAt = this.iso();
       if (reachStyle) site.settings.reachStyle = validateReachSettings(reachStyle, site.settings.reachStyle);
       if (idVerification) site.settings.idVerification = validateIdSettings(idVerification, site.settings.idVerification);
       if (mode && mode !== site.settings.mode && admin.role !== 'platform') {

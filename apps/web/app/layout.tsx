@@ -92,6 +92,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             </nav>
           </div>
         </header>
+        {/* Page counts, and the cookie choice: in the page flow under the header, so it never covers Join or Sign in. */}
+        <Measure api={(process.env.PUBLIC_API_URL ?? process.env.API_URL ?? 'http://localhost:4000').replace(/\/$/, '')} site={site.slug} tags={site.googleTags} pixel={site.metaPixel} consent={site.cookieConsent} />
         <main id="main" tabIndex={-1}>{children}</main>
         <footer className="footer">
           <div className="wrap">
@@ -119,7 +121,6 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             <small>© {new Date().getFullYear()} WhatBox, LLC</small>
           </div>
         </footer>
-        <Measure api={(process.env.PUBLIC_API_URL ?? process.env.API_URL ?? 'http://localhost:4000').replace(/\/$/, '')} site={site.slug} tags={site.googleTags} pixel={site.metaPixel} consent={site.cookieConsent} />
       </body>
     </html>
   );

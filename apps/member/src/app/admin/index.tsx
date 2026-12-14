@@ -322,7 +322,7 @@ function Overview({ stats, site }: { stats: SiteStats | null; site: Site; go: (t
         <Txt sub size={15}>Paywall: {ms.paywallEnabled ? `on, with ${TIERS.map((x) => ms.tiers[x].label).join(', ')} levels` : 'off, so every member has full access'}.</Txt>
         <Txt sub size={15}>Public teasers: {site.settings.mode === 'sensitive' ? 'never (sensitive site)' : site.settings.publicTeasers ? 'members can opt in' : 'off'}.</Txt>
         <Txt sub size={15}>Google tags: {site.settings.googleTags?.enabled ? COOKIE_STATUS[cookieNoticeOf(site)] : 'off'}.</Txt>
-        <Txt sub size={15}>Meta Pixel: {site.settings.metaPixel?.enabled ? COOKIE_STATUS[cookieNoticeOf(site)] : 'off'}.</Txt>
+        <Txt sub size={15}>Meta Pixel: {site.settings.metaPixel?.enabled ? COOKIE_STATUS[cookieNoticeOf(site)] + (site.settings.metaPixel.serverSignups ? '; sign-ups counted from the server with no personal details' : '') : 'off'}.</Txt>
       </Card>
     </View>
   );
@@ -2340,7 +2340,7 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
       <ReachStyleSection site={site} save={save} />
       <CookieNoticeSection site={site} save={save} />
       <GoogleTagsSection site={site} save={save} />
-      <MetaPixelSection site={site} save={save} />
+      <MetaPixelSection api={api} site={site} save={save} />
       {section('Site mode', (
         <ChipPicker options={['standard', 'sensitive', 'adult']} value={site.settings.mode} onChange={(v: any) => save({ settings: { mode: v } })} />
       ), role === 'platform' ? 'Only WhatBox can change this. Adult sites need an adult-friendly processor such as CCBill.' : 'Set by WhatBox. Ask your WhatBox contact to change it.')}
@@ -2440,7 +2440,7 @@ function GoogleTagsSection({ site, save }: { site: Site; save: (p: Parameters<Ad
   );
 }
 
-function MetaPixelSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
+function MetaPixelSection({ api, site, save }: { api: AdminApi; site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
   const m = site.settings.metaPixel;
   const [form, setForm] = useState({ enabled: !!m?.enabled, pixelId: m?.pixelId ?? '' });
   const mode = site.settings.mode;
@@ -2464,7 +2464,52 @@ function MetaPixelSection({ site, save }: { site: Site; save: (p: Parameters<Adm
       </View>
       <Toggle label="Load the Meta Pixel on the public pages" hint={form.enabled ? 'On. Visitors see a cookie choice first.' : 'Off. Nothing from Meta loads.'} value={form.enabled} onChange={(v) => setForm({ ...form, enabled: v })} />
       <SaveBar dirty={dirty} values={form} onSave={() => save({ settings: { metaPixel: form } })} />
+      {m?.enabled && m.pixelId ? <MetaServerSignups api={api} site={site} save={save} /> : null}
     </Card>
+  );
+}
+
+/** Sign-ups sent to Meta from WhatBox's server, with nothing that identifies anyone (Conversions API). */
+function MetaServerSignups({ api, site, save }: { api: AdminApi; site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
+  const on = !!site.settings.metaPixel?.serverSignups;
+  const [status, setStatus] = useState<{ tokenSet: boolean; on: boolean } | null>(null);
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.metaServer(site.id).then((r) => { if (live) setStatus(r); }).catch(() => { if (live) setStatus(null); });
+    return () => { live = false; };
+  }, [api, site.id, on]);
+  const test = async () => {
+    setBusy(true); setResult(null);
+    try {
+      const r = await api.metaServer(site.id, code.trim());
+      setResult({ ok: true, text: `Sent. Meta received ${r.sent ?? 0} test sign-up. It shows under Events Manager → Test events within a minute.` });
+    } catch (e) {
+      setResult({ ok: false, text: e instanceof ApiError ? e.message : 'The test could not be sent.' });
+    } finally { setBusy(false); }
+  };
+  return (
+    <View style={{ gap: 10, borderTopWidth: 1, borderTopColor: '#E3E6E8', paddingTop: 14, marginTop: 4 }}>
+      <H size={16} level={3}>Count sign-ups privately from the server</H>
+      <Txt sub size={14}>WhatBox's server tells Meta each time someone finishes signing up, whatever they chose in the cookie popup. Nothing that points to a person is sent: no email, phone, name, IP address, browser details or member ID. Meta can count sign-ups but can't tie one to anyone. With this on, the member app loads no Pixel at all.</Txt>
+      <Toggle label="Send sign-ups from the server" hint={on ? 'On.' : 'Off. Sign-ups are counted in the browser, only for visitors who accepted cookies.'} value={on} onChange={(v) => save({ settings: { metaPixel: { ...site.settings.metaPixel!, serverSignups: v } } })} />
+      {status === null ? null : status.tokenSet ? (
+        <Txt sub size={13}>{status.on ? 'Access token is set. Sign-ups are being sent.' : 'Access token is set.'}</Txt>
+      ) : (
+        <Notice tone="warn" title="Access token needed">
+          <Txt size={14} color="#4A3410">Nothing is sent until WhatBox adds this site's Conversions API access token (Events Manager → your Pixel → Settings → Generate access token). The token is kept in Azure Key Vault, never in these settings.</Txt>
+        </Notice>
+      )}
+      {status?.tokenSet ? (
+        <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <View style={{ flex: 1, minWidth: 200 }}><Field label="Test event code" value={code} onChangeText={setCode} placeholder="TEST12345" autoCapitalize="characters" hint="Events Manager → Test events" /></View>
+          <Btn label="Send a test sign-up" kind="secondary" busy={busy} disabled={!code.trim()} onPress={test} />
+        </View>
+      ) : null}
+      {result ? <Txt size={13} color={result.ok ? '#1E6B45' : '#A3261B'}>{result.text}</Txt> : null}
+    </View>
   );
 }
 

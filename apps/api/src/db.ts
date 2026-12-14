@@ -15,6 +15,7 @@ import { createPasskeys } from './passkeys';
 import { Argon2Hasher } from './passwords';
 import { createAiClients } from './ai-client';
 import { createTranslation } from './translate';
+import { createConversions } from './meta-capi';
 
 export { pool, closePools } from './db-pool';
 
@@ -63,6 +64,7 @@ export function createPlatform(opts: { ipIntel?: boolean } = {}) {
     photos,
     ...createAiClients(),
     ...createTranslation(),
+    ...createConversions(),
     idTokens: createIdTokenVerifier(),
     passwords: new Argon2Hasher(),
     passkeys: createPasskeys(),

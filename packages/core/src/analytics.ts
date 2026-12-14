@@ -1,6 +1,7 @@
 // Admin dashboard helpers: cleaning up page views before they are counted, and turning one site's
 // raw daily counts into chart series and period totals. Pure functions, shared by the API and the preview.
 import { RuleError } from './rules';
+import type { ConversionSender, MetaServerEvent } from './repo';
 import type { CookieNotice, DayCount, GoogleTags, MetaPixel, KpiDay, KpiMetric, NetworkDashboard, Site, SiteDashboard, SiteKpiRaw } from './types';
 
 /** 1 = Today. */
@@ -115,6 +116,7 @@ export function validateMetaPixel(input: Partial<MetaPixel> | undefined, current
   if (t.pixelId && !/^\d{10,20}$/.test(t.pixelId)) throw new RuleError('bad_pixel', 'The Meta Pixel ID is a long number, like 123456789012345.');
   if (t.enabled && !t.pixelId) throw new RuleError('no_pixel', 'Add the Meta Pixel ID first.');
   t.enabled = !!t.enabled;
+  if (t.serverSignups !== undefined) t.serverSignups = !!t.serverSignups;
   return t;
 }
 
@@ -133,6 +135,29 @@ export function publicMetaPixel(site: Site) {
   if (!m?.enabled || !m.pixelId) return undefined;
   return { pixelId: m.pixelId, restricted: pixelRestricted(site) };
 }
+
+/**
+ * One finished sign-up for the Meta Conversions API, with nothing that points to a person: no email, phone,
+ * name, IP address, browser details, Facebook cookie or member id. Meta needs at least one "customer
+ * information" field, so external_id is a fresh random value used once and kept nowhere: it can't be linked
+ * to the member, to another event or to anything else. action_source is "other" because a "website" event
+ * must carry the visitor's browser details. Meta can count these sign-ups but can't tie one to anyone.
+ */
+export function anonymousSignupEvent(at: Date, random: () => string): MetaServerEvent {
+  return {
+    event_name: 'CompleteRegistration',
+    event_time: Math.floor(at.getTime() / 1000),
+    event_id: random(),
+    action_source: 'other',
+    user_data: { external_id: random() },
+  };
+}
+
+/** The clickable preview: pretends every site has a token and Meta takes every event. Nothing is sent. */
+export const previewConversions: ConversionSender = {
+  ready: () => true,
+  async send(_site, _pixel, events) { return { received: events.length }; },
+};
 
 /** Cookie popup setting: ask (default), paused (no popup, trackers off) or auto (no popup, trackers on). */
 export function cookieNoticeOf(site: Site): CookieNotice {

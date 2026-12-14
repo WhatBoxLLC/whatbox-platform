@@ -43,10 +43,17 @@ import { createPhotoStore } from '../src/photos';
     // Meta Pixel IDs (Jeff, Dec 12 2026): one per launch site. Filled in once; admins' later changes stick.
     const pixel = ({ afterh: '1593550475271744', hfriends: '1174423988317467', datealittle: '2304545426783383' } as Record<string, string>)[doc.slug];
     if (pixel && !doc.settings.metaPixel) { doc.settings.metaPixel = { enabled: true, pixelId: pixel }; console.log(`${doc.slug}: Meta Pixel on`); }
-    // Cookie popup (Jeff, Dec 13 2026): hidden for now on WhatBox's own sites while he sorts out a click-through
-    // issue; Google tags and the Meta Pixel load without asking. Set once;
-    // turning it back on in Owner Admin (Site settings → Cookie popup) sticks.
-    if (doc.licensing?.owned && !doc.settings.cookieNotice) { doc.settings.cookieNotice = 'auto'; console.log(`${doc.slug}: cookie popup hidden, trackers load without asking`); }
+    // Cookie popup back (Jeff, Dec 14 2026): on Dec 13 a migration hid it on WhatBox's sites ("load without asking").
+    // Those sites ask again, unless an admin has picked a setting in Owner Admin since (cookieNoticeSetAt).
+    if (doc.licensing?.owned && doc.settings.cookieNotice === 'auto' && !doc.settings.cookieNoticeSetAt) {
+      doc.settings.cookieNotice = 'ask'; doc.settings.cookieNoticeSetAt = new Date().toISOString();
+      console.log(`${doc.slug}: cookie popup shown again`);
+    }
+    // Health-related sites (Jeff, Dec 14 2026): sign-ups counted from the server with nothing that identifies anyone.
+    // Set once; an admin's later on/off sticks. Sends nothing until the site's access token is in Key Vault.
+    if (['afterh', 'hfriends', 'datealittle'].includes(doc.slug) && doc.settings.metaPixel && doc.settings.metaPixel.serverSignups === undefined) {
+      doc.settings.metaPixel.serverSignups = true; console.log(`${doc.slug}: Meta sign-ups from the server on`);
+    }
     // Logo and icons the owner gave us (brand-seed/<slug>/), once, only while the site has never had any.
     const brand = await seedBrand(doc, photos);
     if (brand.length) console.log(`${doc.slug}: added ${brand.join(', ')}`);

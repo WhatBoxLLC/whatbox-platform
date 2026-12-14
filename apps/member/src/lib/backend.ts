@@ -2,7 +2,7 @@
 // Without it (the clickable preview), the same core services run in the browser on seeded
 // demo data, saved to this browser's storage.
 import {
-  createHttpAdminApi, createHttpMemberApi, createLocalAdminApi, createLocalMemberApi, createMemoryPlatform, previewTranslator,
+  createHttpAdminApi, createHttpMemberApi, createLocalAdminApi, createLocalMemberApi, createMemoryPlatform, previewConversions, previewTranslator,
   type AdminApi, type MemberApi, type MemoryPlatform, type MemoryPlatformSnapshot,
 } from '@whatbox/core';
 import { Platform } from 'react-native';
@@ -39,6 +39,7 @@ function local(): Promise<MemoryPlatform> {
         exposeDevCodes: true,
         demoAnalytics: true, // placeholder traffic and activity for the admin dashboard
         translator: previewTranslator, // shows where "See translation" puts the text
+        conversions: previewConversions, // Meta sign-up counts from the server: nothing is sent in the preview
         onChange: () => {
           if (saveTimer) clearTimeout(saveTimer);
           saveTimer = setTimeout(() => { storage.set(SNAP_KEY, JSON.stringify(mp.snapshot())); }, 250);

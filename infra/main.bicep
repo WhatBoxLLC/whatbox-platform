@@ -32,6 +32,9 @@ param paypalJson string = '{}'
 @description('ID check vendor credentials JSON (WhatBox\'s Didit and/or Stripe Identity accounts). Optional; {} means ID checks are unavailable.')
 @secure()
 param idVerifyJson string = '{}'
+@description('Meta Conversions API access tokens per site JSON, e.g. {"site_afterh":"EAA..."} or {"*":"EAA..."}. Optional; {} means sign-ups are not sent from the server.')
+@secure()
+param metaCapiJson string = '{}'
 @description('Per-site Apple / Google sign-in client IDs JSON. Optional.')
 @secure()
 param oauthClientsJson string = '{}'
@@ -270,6 +273,12 @@ resource idVerifySecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   properties: { value: idVerifyJson }
 }
 
+resource metaCapiSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
+  parent: kv
+  name: 'meta-capi-json'
+  properties: { value: metaCapiJson }
+}
+
 resource oauthSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   parent: kv
   name: 'oauth-clients-json'
@@ -358,6 +367,7 @@ var apiSecrets = [
   { name: 'paypal-json', keyVaultUrl: '${kvUri}secrets/paypal-json', identity: identity.id }
   { name: 'id-verify-json', keyVaultUrl: '${kvUri}secrets/id-verify-json', identity: identity.id }
   { name: 'oauth-clients-json', keyVaultUrl: '${kvUri}secrets/oauth-clients-json', identity: identity.id }
+  { name: 'meta-capi-json', keyVaultUrl: '${kvUri}secrets/meta-capi-json', identity: identity.id }
   { name: 'expo-access-token', keyVaultUrl: '${kvUri}secrets/expo-access-token', identity: identity.id }
   { name: 'mail-events-key', keyVaultUrl: '${kvUri}secrets/mail-events-key', identity: identity.id }
   { name: 'ai-platform-key', keyVaultUrl: '${kvUri}secrets/ai-platform-key', identity: identity.id }
@@ -384,6 +394,7 @@ var apiEnv = [
   { name: 'PAYPAL_JSON', secretRef: 'paypal-json' }
   { name: 'ID_VERIFY_JSON', secretRef: 'id-verify-json' }
   { name: 'OAUTH_CLIENTS_JSON', secretRef: 'oauth-clients-json' }
+  { name: 'META_CAPI_JSON', secretRef: 'meta-capi-json' }
   { name: 'PUSH', value: 'expo' }
   { name: 'EXPO_ACCESS_TOKEN', secretRef: 'expo-access-token' }
   // The member app's default Azure address, for testing before site domains point here.

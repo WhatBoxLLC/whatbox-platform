@@ -82,7 +82,7 @@ test('Owner Admin: token status, a test sign-up with Meta\'s test code, and the 
   const a = await owner(mp);
   await a.updateSite('site_afterh', { settings: { metaPixel: { enabled: true, pixelId: '1593550475271744' } } });
   assert.deepEqual(await a.metaServer('site_afterh'), { tokenSet: true, on: false });
-  await a.updateSite('site_afterh', { settings: { metaPixel: { serverSignups: true } } });
+  await a.updateSite('site_afterh', { settings: { metaPixel: { enabled: true, pixelId: '1593550475271744', serverSignups: true } } });
   // Saving the Pixel form (ID + on/off only) keeps the server setting.
   const s = await a.updateSite('site_afterh', { settings: { metaPixel: { enabled: true, pixelId: '1593550475271744' } } });
   assert.equal(s.settings.metaPixel!.serverSignups, true);

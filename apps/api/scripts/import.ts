@@ -14,6 +14,9 @@
 //   risk-check  one-time clean-up: queues members whose old-site sign-in countries don't fit the
 //     country on their profile ("Sign-in location" in Moderation). Changes nothing else.
 //     npm run import -w @whatbox/api -- risk-check --site afterh --bundle <dir> [--bundle <dir>] [--dry-run]
+//   fill-answers  one-time back-fill (Dec 15 2026): gives old-site members the Body type answer the first import
+//     left behind. Only fills empty answers, changes nothing else, and members who signed in since are included.
+//     npm run import -w @whatbox/api -- fill-answers --site hfriends --bundle <dir> [--dry-run]
 //   apply-rules  one-time clean-up with today's rules (Dec 2026): suspends active members who signed in
 //     from a high-risk country (or whose old-site records or profile country say so), and approves waiting
 //     photos that pass WhatBox AI (unchecked ones are checked now). No bundle needed. Try --dry-run first.
@@ -87,7 +90,7 @@ import { PgControlRepo, PgSiteRepo, siteDbName } from '../src/pg-repo';
 import { createPhotoStore } from '../src/photos';
 import { readBundle } from '../src/import/bundle';
 import { extractLegacy, LEGACY_SITES, type LegacySite } from '../src/import/legacy';
-import { loadBundles, removeImported, riskCheckImported } from '../src/import/load';
+import { fillAnswers, loadBundles, removeImported, riskCheckImported } from '../src/import/load';
 import { LocalIpIntel } from '../src/ipintel';
 import { extractSkadate } from '../src/import/skadate';
 
@@ -148,7 +151,7 @@ async function argsFromBlob(): Promise<string[]> {
   const blob = importsContainer().getBlockBlobClient('jobs/next.json');
   const task = JSON.parse((await blob.downloadToBuffer()).toString('utf8')) as { args: string[] };
   await blob.delete(); // single use
-  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'apply-rules', 'setup-groups', 'score-photos', 'niche-rules', 'check-content', 'member-dates', 'recheck-flags', 'inactive-members', 'tall-members', 'block-countries', 'profile-gaps', 'contact-text', 'no-about'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "apply-rules" | "setup-groups" | "score-photos" | "niche-rules" | "check-content" | "member-dates" | "recheck-flags" | "inactive-members" | "tall-members" | "block-countries" | "profile-gaps" | "contact-text" | "no-about", ...]}');
+  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'fill-answers', 'apply-rules', 'setup-groups', 'score-photos', 'niche-rules', 'check-content', 'member-dates', 'recheck-flags', 'inactive-members', 'tall-members', 'block-countries', 'profile-gaps', 'contact-text', 'no-about'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "fill-answers" | "apply-rules" | "setup-groups" | "score-photos" | "niche-rules" | "check-content" | "member-dates" | "recheck-flags" | "inactive-members" | "tall-members" | "block-countries" | "profile-gaps" | "contact-text" | "no-about", ...]}');
   return task.args.map(String);
 }
 
@@ -242,7 +245,7 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
     if (name) await importsContainer().getBlockBlobClient(name).upload(text, Buffer.byteLength(text), { blobHTTPHeaders: { blobContentType: 'application/json' } });
   };
   try {
-    if (cmd === 'load' || cmd === 'risk-check') {
+    if (cmd === 'load' || cmd === 'risk-check' || cmd === 'fill-answers') {
       const deadSignups = (one(a, 'dead-signups', false) || 'flag') as 'flag' | 'suspend' | 'remove';
       if (!['flag', 'suspend', 'remove'].includes(deadSignups)) throw new Error('--dead-signups must be flag, suspend or remove');
       const given: string[] = [];
@@ -256,7 +259,8 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
       const bundles = [];
       for (const d of dirs) bundles.push(await readBundle(d));
       const crypto = new SiteCrypto(keyProvider(), site.id);
-      if (cmd === 'risk-check') await output(await riskCheckImported(bundles, { site, repo, crypto, now: new Date(), dryRun }));
+      if (cmd === 'fill-answers') await output(await fillAnswers(bundles, { site, repo, crypto, dryRun }));
+      else if (cmd === 'risk-check') await output(await riskCheckImported(bundles, { site, repo, crypto, now: new Date(), dryRun }));
       else await output(await loadBundles(bundles, { site, repo, crypto, geo: new WorldGeo(), photos, now: new Date(), dryRun, deadSignups }));
     } else if (cmd === 'remove') {
       await output(await removeImported(repo, site, photos, dryRun));
@@ -320,7 +324,7 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
       const { platform } = createPlatform();
       await output(await platform.recheckRiskFlags(site, { dryRun }));
     } else {
-      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | apply-rules | setup-groups | score-photos | recheck-flags | niche-rules | check-content | member-dates | inactive-members | tall-members | block-countries | profile-gaps | contact-text | no-about (see the top of scripts/import.ts)');
+      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | fill-answers | apply-rules | setup-groups | score-photos | recheck-flags | niche-rules | check-content | member-dates | inactive-members | tall-members | block-countries | profile-gaps | contact-text | no-about (see the top of scripts/import.ts)');
     }
   } finally {
     if (tmp) await rm(tmp, { recursive: true, force: true }); // the downloaded bundle holds member data

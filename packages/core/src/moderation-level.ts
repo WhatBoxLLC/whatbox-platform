@@ -1,5 +1,6 @@
 import type { ModerationItem } from './types';
 import { SCAM_PATTERNS } from './rules';
+import { CHAT_HIT_LABEL, SERIOUS_CHAT_HITS } from './chat-check';
 
 export type ModerationLevel = 'high' | 'medium' | 'low';
 export const MODERATION_LEVELS: ModerationLevel[] = ['high', 'medium', 'low'];
@@ -18,7 +19,7 @@ const scamWording = (reasons: string[]) => reasons.some((r) => SCAM_LABELS.has(r
  *  - low: an ordinary new upload, a height just past the medical dwarfism cutoff (4' 10") on DateALittle, a spam removal request, an email move with no matching account.
  * Derived from the item each time, so old items get a level too and rule changes apply everywhere.
  */
-export function moderationLevel(i: Pick<ModerationItem, 'kind' | 'reasons' | 'confidence' | 'memberId' | 'summary'>): ModerationLevel {
+export function moderationLevel(i: Pick<ModerationItem, 'kind' | 'reasons' | 'confidence' | 'memberId' | 'summary' | 'chatPostIds'>): ModerationLevel {
   const r = i.reasons ?? [];
   switch (i.kind) {
     case 'risk': return i.confidence ?? 'low';
@@ -45,6 +46,10 @@ export function moderationLevel(i: Pick<ModerationItem, 'kind' | 'reasons' | 'co
     }
     case 'email': return i.memberId ? 'medium' : 'low';
     case 'takedown': return has(r, /looks like spam/) ? 'low' : 'high';
+    case 'chat':
+      // scams, slurs/threats and fetish wording, or a member who keeps at it (3+ posts hidden), come first
+      if (r.some((x) => SERIOUS_CHAT_HITS.some((c) => CHAT_HIT_LABEL[c] === x)) || (i.chatPostIds?.length ?? 0) >= 3) return 'high';
+      return 'medium';
     default: return 'medium';
   }
 }
@@ -55,14 +60,16 @@ export function moderationLevel(i: Pick<ModerationItem, 'kind' | 'reasons' | 'co
  *  - photos: new uploads waiting for a decision.
  *  - profiles: About me text and account reviews (answers that don't add up, gawker/fetish wording, heights).
  *  - messages: held messages.
+ *  - chat: members whose group chat posts were hidden for breaking the rules (Dec 15), one item per member.
  *  - other: possible scammers (sign-in signals), member reports, removal requests and lost-email moves.
  */
-export type ModerationType = 'photos' | 'profiles' | 'messages' | 'other';
-export const MODERATION_TYPES: ModerationType[] = ['photos', 'profiles', 'messages', 'other'];
+export type ModerationType = 'photos' | 'profiles' | 'messages' | 'chat' | 'other';
+export const MODERATION_TYPES: ModerationType[] = ['photos', 'profiles', 'messages', 'chat', 'other'];
 export const MODERATION_TYPE_KINDS: Record<ModerationType, ModerationItem['kind'][]> = {
   photos: ['photo'],
   profiles: ['profile', 'member'],
   messages: ['message'],
+  chat: ['chat'],
   other: ['risk', 'report', 'email', 'takedown'],
 };
 export function moderationType(kind: ModerationItem['kind']): ModerationType {

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useSession } from '../../../lib/session';
 import { Avatar, Btn, clockTime, ErrorText, fonts, Icon, Loading, Notice, Txt, useTheme } from '../../../ui/kit';
+import { EmojiPanel, EmojiToggle, insertEmoji } from '../../../ui/EmojiPicker';
 import { Translatable } from '../../../ui/Translatable';
 
 export default function Conversation() {
@@ -13,6 +14,9 @@ export default function Conversation() {
   const [c, setC] = useState<ConversationView | null>(null);
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
+  const [emojis, setEmojis] = useState(false);
+  const sel = useRef<{ start: number; end: number } | null>(null);
+  const pick = (e: string) => { const r = insertEmoji(body, sel.current, e); setBody(r.text); sel.current = { start: r.cursor, end: r.cursor }; };
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
   const [reporting, setReporting] = useState<string | null>(null);
@@ -31,7 +35,7 @@ export default function Conversation() {
   async function send() {
     if (!body.trim()) return;
     setBusy(true); setError(null);
-    try { setC(await api.send(id, body)); setBody(''); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not send.'); }
+    try { setC(await api.send(id, body)); setBody(''); sel.current = null; setEmojis(false); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not send.'); }
     finally { setBusy(false); }
   }
 
@@ -132,8 +136,11 @@ export default function Conversation() {
               <Txt sub size={12}>
                 {c.contactShared.me && c.contactShared.them ? 'You both shared contact info, so numbers and emails now show.' : 'Phone numbers, emails and links are hidden until you both opt in.'}
               </Txt>
+              {emojis ? <EmojiPanel onPick={pick} /> : null}
               <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}>
+                <EmojiToggle open={emojis} onPress={() => setEmojis(!emojis)} />
                 <TextInput
+                  onSelectionChange={(e: any) => { sel.current = e.nativeEvent.selection; }}
                   value={body} onChangeText={setBody} placeholder="Write a message" placeholderTextColor="#8C948F" multiline accessibilityLabel="Message"
                   onKeyPress={(e: any) => { if (Platform.OS === 'web' && e.nativeEvent.key === 'Enter' && !e.nativeEvent.shiftKey) { e.preventDefault(); send(); } }}
                   style={[{ flex: 1, fontFamily: fonts(t).body, fontSize: 16, color: t.ink, minHeight: 46, maxHeight: 120, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 23, borderWidth: 1.5, borderColor: '#CFC7BB' }, Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : null]}

@@ -153,6 +153,7 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     groupRequests: (id) => req('GET', g(id) + '/requests'),
     decideGroupRequest: (id, memberId, decision) => req('POST', g(id) + '/requests/' + encodeURIComponent(memberId), { decision }),
     groupRoster: (id) => req('GET', g(id) + '/roster'),
+    groupHiddenPosts: (id) => req('GET', g(id) + '/hidden-posts'),
     removeGroupMember: (id, memberId) => req('DELETE', g(id) + '/roster/' + encodeURIComponent(memberId)),
     updateGroupPage: (id, patch) => req('PATCH', g(id), patch),
     setGroupLogo: async (id, uri, clean) => uri ? req('POST', g(id) + '/logo', await logoForm(uri, clean)) : req('DELETE', g(id) + '/logo'),

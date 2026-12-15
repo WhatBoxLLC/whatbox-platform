@@ -10,12 +10,12 @@ import type { LocalIpIntel } from '../ipintel';
 import { deriveNetworks, type IpEntry, RECENT_YEARS } from './network';
 import { bump, type BundleInfo, type SrcMember, type SrcPhoto, type SrcRelation, photoPath, prepareBundleDir, writeBundle } from './bundle';
 import {
-  cleanText, countryCode, isoDate, joinAbout, legacyDrinking, legacyGender, legacyGoal, legacyHeight, legacyKids,
+  cleanText, countryCode, isoDate, joinAbout, legacyDrinking, legacyGender, legacyGoal, legacyBodyType, legacyHeight, legacyKids,
   legacySmoking, legacyStatus, legacyAccessibility, legacyStature,
 } from './map';
 
 // ProfileQuestions ids, the same on all three sites. Question 20 (and 21 on HFriends) is each site's own.
-const Q = { height: 1, lookingFor: 4, smoking: 7, drinking: 8, about: 10, meet: 11, haveKids: 17, wantKids: 18, q20: 20, q21: 21 };
+const Q = { height: 1, bodyType: 3, lookingFor: 4, smoking: 7, drinking: 8, about: 10, meet: 11, haveKids: 17, wantKids: 18, q20: 20, q21: 21 };
 export type LegacySite = 'afterh' | 'hfriends' | 'datealittle';
 export const LEGACY_SITES: LegacySite[] = ['afterh', 'hfriends', 'datealittle'];
 const DELETED_FOLDER = 2147483647;
@@ -61,6 +61,7 @@ export async function extractLegacy(site: LegacySite, connectionString: string, 
       if (site === 'datealittle') { const st = legacyStature(a.get(Q.q20)); set('stature', st.stature); set('dwarfism_type', st.type); }
       set('relationship_goal', legacyGoal(a.get(Q.lookingFor)));
       set('height', legacyHeight(a.get(Q.height)));
+      set('body_type', legacyBodyType(a.get(Q.bodyType)));
       set('kids', legacyKids(a.get(Q.haveKids), a.get(Q.wantKids)));
       set('smoking', legacySmoking(a.get(Q.smoking)));
       set('drinking', legacyDrinking(a.get(Q.drinking)));

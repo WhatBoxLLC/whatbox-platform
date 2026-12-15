@@ -10,6 +10,7 @@ import { DEMO_GAMES, gamingFields } from './gaming';
 import { goalField, MARITAL_KEY, maritalField, upgradeGoalField, upgradeMaritalField } from './goals';
 import { FRIENDLY_420_KEY, friendly420Field, KIDS_KEY, currentKids, kidsField, smokingField, upgradeLifestyleFields } from './lifestyle';
 import { DEMO_SPANISH_ABOUT } from './language';
+import { BODY_TYPE_KEY, bodyTypeField, currentBodyType, upgradeBodyTypeField } from './body';
 import type {
   AdminUser, ContentPage, Gender, Member, Message, ModerationItem, Photo, PrivateAccess, ProfileFieldDef, Site,
   SiteSettings, Tier, View, Like, SiteEvent, NewsPost, EventRsvp, Group, GroupMembership, GroupPost,
@@ -73,18 +74,20 @@ export function upgradeSiteFields(site: Site): boolean {
   const goals = upgradeGoalField(site);
   const marital = upgradeMaritalField(site);
   const lifestyle = upgradeLifestyleFields(site);
+  const body = upgradeBodyTypeField(site); // before couples, so each AfterH partner answers it
   const i = site.fields.findIndex((f) => f.key === 'hsv_status' && f.type === 'select');
   if (i >= 0) site.fields[i] = { ...STATUS_FIELD, label: site.fields[i].label, order: site.fields[i].order };
   const couples = upgradeCoupleSites(site); // after the 420 question exists, so partners answer it too
   const hide = upgradeHideOptions(site);
   const groups = upgradeCommunityGroups(site);
   const nude = upgradeNudePrivate(site);
-  return niche || goals || marital || lifestyle || i >= 0 || couples || hide || groups || nude;
+  return niche || goals || marital || lifestyle || body || i >= 0 || couples || hide || groups || nude;
 }
 
 /** Reads a stored field value in the shape its definition now expects (older single answers become a list). */
 export function normalizeFieldValue(def: ProfileFieldDef, v: unknown): unknown {
   if (def.key === KIDS_KEY && def.type === 'select') return currentKids(v);
+  if (def.key === BODY_TYPE_KEY && def.type === 'select') { const now = currentBodyType(v); return def.options?.includes(now as string) ? now : v; }
   if (def.type !== 'multiselect' || typeof v !== 'string' || !v) return v;
   if (def.key === 'hsv_status' && v === 'Both') return ['HSV-1', 'HSV-2'];
   return [v];
@@ -94,6 +97,7 @@ const commonFields = (start: number, slug: string): ProfileFieldDef[] => eachPar
   goalField(slug, start),
   maritalField(start + 0.25),
   { key: 'height', label: 'Height', type: 'height', showOnProfile: true, section: 'details', order: start + 1 },
+  bodyTypeField(start + 1.5),
   kidsField(start + 2),
   smokingField(start + 3),
   friendly420Field(start + 3.5),
@@ -281,6 +285,8 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
       if (f.key === MARITAL_KEY) fields[f.key] = ['Single', 'Divorced', 'Single', 'Separated', 'Single', 'Widowed'][i % 6];
       // 420 Friendly came later too, same reason.
       else if (f.key === FRIENDLY_420_KEY) fields[f.key] = f.options![i % f.options!.length];
+      // Body type too (Dec 15 2026).
+      else if (f.key === BODY_TYPE_KEY && f.options) fields[f.key] = f.options[(i * 5) % f.options.length];
       else if (f.key === 'hsv_status') fields[f.key] = pick(r, [['HSV-1'], ['HSV-2'], ['HSV-2'], ['HSV-1', 'HSV-2'], ['HSV-2', 'HPV'], ['HSV-2', 'Other'], ['Herpes (type unsure)'], ['Prefer not to say']]);
       else if (f.type === 'select' && f.options) fields[f.key] = pick(r, f.options);
       else if (f.type === 'height') fields[f.key] = (gender === 'man' ? 170 : 155) + ((i * 37) % 23);

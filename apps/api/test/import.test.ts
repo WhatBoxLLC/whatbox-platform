@@ -5,10 +5,10 @@ import { test } from 'node:test';
 import { DevKeyProvider, MemorySiteRepo, SiteCrypto, seedSites } from '@whatbox/core';
 import type { Bundle, SrcMember } from '../src/import/bundle';
 import {
-  bits, cleanText, countryCode, joinAbout, legacyAccessibility, legacyGoal, legacyHeight, legacyKids, legacyStatus, legacyStature,
+  bits, cleanText, countryCode, joinAbout, legacyAccessibility, legacyBodyType, legacyGoal, legacyHeight, legacyKids, legacyStatus, legacyStature,
   looksGenerated, seekingFor, skadateGenders, skadateGoal, skadateHeight, skadateInterests, skadateStatus,
 } from '../src/import/map';
-import { choosePhotos, keepFields, loadBundles, mergeMembers } from '../src/import/load';
+import { choosePhotos, fillAnswers, keepFields, loadBundles, mergeMembers } from '../src/import/load';
 
 test('AfterH status from both old systems', () => {
   assert.deepEqual(legacyStatus('HSV 1 - Orally:HSV 2 - Genitally:HPV (Genital Warts)'), ['HSV-1', 'HSV-2', 'HPV']);
@@ -146,4 +146,44 @@ test('names SkaDate made up are not shown, and dead signups can be left out', as
   const real = await repo.findMemberByHash('email', await crypto.lookupHash('a@example.com'));
   assert.equal(real?.displayName, '');
   assert.equal(real?.profileComplete, false); // picks a name at first sign-in
+});
+
+test('old-site body types come over, "Large" as Plus-size', () => {
+  assert.equal(legacyBodyType('Slender'), 'Slender');
+  assert.equal(legacyBodyType('A few extra pounds'), 'A few extra pounds');
+  assert.equal(legacyBodyType('Thick'), 'Thick');
+  assert.equal(legacyBodyType('Large'), 'Plus-size');
+  assert.equal(legacyBodyType(''), undefined);
+  assert.equal(legacyBodyType('Slender:Average'), undefined); // the "who I want to meet" question, not their own
+});
+
+test('fill-answers only fills an empty body type and changes nothing else', async () => {
+  const site = seedSites(new Date()).find((s) => s.slug === 'hfriends')!;
+  const repo = new MemorySiteRepo();
+  const crypto = new SiteCrypto(new DevKeyProvider('test-only'), site.id);
+  const geo = { countries: async () => [], postal: async () => ({ id: 'z', name: 'Denver', region: 'CO', country: 'US', lat: 39.7, lng: -105, postal: '80202' }), search: async () => [], place: async () => null, nearest: async () => null };
+  const first = bundle('aspnetdating', [src({ key: 'legacy:a' }), src({ key: 'legacy:b', email: 'b@example.com' }), src({ key: 'legacy:c', email: 'c@example.com' })], 'hfriends');
+  await loadBundles([first], { site, repo: repo as any, crypto, geo, now: new Date('2026-11-28T00:00:00Z'), dryRun: false });
+  const find = async (e: string) => (await repo.findMemberByHash('email', await crypto.lookupHash(e)))!;
+  const b = await find('b@example.com');
+  await repo.saveMember({ ...b, fields: { ...b.fields, body_type: 'Athletic' }, about: 'Edited here' });
+
+  const again = bundle('aspnetdating', [
+    src({ key: 'legacy:a', fields: { body_type: 'Plus-size' }, about: 'Old about' }),
+    src({ key: 'legacy:b', email: 'b@example.com', fields: { body_type: 'Thick' } }),
+    src({ key: 'legacy:c', email: 'c@example.com' }),
+    src({ key: 'legacy:d', email: 'd@example.com', fields: { body_type: 'Average' } }),
+  ], 'hfriends');
+  await assert.rejects(fillAnswers([bundle('aspnetdating', [], 'afterh')], { site, repo: repo as any, crypto, dryRun: false }), /not "hfriends"/);
+  const dry = await fillAnswers([again], { site, repo: repo as any, crypto, dryRun: true });
+  assert.equal(dry.members.filled, 1);
+  assert.equal((await find('a@example.com')).fields.body_type, undefined);
+  const r = await fillAnswers([again], { site, repo: repo as any, crypto, dryRun: false });
+  assert.deepEqual(r.members, { filled: 1, 'already answered here (kept)': 1, 'no answer on the old site': 1, 'not on the site': 1 });
+  assert.deepEqual(r.answers, { 'body_type: Plus-size': 1 });
+  const a = await find('a@example.com');
+  assert.equal(a.fields.body_type, 'Plus-size');
+  assert.equal(a.about, '', 'nothing else is touched');
+  assert.equal((await find('b@example.com')).fields.body_type, 'Athletic', 'a member\'s own answer here wins');
+  assert.equal((await fillAnswers([again], { site, repo: repo as any, crypto, dryRun: false })).members.filled, undefined, 'safe to repeat');
 });

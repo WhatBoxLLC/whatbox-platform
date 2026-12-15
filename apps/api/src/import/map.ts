@@ -68,6 +68,15 @@ export function skadateDrinking(v: number | undefined) {
   return !v ? undefined : v <= 2 ? 'Never' : v <= 8 ? 'Socially' : 'Regularly';
 }
 
+// ---------- Body type ----------
+// The old sites' question 3: Slender, Average, Muscular, Thick, A few extra pounds, Large. "Large" now reads "Plus-size".
+const BODY_TYPES: Record<string, string> = {
+  slender: 'Slender', average: 'Average', muscular: 'Muscular', thick: 'Thick', 'a few extra pounds': 'A few extra pounds', large: 'Plus-size',
+};
+export function legacyBodyType(a: string | undefined): string | undefined {
+  return BODY_TYPES[(a ?? '').trim().toLowerCase()];
+}
+
 // ---------- Height (stored in cm) ----------
 export function legacyHeight(a: string | undefined): number | undefined {
   const m = /(\d{2,3})\s*cm/i.exec(a ?? '');

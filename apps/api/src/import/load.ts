@@ -375,6 +375,37 @@ export async function riskCheckImported(bundles: Bundle[], d: Pick<LoadDeps, 'si
   return report;
 }
 
+/** Answers `fill-answers` brings back from the old sites. Only ones the first import left behind. */
+export const FILL_KEYS = ['body_type'];
+
+export interface FillReport { site: string; dryRun: boolean; members: Record<string, number>; answers: Record<string, number> }
+
+/**
+ * One-time back-fill: gives members who came from the old sites the answers the first import left behind (Body type,
+ * Dec 15 2026). Only fills a question the member has left empty here, so nothing a member or an admin set is changed,
+ * including members who have signed in since. Touches nothing else on the profile. Safe to repeat.
+ */
+export async function fillAnswers(bundles: Bundle[], d: Pick<LoadDeps, 'site' | 'repo' | 'crypto' | 'dryRun'>, keys = FILL_KEYS): Promise<FillReport> {
+  for (const b of bundles) {
+    if (b.info.site !== d.site.slug) throw new Error(`This bundle is for "${b.info.site}", not "${d.site.slug}". Sites never share data.`);
+  }
+  const report: FillReport = { site: d.site.slug, dryRun: d.dryRun, members: {}, answers: {} };
+  const defs = d.site.fields.filter((f) => keys.includes(f.key));
+  if (!defs.length) { bump(report.members, 'the site has none of these questions (nothing to do)'); return report; }
+  for (const g of mergeMembers(bundles)) {
+    const old = keepFields(defs, g.m.fields);
+    if (!Object.keys(old).length) { bump(report.members, 'no answer on the old site'); continue; }
+    const m = await d.repo.findMemberByHash('email', await d.crypto.lookupHash(g.email));
+    if (!m) { bump(report.members, 'not on the site'); continue; }
+    const add = Object.fromEntries(Object.entries(old).filter(([k]) => !has(m.fields[k])));
+    if (!Object.keys(add).length) { bump(report.members, 'already answered here (kept)'); continue; }
+    for (const [k, v] of Object.entries(add)) bump(report.answers, `${k}: ${v}`);
+    bump(report.members, 'filled');
+    if (!d.dryRun) await d.repo.saveMember({ ...m, fields: { ...m.fields, ...add } });
+  }
+  return report;
+}
+
 /** Removes every imported member (and, through the database, their photos, likes and messages). Demo and real sign-ups are untouched. */
 export async function removeImported(repo: SiteRepo, site: Site, photos: PhotoStore | undefined, dryRun: boolean) {
   let removed = 0;

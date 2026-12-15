@@ -9,6 +9,7 @@ export * from './visibility';
 export * from './gaming';
 export * from './goals';
 export * from './lifestyle';
+export * from './body';
 export * from './completion';
 export * from './crypto';
 export * from './geo';

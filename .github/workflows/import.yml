@@ -27,7 +27,7 @@ on:
       mode:
         description: What to do
         type: choice
-        options: [dry-run, load, remove, risk-check]
+        options: [dry-run, load, remove, risk-check, fill-answers-dry-run, fill-answers]
         default: dry-run
       legacy_backup:
         description: Old site SQL Server backup in the imports container (blank to skip)
@@ -121,7 +121,7 @@ jobs:
       - name: Extract the old site
         if: ${{ inputs.mode != 'remove' && inputs.legacy_backup != '' }}
         run: |
-          photos=(); [ "$MODE" = risk-check ] && photos=(--photos false)
+          photos=(); case "$MODE" in risk-check|fill-answers*) photos=(--photos false) ;; esac
           npm run import -w @whatbox/api -- extract-legacy --site "$SITE" --out "$WORK/bundles/2-legacy" "${photos[@]}" | tee -a "$WORK/extract.txt"
         env:
           SOURCE_MSSQL: Server=localhost,1433;Database=legacy;User Id=sa;Password=${{ env.SA_PW }};Encrypt=true;TrustServerCertificate=true
@@ -143,7 +143,7 @@ jobs:
       - name: Extract SkaDate
         if: ${{ inputs.mode != 'remove' && inputs.skadate_dump != '' }}
         run: |
-          photos=(); [ -d "$WORK/userfiles" ] && [ "$MODE" != risk-check ] && photos=(--photos "$WORK/userfiles")
+          photos=(); [ -d "$WORK/userfiles" ] && [ "$MODE" != risk-check ] && [[ "$MODE" != fill-answers* ]] && photos=(--photos "$WORK/userfiles")
           npm run import -w @whatbox/api -- extract-skadate --out "$WORK/bundles/1-skadate" "${photos[@]}" | tee -a "$WORK/extract.txt"
         env:
           SOURCE_MYSQL: mysql://root:${{ env.MY_PW }}@127.0.0.1:3306/skadate
@@ -164,6 +164,8 @@ jobs:
             load)    args=(load --site "$SITE" --bundle "blob:$PREFIX" --dead-signups "$DEAD" --report-blob "$report") ;;
             remove)  args=(remove --site "$SITE" --report-blob "$report") ;;
             risk-check) args=(risk-check --site "$SITE" --bundle "blob:$PREFIX" --report-blob "$report") ;;
+            fill-answers-dry-run) args=(fill-answers --site "$SITE" --bundle "blob:$PREFIX" --dry-run --report-blob "$report") ;;
+            fill-answers) args=(fill-answers --site "$SITE" --bundle "blob:$PREFIX" --report-blob "$report") ;;
           esac
           # The job reads (and deletes) this file, so its own settings and secrets stay untouched.
           printf '%s\n' "${args[@]}" | jq -R . | jq -sc '{args: .}' > "$RUNNER_TEMP/next.json"

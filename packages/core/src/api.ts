@@ -124,7 +124,7 @@ export interface MemberApi {
   registerPush(token: string, platform: 'ios' | 'android' | 'web'): Promise<{ ok: boolean }>;
   favorite(id: string, on: boolean): Promise<{ favorite: boolean }>;
   deleteAccount(confirm: string): Promise<{ deleted: boolean; purgeAt?: string }>;
-  signInWithProvider(provider: 'apple' | 'google', idToken: string): Promise<{ token: string; isNew: boolean }>;
+  signInWithProvider(provider: 'apple' | 'google', idToken: string, opts?: SignInOptions): Promise<{ token: string; isNew: boolean }>;
 
   conversations(): Promise<ConversationSummary[]>;
   conversation(otherId: string): Promise<ConversationView>;
@@ -263,7 +263,7 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     pages: () => wrap(async () => platform.publicPages(await site())),
     page: (slug) => wrap(async () => platform.publicPage(await site(), slug)),
     startVerification: (ch, t) => wrap(async () => platform.startVerification(await site(), ch, t)),
-    verify: (id, code, o) => wrap(async () => platform.verifyCode(await site(), id, code, { platform: clientPlatform, remember: o?.remember })),
+    verify: (id, code, o) => wrap(async () => platform.verifyCode(await site(), id, code, { platform: clientPlatform, remember: o?.remember, source: o?.source })),
     signInWithPassword: (email, pw, o) => wrap(async () => platform.signInWithPassword(await site(), email, pw, { platform: clientPlatform, remember: o?.remember })),
     passkeyOptions: () => wrap(async () => platform.passkeySignInStart(await site())),
     signInWithPasskey: (ticket, r, o) => wrap(async () => platform.signInWithPasskey(await site(), ticket, r, { platform: clientPlatform, remember: o?.remember })),
@@ -345,7 +345,7 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     requestEmailChange: (input) => wrap(async () => platform.requestEmailChange(await site(), input)),
     unsubscribe: (m, sig) => wrap(async () => platform.unsubscribe(await site(), m, sig)),
     deleteAccount: (c) => wrap(async () => { const r = await platform.deleteAccount(await ctx(), c); token = null; return r; }),
-    signInWithProvider: (p, t) => wrap(async () => platform.signInWithProvider(await site(), p, t, { platform: clientPlatform })),
+    signInWithProvider: (p, t, o) => wrap(async () => platform.signInWithProvider(await site(), p, t, { platform: clientPlatform, source: o?.source })),
     conversations: () => wrap(async () => platform.conversations(await ctx())),
     conversation: (id) => wrap(async () => platform.conversation(await ctx(), id)),
     send: (id, b) => wrap(async () => platform.send(await ctx(), id, b)),

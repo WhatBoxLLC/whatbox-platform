@@ -19,10 +19,11 @@ function clientPlatform(v?: string): ClientPlatform {
   return v === 'ios' || v === 'android' ? v : 'web';
 }
 /** Where a sign-in comes from, for the device list and "stay signed in". */
-function signInMeta(r: Request, b?: { remember?: unknown }) {
+function signInMeta(r: Request, b?: { remember?: unknown; source?: unknown }) {
   return {
     ip: r.ip, userAgent: String(r.headers['user-agent'] ?? '').slice(0, 300),
     platform: clientPlatform(r.headers['x-client-platform'] as string), remember: b?.remember !== false,
+    source: b?.source, // where a new member came from; cleaned in core (signup-source.ts), kept on new accounts only
   };
 }
 
@@ -76,11 +77,11 @@ export class PublicController extends SiteScoped {
   @Post('auth/start') async start(@Req() r: Request, @Body() b: { channel: 'email' | 'phone'; target: string }) {
     return this.p.startVerification(await this.site(r), b.channel, String(b.target ?? ''), { ip: r.ip });
   }
-  @Post('auth/provider') async provider(@Req() r: Request, @Body() b: { provider: string; idToken: string }) {
+  @Post('auth/provider') async provider(@Req() r: Request, @Body() b: { provider: string; idToken: string; source?: unknown }) {
     if (b.provider !== 'apple' && b.provider !== 'google') throw new RuleError('bad_provider', 'Unknown sign-in option.');
-    return this.p.signInWithProvider(await this.site(r), b.provider, String(b.idToken ?? ''), signInMeta(r));
+    return this.p.signInWithProvider(await this.site(r), b.provider, String(b.idToken ?? ''), signInMeta(r, b));
   }
-  @Post('auth/verify') async verify(@Req() r: Request, @Body() b: { challengeId: string; code: string; remember?: boolean }) {
+  @Post('auth/verify') async verify(@Req() r: Request, @Body() b: { challengeId: string; code: string; remember?: boolean; source?: unknown }) {
     return this.p.verifyCode(await this.site(r), String(b.challengeId), String(b.code), signInMeta(r, b));
   }
   @Post('auth/password') async password(@Req() r: Request, @Body() b: { email?: string; password?: string; remember?: boolean }) {

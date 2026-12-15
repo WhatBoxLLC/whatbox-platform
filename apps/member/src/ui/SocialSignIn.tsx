@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { useSession } from '../lib/session';
 import { Btn, ErrorText, Txt, useTheme } from './kit';
+import { clearSignupSource, signupSource } from '../lib/signup-source';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -39,7 +40,8 @@ function Buttons({ google, apple }: { google: SiteOauth | null; apple: boolean }
   async function finish(provider: 'apple' | 'google', idToken: string) {
     setBusy(true); setError(null);
     try {
-      const r = await api.signInWithProvider(provider, idToken);
+      const r = await api.signInWithProvider(provider, idToken, { source: signupSource() });
+      clearSignupSource();
       const me = await signIn(r.token);
       router.replace(me?.member.profileComplete ? '/discover' : '/onboarding');
     } catch (e) {

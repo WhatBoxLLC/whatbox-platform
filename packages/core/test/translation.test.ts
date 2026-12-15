@@ -51,6 +51,11 @@ test('end to end: links, translations for the reader only, cache, privacy and ad
   assert.equal(seen.about, SPANISH, 'the profile itself is unchanged');
   assert.equal((await lucia.api.profile(ana.id)).aboutLang, undefined, 'reads Spanish');
   assert.equal((await ana.api.previewProfile()).aboutLang, undefined, 'her own preview');
+  // Discover cards offer it on the About me excerpt too.
+  const card = (await bob.api.discover()).find((c) => c.id === ana.id);
+  assert.ok(card, 'Ana is in Bob\'s Discover stack');
+  assert.equal(card!.aboutLang, 'es');
+  assert.equal((await lucia.api.discover()).find((c) => c.id === ana.id)?.aboutLang, undefined, 'reads Spanish');
 
   const tr = await bob.api.translate({ memberId: ana.id, field: 'about' });
   assert.deepEqual(tr, { text: `EN(${SPANISH.length})`, from: 'es', fromName: 'Spanish', to: 'en', toName: 'English' });

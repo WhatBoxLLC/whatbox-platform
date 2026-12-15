@@ -10,6 +10,7 @@ import { MyStatsCard, NewsList, ProfileCard } from '../../ui/HomeExtras';
 import { Badge, Btn, Card, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide, type IconName } from '../../ui/kit';
 import { IdBadge } from '../../ui/IdCheck';
 import { HiddenCard, useHiddenFromDating } from '../../ui/HiddenNotice';
+import { Translatable } from '../../ui/Translatable';
 
 const SWIPE_AT = 110;
 
@@ -188,13 +189,16 @@ export default function Discover() {
                     <Txt sub size={14} numberOfLines={2}>{top.place}{top.miles !== null ? ` · ${awayLabel(top.miles, me!.member.unitsResolved)}` : ''}</Txt>
                   </View>
                   {top.facts.length ? <Txt size={14} color={t.accent} bold numberOfLines={1}>{top.facts.join(' · ')}</Txt> : null}
-                  <Txt size={15} numberOfLines={3}>{top.summary}</Txt>
-                  {top.interests.length ? (
-                    <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
-                      {top.interests.map((i) => <View key={i} style={{ backgroundColor: t.accentSoft, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3 }}><Txt size={13} color={t.accent}>{i}</Txt></View>)}
-                    </View>
-                  ) : null}
                 </Pressable>
+                {/* Outside the tap-to-open area so "See translation" never opens the profile. */}
+                <Translatable key={top.id} text={top.summary} lang={top.aboutLang} load={() => api.translate({ memberId: top.id, field: 'about' })}>
+                  {(shown) => <Txt size={15} numberOfLines={3}>{shown}</Txt>}
+                </Translatable>
+                {top.interests.length ? (
+                  <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                    {top.interests.map((i) => <View key={i} style={{ backgroundColor: t.accentSoft, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3 }}><Txt size={13} color={t.accent}>{i}</Txt></View>)}
+                  </View>
+                ) : null}
                 <Btn size="sm" kind="soft" icon="user" label="View full profile" accessibilityLabel={`View ${top.displayName}'s full profile`} onPress={() => openProfile(top.id)} />
                 </View>
               </Animated.View>

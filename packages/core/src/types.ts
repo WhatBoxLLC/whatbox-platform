@@ -989,6 +989,8 @@ export interface DiscoverCard extends MemberCard {
   /** Set when this person is outside a "preferred" limit, e.g. "Outside your age range". */
   stretch?: string;
   summary: string; // first lines of "about me"
+  /** About me is in a language the viewer doesn't read (this one): the card offers "See translation". */
+  aboutLang?: string;
   facts: string[]; // e.g. "5′ 6″ (168 cm)", "Long-term"
   interests: string[];
   publicPhotos: PhotoView[]; // up to 3 more photos to tap through

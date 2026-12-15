@@ -23,6 +23,10 @@ export interface NetworkInfo {
   /** A relay that hides where someone really is without being a VPN (BlackBerry's and AOL's old proxies,
    *  iCloud Private Relay, Cloudflare WARP). Its country says nothing about the member, so it is ignored. */
   relay?: boolean;
+  /** US state or Canadian province code ("TX", "ON") from a city-level database, when one is loaded. */
+  region?: string;
+  /** A mobile carrier (T-Mobile, Verizon Wireless...): its addresses are often placed in the wrong state. */
+  mobile?: boolean;
 }
 
 export interface IpIntel {
@@ -37,6 +41,9 @@ export interface MemberNetwork {
   hosting?: { org: string; lastAt: string };
   /** Last sign-in over Tor. */
   torAt?: string;
+  /** US states and Canadian provinces signed in from, most recent first (home and office internet only:
+   *  mobile carriers, VPNs and relays are left out because their state is often wrong). Never a city. */
+  regions?: { country: string; code: string; count: number; lastAt: string }[];
 }
 
 export type RiskCode = 'country_mismatch' | 'scam_hub' | 'tor' | 'hosting' | 'shared_signup' | 'random_name' | 'dropped_i' | 'spelling' | 'scam_phrases'
@@ -98,6 +105,12 @@ export function noteSignIn(prev: MemberNetwork | undefined, info: NetworkInfo, n
   else if (keep(prev?.hosting?.lastAt)) next.hosting = prev!.hosting;
   if (info.tor) next.torAt = at;
   else if (keep(prev?.torAt)) next.torAt = prev!.torAt;
+  let regions = (prev?.regions ?? []).filter((r) => keep(r.lastAt));
+  if (info.region && (info.country === 'US' || info.country === 'CA') && /^[A-Z]{2}$/.test(info.region) && !info.mobile && !info.hosting && !info.tor && !info.relay) {
+    const old = regions.find((r) => r.country === info.country && r.code === info.region);
+    regions = [{ country: info.country, code: info.region, count: (old?.count ?? 0) + 1, lastAt: at }, ...regions.filter((r) => r !== old)].slice(0, MAX_COUNTRIES);
+  }
+  if (regions.length) next.regions = regions;
   return next;
 }
 
@@ -109,7 +122,9 @@ export function pruneNetwork(n: MemberNetwork | undefined, now: Date): MemberNet
   const out: MemberNetwork = { countries: n.countries.filter((c) => keep(c.lastAt)) };
   if (keep(n.hosting?.lastAt)) out.hosting = n.hosting;
   if (keep(n.torAt)) out.torAt = n.torAt;
-  return out.countries.length || out.hosting || out.torAt ? out : undefined;
+  const regions = (n.regions ?? []).filter((r) => keep(r.lastAt));
+  if (regions.length) out.regions = regions;
+  return out.countries.length || out.hosting || out.torAt || regions.length ? out : undefined;
 }
 
 const name = (code: string) => countryName(code);
@@ -377,4 +392,20 @@ export function isRelayNetwork(asn: number | undefined, org: string | undefined)
 export function isHostingNetwork(asn: number | undefined, org: string | undefined): boolean {
   if (asn && HOSTING_ASNS.has(asn)) return true;
   return !!org && HOSTING_ORG.test(org);
+}
+
+// Mobile carriers: phones get addresses from a few big hubs, so the state an IP database gives is often
+// hundreds of miles off (a Dallas T-Mobile phone can show as Georgia). Their country is still right.
+export const MOBILE_ASNS = new Set<number>([
+  21928, // T-Mobile USA
+  22394, 6167, // Verizon Wireless (Cellco)
+  20057, // AT&T Mobility
+  10507, // Sprint
+  6430, // US Cellular
+  36522, // Bell Mobility
+]);
+const MOBILE_ORG = /\b(wireless|mobility|cellular|t-mobile|tmobile|cellco|mobile)\b/i;
+export function isMobileNetwork(asn: number | undefined, org: string | undefined): boolean {
+  if (asn && MOBILE_ASNS.has(asn)) return true;
+  return !!org && MOBILE_ORG.test(org);
 }

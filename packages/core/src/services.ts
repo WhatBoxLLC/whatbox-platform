@@ -24,6 +24,7 @@ import {
 import type { AiAdmin, ControlRepo, ConversionSender, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoCheck, PhotoChecker, PhotoStore, SecurityChange, TextChecker, SignInMethod, SiteProvisioner, SiteRepo, Translator } from './repo';
 import { checkLanguages, languageName, type LanguageDetector, memberLanguages, normalizeLanguage, offerTranslation, simpleDetector } from './language';
 import type { TranslateRef, Translation } from './types';
+import { noteLocationChange, vetFlags, type VetFlag } from './group-vetting';
 import {
   ADMIN_SESSION_IDLE_MS, checkPasswordStrength, deviceLabel, MAX_SESSIONS, MEMBER_SESSION_IDLE_MS, PASSWORD_LOCK_AFTER, passwordLockMs,
   Pbkdf2Hasher, REAUTH_WINDOW_MS, SESSION_TOUCH_MS, SHORT_SESSION_MS, type SecurityInfo,
@@ -1132,6 +1133,7 @@ export class Platform {
     if (patch.location || (patch.postal !== undefined && patch.postal.trim() !== m.postal)) {
       const place = await this.resolveLocation(patch.location ?? { country: 'US', postal: patch.postal });
       const first = !m.country && !m.city;
+      if (!first && (m.lat || m.lng) && (place.country !== (m.country || 'US') || milesBetween(m, place) > 10)) m.locationLog = noteLocationChange(m, this.now());
       Object.assign(m, { country: place.country, postal: place.postal ?? '', lat: place.lat, lng: place.lng, city: place.name, region: place.region });
       if (first && !m.units && !patch.units) m.units = unitsForCountry(place.country);
     }
@@ -1886,6 +1888,48 @@ export class Platform {
     return !!m && m.status === 'approved' && (m.role === 'moderator' || m.role === 'owner');
   }
 
+  /** The center of a group's area: its main city, looked up once and kept on the group. Null when the city isn't found. */
+  private async groupCenter(repo: SiteRepo, g: Group): Promise<Group> {
+    if (g.lat != null && g.lng != null) return g;
+    const at = await this.findGroupCity(g);
+    if (!at) return g;
+    const next = { ...g, lat: at.lat, lng: at.lng };
+    await repo.saveGroup(next);
+    return next;
+  }
+
+  private async findGroupCity(g: Pick<Group, 'city' | 'region' | 'country'>): Promise<{ lat: number; lng: number } | null> {
+    if (!g.city) return null;
+    try {
+      const fold = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+      const hits = await this.geo.search(g.country || undefined, g.city, 20);
+      const same = hits.filter((h) => fold(h.name) === fold(g.city));
+      const best = same.find((h) => !g.region || h.region.toUpperCase() === g.region.toUpperCase()) ?? same[0] ?? hits[0];
+      return best ? { lat: best.lat, lng: best.lng } : null;
+    } catch { return null; }
+  }
+
+  /** Vetting hints for waiting join requests (group-vetting.ts), by member id. Coarse by design: no emails,
+   *  IPs, network names, counts or moderation detail ever reach organizers. */
+  private async groupVetting(site: Site, repo: SiteRepo, group: Group, pending: GroupMembership[]): Promise<Map<string, VetFlag[]>> {
+    const out = new Map<string, VetFlag[]>();
+    if (!pending.length) return out;
+    const g = await this.groupCenter(repo, group);
+    const members = await repo.getMembers(pending.map((p) => p.memberId));
+    const photos = await repo.listPhotosFor(members.map((m) => m.id));
+    const withPhoto = new Set(photos.filter((p) => p.kind === 'main' && this.visibleToOthers(site, p)).map((p) => p.memberId));
+    const answers = new Map(pending.map((p) => [p.memberId, p.answers]));
+    for (const m of members) {
+      out.set(m.id, vetFlags(g, {
+        city: m.city, region: m.region, country: m.country, lat: m.lat, lng: m.lng, network: m.network, createdAt: m.createdAt,
+        hasPhoto: withPhoto.has(m.id), idVerified: isIdVerified(site, m),
+        underReview: !!m.risk?.openItemId || !!m.nicheReview?.hold?.length,
+        answers: answers.get(m.id) ?? [], locationLog: m.locationLog, askedAt: pending.find((p) => p.memberId === m.id)?.at,
+      }, this.now()));
+    }
+    return out;
+  }
+
   private async requireGroupMod(ctx: MemberCtx, groupId: string): Promise<{ g: Group; mem: GroupMembership }> {
     const g = await this.activeGroup(ctx, groupId);
     const mem = await this.myMembership(ctx, g.id);
@@ -2189,12 +2233,14 @@ export class Platform {
     const members = (await ctx.repo.getMembers(pending.map((p) => p.memberId))).filter((m) => m.status === 'active');
     const cards = new Map((await this.cards(ctx, members)).map((c) => [c.id, c]));
     const hidden = new Set(members.filter((m) => hiddenFromGroups(ctx.site, m)).map((m) => m.id));
+    const vet = await this.groupVetting(ctx.site, ctx.repo, g, pending);
     return pending.filter((p) => cards.has(p.memberId)).map((p) => {
       const c = cards.get(p.memberId)!;
       return {
-        memberId: c.id, displayName: c.displayName, mainPhoto: c.mainPhoto, age: c.age, city: c.city, at: p.at,
+        memberId: c.id, displayName: c.displayName, mainPhoto: c.mainPhoto, age: c.age, city: c.place, at: p.at,
         ...(hidden.has(c.id) ? { hiddenFromGroups: true } : {}),
         answers: g.questions.map((q, i) => ({ question: q, answer: p.answers[i] ?? '' })),
+        vetting: vet.get(p.memberId) ?? [],
       };
     });
   }
@@ -5980,10 +6026,19 @@ export class Platform {
     const website = str(input.website, 300);
     if (website && !/^https:\/\/[^\s]+$/i.test(website)) throw new RuleError('bad_link', 'The website must start with https://');
     const questions = (Array.isArray(input.questions) ? input.questions : []).map((q) => str(q, 200)).filter(Boolean).slice(0, 3);
+    const region = str(input.region, 60);
+    const r = Number(input.radiusMiles);
+    const radiusMiles = input.radiusMiles == null || (input.radiusMiles as unknown) === '' ? prev?.radiusMiles : Number.isFinite(r) && r >= 5 && r <= 1000 ? Math.round(r) : NaN;
+    if (Number.isNaN(radiusMiles)) throw new RuleError('bad_radius', 'The area size must be between 5 and 1,000 miles.');
+    // the area's center: kept while the city stays the same, looked up again when it changes
+    const samePlace = prev && prev.city === city && prev.region === region && prev.country === country && prev.lat != null;
+    const center = samePlace ? { lat: prev.lat!, lng: prev.lng! } : await this.findGroupCity({ city, region, country });
     const now = this.iso();
     const g: Group = {
       id: prev?.id ?? randomId('grp_'), slug, name,
-      area: str(input.area, 120) || city, city, region: str(input.region, 60), country,
+      area: str(input.area, 120) || city, city, region, country,
+      ...(center ? { lat: center.lat, lng: center.lng } : {}),
+      ...(radiusMiles ? { radiusMiles } : {}),
       summary: str(input.summary, 200), description: str(input.description, 5000),
       ...(str(input.meets, 80) ? { meets: str(input.meets, 80) } : {}),
       ...(website ? { website } : {}),
@@ -6058,7 +6113,7 @@ export class Platform {
   }
 
   /** Everyone in or waiting for a group, with their role. */
-  async adminGroupMembers(admin: AdminUser, siteId: string, groupId: string): Promise<(GroupRosterRow & { status: GroupMembership['status'] })[]> {
+  async adminGroupMembers(admin: AdminUser, siteId: string, groupId: string): Promise<(GroupRosterRow & { status: GroupMembership['status']; vetting?: VetFlag[] })[]> {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     const rows = await repo.listGroupMembers(groupId);
@@ -6066,8 +6121,13 @@ export class Platform {
     const names = new Map(people.map((m) => [m.id, m.displayName]));
     const hidden = new Set(people.filter((m) => hiddenFromGroups(site, m)).map((m) => m.id));
     const order: Record<GroupRole, number> = { owner: 0, moderator: 1, member: 2 };
+    const group = await repo.getGroup(groupId);
+    const vet = group ? await this.groupVetting(site, repo, group, rows.filter((r) => r.status === 'pending')) : new Map<string, VetFlag[]>();
     return rows.filter((r) => names.has(r.memberId))
-      .map((r) => ({ memberId: r.memberId, displayName: names.get(r.memberId)!, role: r.role, status: r.status, since: r.decidedAt ?? r.at, ...(hidden.has(r.memberId) ? { hiddenFromGroups: true } : {}) }))
+      .map((r) => ({
+        memberId: r.memberId, displayName: names.get(r.memberId)!, role: r.role, status: r.status, since: r.decidedAt ?? r.at, ...(hidden.has(r.memberId) ? { hiddenFromGroups: true } : {}),
+        ...(vet.has(r.memberId) ? { vetting: vet.get(r.memberId)! } : {}),
+      }))
       .sort((a, b) => order[a.role] - order[b.role] || a.status.localeCompare(b.status) || a.displayName.localeCompare(b.displayName));
   }
 

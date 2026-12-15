@@ -27,3 +27,12 @@ test('without databases, lookups return nothing except Tor; private addresses ar
   assert.equal(i.lookup('10.1.2.3'), null);
   assert.equal(i.lookup('not an ip'), null);
 });
+
+test('stateOf reads the state from either city-database layout, US and Canada only', async () => {
+  const { stateOf } = await import('../src/ipintel');
+  assert.equal(stateOf({ subdivisions: [{ iso_code: 'TX', names: { en: 'Texas' } }] }, 'US'), 'TX');
+  assert.equal(stateOf({ subdivisions: [{ names: { en: 'Ontario' } }] }, 'CA'), 'ON');
+  assert.equal(stateOf({ state1: 'Ohio' }, 'US'), 'OH');
+  assert.equal(stateOf({ state1: 'Bavaria' }, 'DE'), undefined);
+  assert.equal(stateOf({ state1: 'Nowhere' }, 'US'), undefined);
+});

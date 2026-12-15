@@ -31,6 +31,7 @@ export * from './update-check';
 export * from './mail';
 export * from './safety-notice';
 export * from './network-risk';
+export * from './group-vetting';
 export * from './fake-profile';
 export * from './height-check';
 export * from './takedown';

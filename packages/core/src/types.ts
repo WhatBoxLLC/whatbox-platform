@@ -3,6 +3,7 @@
 // Everything under "Per-site records" lives in that site's own database.
 import type { OutreachBurst, PhotoLook } from './fake-profile';
 import type { MemberNetwork, RiskFlag, Suspension } from './network-risk';
+import type { VetFlag } from './group-vetting';
 import type { IdCheck, IdCheckView, IdVerificationSettings } from './id-check';
 import type { ReachStats, ReachStyle, ReachStyleSettings } from './reach-style';
 
@@ -394,6 +395,9 @@ export interface Member {
   /** City-level coordinates only. A member's exact position is never stored. */
   lat: number;
   lng: number;
+  /** Where their profile said they lived before each change (city level, the last 180 days, at most 6), so group
+   *  organizers can see someone who moved their ZIP into a group's area just to get in (group-vetting.ts). */
+  locationLog?: PlaceChange[];
   /** Search distance they chose at sign-up; Browse starts from it. null means anywhere. */
   maxMiles?: number | null;
   /** Which preferences are hard limits. Preferred ones widen when Discover runs out of people. */
@@ -693,6 +697,11 @@ export interface Group {
   city: string;
   region: string;
   country: string;
+  /** The main city's coordinates, looked up when the group is saved: the center of its area. */
+  lat?: number;
+  lng?: number;
+  /** How far from the main city counts as the group's area, in miles (GROUP_DEFAULT_RADIUS_MILES when unset). */
+  radiusMiles?: number;
   summary: string; // one line for cards
   description: string; // paragraphs, split on blank lines
   meets?: string; // e.g. "About twice a month"
@@ -710,6 +719,8 @@ export interface Group {
   createdAt: string;
   updatedAt: string;
 }
+/** One profile location change: where they were before, and when they changed it. */
+export interface PlaceChange { at: string; city: string; region: string; country: string; lat: number; lng: number }
 export type GroupRole = 'member' | 'moderator' | 'owner';
 /** Colors an organizer can pick for their group. Dark enough for white text on top. */
 /** US states (plus DC) and Canadian provinces and territories, for event and group location pickers. */
@@ -842,6 +853,8 @@ export interface GroupJoinRequest {
   at: string;
   /** They hid their profile from Groups: they won't see the group until they turn Groups back on. */
   hiddenFromGroups?: boolean;
+  /** Coarse vetting hints for the organizer (group-vetting.ts): area, sign-in country/state, VPN, new account... */
+  vetting: VetFlag[];
 }
 export interface GroupRosterRow { memberId: string; displayName: string; mainPhoto?: PhotoView; role: GroupRole; since: string; /** Moderators and organizers: days since their last moderation action. */ quietDays?: number; /** They hid their profile from Groups (only moderators and admins see this row then). */ hiddenFromGroups?: boolean }
 /** The public page: never who is in the group. */

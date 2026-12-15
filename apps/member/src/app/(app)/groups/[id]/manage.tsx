@@ -9,6 +9,7 @@ import { Avatar, Badge, Btn, Card, Check, Chip, ErrorText, Field, H, Icon, Loadi
 import { GroupLogoPicker } from '../../../../ui/GroupLogo';
 import { DatePick, DurationPick, RegionPick, TimePick } from '../../../../ui/DateTimePick';
 import { SaveState } from '../../../../ui/unsaved';
+import { VET_LEGEND, VetFlags } from '../../../../ui/VetFlags';
 
 type Section = 'requests' | 'members' | 'chat' | 'post' | 'event' | 'page';
 
@@ -74,6 +75,7 @@ function Requests({ id, onCount }: { id: string; onCount: (n: number) => void })
   return (
     <View style={{ gap: 12 }}>
       <ErrorText error={error} />
+      {rows.length ? <Txt sub size={14}>{VET_LEGEND}</Txt> : null}
       {rows.length === 0 ? <Notice tone="success" icon="check">No requests waiting.</Notice> : rows.map((r) => (
         <Card key={r.memberId} style={{ gap: 10 }}>
           <Pressable accessibilityRole="link" onPress={() => router.push(`/member/${r.memberId}`)} style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
@@ -84,6 +86,7 @@ function Requests({ id, onCount }: { id: string; onCount: (n: number) => void })
               {r.hiddenFromGroups ? <Txt sub size={13}>Hidden from groups right now. They&apos;ll see the group once they turn Groups back on.</Txt> : null}
             </View>
           </Pressable>
+          <VetFlags flags={r.vetting ?? []} />
           {r.answers.map((a, i) => (
             <View key={i} style={{ gap: 2 }}>
               <Txt sub size={13}>{a.question}</Txt>

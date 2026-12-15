@@ -537,6 +537,19 @@ function seedGroups(site: Site, now: Date, members: Member[]) {
   out.groupMembers.push(mem(alex.id, 'owner', 'approved', 60 * 24 * 90));
   active.slice(0, 8).forEach((m, i) => out.groupMembers.push(mem(m.id, i === 0 ? 'moderator' : 'member', 'approved', 60 * 24 * (40 - i))));
   active.slice(8, 10).forEach((m, i) => out.groupMembers.push(mem(m.id, 'member', 'pending', 60 * (5 + i * 20), [i ? 'Saw the group on the AfterH groups page.' : 'A friend from the last brunch told me about it.'])));
+  // Sample vetting hints (group-vetting.ts) on the waiting requests: one local, one who moved their ZIP in from Ohio,
+  // one with one-word answers.
+  out.groups[0] = { ...out.groups[0], lat: 39.7392, lng: -104.9847, radiusMiles: 60 };
+  const [local, mover, abroad] = [active[8], active[9], active[10]];
+  const net = (country: string, count: number, mins: number) => ({ code: country, count, lastAt: at(mins) });
+  if (local) local.network = { countries: [net('US', 6, 300)], regions: [{ country: 'US', code: 'CO', count: 6, lastAt: at(300) }] };
+  if (mover) {
+    mover.locationLog = [{ at: at(60 * 24 * 2), city: 'Columbus', region: 'OH', country: 'US', lat: 39.9612, lng: -82.9988 }];
+    mover.network = { countries: [net('US', 4, 90)], regions: [{ country: 'US', code: 'OH', count: 4, lastAt: at(90) }] };
+  }
+  if (abroad) {
+    out.groupMembers.push(mem(abroad.id, 'member', 'pending', 60 * 3, ['ok']));
+  }
   out.groupPosts.push({ id: 'gp_seed_ann', groupId: 'grp_seed_frontrange', memberId: alex.id, kind: 'announcement', at: at(60 * 26),
     body: 'Welcome to our new home on AfterH! Events and announcements are here now, so nobody has to find us through Facebook.\n\nDecember brunch is posted below. Say you are going to get the address.' });
   const chat = [

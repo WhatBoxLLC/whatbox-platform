@@ -6,6 +6,7 @@ import type { AccessRow, AdminLessons, AiLessonView, LessonPatch, LessonScan, Pl
 import type { LessonPattern } from './teach';
 import type { ModerationCounts } from './moderation-level';
 import type { RenderedMail } from './mail';
+import type { VetFlag } from './group-vetting';
 import type { SecurityInfo, SignInOptions } from './signin';
 import type { BrandKind } from './types';
 import type { OwnerAccount, PhotoView,
@@ -237,7 +238,7 @@ export interface AdminApi {
 }
 export type AdminEventRow = SiteEvent & { goingCount: number; interestedCount: number };
 export type AdminNewsRow = NewsPost & { audienceLabel: string; live: boolean };
-export type AdminGroupMember = GroupRosterRow & { status: GroupMembership['status'] };
+export type AdminGroupMember = GroupRosterRow & { status: GroupMembership['status']; /** Waiting requests: the same hints organizers see. */ vetting?: VetFlag[] };
 export type PlatformSitePatch = Parameters<Platform['platformUpdateSite']>[2];
 
 async function wrap<T>(fn: () => Promise<T>): Promise<T> {

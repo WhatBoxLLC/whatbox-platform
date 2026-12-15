@@ -51,6 +51,8 @@ export const config = {
   geoip: (process.env.GEOIP ?? 'on') as 'on' | 'off',
   geoipCountryUrl: process.env.GEOIP_COUNTRY_URL ?? '', // default: DB-IP Country Lite for this month
   geoipAsnUrl: process.env.GEOIP_ASN_URL ?? '', // default: DB-IP ASN Lite for this month
+  geoipCity: process.env.GEOIP_CITY !== 'off', // DB-IP City Lite, for the state of a US/Canada sign-in (group vetting hints)
+  geoipCityUrl: process.env.GEOIP_CITY_URL ?? '',
   geoipTor: process.env.GEOIP_TOR !== 'false', // Tor Project exit list
   // WhatBox AI photo checks (apps/ai). Unset means photos are reviewed by people only.
   aiUrl: (process.env.AI_URL ?? '').replace(/\/$/, ''),

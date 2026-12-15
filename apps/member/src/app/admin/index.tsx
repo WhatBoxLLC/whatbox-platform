@@ -2,7 +2,7 @@
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
   ApiError, RATING_LABEL, cookieNoticeOf, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, describeContactMatches, findContactInfo, isoToZoned, zonedToIso,
-  type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
+  type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_DEFAULT_RADIUS_MILES, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
   type MemberWatch, type WatchReason, WATCH_REASONS, type ModerationCounts, type ModerationType, MODERATION_TYPES,
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse, languageName, type Translation,
@@ -26,6 +26,7 @@ import { GroupLogo, GroupLogoPicker } from '../../ui/GroupLogo';
 import { BrandSection } from '../../ui/BrandSection';
 import { DatePick, DURATIONS, DurationPick, PlacePick, TimePick } from '../../ui/DateTimePick';
 import { MemberGroupGuide, OrganizerGroupGuide } from '../../ui/GroupGuides';
+import { VetFlags } from '../../ui/VetFlags';
 import {
   Avatar, Badge, Btn, Card, Check, Chip, ChipPicker, ErrorText, Field, fonts, H, Icon, Loading, Notice, PhotoTile,
   relTime, Segmented, ThemeOverrideProvider, Toggle, Txt, useTheme, useWide, type IconName,
@@ -1856,11 +1857,12 @@ function Events({ api, site }: { api: AdminApi; site: Site }) {
 
 // ---------------- Regional groups ----------------
 type GroupForm = { id?: string; name: string; slug: string; area: string; city: string; region: string; country: string; summary: string; description: string;
-  meets: string; website: string; questions: string; publicPage: boolean; hidden: boolean; color: string };
+  meets: string; website: string; questions: string; publicPage: boolean; hidden: boolean; color: string; radius: string };
 const toGroupForm = (g?: AdminGroupRow): GroupForm => ({
   id: g?.id, name: g?.name ?? '', slug: g?.slug ?? '', area: g?.area ?? '', city: g?.city ?? '', region: g?.region ?? '', country: g?.country || 'US',
   summary: g?.summary ?? '', description: g?.description ?? '', meets: g?.meets ?? '', website: g?.website ?? '',
   questions: (g?.questions ?? ['How did you hear about the group?']).join('\n'), publicPage: g?.publicPage ?? true, hidden: g?.status === 'hidden', color: g?.color ?? '',
+  radius: String(g?.radiusMiles ?? GROUP_DEFAULT_RADIUS_MILES),
 });
 
 const slugify = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -1930,6 +1932,7 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
       const next = await api.saveGroup(site.id, {
         id: f.id, name: f.name, slug: f.slug, area: f.area, city: f.city, region: f.region, country: f.country, summary: f.summary, description: f.description,
         meets: f.meets, website: f.website, questions: f.questions.split('\n'), publicPage: f.publicPage, status: f.hidden ? 'hidden' : 'active', color: f.color,
+        radiusMiles: Number(f.radius) || undefined,
       });
       setRows(next);
       const known = new Set(rows.map((g) => g.id));
@@ -1959,7 +1962,10 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
             hint={`${(site.domains[0] ?? site.slug + '.com').replace(/^www\./, '')}/groups/${f.slug || slugify(f.name) || 'dfw-friends'}. Filled in from the name; change it only for a shorter link.${f.id ? ' Changing it breaks links already shared.' : ''}`} />)}
         <Field label="Area served" value={f.area} onChangeText={(v) => set({ area: v })} placeholder="Dallas-Fort Worth and North Texas" maxLength={120} />
         <PlacePick country={f.country} region={f.region} onChange={(p) => set(p)} />
-        <Field label="Main city" value={f.city} onChangeText={(v) => set({ city: v })} placeholder="Dallas" hint="Required. The city the group is based in or near." />
+        {row(<Field label="Main city" value={f.city} onChangeText={(v) => set({ city: v })} placeholder="Dallas" hint="Required. The city the group is based in or near." />,
+          <Field label="Area size (miles from the main city)" value={f.radius} onChangeText={(v) => set({ radius: v.replace(/[^0-9]/g, '') })} keyboardType="number-pad" maxLength={4}
+            hint={`People whose profile is farther away than this are flagged "Outside the area" on their join request. Default ${GROUP_DEFAULT_RADIUS_MILES}.`} />)}
+        {f.id && rows.find((r) => r.id === f.id)?.lat == null ? <Notice tone="warn" icon="pin">{`We couldn't find "${f.city}" on the map, so the area check is off for this group. Check the spelling of the main city and the state.`}</Notice> : null}
         <Field label="One-line summary" value={f.summary} onChangeText={(v) => set({ summary: v })} maxLength={200} />
         <Field label="About the group" value={f.description} onChangeText={(v) => set({ description: v })} multiline style={{ minHeight: 140, textAlignVertical: 'top' }} hint="Shown on the public page too. Separate paragraphs with a blank line. Never name members." />
         {row(<Field label="How often it meets (optional)" value={f.meets} onChangeText={(v) => set({ meets: v })} placeholder="About twice a month" />,
@@ -2056,6 +2062,7 @@ function GroupPeople({ api, siteId, groupId, onChange }: { api: AdminApi; siteId
               {p.status === 'approved' && p.role === 'member' ? <Btn size="sm" kind="ghost" label="Make moderator" onPress={() => setRole(p.memberId, 'moderator')} /> : null}
               {p.status === 'approved' && p.role !== 'member' ? <Btn size="sm" kind="ghost" label="Make member" onPress={() => setRole(p.memberId, 'member')} /> : null}
               <Btn size="sm" kind="ghost" label={p.status === 'pending' ? 'Decline' : 'Remove'} onPress={() => setRole(p.memberId, null)} />
+              {p.vetting?.length ? <View style={{ width: '100%' }}><VetFlags flags={p.vetting} compact /></View> : null}
             </View>
           ))}
         </View>

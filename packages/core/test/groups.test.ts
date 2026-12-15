@@ -345,3 +345,20 @@ test('moderator tools work from a slug link too', async () => {
   assert.equal((await org.api.groupRoster('bayou-city-friends')).length, 1);
   assert.equal((await org.api.updateGroupPage('bayou-city-friends', { summary: 'Hello Houston' })).summary, 'Hello Houston');
 });
+
+test('group chat posts can be reported by other members of the group (app store rule), not by outsiders', async () => {
+  const { admin, member } = await setup();
+  const ann = await member('ann.report@example.com', 'Ann');
+  const bob = await member('bob.report@example.com', 'Bob');
+  const out = await member('out.report@example.com', 'Outsider');
+  await admin.updateSite(SITE, { settings: { groups: { enabled: true, freeChat: true } } });
+  const g = (await admin.saveGroup(SITE, { name: 'Austin Friends', city: 'Austin', region: 'TX', country: 'US' })).find((x) => x.name === 'Austin Friends')!;
+  await admin.setGroupRole(SITE, g.id, ann.id, 'member');
+  await admin.setGroupRole(SITE, g.id, bob.id, 'member');
+  const post = (await bob.api.postGroupChat(g.id, 'Brunch on Sunday anyone?')).posts[0];
+  await assert.rejects(out.api.report(bob.id, 'Rude or abusive', { groupPostId: post.id }), /not found/i);
+  await assert.rejects(ann.api.report(out.id, 'Spam', { groupPostId: post.id }), /not found/i, 'the post must be by the reported member');
+  await ann.api.report(bob.id, 'Rude or abusive', { groupPostId: post.id });
+  const item = (await admin.moderation(SITE, 'pending')).find((q) => q.kind === 'report' && q.memberId === bob.id)!;
+  assert.ok(item.reasons.some((r) => r.includes('group chat post') && r.includes('Brunch on Sunday')));
+});

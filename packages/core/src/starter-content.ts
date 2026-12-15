@@ -90,6 +90,16 @@ export const POLICY_NOTICES: { key: string; slug: 'privacy' | 'terms'; marker: s
     key: 'message-review-2026-11', slug: 'terms', marker: 'Moderators may review',
     text: 'Moderators may review messages, photos and profiles to keep the community safe, including when an account is reported or looks suspicious. If we remove an account for violating our safety guidelines, we may let members who exchanged messages with it know, by display name, so they can take care.',
   },
+  // App store rules (Dec 2026): Apple 1.2 wants zero tolerance for objectionable content in the terms; Google Play
+  // wants the deletion route and what is kept, and for how long, spelled out.
+  {
+    key: 'app-store-2026-12', slug: 'privacy', marker: 'Deleting your account.',
+    text: 'Deleting your account. You can delete your account at any time in the app or on the website: Me, then Settings, then Delete account. Your profile disappears at once: nobody can see it, message you or find you. We keep the account for 6 months in case you change your mind (signing in again brings it back), then erase it with your photos and messages for good. Records of safety reports and bans may be kept longer where needed to keep removed accounts off the site or to meet the law. Step-by-step help, including what to do if you can no longer sign in, is on our [Delete your account](/delete-account) page.',
+  },
+  {
+    key: 'app-store-2026-12', slug: 'terms', marker: 'Zero tolerance.',
+    text: 'Zero tolerance. There is no tolerance for objectionable content or abusive members: harassment, hate, threats, nudity where it is not allowed, scams, or anything involving someone under 18. You can report any profile, photo, message or group chat post, and block any member. We review reports within 24 hours, remove content that breaks these terms, and remove the members who posted it. See our [Child safety standards](/child-safety).',
+  },
 ];
 const notice = (slug: 'privacy' | 'terms') => POLICY_NOTICES.filter((x) => x.slug === slug).map((x) => x.text);
 
@@ -600,10 +610,55 @@ function generic(site: Site): Draft[] {
   return list.map((d) => ({ ...d, body: d.body.replace(/\n\n\n\n/g, '\n\n') }));
 }
 
+/**
+ * Pages the app stores ask every dating app to have on the web (Dec 2026):
+ * - delete-account: Google Play's account-deletion web link. Names the app, works without the app, explains what is kept.
+ * - child-safety: Google Play's Child Safety Standards page (required for Social and Dating apps).
+ */
+function storePages(site: Site): Draft[] {
+  const n = site.name;
+  const domain = site.domains.find((d) => !d.endsWith('.localhost')) ?? site.domains[0] ?? '';
+  const app = `https://app.${domain}`;
+  return [
+    {
+      slug: 'delete-account', kind: 'page', title: 'Delete your account', placement: 'footer',
+      summary: `How to delete your ${n} account and what happens to your information.`,
+      seoTitle: `Delete your account | ${n}`,
+      seoDescription: `How to delete your ${n} account, in the ${n} app or on the website, and what happens to your profile, photos and messages.`,
+      body: [
+        `You can delete your ${n} account yourself at any time, in the ${n} app or on the website. ${n} is run by WhatBox, LLC.`,
+        '## In the app or on the website',
+        `1. Open the ${n} app, or sign in at [app.${domain}](${app}/join?mode=signin) with the email address or phone number you joined with.\n2. Go to Me, then Settings.\n3. Under Delete account, choose Delete my account, type DELETE and confirm.`,
+        `You do not need the app to do this. Signing in on the website works on any phone or computer.`,
+        '## Can\'t sign in any more?',
+        `If you lost access to the email address you joined with, use [Lost access to your email](${app}/lost-email) and we will move your account to a new address so you can delete it. You can also ask us to delete it through our [contact form](/report-content): say it is your own profile, give the email address you joined with, and ask for it to be deleted. We reply to the address you give us.`,
+        '## What happens to your information',
+        '- Your profile, photos and messages disappear from the site at once. Nobody can see them, message you or find you, and we stop all emails.\n- We keep the account for 6 months in case you change your mind. Signing in again during that time brings it back.\n- After 6 months the account is erased for good, with your photos and messages.\n- Records of safety reports and bans may be kept longer where needed to keep removed accounts off the site or to meet the law.',
+        'If you paid for an upgrade on the website, cancel it in Settings first so you are not charged again.',
+      ].join('\n\n'),
+    },
+    {
+      slug: 'child-safety', kind: 'page', title: 'Child safety standards', placement: 'footer',
+      summary: `${n} is for adults only. How we prevent and respond to child sexual abuse and exploitation.`,
+      seoTitle: `Child safety standards | ${n}`,
+      seoDescription: `${n} has zero tolerance for child sexual abuse and exploitation (CSAE). Our standards, how to report, and how we respond.`,
+      body: [
+        `${n} is a dating community for adults 18 and over. ${n} is run by WhatBox, LLC. We have zero tolerance for child sexual abuse and exploitation (CSAE), including child sexual abuse material (CSAM), grooming, sextortion, and any sexual content involving someone under 18.`,
+        '## Our standards',
+        '- Every member must be 18 or older and confirms this when joining. Accounts that appear to belong to someone under 18 are removed.\n- Content that sexualizes or endangers a minor is removed as soon as we know about it, and the account is closed and banned.\n- Photos are checked automatically before or after they go live, and our team reviews reports, flagged profiles, photos and messages.\n- We report child sexual abuse material to the National Center for Missing & Exploited Children (NCMEC) and cooperate with law enforcement, as the law requires.',
+        '## How to report',
+        `- In the ${n} app or on the website: use Report on any profile, photo, message or group chat post. Reports are private.\n- Without an account: use our [Report content](/report-content) form and say the content involves someone under 18.\n- To report images of a child directly, use the NCMEC CyberTipline at [report.cybertip.org](https://report.cybertip.org). If a child is in immediate danger, call your local police.`,
+        '## Our child safety contact',
+        `Our child safety point of contact, who can speak to how we prevent and handle CSAE, can be reached through the [Report content](/report-content) form. Say it is for the child safety contact, or that it involves someone under 18, and it is handled first.`,
+      ].join('\n\n'),
+    },
+  ];
+}
+
 /** The starter pages for a site. */
 export function starterPages(site: Site, now: Date): ContentPage[] {
   const at = now.toISOString();
-  return withCommunity(site, [...siteDrafts(site), ...communityPages(site)]).map((d) => page(d, at));
+  return [...withCommunity(site, [...siteDrafts(site), ...communityPages(site)]), ...storePages(site)].map((d) => page(d, at));
 }
 
 /** A site's starter pages before the Dec 15 2026 community angle was added. */
@@ -628,7 +683,9 @@ export async function addPolicyNotices(
     for (const n of POLICY_NOTICES.filter((x) => x.key === key)) {
       const p = pages.get(n.slug);
       if (!p || p.body.includes(n.marker)) continue;
-      await repo.savePage({ ...p, body: `${p.body.trimEnd()}\n\n${n.text}`, updatedAt: now.toISOString() });
+      const next = { ...p, body: `${p.body.trimEnd()}\n\n${n.text}`, updatedAt: now.toISOString() };
+      await repo.savePage(next);
+      pages.set(n.slug, next); // a later key may add to the same page
       wrote.push(n.slug);
     }
     done.add(key);

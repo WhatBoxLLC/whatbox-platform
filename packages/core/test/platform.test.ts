@@ -906,9 +906,12 @@ test('policy paragraph is added once to existing Privacy and Terms pages', async
     ['terms', { slug: 'terms', body: 'Old terms text', updatedAt: '' }],
   ]);
   const repo = { listPages: async () => [...pages.values()], savePage: async (p: any) => { pages.set(p.slug, p); } };
-  assert.deepEqual((await addPolicyNotices(site, repo, new Date())).sort(), ['privacy', 'terms']);
+  // one paragraph per page for each notice key (message review Nov 2026, app store rules Dec 2026)
+  assert.deepEqual((await addPolicyNotices(site, repo, new Date())).sort(), ['privacy', 'privacy', 'terms', 'terms']);
   assert.match(pages.get('privacy').body, /^Old privacy text\n\nSafety reviews\./);
+  assert.match(pages.get('privacy').body, /Deleting your account\..*\/delete-account/);
   assert.match(pages.get('terms').body, /Moderators may review/);
+  assert.match(pages.get('terms').body, /Zero tolerance\./);
   pages.set('privacy', { ...pages.get('privacy'), body: 'Admin rewrote it' });
   assert.deepEqual(await addPolicyNotices(site, repo, new Date()), [], 'never re-added');
   assert.equal(pages.get('privacy').body, 'Admin rewrote it');

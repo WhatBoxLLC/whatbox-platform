@@ -1129,6 +1129,8 @@ export interface PublicSite {
   id: string;
   slug: string;
   name: string;
+  /** The public website's address, e.g. "afterh.com" (the phone apps open its Report content form). */
+  webAddress?: string;
   tagline: string;
   audience: string;
   theme: SiteTheme;

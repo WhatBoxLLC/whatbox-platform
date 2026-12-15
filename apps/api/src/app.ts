@@ -273,8 +273,8 @@ export class MembersController extends SiteScoped {
   @Delete(':id/like') async unlike(@Req() r: Request, @Param('id') id: string) { return this.p.like(await this.ctx(r), id, false); }
   @Post(':id/block') async block(@Req() r: Request, @Param('id') id: string) { return this.p.block(await this.ctx(r), id, true); }
   @Delete(':id/block') async unblock(@Req() r: Request, @Param('id') id: string) { return this.p.block(await this.ctx(r), id, false); }
-  @Post(':id/report') async report(@Req() r: Request, @Param('id') id: string, @Body() b: { reason?: string; messageId?: string; photoId?: string }) {
-    const about = { ...(typeof b.messageId === 'string' ? { messageId: b.messageId } : {}), ...(typeof b.photoId === 'string' ? { photoId: b.photoId } : {}) };
+  @Post(':id/report') async report(@Req() r: Request, @Param('id') id: string, @Body() b: { reason?: string; messageId?: string; photoId?: string; groupPostId?: string }) {
+    const about = { ...(typeof b.messageId === 'string' ? { messageId: b.messageId } : {}), ...(typeof b.photoId === 'string' ? { photoId: b.photoId } : {}), ...(typeof b.groupPostId === 'string' ? { groupPostId: b.groupPostId } : {}) };
     return this.p.report(await this.ctx(r), id, String(b.reason ?? ''), about);
   }
   @Post(':id/photos/:photoId/reveal') async reveal(@Req() r: Request, @Param('id') id: string, @Param('photoId') ph: string) {

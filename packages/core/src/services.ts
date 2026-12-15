@@ -267,6 +267,7 @@ export class Platform {
   publicSite(site: Site): PublicSite {
     return {
       id: site.id, slug: site.slug, name: site.name, tagline: site.tagline, audience: site.audience,
+      ...(site.domains.find((d) => !d.endsWith('.localhost')) ? { webAddress: site.domains.find((d) => !d.endsWith('.localhost'))!.replace(/^www\./, '') } : {}),
       theme: publicTheme(site.theme), mode: site.settings.mode, fields: [...site.fields].sort((a, b) => a.order - b.order),
       membership: site.settings.membership,
       billingDescriptor: site.settings.billingDescriptor,
@@ -2749,8 +2750,8 @@ export class Platform {
     return { blocked: on };
   }
 
-  /** Report a member, or one message they sent me, or one of their photos. Lands in the moderation queue. */
-  async report(ctx: MemberCtx, id: string, reason: string, about?: { messageId?: string; photoId?: string }) {
+  /** Report a member, or one message they sent me, one of their photos, or one of their group chat posts. Lands in the moderation queue. */
+  async report(ctx: MemberCtx, id: string, reason: string, about?: { messageId?: string; photoId?: string; groupPostId?: string }) {
     const target = await ctx.repo.getMember(id);
     if (!target || target.id === ctx.me.id) throw new RuleError('not_found', 'Member not found.', 404);
     let what = '';
@@ -2763,6 +2764,13 @@ export class Platform {
       const ph = await ctx.repo.getPhoto(about.photoId);
       if (!ph || ph.memberId !== id) throw new RuleError('not_found', 'Photo not found.', 404);
       what = `reported a ${ph.kind} photo`;
+    } else if (about?.groupPostId) {
+      // only members of the group (or its moderators) can report a post in its chat
+      const post = await ctx.repo.getGroupPost(about.groupPostId);
+      if (!post || post.memberId !== id || post.removedAt) throw new RuleError('not_found', 'Post not found.', 404);
+      const mem = await this.myMembership(ctx, post.groupId);
+      if (mem?.status !== 'approved') throw new RuleError('not_found', 'Post not found.', 404);
+      what = `reported a group chat post: "${post.body.slice(0, 200)}"`;
     }
     const r = { id: randomId('rp_'), reporterId: ctx.me.id, targetId: id, reason: ((what ? `[${what}] ` : '') + reason.trim()).slice(0, 500), at: this.iso() };
     await ctx.repo.saveReport(r);

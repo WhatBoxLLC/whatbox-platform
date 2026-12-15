@@ -13,11 +13,22 @@ import { HiddenCard, useHiddenFromDating } from '../../ui/HiddenNotice';
 
 const SWIPE_AT = 110;
 
+// Opening a full profile leaves Discover, so the stack, the photo they were on and the scroll spot
+// are kept here and put back when they come back, instead of starting a new stack.
+interface Kept { key: string; deck: DiscoverCard[]; photo: number; y: number; at: number }
+let kept: Kept | null = null;
+const KEEP_FOR = 30 * 60_000; // an older stack is stale: start a fresh one
+
 export default function Discover() {
   const { api, me, site } = useSession();
   const t = useTheme();
-  const [deck, setDeck] = useState<DiscoverCard[] | null>(null);
-  const [photo, setPhoto] = useState(0);
+  const key = `discover:${site.id}:${me?.member.id ?? ''}`;
+  const back = useRef(kept?.key === key && Date.now() - kept.at < KEEP_FOR ? kept : null).current;
+  const [deck, setDeck] = useState<DiscoverCard[] | null>(back?.deck ?? null);
+  const [photo, setPhoto] = useState(back?.photo ?? 0);
+  const scroller = useRef<{ scrollTo(o: { y: number; animated?: boolean }): void } | null>(null);
+  const scrollY = useRef(back?.y ?? 0);
+  const restoreY = useRef(back?.y ?? 0);
   const [toast, setToast] = useState<{ text: string; tone: 'success' | 'info' | 'warn' } | null>(null);
   const pos = useRef(new Animated.ValueXY()).current;
   const busy = useRef(false);
@@ -28,7 +39,12 @@ export default function Discover() {
   // Hidden from Dating (their own switch): no stack, but news and numbers still show.
   const offDating = useHiddenFromDating();
   const load = useCallback(async () => { if (offDating) { setDeck([]); return; } setDeck(await api.discover()); setPhoto(0); }, [api, offDating]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (back && !offDating) return; load(); }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { kept = null; }, []); // used once: only a visit that opens a profile keeps the stack
+  const openProfile = (id: string) => {
+    if (deck) kept = { key, deck, photo, y: scrollY.current, at: Date.now() };
+    router.push(`/member/${id}`);
+  };
   // Never let the home extras hold up or break Discover.
   const loadHome = useCallback(() => { api.home().then(setHome, () => setHome(null)); }, [api]);
   useEffect(() => { loadHome(); }, [loadHome, me?.member.tier, me?.paywallEnabled]);
@@ -105,7 +121,12 @@ export default function Discover() {
   const photos = top ? [top.mainPhoto, ...top.publicPhotos].filter(Boolean) : [];
 
   return (
-    <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+    <ScrollView ref={scroller as any} contentContainerStyle={{ paddingBottom: 40 }} scrollEventThrottle={100}
+      // Put the scroll spot back once the page is tall enough to reach it.
+      onContentSizeChange={(_, h) => {
+        if (restoreY.current > 0 && h > restoreY.current) { const y = restoreY.current; restoreY.current = 0; scroller.current?.scrollTo({ y, animated: false }); }
+      }}
+      onScroll={(e) => { scrollY.current = e.nativeEvent.contentOffset.y; }}>
       <View style={side ? { flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-start', gap: 28, paddingHorizontal: 20, maxWidth: 1200, width: '100%', alignSelf: 'center' } : undefined}>
       <View style={{ maxWidth: 520, width: '100%', alignSelf: side ? 'flex-start' : 'center', paddingHorizontal: side ? 0 : 20, paddingTop: 24, gap: 14, ...(side ? { flexShrink: 1 } : {}) }}>
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 }}>
@@ -160,7 +181,8 @@ export default function Discover() {
                     </Animated.View>
                   </PhotoTile>
                 </Pressable>
-                <Pressable onPress={() => router.push(`/member/${top.id}`)} accessibilityLabel={`Open ${top.displayName}'s full profile`} style={{ padding: 16, gap: 6, backgroundColor: t.surface }}>
+                <View style={{ padding: 16, gap: 10, backgroundColor: t.surface }}>
+                <Pressable onPress={() => openProfile(top.id)} accessibilityLabel={`Open ${top.displayName}'s full profile`} style={{ gap: 6 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
                     <Txt bold size={22}>{top.displayName}, {agesLabel(top)}</Txt>
                     <Txt sub size={14} numberOfLines={2}>{top.place}{top.miles !== null ? ` · ${awayLabel(top.miles, me!.member.unitsResolved)}` : ''}</Txt>
@@ -173,6 +195,8 @@ export default function Discover() {
                     </View>
                   ) : null}
                 </Pressable>
+                <Btn size="sm" kind="soft" icon="user" label="View full profile" accessibilityLabel={`View ${top.displayName}'s full profile`} onPress={() => openProfile(top.id)} />
+                </View>
               </Animated.View>
             </View>
 

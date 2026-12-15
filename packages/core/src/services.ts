@@ -2729,6 +2729,7 @@ export class Platform {
     const photos = await ctx.repo.listPhotosFor(rows.map((r) => r.id));
     const byId = new Map(rows.map((m) => [m.id, m]));
     const seeGallery = this.perms(ctx).seePublicPhotos;
+    const reads = memberLanguages(ctx.me);
     const out: DiscoverCard[] = cards.map((c) => {
       const m = byId.get(c.id)!;
       const facts: string[] = [];
@@ -2742,6 +2743,7 @@ export class Platform {
       return {
         ...c,
         summary: m.about.length > 180 ? m.about.slice(0, 177) + '…' : m.about,
+        ...(() => { const l = this.translationOffer(m.about, reads); return l ? { aboutLang: l } : {}; })(),
         facts, interests,
         publicPhotos: !seeGallery ? [] : photos.filter((p) => p.memberId === m.id && p.kind === 'public' && this.visibleToOthers(ctx.site, p)).slice(0, 3)
           .map((p) => this.photoView(ctx, p, { owner: false })),

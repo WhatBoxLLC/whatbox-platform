@@ -1,6 +1,6 @@
 // Manage one group: join requests, members and moderators, chat, announcements, events, and the group's page.
 // Organizer > moderators. Site admins (Owner Admin) can do all of this too, and their changes win.
-import { ApiError, GROUP_COLORS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type GroupChat, type GroupJoinRequest, type GroupRosterRow, type GroupView } from '@whatbox/core';
+import { ApiError, GROUP_COLORS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type GroupChat, type GroupJoinRequest, type GroupRosterRow, type GroupView, type HiddenChatPost } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
@@ -54,7 +54,7 @@ export default function ManageGroup() {
         {section === 'post' ? <Announce id={id} onDone={setG} /> : null}
         {section === 'event' ? <EventForm id={id} onDone={(v) => { setG(v); router.push(`/groups/${id}`); }} /> : null}
         {section === 'members' ? <Roster id={id} organizer={organizer} /> : null}
-        {section === 'chat' ? <ChatPosts id={id} organizer={organizer} /> : null}
+        {section === 'chat' ? <><ChatPosts id={id} organizer={organizer} /><HiddenPosts id={id} organizer={organizer} /></> : null}
         {section === 'page' ? <PageForm g={g} organizer={organizer} onDone={setG} /> : null}
       </View>
     </ScrollView>
@@ -215,7 +215,7 @@ function ChatPosts({ id, organizer }: { id: string; organizer: boolean }) {
   const posts = [...chat.posts].reverse();
   return (
     <Card style={{ gap: 12 }}>
-      <Txt sub size={14}>Take down anything that breaks the rules. Contact details from free members are stopped before they post, and repeat tries pause that member&apos;s chat for 7 days automatically.{organizer ? '' : ' Only the organizer or a site admin can remove the organizer’s posts.'}</Txt>
+      <Txt sub size={14}>Take down anything that breaks the rules. Posts with contact details, sexual, hateful or scam wording are hidden before the group sees them, and repeat tries pause that member&apos;s chat for 7 days automatically.{organizer ? '' : ' Only the organizer or a site admin can remove the organizer’s posts.'}</Txt>
       <Btn kind="secondary" icon="chat" label="Open the chat" style={{ alignSelf: 'flex-start' }} onPress={() => router.push(`/groups/${id}/chat`)} />
       <ErrorText error={error} />
       {posts.length === 0 ? <Txt sub>No chat posts yet.</Txt> : posts.slice(0, 50).map((p) => (
@@ -231,6 +231,51 @@ function ChatPosts({ id, organizer }: { id: string; organizer: boolean }) {
               try { await api.removeGroupPost(id, p.id); await load(); } catch (x) { setError(x instanceof ApiError ? x.message : 'Could not remove.'); }
             }} />
           ) : null}
+        </View>
+      ))}
+    </Card>
+  );
+}
+
+/** Who had chat posts hidden in the last 30 days, so moderators can see who is misusing the chat and take them out. */
+function HiddenPosts({ id, organizer }: { id: string; organizer: boolean }) {
+  const { api } = useSession();
+  const t = useTheme();
+  const [posts, setPosts] = useState<HiddenChatPost[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const load = useCallback(() => api.groupHiddenPosts(id).then(setPosts).catch((x) => setError(x?.message ?? 'Could not load.')), [api, id]);
+  useEffect(() => { load(); }, [load]);
+  if (!posts) return error ? <Notice tone="error">{error}</Notice> : <Loading />;
+  const people = [...new Set(posts.map((p) => p.memberId))].map((mid) => ({ memberId: mid, posts: posts.filter((p) => p.memberId === mid) }));
+  return (
+    <Card style={{ gap: 12 }}>
+      <H size={18} level={2}>Hidden posts</H>
+      <Txt sub size={14}>Posts the chat rules kept from the group in the last 30 days. Contact details are blanked out. The site admins review these people too and can suspend them or remove them from the site.</Txt>
+      {note ? <Notice tone="success" icon="check">{note}</Notice> : null}
+      <ErrorText error={error} />
+      {people.length === 0 ? <Txt sub>Nothing hidden. 🎉</Txt> : people.map((x) => (
+        <View key={x.memberId} style={{ gap: 6, paddingTop: 10, borderTopWidth: 1, borderColor: t.line }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <Pressable accessibilityRole="link" style={{ flex: 1, minWidth: 140 }} onPress={() => router.push(`/member/${x.memberId}`)}>
+              <Txt bold>{x.posts[0].displayName}</Txt>
+              <Txt sub size={13}>{x.posts.length === 1 ? '1 post hidden' : `${x.posts.length} posts hidden`}</Txt>
+            </Pressable>
+            {x.posts[0].authorRole === 'member' || (organizer && x.posts[0].authorRole === 'moderator') ? <Btn size="sm" kind="secondary" label="Remove from group" onPress={async () => {
+              setError(null); setNote(null);
+              try { await api.removeGroupMember(id, x.memberId); setNote(`${x.posts[0].displayName} was removed from the group.`); await load(); }
+              catch (e) { setError(e instanceof ApiError ? e.message : 'Could not remove.'); }
+            }} /> : x.posts[0].authorRole ? null : <Badge label="No longer in the group" />}
+          </View>
+          {x.posts.slice(0, 5).map((p) => (
+            <View key={p.id} style={{ backgroundColor: t.ground, borderRadius: 10, padding: 10, gap: 4 }}>
+              <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                {p.reasons.map((r) => <Badge key={r} label={r} />)}
+                <Txt sub size={12}>{relTime(p.at)}</Txt>
+              </View>
+              <Txt size={14} color={t.sub}>{p.body}</Txt>
+            </View>
+          ))}
         </View>
       ))}
     </Card>

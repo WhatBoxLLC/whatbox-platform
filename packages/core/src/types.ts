@@ -142,8 +142,8 @@ export interface GroupSettings {
   enabled: boolean;
   /** Free members may read and post in group chats even when the paywall is on. Off: chat is a Paid/VIP feature. */
   freeChat: boolean;
-  /** Paid and VIP members may share contact details in group chats. Free members never can. */
-  paidShareContact: boolean;
+  /** No longer used (Jeff, Dec 15: no contact details in group chat for anyone). Kept so saved settings still load. */
+  paidShareContact?: boolean;
 }
 
 export interface NicheSettings {
@@ -404,10 +404,12 @@ export interface Member {
   hiddenPrefs?: HiddenPrefs;
   /** Opt in to list the site events they're going to (or went to) on their profile. Off by default. */
   showEvents?: boolean;
-  /** Times this member tried to post contact details in a group chat (last 30 days are kept). */
+  /** Times a group chat post of theirs was hidden for breaking the rules (the last 30 days count). */
   groupChatStrikes?: string[];
   /** Group chat is paused for this member until then. */
   groupChatPausedUntil?: string;
+  /** Group chat posts of theirs hidden, ever (for the admin's Chat review). */
+  groupChatHidden?: number;
   /** Niche sites: Browse and Discover also show members outside the niche (e.g. average height). Off by default. */
   showEveryone?: boolean;
   /** Off the dating side: not in Browse/Discover, can only reach people they've talked with (visibility.ts). Off by default. */
@@ -556,7 +558,7 @@ export interface Report {
 /** risk: where they sign in from doesn't fit their profile (see network-risk.ts).
  *  member: the account as a whole needs a look (answers that don't add up, fetish or "third" wording). refId is the member id.
  *  email: a member who lost their old email asks to move the account to a new one. */
-export type ModerationKind = 'photo' | 'message' | 'report' | 'profile' | 'risk' | 'member' | 'email' | 'takedown';
+export type ModerationKind = 'photo' | 'message' | 'report' | 'profile' | 'risk' | 'member' | 'email' | 'takedown' | 'chat';
 export interface ModerationItem {
   id: string;
   /** Possible-scammer items: how sure the scoring is (see network-risk.ts). */
@@ -582,6 +584,8 @@ export interface ModerationItem {
   signals?: string[];
   /** member items: a key of the evidence, so a concern marked "Looks fine" isn't raised again for the same answers. */
   evidenceKey?: string;
+  /** chat items (one per member): the group chat posts hidden since the item was last decided. */
+  chatPostIds?: string[];
 }
 
 // ---------------- Events ----------------
@@ -723,7 +727,11 @@ export const GROUP_COLORS: { value: string; label: string }[] = [
 ];
 /** What the organizer and moderators can change on their group's page. Only the organizer can rename it. */
 /** Owner Admin's view of a group post. */
-export interface AdminGroupPost { id: string; kind: 'chat' | 'announcement'; body: string; at: string; memberId: string; displayName: string; role: GroupRole | null }
+export interface AdminGroupPost {
+  id: string; kind: 'chat' | 'announcement'; body: string; at: string; memberId: string; displayName: string; role: GroupRole | null;
+  /** Hidden from the group by the chat rules: why. */
+  hiddenReasons?: string[];
+}
 export interface GroupPagePatch { name?: string; summary?: string; description?: string; meets?: string; website?: string; questions?: string[]; color?: string }
 export type GroupMemberStatus = 'pending' | 'approved' | 'declined';
 export interface GroupMembership {
@@ -750,6 +758,19 @@ export interface GroupPost {
   at: string;
   removedAt?: string;
   removedBy?: string;
+  /** Chat posts that broke the rules (chat-check.ts): saved but never shown to the group. reasons are the labels. */
+  hidden?: { reasons: string[]; codes: string[] };
+  /** An admin looked at a hidden post and let it show after all. */
+  restoredAt?: string;
+  restoredBy?: string;
+}
+/** A hidden group chat post, for the admin's Chat review and the organizer's Manage group page. */
+export interface HiddenChatPost {
+  id: string; groupId: string; groupName: string; memberId: string; displayName: string; body: string; at: string; reasons: string[];
+  /** Shown to the group after all (admin), or taken down. */
+  restoredAt?: string; removedAt?: string;
+  /** Organizer's Manage page: the author's role in the group now (null = no longer in it). */
+  authorRole?: GroupRole | null;
 }
 export interface GroupSummary {
   id: string;
@@ -1386,10 +1407,19 @@ export interface ModerationView extends ModerationItem {
   level: 'high' | 'medium' | 'low';
   /** The member is on the watch list: shown on the item so the admin looks closer. */
   watch?: MemberWatch;
+  /** chat items: the hidden posts this item is about, newest first. */
+  chatPosts?: HiddenChatPost[];
+  /** chat items: every group the member is in or asked to join, for "Remove from group". */
+  chatGroups?: { groupId: string; name: string; role: GroupRole; status: GroupMemberStatus }[];
+  /** chat items: hidden posts in all, ever, and when their group chat pause ends (if paused). */
+  chatHiddenTotal?: number;
+  chatPausedUntil?: string;
 }
 
 /** approve/reject as before; redact removes only the contact details; edit saves the admin's corrected text. */
-export type ModerationDecision = 'approve' | 'reject' | 'redact' | 'edit' | 'remove_photo';
+/** chat items: group_remove takes the member out of one group (text = group id, or 'all'); chat_pause pauses their group
+ *  chat (text = days); chat_restore shows a hidden post after all (text = post id). */
+export type ModerationDecision = 'approve' | 'reject' | 'redact' | 'edit' | 'remove_photo' | 'group_remove' | 'chat_pause' | 'chat_restore';
 
 /** Why an admin suspended someone. Scam and safety suggest telling their contacts. */
 export type SuspendReason = 'scam' | 'safety' | 'other';

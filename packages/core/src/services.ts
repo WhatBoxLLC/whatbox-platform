@@ -36,9 +36,10 @@ import { eventIcs } from './calendar';
 import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, IMPORTED_COMEBACK_DAYS, ABOUT_MIN, NO_ABOUT_DAYS, NO_ABOUT_QUIET_HOURS, NO_ABOUT_RULE_FROM, GROUP_COLORS, type GroupPagePatch, type AdminGroupPost, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs, WATCH_REASONS, type MemberWatch, type WatchReason } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
-  ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals,
+  ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals, foldLookalikes,
 } from './rules';
 import { findHiddenContact } from './hidden-contact';
+import { CHAT_HIT_LABEL, type ChatHit, chatContentHits, chatHiddenMessage } from './chat-check';
 import type {
   AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminLikeRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
@@ -46,7 +47,7 @@ import type {
   PhotoKind, PhotoRating, PhotoView, TakedownInput, TakedownMatch, TakedownRequest, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
   Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, KpiDetail, KpiMetric, EventView, ProfileEvent, RsvpStatus, SiteEvent, MemberHome, MyStats, NewsItem, NewsPost,
   AiCallerPatch, AiOverview,
-  AdminGroupRow, Group, GroupChat, GroupChatAccess, GroupJoinRequest, GroupMembership, GroupPost, GroupPostView, GroupRole, GroupRosterRow, GroupSettings, GroupSummary, GroupView, PublicGroup,
+  AdminGroupRow, Group, GroupChat, GroupChatAccess, HiddenChatPost, GroupJoinRequest, GroupMembership, GroupPost, GroupPostView, GroupRole, GroupRosterRow, GroupSettings, GroupSummary, GroupView, PublicGroup,
 } from './types';
 
 export interface PlatformDeps {
@@ -89,7 +90,7 @@ const PHOTO_GONE_BY = 'automatic: the member deleted the photo';
 const MEMBER_GONE_BY = { suspended: 'automatic: the member is suspended', deleted: 'automatic: the member\'s account was deleted' } as const;
 /** Item kinds that are only about the member, so they close once the member is off the site. Removal requests
  *  and lost-email requests still need a person. */
-const MEMBER_ITEM_KINDS = new Set(['photo', 'message', 'profile', 'risk', 'member', 'report']);
+const MEMBER_ITEM_KINDS = new Set(['photo', 'message', 'profile', 'risk', 'member', 'report', 'chat']);
 /** Kinds reopened if the member is reinstated: their photos, held messages and profile text still need a decision.
  *  Scam and account-review items are settled by the reinstatement itself. */
 const REOPEN_KINDS = new Set(['photo', 'message', 'profile']);
@@ -1927,12 +1928,13 @@ export class Platform {
     const gs = this.groupSettings(ctx.site);
     const ms = ctx.site.settings.membership;
     const paying = this.tierOf(ctx.me) !== 'free';
-    const contactAllowed = paying && gs.paidShareContact;
+    // Nobody shares contact details in group chat, whatever their membership (Jeff, Dec 15).
+    const contactAllowed = false;
     const strikes = this.recentChatStrikes(ctx.me).length;
     const base = { contactAllowed, strikes };
     if (!mem || mem.status !== 'approved') return { ...base, allowed: false, reason: 'Join the group to see its chat.' };
     const paused = ctx.me.groupChatPausedUntil && ctx.me.groupChatPausedUntil > this.iso() ? ctx.me.groupChatPausedUntil : undefined;
-    if (paused) return { ...base, allowed: false, pausedUntil: paused, reason: 'Your group chat is paused after repeated attempts to share contact details.' };
+    if (paused) return { ...base, allowed: false, pausedUntil: paused, reason: 'Your group chat is paused because posts of yours broke the group chat rules.' };
     // While the paywall is off everyone has full access, chat included.
     if (paying || this.isGroupMod(mem) || gs.freeChat || !ms.paywallEnabled) return { ...base, allowed: true };
     const label = ms.tiers.paid.label;
@@ -1940,7 +1942,7 @@ export class Platform {
   }
 
   private async groupPostViews(ctx: MemberCtx, groupId: string, posts: GroupPost[]): Promise<GroupPostView[]> {
-    const live = posts.filter((p) => !p.removedAt);
+    const live = posts.filter((p) => !p.removedAt && !this.chatHidden(p));
     if (!live.length) return [];
     const blocked = await this.blockedIds(ctx);
     const ids = [...new Set(live.map((p) => p.memberId))].filter((id) => !blocked.has(id));
@@ -2011,7 +2013,7 @@ export class Platform {
       events = await this.eventViews(ctx, list);
       announcements = await this.groupPostViews(ctx, g.id, await ctx.repo.listGroupPosts(g.id, 'announcement', 10));
       const weekAgo = new Date(this.now().getTime() - 7 * 86_400_000).toISOString();
-      chatRecent = (await ctx.repo.listGroupPostsSince(g.id, 'chat', weekAgo)).filter((p) => !p.removedAt).length;
+      chatRecent = (await ctx.repo.listGroupPostsSince(g.id, 'chat', weekAgo)).filter((p) => !p.removedAt && !this.chatHidden(p)).length;
     }
     const pendingRequests = isModerator ? (await ctx.repo.listGroupMembers(g.id)).filter((m) => m.status === 'pending').length : 0;
     const retryAfter = mem?.status === 'declined' && mem.decidedAt ? new Date(Date.parse(mem.decidedAt) + 30 * 86_400_000).toISOString() : undefined;
@@ -2070,41 +2072,86 @@ export class Platform {
     const minuteAgo = new Date(this.now().getTime() - 60_000).toISOString();
     const lastMinute = (await ctx.repo.listGroupPostsSince(g.id, 'chat', minuteAgo)).filter((p) => p.memberId === ctx.me.id);
     if (lastMinute.length >= ctx.site.settings.messageLimits.messagesPerMinute) throw new RuleError('throttled', 'You are posting too quickly. Please wait a minute.', 429);
-    if (!access.contactAllowed && findContactInfo(body).length) throw await this.groupChatStrike(ctx, g, body);
-    const scam = findScamSignals(body);
-    if (scam.length) {
-      await flagMember(ctx.repo, ctx.me.id, { code: 'group_chat_scam', reason: `Group chat post in ${g.name} looked like a scam`, signals: scam.map((s) => `Group chat: ${s}`) }, this.iso());
-      throw new RuleError('held', 'This post wasn’t sent because it looks like a common scam. A moderator will take a look.');
+    // The same rules as profiles (chat-check.ts), plus taught words and, on niche sites, WhatBox AI's gawker score.
+    // A post that breaks them is saved hidden: the group never sees it and the author goes to Moderation → Chat.
+    const hits = chatContentHits(ctx.site, body);
+    const taught = await this.taughtHits(ctx.site, ctx.repo, body);
+    if (taught.length) hits.push({ code: 'taught', label: CHAT_HIT_LABEL.taught, found: taught.map((h) => `"${h.found}" (${h.issues.map(issueLabel).join(', ')})`).join('; ') });
+    if (!hits.length) {
+      const ai = await this.aiGawker(ctx.site, body);
+      if (ai) hits.push({ code: 'ai_gawker', label: CHAT_HIT_LABEL.ai_gawker, found: `${Math.round(ai.score * 100)}%` });
     }
+    if (hits.length) throw await this.hideChatPost(ctx, g, body, hits);
     await ctx.repo.saveGroupPost({ id: randomId('gp_'), groupId: g.id, memberId: ctx.me.id, kind: 'chat', body, at: this.iso() });
-    for (const f of textFlags(ctx.site, body, `Group chat in ${g.name}`)) await flagMember(ctx.repo, ctx.me.id, f, this.iso());
     this.changed();
     return this.groupChat(ctx, g.id);
   }
 
-  /** The post is never saved. Two warnings, then group chat pauses for 7 days and the member goes up for review. */
-  private async groupChatStrike(ctx: MemberCtx, g: Group, body: string): Promise<RuleError> {
+  /** Hidden by the chat rules and not shown after all by an admin. */
+  private chatHidden(p: GroupPost) { return !!p.hidden && !p.restoredAt; }
+
+  /**
+   * A post that broke the chat rules: saved hidden (the group never sees it), the member's Chat review item gets it,
+   * and it counts as a warning. Two warnings, then their group chat pauses for 7 days.
+   */
+  private async hideChatPost(ctx: MemberCtx, g: Group, body: string, hits: ChatHit[]): Promise<RuleError> {
     const now = this.iso();
+    const post: GroupPost = {
+      id: randomId('gp_'), groupId: g.id, memberId: ctx.me.id, kind: 'chat', body, at: now,
+      hidden: { reasons: hits.map((h) => h.label), codes: hits.map((h) => h.code) },
+    };
+    await ctx.repo.saveGroupPost(post);
     const strikes = [...this.recentChatStrikes(ctx.me), now];
-    if (strikes.length >= 3) {
-      const until = new Date(this.now().getTime() + 7 * 86_400_000).toISOString();
-      ctx.me = { ...ctx.me, groupChatStrikes: [], groupChatPausedUntil: until };
-      await ctx.repo.saveMember(ctx.me);
-      const kinds = [...new Set(findContactInfo(body).map((m) => m.kind))];
-      await flagMember(ctx.repo, ctx.me.id, {
-        code: 'group_chat_contact', reason: 'Kept trying to post contact details in group chat (chat paused 7 days)',
-        signals: [`${g.name}: ${kinds.join(', ')} (${now.slice(0, 10)})`],
-      }, now);
-      this.changed();
-      return new RuleError('chat_paused', 'Your post wasn’t sent. Group chat is paused for 7 days because of repeated attempts to share contact details.', 403);
-    }
-    ctx.me = { ...ctx.me, groupChatStrikes: strikes };
+    const pause = strikes.length >= 3;
+    ctx.me = {
+      ...ctx.me, groupChatHidden: (ctx.me.groupChatHidden ?? 0) + 1,
+      ...(pause ? { groupChatStrikes: [], groupChatPausedUntil: new Date(this.now().getTime() + 7 * 86_400_000).toISOString() } : { groupChatStrikes: strikes }),
+    };
     await ctx.repo.saveMember(ctx.me);
+    await this.queueChatReview(ctx.repo, ctx.me.id, post, hits, pause);
     this.changed();
-    const upgrade = this.tierOf(ctx.me) === 'free' ? ` With ${ctx.site.settings.membership.tiers.paid.label} you can share contact details in private messages.` : '';
+    const why = chatHiddenMessage(hits);
+    if (pause) return new RuleError('chat_paused', `${why} Your group chat is now paused for 7 days because posts of yours keep breaking the group chat rules.`, 403);
+    const upgrade = hits.some((h) => h.code === 'contact') && this.tierOf(ctx.me) === 'free' && ctx.site.settings.membership.paywallEnabled
+      ? ` With ${ctx.site.settings.membership.tiers.paid.label} you can share contact details in private messages.` : '';
     return new RuleError('contact_blocked', strikes.length === 1
-      ? `Your post wasn’t sent: contact details can’t be shared in group chat. This is warning 1 of 2.${upgrade}`
-      : 'Your post wasn’t sent: contact details can’t be shared in group chat. This is your last warning: one more and your group chat pauses for 7 days.', 422);
+      ? `${why} This is warning 1 of 2.${upgrade}`
+      : `${why} This is your last warning: one more and your group chat pauses for 7 days.`, 422);
+  }
+
+  /** One Chat review item per member: while it waits, new hidden posts are added to it; once decided, the next one reopens it. */
+  private async queueChatReview(repo: SiteRepo, memberId: string, post: GroupPost, hits: ChatHit[], paused: boolean) {
+    const id = `mod_chat_${memberId}`;
+    const cur = await repo.getModeration(id);
+    const waiting = cur?.status === 'pending';
+    const postIds = [...(waiting ? cur!.chatPostIds ?? [] : []), post.id].slice(-50);
+    const reasons = [...new Set([...(waiting ? cur!.reasons : []), ...hits.map((h) => h.label), ...(paused ? ['group chat paused 7 days'] : [])])];
+    const signals = [...(waiting ? cur!.signals ?? [] : []), ...hits.filter((h) => h.found).map((h) => `${h.label}: ${h.found}`)];
+    await repo.saveModeration({
+      id, kind: 'chat', refId: memberId, memberId, status: 'pending', createdAt: waiting ? cur!.createdAt : this.iso(),
+      summary: postIds.length === 1 ? '1 group chat post hidden' : `${postIds.length} group chat posts hidden`,
+      reasons, signals: [...new Set(signals)].slice(-8), chatPostIds: postIds,
+    });
+  }
+
+  /** Moderators: the group's hidden chat posts from the last 30 days (contact details blanked), to see who is misusing the chat. */
+  async groupHiddenPosts(ctx: MemberCtx, id: string): Promise<HiddenChatPost[]> {
+    const { g } = await this.requireGroupMod(ctx, id);
+    const since = new Date(this.now().getTime() - 30 * 86_400_000).toISOString();
+    const posts = (await ctx.repo.listGroupPostsSince(g.id, 'chat', since)).filter((p) => p.hidden).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 100);
+    const names = new Map((await ctx.repo.getMembers([...new Set(posts.map((p) => p.memberId))])).map((m) => [m.id, m]));
+    const roles = new Map((await ctx.repo.listGroupMembers(g.id)).filter((m) => m.status === 'approved').map((m) => [m.memberId, m.role]));
+    return posts.filter((p) => names.get(p.memberId)?.status === 'active')
+      .map((p) => ({ ...this.hiddenPostView(p, g.name, names.get(p.memberId)!.displayName), authorRole: roles.get(p.memberId) ?? null }));
+  }
+
+  private hiddenPostView(p: GroupPost, groupName: string, displayName: string, opts: { full?: boolean } = {}): HiddenChatPost {
+    // Organizers are members too: they see why, never the phone number or email itself. Admins see the post as written.
+    const body = opts.full ? p.body : redactContactInfo(foldLookalikes(p.body), '[contact info]');
+    return {
+      id: p.id, groupId: p.groupId, groupName, memberId: p.memberId, displayName: displayName || 'Unnamed member', body, at: p.at, reasons: p.hidden?.reasons ?? [],
+      ...(p.restoredAt ? { restoredAt: p.restoredAt } : {}), ...(p.removedAt ? { removedAt: p.removedAt } : {}),
+    };
   }
 
   /** The author or a moderator takes a post down. */
@@ -3275,7 +3322,7 @@ export class Platform {
     const level = MODERATION_LEVELS.find((l) => l === opts.level);
     if (opts.level && !level) throw new RuleError('bad_level', 'Choose high, medium or low.');
     const type = MODERATION_TYPES.find((x) => x === opts.type);
-    if (opts.type && !type) throw new RuleError('bad_type', 'Choose photos, profiles, messages or other.');
+    if (opts.type && !type) throw new RuleError('bad_type', 'Choose photos, profiles, messages, chat or other.');
     // A level is worked out from each item, so look further back and keep the newest 200 at that level.
     const items = (await repo.listModeration(status, { kind: opts.kind || undefined, kinds: type ? MODERATION_TYPE_KINDS[type] : undefined, confidence: opts.confidence || undefined, ...(level ? { limit: 1000 } : {}) }))
       .filter((i) => !level || moderationLevel(i) === level).slice(0, 200);
@@ -3319,6 +3366,7 @@ export class Platform {
         v.confidence ??= riskConfidence(v.flags) ?? 'low';
         v.level = v.confidence;
       }
+      if (i.kind === 'chat') Object.assign(v, await this.chatReviewView(repo, i, members.get(i.memberId)));
       if (i.kind === 'takedown' && i.takedown) {
         v.memberName = i.takedown.name || 'someone using the public form';
         v.takedownContact = await this.crypto(site).decrypt(i.takedown.contactEnc).catch(() => i.takedown!.contactMasked);
@@ -3367,11 +3415,64 @@ export class Platform {
     });
   }
 
+  /** A Chat review item's hidden posts (as written: admins see the contact details), the member's groups and pause. */
+  private async chatReviewView(repo: SiteRepo, i: ModerationItem, m: Member | undefined): Promise<Partial<ModerationView>> {
+    const posts: HiddenChatPost[] = [];
+    const groupNames = new Map<string, string>();
+    const nameOf = async (gid: string) => {
+      if (!groupNames.has(gid)) groupNames.set(gid, (await repo.getGroup(gid))?.name ?? 'Deleted group');
+      return groupNames.get(gid)!;
+    };
+    for (const pid of [...(i.chatPostIds ?? [])].reverse()) {
+      const p = await repo.getGroupPost(pid);
+      if (p) posts.push(this.hiddenPostView(p, await nameOf(p.groupId), m?.displayName ?? '', { full: true }));
+    }
+    const chatGroups: NonNullable<ModerationView['chatGroups']> = [];
+    for (const mem of await repo.listGroupMembershipsOf(i.memberId)) {
+      if (mem.status === 'declined') continue;
+      chatGroups.push({ groupId: mem.groupId, name: await nameOf(mem.groupId), role: mem.role, status: mem.status });
+    }
+    const paused = m?.groupChatPausedUntil && m.groupChatPausedUntil > this.iso() ? m.groupChatPausedUntil : undefined;
+    return { chatPosts: posts, chatGroups, chatHiddenTotal: m?.groupChatHidden ?? posts.length, ...(paused ? { chatPausedUntil: paused } : {}) };
+  }
+
+  /** Chat review actions: take the member out of a group (or all), pause their group chat, or show a hidden post after all. */
+  private async adminChatAction(admin: AdminUser, site: Site, repo: SiteRepo, item: ModerationItem, decision: ModerationDecision, text?: string) {
+    if (item.kind !== 'chat') throw new RuleError('bad_decision', 'That action is only for group chat reviews.');
+    const m = await repo.getMember(item.memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    let note = '';
+    if (decision === 'group_remove') {
+      // Admins (site owner, platform admin) outrank organizers, so they can take anyone out, organizers included.
+      // Marked declined, so the member can't simply ask to join again for 30 days.
+      const mine = (await repo.listGroupMembershipsOf(m.id)).filter((x) => x.status !== 'declined' && (text === 'all' || x.groupId === text));
+      if (!mine.length) throw new RuleError('not_found', 'They are not in that group.', 404);
+      for (const x of mine) await repo.saveGroupMember({ ...x, role: 'member', status: 'declined', decidedAt: this.iso(), decidedBy: `admin:${admin.id}` });
+      note = text === 'all' ? `removed from all groups (${mine.length})` : `removed from ${(await repo.getGroup(text!))?.name ?? 'group'}`;
+    } else if (decision === 'chat_pause') {
+      const days = Number(text);
+      if (!Number.isInteger(days) || days < 1 || days > 365) throw new RuleError('bad_days', 'Pause for 1 to 365 days.');
+      await repo.saveMember({ ...m, groupChatStrikes: [], groupChatPausedUntil: new Date(this.now().getTime() + days * 86_400_000).toISOString() });
+      note = `group chat paused ${days} days`;
+    } else if (decision === 'chat_restore') {
+      const p = text ? await repo.getGroupPost(text) : null;
+      if (!p || p.memberId !== m.id || !p.hidden) throw new RuleError('not_found', 'Post not found.', 404);
+      // contact details never reach the group, even by an admin's hand
+      if (p.hidden.codes.includes('contact')) throw new RuleError('contact', 'Posts with contact details stay hidden.');
+      if (!p.restoredAt) await repo.saveGroupPost({ ...p, restoredAt: this.iso(), restoredBy: `admin:${admin.id}` });
+      note = 'hidden post shown to the group';
+    }
+    await this.audit(admin, `moderation.${decision}`, site.id, item.memberId, note);
+    this.changed();
+    return this.adminModeration(admin, site.id, 'pending');
+  }
+
   async adminDecide(admin: AdminUser, siteId: string, itemId: string, decision: ModerationDecision, text?: string) {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     const item = await repo.getModeration(itemId);
     if (!item) throw new RuleError('not_found', 'Item not found.', 404);
+    if (decision === 'group_remove' || decision === 'chat_pause' || decision === 'chat_restore') return this.adminChatAction(admin, site, repo, item, decision, text);
     if (decision === 'redact' || decision === 'edit') return this.adminFixProfileText(admin, site, repo, item, decision, text);
     if (decision === 'remove_photo') {
       // Removal requests name the photo in `text` (it can be any of the matched members' photos) and
@@ -3419,6 +3520,11 @@ export class Platform {
     } else if (item.kind === 'profile' && decision === 'reject') {
       const m = await repo.getMember(item.memberId);
       if (m) await repo.saveMember({ ...m, about: '' });
+    } else if (item.kind === 'chat' && decision === 'reject') {
+      // "Remove from all groups": out of every group, and they can't ask to join again for 30 days.
+      for (const x of (await repo.listGroupMembershipsOf(item.memberId)).filter((x) => x.status !== 'declined')) {
+        await repo.saveGroupMember({ ...x, role: 'member', status: 'declined', decidedAt: this.iso(), decidedBy: `admin:${admin.id}` });
+      }
     } else if (item.kind === 'risk') {
       // approve = looks fine: these flags stay quiet until something new shows up. reject = suspend.
       const m = await repo.getMember(item.memberId);
@@ -3444,7 +3550,7 @@ export class Platform {
   /** Waiting items by risk level and type (Photos / Profiles / Messages / Other), for the two filter rows at the top of Moderation. */
   async adminModerationCounts(admin: AdminUser, siteId: string): Promise<ModerationCounts> {
     const site = await this.adminSite(admin, siteId);
-    const zero = () => ({ photos: 0, profiles: 0, messages: 0, other: 0 });
+    const zero = () => ({ photos: 0, profiles: 0, messages: 0, chat: 0, other: 0 });
     const out: ModerationCounts = { all: zero(), high: zero(), medium: zero(), low: zero() };
     for (const i of await (await this.repo(site)).listModeration('pending', { limit: 1000 })) {
       const ty = moderationType(i.kind);
@@ -5974,7 +6080,10 @@ export class Platform {
       .filter((p) => !p.removedAt).sort((a, b) => b.at.localeCompare(a.at));
     const names = new Map((await repo.getMembers([...new Set(posts.map((p) => p.memberId))])).map((m) => [m.id, m.displayName]));
     const roles = new Map((await repo.listGroupMembers(groupId)).filter((m) => m.status === 'approved').map((m) => [m.memberId, m.role]));
-    return posts.map((p) => ({ id: p.id, kind: p.kind, body: p.body, at: p.at, memberId: p.memberId, displayName: names.get(p.memberId) ?? '(gone)', role: roles.get(p.memberId) ?? null }));
+    return posts.map((p) => ({
+      id: p.id, kind: p.kind, body: p.body, at: p.at, memberId: p.memberId, displayName: names.get(p.memberId) ?? '(gone)', role: roles.get(p.memberId) ?? null,
+      ...(this.chatHidden(p) ? { hiddenReasons: p.hidden!.reasons } : {}),
+    }));
   }
 
   async adminRemoveGroupPost(admin: AdminUser, siteId: string, groupId: string, postId: string): Promise<AdminGroupPost[]> {

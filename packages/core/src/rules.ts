@@ -135,6 +135,35 @@ function looksLikePhone(s: string): boolean {
   return groups.every((g, i) => g.length >= 2 || i === 0);
 }
 
+// Digits written as emoji or lookalike characters, folded to plain ones: keycaps 1️⃣, 🔟, circled ①⑴⒈⓫⓵❶➀➊,
+// fullwidth ２ and mathematical 𝟐 digits.
+const DIGIT_RANGES: [number, number, number][] = [ // [first code point, last, value of the first]
+  [0x2460, 0x2473, 1], [0x2474, 0x2487, 1], [0x2488, 0x249b, 1], [0x24ea, 0x24ea, 0], [0x24eb, 0x24f4, 11], [0x24f5, 0x24fe, 1], [0x24ff, 0x24ff, 0],
+  [0x2776, 0x277f, 1], [0x2780, 0x2789, 1], [0x278a, 0x2793, 1], [0xff10, 0xff19, 0],
+];
+const LOOKALIKE_DIGIT_RE = /[①-⓿❶-➓０-９]|[\u{1d7ce}-\u{1d7ff}]|\u{1f51f}|[0-9#*]️?⃣/gu;
+
+/** Only the digits folded, so the rest of the text (emojis included) reads as written. */
+export function foldDigits(text: string): string {
+  return text.replace(LOOKALIKE_DIGIT_RE, (c) => {
+    if (c.endsWith('⃣')) return c[0];
+    const code = c.codePointAt(0)!;
+    if (code === 0x1f51f) return '10';
+    if (code >= 0x1d7ce) return String((code - 0x1d7ce) % 10);
+    for (const [from, to, first] of DIGIT_RANGES) if (code >= from && code <= to) return String(code - from + first);
+    return c;
+  });
+}
+
+/**
+ * Emoji and lookalike digits folded to plain ones, so "📞 2️⃣1️⃣4️⃣ 5️⃣5️⃣5️⃣ 0️⃣1️⃣9️⃣9️⃣", "①②③" or "２１４" can't slip a phone
+ * number past the contact check now that chats take emojis. Also fullwidth and mathematical letters (NFKC), and
+ * zero-width characters. For checking only: the text itself keeps its emojis.
+ */
+export function foldLookalikes(text: string): string {
+  return foldDigits(text).normalize('NFKC').replace(/[︎️​-‍⁠]/g, '');
+}
+
 export type ContactKind = 'email' | 'url' | 'phone' | 'handle';
 /** scattered: one digit of a phone number spread through the text (hidden-contact.ts); redact and mask drop just that digit. */
 export interface ContactMatch { start: number; end: number; kind: ContactKind; scattered?: boolean }
@@ -203,8 +232,11 @@ export function redactContactInfo(text: string, placeholder = '[contact info rem
 }
 
 export function maskContactInfo(text: string): string {
-  const matches = findContactInfo(text);
+  // a number written in emoji digits (2️⃣1️⃣4️⃣...) is read, and masked, as plain digits
+  const folded = foldDigits(text);
+  const matches = findContactInfo(folded);
   if (!matches.length) return text;
+  text = folded;
   return replaceContact(text, matches, '[hidden until you both share contact info]');
 }
 
@@ -284,7 +316,7 @@ export function screenMessage(input: ScreenInput): ScreenResult {
     }
   }
 
-  if (findContactInfo(body).length) {
+  if (findContactInfo(body).length || findContactInfo(foldLookalikes(body)).length) {
     flags.push('contact_info');
   }
   const scam = findScamSignals(body);

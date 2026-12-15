@@ -13,7 +13,7 @@ import type { OwnerAccount,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
   Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, MemberHome, NewsItem, NewsPost, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard, KpiDetail, KpiMetric,
   AiCallerPatch, AiCallerRow, AiOverview, TranslateRef, Translation,
-  AdminGroupRow, Group, GroupChat, GroupPagePatch, AdminGroupPost, GroupJoinRequest, GroupMembership, GroupRole, GroupRosterRow, GroupSummary, GroupView,
+  AdminGroupRow, Group, GroupChat, GroupPagePatch, AdminGroupPost, GroupJoinRequest, GroupMembership, GroupRole, GroupRosterRow, GroupSummary, GroupView, HiddenChatPost,
 } from './types';
 
 export class ApiError extends Error {
@@ -99,6 +99,8 @@ export interface MemberApi {
   groupRequests(id: string): Promise<GroupJoinRequest[]>;
   decideGroupRequest(id: string, memberId: string, decision: 'approve' | 'decline'): Promise<GroupJoinRequest[]>;
   groupRoster(id: string): Promise<GroupRosterRow[]>;
+  /** Moderators: chat posts hidden by the chat rules in the last 30 days. */
+  groupHiddenPosts(id: string): Promise<HiddenChatPost[]>;
   removeGroupMember(id: string, memberId: string): Promise<GroupRosterRow[]>;
   setGroupModerator(id: string, memberId: string, on: boolean): Promise<GroupRosterRow[]>;
   updateGroupPage(id: string, patch: GroupPagePatch): Promise<GroupView>;
@@ -306,6 +308,7 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     groupRequests: (id) => wrap(async () => platform.groupRequests(await ctx(), id)),
     decideGroupRequest: (id, memberId, decision) => wrap(async () => platform.decideGroupRequest(await ctx(), id, memberId, decision)),
     groupRoster: (id) => wrap(async () => platform.groupRoster(await ctx(), id)),
+    groupHiddenPosts: (id) => wrap(async () => platform.groupHiddenPosts(await ctx(), id)),
     removeGroupMember: (id, memberId) => wrap(async () => platform.removeGroupMember(await ctx(), id, memberId)),
     setGroupModerator: (id, memberId, on) => wrap(async () => platform.setGroupModerator(await ctx(), id, memberId, on)),
     updateGroupPage: (id, patch) => wrap(async () => platform.updateGroupPage(await ctx(), id, patch)),

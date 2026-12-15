@@ -110,7 +110,7 @@ test('stored AfterH turns the hide switches on once; an admin turning them off s
   s.settings.hideOptions = false;
   upgradeSiteFields(s);
   assert.equal(s.settings.hideOptions, false);
-  const hf = structuredClone(seedSites(new Date()).find((x) => x.slug === 'hfriends')!);
-  upgradeSiteFields(hf);
-  assert.ok(!hf.settings.hideOptions);
+  const p2 = structuredClone(seedSites(new Date()).find((x) => x.slug === 'player2dating')!);
+  upgradeSiteFields(p2);
+  assert.ok(!p2.settings.hideOptions);
 });

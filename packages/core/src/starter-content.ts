@@ -11,6 +11,7 @@ import { afterhLocalPages } from './articles/afterh-local';
 import { afterhHomeAndFaq, afterhHomeAndFaqV1, afterhLandingPages, afterhLegacyHomeAndFaq } from './articles/afterh-landing';
 import { hfriendsArticles } from './articles/hfriends';
 import { hfriendsLocalPages } from './articles/hfriends-local';
+import { communityPages, hasCommunityPages, withCommunity } from './articles/community-local';
 import { datealittleArticles } from './articles/datealittle';
 import { datealittleLocalPages } from './articles/datealittle-local';
 import { swingandscoreArticles } from './articles/swingandscore';
@@ -602,8 +603,12 @@ function generic(site: Site): Draft[] {
 /** The starter pages for a site. */
 export function starterPages(site: Site, now: Date): ContentPage[] {
   const at = now.toISOString();
-  const drafts = site.slug === 'afterh' ? afterh(site) : site.slug === 'hfriends' ? hfriends(site) : site.slug === 'datealittle' ? datealittle(site) : site.slug === 'swingandscore' ? swingandscore(site) : site.slug === 'player2dating' ? player2dating(site) : generic(site);
-  return drafts.map((d) => page(d, at));
+  return withCommunity(site, [...siteDrafts(site), ...communityPages(site)]).map((d) => page(d, at));
+}
+
+/** A site's starter pages before the Dec 15 2026 community angle was added. */
+function siteDrafts(site: Site): Draft[] {
+  return site.slug === 'afterh' ? afterh(site) : site.slug === 'hfriends' ? hfriends(site) : site.slug === 'datealittle' ? datealittle(site) : site.slug === 'swingandscore' ? swingandscore(site) : site.slug === 'player2dating' ? player2dating(site) : generic(site);
 }
 
 /**
@@ -638,7 +643,13 @@ export async function addPolicyNotices(
  */
 function previousStarterVersions(site: Site): Map<string, Draft[]> {
   const out = new Map<string, Draft[]>();
-  const old = site.slug === 'afterh' ? [...afterhLegacyHomeAndFaq(site), ...afterhHomeAndFaqV1(site)] : [];
+  const old: Draft[] = site.slug === 'afterh' ? [...afterhLegacyHomeAndFaq(site), ...afterhHomeAndFaqV1(site)] : [];
+  // Pages as they read before the community angle (Dec 15 2026); only the ones it changed.
+  if (hasCommunityPages(site)) {
+    const before = siteDrafts(site);
+    const after = new Map(withCommunity(site, before).map((d) => [d.slug, d]));
+    old.push(...before.filter((d) => after.get(d.slug)?.body !== d.body));
+  }
   for (const d of old) out.set(d.slug, [...(out.get(d.slug) ?? []), d]);
   return out;
 }

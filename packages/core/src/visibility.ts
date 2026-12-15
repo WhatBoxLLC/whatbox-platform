@@ -11,8 +11,8 @@ import type { Member, Site } from './types';
 //   memberships are kept. Group organizers and moderators (and the site owner and WhatBox above them) still
 //   see them in the member list, marked "Hidden from groups"; other group members don't.
 
-/** Sites that turned the two switches on later, by slug (Jeff, Dec 12 2026). */
-export const HIDE_OPTION_SITES = ['afterh'];
+/** Sites that turned the two switches on later, by slug (Jeff: AfterH Dec 12 2026; HFriends and DateALittle Dec 15). */
+export const HIDE_OPTION_SITES = ['afterh', 'hfriends', 'datealittle'];
 const HIDE_OPTIONS_MARK = 'hide-options-v1';
 
 /** Once per site: turns the switches on. Marked as done, so an admin who later turns them off keeps that. */
@@ -20,6 +20,18 @@ export function upgradeHideOptions(site: Site): boolean {
   if (!HIDE_OPTION_SITES.includes(site.slug) || site.upgrades?.includes(HIDE_OPTIONS_MARK)) return false;
   site.settings = { ...site.settings, hideOptions: true };
   site.upgrades = [...(site.upgrades ?? []), HIDE_OPTIONS_MARK];
+  return true;
+}
+
+/** Sites that turn groups on once, for their community pages (Jeff, Dec 15 2026). AfterH turned them on by hand. */
+export const COMMUNITY_GROUP_SITES = ['hfriends', 'datealittle'];
+const COMMUNITY_GROUPS_MARK = 'community-groups-v1';
+
+/** Once per site: groups on (chat stays a paid feature). Marked as done, so an admin who turns groups off keeps that. */
+export function upgradeCommunityGroups(site: Site): boolean {
+  if (!COMMUNITY_GROUP_SITES.includes(site.slug) || site.upgrades?.includes(COMMUNITY_GROUPS_MARK)) return false;
+  site.settings = { ...site.settings, groups: { freeChat: false, paidShareContact: true, ...site.settings.groups, enabled: true } };
+  site.upgrades = [...(site.upgrades ?? []), COMMUNITY_GROUPS_MARK];
   return true;
 }
 

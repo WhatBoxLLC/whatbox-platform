@@ -422,7 +422,11 @@ export interface Member {
   languages?: string[];
   status: MemberStatus;
   tier: Tier;
-  hideExplicit: boolean; // member's own filter for explicit content
+  /** Blur suggestive and nude private photos until tapped (default on). Off = they show without a tap, on the website.
+   *  (The name is older: it once hid explicit photos altogether.) See photoVisibleTo. */
+  hideExplicit: boolean;
+  /** When they last turned blurring off (a record of that choice). */
+  unblurredAt?: string;
   units?: Units; // overrides the site default
   compTier?: Tier; // granted by an admin; billing never drops a member below it
   identityHashes?: string[]; // HMACs of "apple:<sub>" / "google:<sub>" for social sign-in
@@ -506,6 +510,11 @@ export interface Photo {
   aiPro?: { score: number; cues: string[] };
   /** Picture fingerprint (64-bit difference hash, hex) to spot the same photo on two accounts of this site. */
   fingerprint?: string;
+  /** A tiny, heavily blurred copy (JPEG data URI, ~1 KB): what a viewer sees of a blurred private photo until they
+   *  tap to open it. Nothing of the photo can be made out from it. Made from the stored file (PhotoStore.blurred). */
+  blur?: string;
+  /** WhatBox AI or the member rated it nude while it was going to be public, so it became private (shown to the owner once). */
+  movedPrivate?: string;
   tone?: [string, string]; // seeded placeholder silhouette colors
   sort: number;
   createdAt: string;
@@ -524,6 +533,16 @@ export interface PrivateAccess {
   viewerId: string;
   status: AccessStatus;
   updatedAt: string;
+}
+
+/** A member tapped a blurred suggestive or nude private photo to open it: a deliberate choice, kept as a record. */
+export interface PhotoReveal {
+  id: string;
+  viewerId: string;
+  ownerId: string;
+  photoId: string;
+  rating: PhotoRating;
+  at: string;
 }
 
 export interface Like { fromId: string; toId: string; at: string; vip?: boolean } // vip: sent with priority
@@ -917,7 +936,10 @@ export interface PhotoView {
   status: ReviewStatus;
   url?: string;
   tone?: [string, string];
-  placeholder?: 'locked' | 'app_safe' | 'filtered'; // set when the image is withheld
+  /** Set when the image is withheld. app_safe: a private suggestive/nude photo in the phone apps (never sent there). */
+  placeholder?: 'locked' | 'app_safe' | 'filtered';
+  /** A suggestive or nude private photo shown blurred: url is only a tiny blurred copy. Tap → revealPhoto. */
+  blurred?: boolean;
 }
 
 export interface MemberCard {
@@ -1340,6 +1362,10 @@ export interface AdminMemberProfile {
   aboutLang?: string;
   /** Reports other members made about this person, newest first. */
   reports: { count: number; recent: { reason: string; at: string; reporterName: string; about?: 'message' | 'photo' }[] };
+  /** Blurred suggestive/nude private photos opened on purpose: ones they opened, and ones of theirs others opened. Newest first. */
+  photoOpens: { opened: boolean; otherId: string; otherName: string; rating: PhotoRating; at: string }[];
+  /** When they turned off blurring of suggestive and nude private photos (still off). */
+  unblurredAt?: string;
   /** Set once their contacts were sent a safety notice. */
   safetyNoticeAt?: string;
   /** Why they are suspended, when they are (the high-risk country rule or an admin). */

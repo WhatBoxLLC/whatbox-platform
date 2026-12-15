@@ -1,7 +1,7 @@
 // Owner Admin: one login, a site switcher, and per-site moderation, members, fields, pages and settings.
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
-  ApiError, cookieNoticeOf, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, describeContactMatches, findContactInfo, isoToZoned, zonedToIso,
+  ApiError, RATING_LABEL, cookieNoticeOf, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, describeContactMatches, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
   type MemberWatch, type WatchReason, WATCH_REASONS, type ModerationCounts, type ModerationType, MODERATION_TYPES,
@@ -1088,7 +1088,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
     reload();
   }, [reload, startSuspend]);
   const p = data?.profile;
-  const photoStatus = (ph: PhotoView) => `${ph.kind}${ph.rating === 'explicit' ? ' · explicit' : ''}${ph.status !== 'approved' ? ` · ${ph.status}` : ''}`;
+  const photoStatus = (ph: PhotoView) => `${ph.kind}${ph.rating !== 'safe' ? ` · ${RATING_LABEL[ph.rating].toLowerCase()}` : ''}${ph.status !== 'approved' ? ` · ${ph.status}` : ''}`;
   return (
     <Modal visible={!!memberId} transparent animationType="fade" onRequestClose={onClose}>
       <View style={{ flex: 1, backgroundColor: 'rgba(10,14,13,0.55)', alignItems: 'center', justifyContent: 'center', padding: wide ? 32 : 0 }}>
@@ -1172,6 +1172,17 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                 {showMessages ? <MessageReview api={api} siteId={siteId} memberId={data.profile.id} name={p.displayName}
                   onTeach={(m) => setTeach({ where: 'message', memberId: data.profile.id, memberName: p.displayName, messageId: m.id, text: m.body })} /> : null}
                 <LikesReview api={api} siteId={siteId} memberId={data.profile.id} name={p.displayName} />
+                {data.photoOpens.length || data.unblurredAt ? (
+                  <View style={{ gap: 6 }}>
+                    <Txt bold>Private photos opened on purpose</Txt>
+                    {data.unblurredAt ? <Txt sub size={13}>Turned off blurring of suggestive and nude private photos {relTime(data.unblurredAt)}.</Txt> : null}
+                    {data.photoOpens.slice(0, 10).map((o, idx) => (
+                      <Txt key={idx} size={14}>
+                        {o.opened ? `Opened ${o.otherName}'s` : `${o.otherName} opened their`} {RATING_LABEL[o.rating].toLowerCase()} private photo <Txt sub size={13}>· {relTime(o.at)}</Txt>
+                      </Txt>
+                    ))}
+                  </View>
+                ) : null}
                 <View style={{ gap: 6 }}>
                   <Txt bold>Reports from members ({data.reports.count})</Txt>
                   {data.reports.count === 0 ? <Txt sub size={14}>Nobody has reported {p.displayName}.</Txt> : data.reports.recent.map((r, idx) => (
@@ -2401,7 +2412,7 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
       {section('Photos', (
         <>
           <ChipPicker label="New photos" options={['Visible now, reviewed after', 'Hidden until approved']} value={site.settings.photoModeration === 'pre' ? 'Hidden until approved' : 'Visible now, reviewed after'} onChange={(v: string) => save({ settings: { photoModeration: v.startsWith('Hidden') ? 'pre' : 'post' } })} />
-          <Toggle label="Allow explicit private photos" hint={site.settings.mode === 'adult' ? 'Web only. The apps always show a placeholder.' : 'Only adult sites can allow explicit photos.'} value={site.settings.explicitPhotosAllowed} onChange={(v) => save({ settings: { explicitPhotosAllowed: v } })} />
+          <Toggle label="Allow nude private photos" hint={'Private photos only, never public: a photo rated nude moves to the member\'s private photos. Website only (the apps never show them), blurred until a member taps one, and reviewed by a person.' + (site.settings.mode === 'adult' ? '' : ' Only WhatBox can turn this on for a non-adult site.')} value={site.settings.explicitPhotosAllowed} onChange={(v) => save({ settings: { explicitPhotosAllowed: v } })} />
         </>
       ))}
       <BrandSection api={api} site={site} onSite={onSite} />
@@ -2698,7 +2709,7 @@ function TakedownPhotos({ matches, pending, onEnlarge, onProfile, onRemove }: {
                     <Pressable onPress={() => onEnlarge(ph)} accessibilityRole="button" accessibilityLabel={`View ${m.memberName}'s ${ph.kind} photo larger`}>
                       <PhotoTile photo={ph} style={{ width: 110, height: 110, opacity: removed ? 0.45 : 1, borderWidth: linked ? 3 : 0, borderColor: t.accent }} />
                     </Pressable>
-                    <Txt sub size={12}>{linked ? 'Linked · ' : ''}{ph.kind}{ph.rating === 'explicit' ? ' · explicit' : ''}{removed ? ' · removed' : ''}</Txt>
+                    <Txt sub size={12}>{linked ? 'Linked · ' : ''}{ph.kind}{ph.rating !== 'safe' ? ` · ${RATING_LABEL[ph.rating].toLowerCase()}` : ''}{removed ? ' · removed' : ''}</Txt>
                     {pending && !removed ? <Btn size="sm" kind="danger" label="Remove" onPress={() => onRemove(ph.id)} /> : null}
                   </View>
                 );

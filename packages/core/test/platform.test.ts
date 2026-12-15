@@ -64,7 +64,7 @@ test('photo limits and explicit rules', async () => {
   const { api } = await signIn();
   const me = await api.me();
   const pub = me.photos.filter((p) => p.kind === 'public').length;
-  await assert.rejects(api.addPhoto({ kind: 'private', rating: 'explicit' }), /does not allow explicit/);
+  await assert.rejects(api.addPhoto({ kind: 'private', rating: 'explicit' }), /does not allow nude/);
   await assert.rejects(api.addPhoto({ kind: 'public', rating: 'explicit' }), /only be private/);
   for (let i = pub; i < 6; i++) await api.addPhoto({ kind: 'public' });
   await assert.rejects(api.addPhoto({ kind: 'public' }), /up to 6/);
@@ -188,12 +188,14 @@ test('explicit photos never reach the apps', async () => {
   await repo.savePhoto({ ...p, rating: 'explicit' });
   await repo.saveAccess({ ownerId: rosa.id, viewerId: 'm_afterh_demo', status: 'granted', updatedAt: new Date().toISOString() });
 
-  for (const [platform, expected] of [['ios', 'app_safe'], ['web', 'filtered']] as const) {
+  for (const [platform, expected] of [['ios', 'app_safe'], ['web', undefined]] as const) {
     const api = createLocalMemberApi(mp.platform, 'afterh', platform);
     const s = await api.startVerification('email', DEMO_MEMBER_EMAIL);
     api.setToken((await api.verify(s.challengeId, s.devCode!)).token);
     const prof = await api.profile(rosa.id);
-    assert.equal(prof.privatePhotos.find((x) => x.id === p.id)!.placeholder, expected);
+    const v = prof.privatePhotos.find((x) => x.id === p.id)!;
+    assert.equal(v.placeholder, expected);
+    if (platform === 'web') assert.equal(v.blurred, true); // on the website: blurred until tapped
   }
 });
 
@@ -546,8 +548,8 @@ async function aiSignIn(result: PhotoCheck | Error) {
 const file = { data: new Uint8Array([1, 2, 3]), contentType: 'image/jpeg' };
 test('WhatBox AI: explicit photos are refused before they are stored', async () => {
   const t = await aiSignIn({ rating: 'explicit', contactKinds: [] });
-  await assert.rejects(t.add({ kind: 'public', file }), /looks explicit/);
-  await assert.rejects(t.add({ kind: 'private', file }), /does not allow explicit/);
+  await assert.rejects(t.add({ kind: 'public', file }), /shows nudity, and AfterH does not allow nude photos/);
+  await assert.rejects(t.add({ kind: 'private', file }), /does not allow nude/);
   assert.equal(t.stored.length, 0);
   assert.equal(t.calls(), 2);
 });

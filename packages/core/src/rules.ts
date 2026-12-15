@@ -34,12 +34,12 @@ export function checkPhotoAllowed(
 ): void {
   const count = existing.filter((p) => p.kind === kind).length;
   if (kind !== 'main' && count >= PHOTO_LIMITS[kind]) {
-    throw new RuleError('photo_limit', `You can have up to ${PHOTO_LIMITS[kind]} ${kind} photos.`);
+    throw new RuleError('photo_limit', `You can have up to ${PHOTO_LIMITS[kind]} ${kind} photos.${kind === 'private' ? ' Delete one to add another.' : ''}`);
   }
   if (rating === 'explicit') {
-    if (kind !== 'private') throw new RuleError('explicit_not_private', 'Explicit photos can only be private.');
+    if (kind !== 'private') throw new RuleError('explicit_not_private', 'Nude photos can only be private.');
     if (!site.settings.explicitPhotosAllowed) {
-      throw new RuleError('explicit_disabled', `${site.name} does not allow explicit photos.`);
+      throw new RuleError('explicit_disabled', `${site.name} does not allow nude photos.`);
     }
   }
 }
@@ -339,15 +339,33 @@ export function screenMessage(input: ScreenInput): ScreenResult {
   return { flags, hold, reasons };
 }
 
+/** How members see each rating. 'explicit' is shown as "Nude". */
+export const RATING_LABEL: Record<PhotoRating, string> = { safe: 'Safe', suggestive: 'Suggestive', explicit: 'Nude' };
+
+/**
+ * What another member is shown of a photo they may see (private ones only once access is granted).
+ * - Phone apps never receive a suggestive or nude private photo, blurred or not (app store rules): a plain
+ *   "Private photo" tile. Nude photos are always private, so they never reach the apps either.
+ * - On the website, suggestive and nude private photos are blurred unless the viewer turned blurring off;
+ *   tapping one opens it once and is recorded (revealPhoto).
+ * - Suggestive public photos are allowed and shown as usual.
+ */
 export function photoVisibleTo(
   args: {
     rating: PhotoRating;
     platform: 'web' | 'ios' | 'android';
     viewerHidesExplicit: boolean;
+    kind?: PhotoKind;
   },
-): 'show' | 'app_safe' | 'filtered' {
+): 'show' | 'app_safe' | 'filtered' | 'blurred' {
+  if (args.rating === 'safe') return 'show';
+  if (args.kind === 'private') {
+    if (args.platform !== 'web') return 'app_safe';
+    return args.viewerHidesExplicit ? 'blurred' : 'show';
+  }
   if (args.rating !== 'explicit') return 'show';
-  if (args.platform !== 'web') return 'app_safe'; // never in the store apps
+  // A nude photo that is somehow not private (older data): never in the apps, blurred-off members only.
+  if (args.platform !== 'web') return 'app_safe';
   if (args.viewerHidesExplicit) return 'filtered';
   return 'show';
 }

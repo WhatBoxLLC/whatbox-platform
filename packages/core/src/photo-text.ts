@@ -176,5 +176,81 @@ export function sexualName(name: string): string | null {
   if (word) return `the word "${word}"`;
   const run = compact.match(NAME_RUN);
   if (run) return `the word "${run[0]}"`;
+  // "Heafreak69", "Freaky69", "NastyGirl69": a suggestive word next to 69. 69 alone is often a birth year, and
+  // "freak" alone is usually innocent ("NeatFreak", "ControlFreak"), but together they read as sexual.
+  const suggestive = compact.match(/freak|nasty|naughty|kinky|sexy/);
+  if (suggestive && /(?<!\d)69(?!\d)/.test(compact)) return `"${suggestive[0]}" with 69`;
+  // "he a freak", "imafreak", "shesafreak", "freaknasty": calling oneself a freak is the sexual sense
+  const freak = compact.match(/(?:ima|iam|hea|hesa|shea|shesa|sucha|ura|lil|bedroom|lowkey|closet)freak|freak(?:nasty|inthesheets|inbed|4u|4you)/);
+  if (freak) return `"${freak[0]}"`;
   return null;
+}
+
+// Swearing and slurs written on a photo ("F*CK WHAT PEOPLE SAY"). A profile photo is the first thing members see,
+// so bad words on it go to a person even when the rest of the photo is fine. Whole words only, so "Scunthorpe",
+// "Dickens", "shitake" and "assess" stay clean. Labels name the kind of word, never the word itself.
+const PROFANITY: [RegExp, string][] = [
+  [/\b(?:mother\s?)?f[u*@#v]+c?k(?:s|ed|er|ers|in[g']?|ing)?\b|\bf[u*]k\b|\bfck\b|\bstfu\b|\bgtfo\b/i, 'f-word'],
+  [/\bsh[i1!*]t(?:s|ty|ted|ting)?\b|\bbullsh[i1!*]t\b/i, 'swearing'],
+  [/\bb[i1!*]tch(?:es|y)?\b|\bc[u*]nts?\b|\bassholes?\b|\bdickheads?\b|\bpussy\b|\bwhores?\b|\bhoes?\b(?!\s*(?:down|garden))/i, 'insult'],
+  // slurs: never fine on a photo. "Midget" and "retard" matter most on DateALittle and HFriends.
+  [/\bn[i1!*]gg(?:a|as|er|ers|az)\b|\bf[a@]gg?(?:ot|ots)?\b|\bretard(?:s|ed)?\b|\bmidgets?\b|\btrann(?:y|ies)\b|\bspics?\b|\bchinks?\b|\bkikes?\b/i, 'slur'],
+];
+
+/** Bad words written on a photo, as labels ("f-word", "slur"). Empty when the text is clean. */
+export function profanityIn(text: string): string[] {
+  if (!text.trim()) return [];
+  const t = text.replace(/\s*\n\s*/g, ' ');
+  return PROFANITY.filter(([re]) => re.test(t)).map(([, label]) => label);
+}
+
+// A screenshot of a social app (Snapchat camera, Instagram or TikTok story editor...) used as a profile photo.
+// It points members to the app ("find me on Snap"), and the screenshot often shows the member's handle, a
+// story name or a hashtag. Each app is named by words its own screen shows; one word alone is not enough
+// unless it is the app's name or a phrase only that app uses.
+const APP_SCREENS: { app: string; strong: RegExp; weak: RegExp[] }[] = [
+  { app: 'Snapchat', strong: /\bsnap\s?chat\b|\bsnap\s?map\b|\bsnap\s?score\b|\bmy\s+ai\b|\bbitmoji\b/i,
+    weak: [/\bsend\s+to\b/i, /\bstor(?:y|ies)\b/i, /\bspotlight\b/i, /\bmemories\b/i, /\bchat\b/i, /\bsnap\b/i] },
+  { app: 'Instagram', strong: /\binstagram\b|\bclose\s+friends\b|\byour\s+story\b|\badd\s+to\s+(?:your\s+)?story\b/i,
+    weak: [/\breels?\b/i, /\bsend\s+message\b/i, /\bfollowers\b/i, /\bfollowing\b/i, /\bhighlights?\b/i, /\bsend\s+to\b/i] },
+  { app: 'TikTok', strong: /\btik\s?tok\b|\bfor\s+you\b.{0,40}\bfollowing\b|\bfollowing\b.{0,40}\bfor\s+you\b|\badd\s+sound\b/i,
+    weak: [/\bfollowing\b/i, /\bfollowers\b/i, /\blikes\b/i, /\bduet\b/i, /\bstitch\b/i] },
+  { app: 'Facebook', strong: /\bfacebook\b|\bmessenger\b|\bshare\s+to\s+story\b/i, weak: [] },
+  { app: 'WhatsApp', strong: /\bwhats\s?app\b/i, weak: [] },
+  { app: 'Telegram', strong: /\btelegram\b/i, weak: [] },
+  { app: 'Kik', strong: /\bkik\s?(?:me|messenger)?\b/i, weak: [] },
+];
+// A phone's status bar across the top of a screenshot: "8:14 AM", "5G"/"LTE", "93%".
+const STATUS_TIME = /\b(?:[01]?\d|2[0-3]):[0-5]\d(?:\s?[AP]M)?\b/i;
+const STATUS_NET = /\b(?:5G|4G|LTE|3G|5GE|Wi-?Fi)\b|\b\d{1,3}\s?%/i;
+// A hashtag on the photo can lead straight to the member's posts ("#FREEDAGOON100")
+const HASHTAG = /#(?=[\p{N}_]*\p{L})[\p{L}\p{N}_]{3,}/u;
+
+export interface SocialAppHints { apps: string[]; cues: string[] }
+
+/**
+ * Signs that a photo is a screenshot of a social app, or carries a hashtag, from the text read off it.
+ * `apps` names the apps whose screen it looks like; `cues` lists what was seen ("Snapchat screen", "hashtag",
+ * "phone screenshot"). A phone screenshot alone is only a cue, not a hit: `apps` or a hashtag are what count.
+ */
+export function socialAppIn(text: string): SocialAppHints {
+  const apps: string[] = [], cues: string[] = [];
+  if (!text.trim()) return { apps, cues };
+  const t = text.replace(/\s*\n\s*/g, ' ');
+  const screenshot = STATUS_TIME.test(t) && STATUS_NET.test(t);
+  for (const a of APP_SCREENS) {
+    const weak = a.weak.filter((re) => re.test(t)).length;
+    // the app's own name, or two of its screen words, or one with a phone status bar
+    if (a.strong.test(t) || weak >= 2 || (weak >= 1 && screenshot && a.weak.length > 3)) apps.push(a.app);
+  }
+  // "Send to" and "story" appear on Snapchat and Instagram alike: name only the one whose own words are there
+  if (apps.includes('Snapchat') && apps.includes('Instagram')) {
+    const ig = APP_SCREENS.find((a) => a.app === 'Instagram')!.strong.test(t), snap = APP_SCREENS.find((a) => a.app === 'Snapchat')!.strong.test(t);
+    if (ig && !snap) apps.splice(apps.indexOf('Snapchat'), 1);
+    else if (!ig) apps.splice(apps.indexOf('Instagram'), 1);
+  }
+  for (const a of apps) cues.push(`${a} screen`);
+  if (HASHTAG.test(t)) cues.push('hashtag');
+  if (screenshot) cues.push('phone screenshot');
+  return { apps, cues };
 }

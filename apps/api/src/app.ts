@@ -480,6 +480,9 @@ export class AdminController {
   @Patch('sites/:site/members/:id/about') async memberAbout(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { redact?: boolean; text?: string }) {
     return this.p.adminUpdateMemberAbout(await this.admin(a), s, id, b?.redact === true ? { redact: true } : { text: b?.text as string });
   }
+  @Delete('sites/:site/members/:id/photos/:photo') async memberPhotoRemove(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Param('photo') ph: string) {
+    return this.p.adminRemoveMemberPhoto(await this.admin(a), s, id, ph);
+  }
   @Patch('sites/:site/members/:id/basics') async memberBasics(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { displayName?: string; birthYear?: number }) {
     return this.p.adminUpdateMemberBasics(await this.admin(a), s, id, {
       ...(typeof b.displayName === 'string' ? { displayName: b.displayName } : {}),

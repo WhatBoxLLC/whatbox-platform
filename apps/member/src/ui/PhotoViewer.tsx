@@ -84,7 +84,7 @@ export function PhotoArrows({ index, count, onPrev, onNext, size = 44 }: {
  * Full-screen photo with < > to step through the rest of `photos` (wraps around), swipe on phones,
  * and arrow keys / Escape on desktop. `photo` is the one that was tapped; null hides the viewer.
  */
-export function PhotoViewer({ photo, photos, onClose, onChange, caption }: {
+export function PhotoViewer({ photo, photos, onClose, onChange, caption, actions }: {
   photo: PhotoView | null | undefined;
   photos?: PhotoView[];
   onClose: () => void;
@@ -92,6 +92,8 @@ export function PhotoViewer({ photo, photos, onClose, onChange, caption }: {
   onChange?: (p: PhotoView) => void;
   /** Optional line under the photo, e.g. the admin's "private · explicit". */
   caption?: (p: PhotoView) => ReactNode;
+  /** Optional buttons in the top left for the photo showing, e.g. the admin's "Remove photo". */
+  actions?: (p: PhotoView) => ReactNode;
 }) {
   const list = useMemo(() => {
     const l = photos?.length ? photos : photo ? [photo] : [];
@@ -115,6 +117,7 @@ export function PhotoViewer({ photo, photos, onClose, onChange, caption }: {
   const swipe = useSwipe(prev, next);
   const current = open ? list[index] ?? photo : null;
   const cap = current && caption ? caption(current) : null;
+  const act = current && actions ? actions(current) : null;
 
   return (
     <Modal visible={open} transparent animationType="fade" onRequestClose={onClose}>
@@ -132,6 +135,7 @@ export function PhotoViewer({ photo, photos, onClose, onChange, caption }: {
             </View>
           </View>
         ) : null}
+        {act ? <View style={{ position: 'absolute', top: 18, left: 18, right: 80, flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>{act}</View> : null}
         <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close photo" style={{ position: 'absolute', top: 18, right: 18, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="x" color="#1C2321" />
         </Pressable>

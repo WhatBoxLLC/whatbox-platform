@@ -305,6 +305,10 @@ export interface PhotoCheck {
   rating: PhotoRating; contactKinds: string[];
   /** sexual solicitation written on the photo ("DTF", "FWB"), as labels; absent from older WhatBox AI versions */
   sexualText?: string[];
+  /** swearing or slurs written on the photo ("f-word", "slur"); absent from older WhatBox AI versions */
+  profanity?: string[];
+  /** looks like a social app screenshot or has a hashtag: the apps ("Snapchat") and/or "hashtag" */
+  socialApp?: string[];
   /** professional-photo score, when WhatBox AI ran it */ pro?: { score: number; cues: string[] };
 }
 export interface PhotoChecker {

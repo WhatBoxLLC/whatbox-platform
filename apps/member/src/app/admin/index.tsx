@@ -829,8 +829,57 @@ function ProfileTextReview({ item, onDecide, onProfile, approveLabel, rejectLabe
 }
 
 /** Full-size photo; with `photos`, < > (and swipe / arrow keys) step through all of them. */
-function PhotoLightbox({ photo, photos, caption, onClose }: { photo: PhotoView | null; photos?: PhotoView[]; caption?: (p: PhotoView) => string; onClose: () => void }) {
-  return <PhotoViewer photo={photo} photos={photos} caption={caption} onClose={onClose} />;
+function PhotoLightbox({ photo, photos, caption, actions, onClose }: { photo: PhotoView | null; photos?: PhotoView[]; caption?: (p: PhotoView) => string; actions?: (p: PhotoView) => ReactNode; onClose: () => void }) {
+  return <PhotoViewer photo={photo} photos={photos} caption={caption} actions={actions} onClose={onClose} />;
+}
+
+/** Admin "Remove photo" with a second tap to confirm. Hides the photo from everyone (it shows as "not approved"
+ *  to the member) and closes queue items waiting on it. `onDark` is for the full-size viewer's dark backdrop. */
+function RemovePhotoButton({ api, siteId, memberId, photo, onDone, onDark }: {
+  api: AdminApi; siteId: string; memberId: string; photo: PhotoView; onDone: (msg: string) => void; onDark?: boolean;
+}) {
+  const t = useTheme();
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { setArmed(false); setError(null); }, [photo.id]);
+  if (photo.status === 'rejected') return onDark ? null : <Txt sub size={12}>Removed</Txt>;
+  const go = async () => {
+    if (!armed) { setArmed(true); return; }
+    setBusy(true); setError(null);
+    try {
+      const r = await api.removeMemberPhoto(siteId, memberId, photo.id);
+      onDone(`Removed the ${photo.kind} photo.${r.closed ? ` Closed ${r.closed} queue item${r.closed === 1 ? '' : 's'} about it.` : ''}`);
+    } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not remove the photo.'); }
+    setBusy(false); setArmed(false);
+  };
+  if (onDark) {
+    return (
+      <>
+        <Pressable onPress={go} disabled={busy} accessibilityRole="button" accessibilityLabel={armed ? 'Tap again to remove this photo' : 'Remove this photo'}
+          style={{ backgroundColor: armed ? t.alert : 'rgba(255,255,255,0.92)', borderRadius: 999, paddingHorizontal: 14, height: 40, justifyContent: 'center' }}>
+          <Text style={{ color: armed ? '#fff' : t.alert, fontWeight: '700', fontSize: 15 }}>{busy ? 'Removing…' : armed ? 'Tap again to remove' : 'Remove photo'}</Text>
+        </Pressable>
+        {armed && !busy ? (
+          <Pressable onPress={() => setArmed(false)} accessibilityRole="button" style={{ backgroundColor: 'rgba(255,255,255,0.92)', borderRadius: 999, paddingHorizontal: 14, height: 40, justifyContent: 'center' }}>
+            <Text style={{ color: '#1C2321', fontWeight: '600', fontSize: 15 }}>Keep</Text>
+          </Pressable>
+        ) : null}
+        {error ? <Text style={{ color: '#fff', fontSize: 13, alignSelf: 'center' }}>{error}</Text> : null}
+      </>
+    );
+  }
+  return (
+    <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
+      <Pressable onPress={go} disabled={busy} accessibilityRole="button" accessibilityLabel={armed ? 'Tap again to remove this photo' : 'Remove this photo'}>
+        <Txt size={12} bold color={t.alert}>{busy ? 'Removing…' : armed ? 'Yes, remove' : 'Remove'}</Txt>
+      </Pressable>
+      {armed && !busy ? (
+        <Pressable onPress={() => setArmed(false)} accessibilityRole="button"><Txt size={12} bold color={t.sub}>Keep</Txt></Pressable>
+      ) : null}
+      {error ? <Txt size={12} color={t.alert}>{error}</Txt> : null}
+    </View>
+  );
 }
 
 /** Everything taught to WhatBox AI on this site; a member's name opens their profile. */
@@ -1089,6 +1138,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
     reload();
   }, [reload, startSuspend]);
   const p = data?.profile;
+  const photoRemoved = (msg: string) => { setDone(msg); reload(); onChanged?.(); };
   const photoStatus = (ph: PhotoView) => `${ph.kind}${ph.rating !== 'safe' ? ` · ${RATING_LABEL[ph.rating].toLowerCase()}` : ''}${ph.status !== 'approved' ? ` · ${ph.status}` : ''}`;
   return (
     <Modal visible={!!memberId} transparent animationType="fade" onRequestClose={onClose}>
@@ -1255,6 +1305,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                         <Pressable onPress={() => setTeach({ where: 'photo', memberId: data.profile.id, memberName: p.displayName, photo: ph })} accessibilityRole="button" accessibilityLabel="Report this photo as missed by WhatBox AI">
                           <Txt size={12} bold color={t.accent}>Missed by AI</Txt>
                         </Pressable>
+                        <RemovePhotoButton api={api} siteId={siteId} memberId={data.profile.id} photo={ph} onDone={photoRemoved} />
                       </View>
                     ))}
                   </View>
@@ -1264,7 +1315,8 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
           </ScrollView>
         </View>
       </View>
-      <PhotoLightbox photo={big} photos={data?.photos} caption={photoStatus} onClose={() => setBig(null)} />
+      <PhotoLightbox photo={big} photos={data?.photos} caption={photoStatus} onClose={() => setBig(null)}
+        actions={data ? (ph) => <RemovePhotoButton api={api} siteId={siteId} memberId={data.profile.id} photo={ph} onDark onDone={(msg) => { setBig(null); photoRemoved(msg); }} /> : undefined} />
     </Modal>
   );
 }

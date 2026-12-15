@@ -1,5 +1,5 @@
 // Checks one photo. The image lives only in memory for the length of the request.
-import { contactInPhotoText, findContactInfo, findScamSignals, sexualName, sexualSolicitationIn, sexualWordingIn } from '@whatbox/core';
+import { contactInPhotoText, findContactInfo, findScamSignals, profanityIn, sexualName, sexualSolicitationIn, sexualWordingIn, socialAppIn } from '@whatbox/core';
 import { randomBytes } from 'node:crypto';
 import jsQR from 'jsqr';
 import sharp from 'sharp';
@@ -64,12 +64,18 @@ export async function checkPhoto(input: Buffer, engines: Engines, want: { adult:
   // Sexual solicitation written on the photo ("text me if you're DTF"). Part of the contact check: same OCR text,
   // no extra cost. The caller decides what to do with it (adult sites may ignore it).
   const sexual = want.contact ? sexualSolicitationIn(text) : [];
+  // Swearing or slurs written on it, and signs it is a social app screenshot (Snapchat, Instagram, TikTok) or
+  // carries a hashtag: same OCR text, no extra cost.
+  const bad = want.contact ? profanityIn(text) : [];
+  const social = want.contact ? socialAppIn(text) : { apps: [], cues: [] };
   return {
     id: 'chk_' + randomBytes(8).toString('hex'),
     rating: want.adult ? ratingFor(severity) : 'safe',
     adult: { checked: want.adult, severity },
     contact: { checked: want.contact, found: matches.length > 0, kinds, matches },
     sexualText: { checked: want.contact, found: sexual.length > 0, labels: sexual },
+    profanity: { checked: want.contact, found: bad.length > 0, labels: bad },
+    socialApp: { checked: want.contact, found: social.apps.length > 0 || social.cues.includes('hashtag'), apps: social.apps, cues: social.cues },
     pro: pro ? { checked: true, score: pro.score, cues: pro.cues } : { checked: false, score: 0, cues: [] },
     ms: Date.now() - started,
   };

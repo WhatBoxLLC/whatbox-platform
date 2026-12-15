@@ -15,6 +15,12 @@ export interface CheckResult {
   /** Sexual solicitation written on the photo (DTF, FWB, "send nudes"...), as short labels, never the text.
    *  Read from the same OCR text as the contact check, so it runs whenever contact does. */
   sexualText: { checked: boolean; found: boolean; labels: string[] };
+  /** Swearing or slurs written on the photo, as labels ("f-word", "swearing", "insult", "slur"), never the words. */
+  profanity: { checked: boolean; found: boolean; labels: string[] };
+  /** The photo looks like a screenshot of a social app (apps: "Snapchat", "Instagram", "TikTok"...) or has a
+   *  hashtag on it, either of which can lead members off the site. found is true for an app or a hashtag;
+   *  cues also lists "phone screenshot" (a status bar), which alone doesn't count. */
+  socialApp: { checked: boolean; found: boolean; apps: string[]; cues: string[] };
   /** How much the photo looks like a professional shoot (studio, model, stock). A hint toward fake profiles,
    *  only meaningful across all of a profile's photos. checked is false when not asked for or the model declined. */
   pro: { checked: boolean; score: number; cues: string[] };

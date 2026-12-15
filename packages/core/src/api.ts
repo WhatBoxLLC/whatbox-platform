@@ -202,6 +202,8 @@ export interface AdminApi {
   updateMemberBasics(siteId: string, memberId: string, patch: { displayName?: string; birthYear?: number }): Promise<{ ok: boolean }>;
   /** Fix About me from the member's profile: remove only the contact details, or save corrected text. */
   updateMemberAbout(siteId: string, memberId: string, change: { redact: true } | { text: string }): Promise<{ ok: boolean; about: string; closed: number }>;
+  /** Hide one of a member's photos (it becomes "not approved") and close queue items waiting on it. */
+  removeMemberPhoto(siteId: string, memberId: string, photoId: string): Promise<{ ok: boolean; closed: number }>;
   pages(siteId: string): Promise<ContentPage[]>;
   savePage(siteId: string, page: ContentPage): Promise<ContentPage[]>;
   deletePage(siteId: string, slug: string): Promise<ContentPage[]>;
@@ -408,6 +410,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     memberIdCheck: (s, m, a) => wrap(async () => platform.adminIdCheckAction(await admin(), s, m, a)),
     updateMemberBasics: (s, m, p) => wrap(async () => platform.adminUpdateMemberBasics(await admin(), s, m, p)),
     updateMemberAbout: (s, m, c) => wrap(async () => platform.adminUpdateMemberAbout(await admin(), s, m, c)),
+    removeMemberPhoto: (s, m, ph) => wrap(async () => platform.adminRemoveMemberPhoto(await admin(), s, m, ph)),
     audit: (siteId) => wrap(async () => platform.adminAudit(await admin(), siteId)),
     platform: (month) => wrap(async () => platform.platformOverview(await admin(), month)),
     createSite: (input) => wrap(async () => platform.platformCreateSite(await admin(), input)),

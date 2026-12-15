@@ -185,11 +185,18 @@ function riskCleared(m: Member): Member['risk'] {
   return { ...risk, clearedKey: riskKey({ ...m, risk }) };
 }
 
-/** What holds a photo for a person after WhatBox AI looked at it: contact details written on it, and sexual
- *  solicitation written on it ("text me if you're DTF"). Adult sites allow sexual wording, so only contact counts there. */
-export function aiFlagsFor(site: Site, ai: Pick<PhotoCheck, 'contactKinds' | 'sexualText'>): string[] {
+/** What holds a photo for a person after WhatBox AI looked at it: contact details written on it, sexual
+ *  solicitation written on it ("text me if you're DTF"), bad words on it, and a social app screenshot or hashtag
+ *  (a way to find the member off the site). Adult sites allow sexual wording and swearing, but not slurs. */
+export function aiFlagsFor(site: Site, ai: Pick<PhotoCheck, 'contactKinds' | 'sexualText' | 'profanity' | 'socialApp'>): string[] {
+  const adult = site.settings.mode === 'adult';
   const flags = ai.contactKinds.map((k) => AI_FLAG_LABEL[k] ?? `${k} in photo`);
-  if (ai.sexualText?.length && site.settings.mode !== 'adult') flags.push(`sexual wording in photo (${ai.sexualText.join(', ')})`);
+  if (ai.sexualText?.length && !adult) flags.push(`sexual wording in photo (${ai.sexualText.join(', ')})`);
+  const bad = (ai.profanity ?? []).filter((l) => !adult || l === 'slur');
+  if (bad.length) flags.push(`bad words in photo (${bad.join(', ')})`);
+  const apps = (ai.socialApp ?? []).filter((a) => a !== 'hashtag');
+  if (apps.length) flags.push(`social app screenshot in photo (${apps.join(', ')})`);
+  if (ai.socialApp?.includes('hashtag')) flags.push('hashtag in photo');
   return flags;
 }
 
@@ -5000,7 +5007,7 @@ export class Platform {
           await repo.saveModeration({ ...item, reasons: [...new Set([...item.reasons, 'passed WhatBox AI'])], status: 'approved', decidedAt: this.iso(), decidedBy: 'WhatBox AI' });
         }
       } else {
-        bump(report.photos, flags.length ? 'text on photo (contact or sexual): stays for a person' : rating === 'explicit' ? 'explicit: stays for a person' : 'suggestive: stays for a person');
+        bump(report.photos, flags.length ? 'text on photo (contact, sexual, bad words or social app): stays for a person' : rating === 'explicit' ? 'explicit: stays for a person' : 'suggestive: stays for a person');
         if (!opts.dryRun && item.reasons !== undefined) await repo.saveModeration(item);
       }
     }
@@ -5856,6 +5863,30 @@ export class Platform {
       this.changed();
     }
     return { ok: true, about, closed };
+  }
+
+  /** Admin "Remove photo" on a member's profile: hides the photo (rejected, like Remove photo in the queue) and
+   *  closes any queue item waiting on it. The member sees it as not approved and can upload another. */
+  async adminRemoveMemberPhoto(admin: AdminUser, siteId: string, memberId: string, photoId: string): Promise<{ ok: boolean; closed: number }> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const p = await repo.getPhoto(photoId);
+    if (!p || p.memberId !== memberId) throw new RuleError('not_found', 'Photo not found.', 404);
+    if (p.status !== 'rejected') {
+      await repo.savePhoto({ ...p, status: 'rejected' });
+      try { this.deps.events?.emit(site, p.memberId, { type: 'photo', photoId: p.id, status: 'rejected' }); } catch { /* best effort */ }
+    }
+    let closed = 0;
+    const open = (await repo.listModeration('pending', { kinds: ['photo', 'report'], limit: 100_000 }))
+      .filter((i) => (i.kind === 'photo' && i.refId === p.id) || (i.kind === 'report' && i.photoId === p.id));
+    for (const i of open) {
+      // the photo item is turned down; a member's report about the photo was right
+      await repo.saveModeration({ ...i, status: i.kind === 'photo' ? 'rejected' : 'approved', decidedAt: this.iso(), decidedBy: `${admin.email} (photo removed on profile)` });
+      closed++;
+    }
+    await this.audit(admin, 'member.photo.remove', site.id, memberId, `${p.kind} photo${closed ? `, ${closed} queue item(s) closed` : ''}`);
+    this.changed();
+    return { ok: true, closed };
   }
 
   // Comp a member onto a tier (support, testing, or a promo).

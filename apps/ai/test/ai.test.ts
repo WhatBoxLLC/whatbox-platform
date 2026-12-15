@@ -140,6 +140,21 @@ describe('HTTP API', () => {
     } finally { text = ''; }
   });
 
+  it('reports bad words and a social app screenshot or hashtag on the photo, as labels only', async () => {
+    type R = { contact: { found: boolean }; profanity: { checked: boolean; found: boolean; labels: string[] }; socialApp: { checked: boolean; found: boolean; apps: string[]; cues: string[] } };
+    try {
+      text = '8:14 AM\n5G 93%\nFUCK\nWHAT PEOPLE SAY\n#FREEDASTAR100\nStories\nSend To';
+      const j = await (await check(appKey, await solid(0, 0, 255))).json() as R;
+      assert.deepEqual(j.profanity, { checked: true, found: true, labels: ['f-word'] });
+      assert.deepEqual(j.socialApp, { checked: true, found: true, apps: ['Snapchat'], cues: ['Snapchat screen', 'hashtag', 'phone screenshot'] });
+      assert.ok(!JSON.stringify(j).includes('FREEDASTAR'), 'the text read off the photo is never sent back');
+      text = 'Happy 40th Birthday';
+      const k = await (await check(appKey, await solid(0, 0, 255))).json() as R;
+      assert.equal(k.profanity.found, false);
+      assert.equal(k.socialApp.found, false);
+    } finally { text = ''; }
+  });
+
   it('scores professional-looking photos only when asked', async () => {
     type R = { rating: string; pro: { checked: boolean; score: number; cues: string[] } };
     let j = await (await check(appKey, await solid(0, 255, 0))).json() as R;

@@ -6,6 +6,9 @@
 //  - the visitor accepted Meta cookies on the public site (the Join link carries fb=1), or
 //  - the owner switched the cookie popup off with trackers on (site.cookieConsent 'auto'),
 // unless the visitor pressed "No thanks" on the public site (the Join link carries fb=0).
+//
+// When WhatBox's server counts sign-ups instead (site.metaPixel.serverSignups, the health-related sites), the
+// member app loads no Pixel at all: the server sends one anonymous CompleteRegistration for every sign-up.
 import type { PublicSite } from '@whatbox/core';
 import { Platform } from 'react-native';
 import { storage } from './storage';
@@ -19,7 +22,7 @@ export async function rememberMetaConsent(siteKey: string, fb: string | undefine
 }
 
 async function allowed(site: PublicSite, siteKey: string): Promise<boolean> {
-  if (Platform.OS !== 'web' || !site.metaPixel) return false;
+  if (Platform.OS !== 'web' || !site.metaPixel || site.metaPixel.serverSignups) return false;
   const c = await storage.get(CONSENT(siteKey));
   if (c === '1') return true;
   if (c === '0') return false;

@@ -356,6 +356,12 @@ export class AdminController {
   @Delete('platform/owners/:id') async delOwner(@Headers('authorization') a: string, @Param('id') id: string) { return this.p.platformDeleteOwner(await this.admin(a), id); }
   @Post('platform/accounts') async saveAcct(@Headers('authorization') a: string, @Body() b: any) { return this.p.platformSaveAccount(await this.admin(a), b ?? {}); }
   @Delete('platform/accounts/:id') async delAccount(@Headers('authorization') a: string, @Param('id') id: string) { return this.p.platformDeleteAccount(await this.admin(a), id); }
+  @Get('sites/:site/meta-server') async metaServer(@Headers('authorization') a: string, @Param('site') s: string) {
+    return this.p.adminMetaServer(await this.admin(a), s);
+  }
+  @Post('sites/:site/meta-server/test') async metaServerTest(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: { testCode?: string }) {
+    return this.p.adminMetaServer(await this.admin(a), s, String(b?.testCode ?? ''));
+  }
   @Patch('sites/:site') async upd(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: any) {
     return this.p.adminUpdateSite(await this.admin(a), s, b);
   }

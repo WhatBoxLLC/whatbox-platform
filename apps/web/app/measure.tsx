@@ -12,6 +12,10 @@
 //    events (button clicks, page metadata) are also switched off.
 // 4. The site owner can switch the cookie popup off (Owner Admin → Site settings → Cookie popup). Paused:
 //    the API sends no tags or Pixel at all, so nothing loads. Auto (consent="auto"): they load without asking.
+// 5. The cookie choice sits in the page flow right under the header (where layout.tsx renders <Measure>), not over the
+//    page, so it never covers Join free, Sign in or any other button. The header itself never moves.
+// 6. Sign-ups on the health-related sites are also counted by WhatBox's server with no personal details
+//    (Meta Conversions API, see the API's meta-capi.ts), whatever the visitor chooses here.
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
@@ -152,15 +156,17 @@ export function Measure({ api, site, tags, pixel, consent }: { api: string; site
   const choose = (v: 'yes' | 'no') => { saveChoice(v, vendors); setAsk(false); if (v === 'yes') load(); else if (pixel) hookJoinOptOut(); };
   const who = tags && pixel ? 'Google and Meta (Facebook)' : pixel ? 'Meta (Facebook)' : 'Google';
   return (
-    <div className="consent" role="dialog" aria-label="Cookie choice" aria-live="polite">
-      <p>
-        We&apos;d like to use {who} cookies to see which pages and ads bring people here. They&apos;re only used on
-        these public pages, never once you sign in.
-      </p>
-      <div className="consent-actions">
-        <button type="button" className="btn secondary" onClick={() => choose('no')}>No thanks</button>
-        <button type="button" className="btn primary" onClick={() => choose('yes')}>Accept</button>
+    <section className="consent" aria-label="Cookie choice" aria-live="polite">
+      <div className="wrap">
+        <p>
+          We&apos;d like to use {who} cookies to see which pages and ads bring people here. They&apos;re only used on
+          these public pages, never once you sign in.
+        </p>
+        <div className="consent-actions">
+          <button type="button" className="btn secondary" onClick={() => choose('no')}>No thanks</button>
+          <button type="button" className="btn primary" onClick={() => choose('yes')}>Accept</button>
+        </div>
       </div>
-    </div>
+    </section>
   );
 }

@@ -327,6 +327,21 @@ export interface Translator {
   translate(text: string, to: string): Promise<{ text: string; from: string }>;
 }
 
+// Meta Conversions API: sends one site's sign-up count to its Pixel from the server (the API holds the tokens).
+export interface ConversionSender {
+  /** An access token is set for this site. */
+  ready(siteId: string): boolean;
+  /** Sends the events to the Pixel. testCode: shows them under Events Manager → Test events instead. */
+  send(siteId: string, pixelId: string, events: MetaServerEvent[], testCode?: string): Promise<{ received: number }>;
+}
+export interface MetaServerEvent {
+  event_name: 'CompleteRegistration';
+  event_time: number;
+  event_id: string;
+  action_source: 'other';
+  user_data: { external_id: string };
+}
+
 // Verifies an Apple or Google ID token for one site (its own client IDs) and returns the stable user id.
 export interface IdTokenVerifier {
   verify(site: Site, provider: 'apple' | 'google', idToken: string): Promise<{ sub: string; email?: string; emailVerified: boolean }>;

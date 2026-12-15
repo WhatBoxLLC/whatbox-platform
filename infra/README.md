@@ -32,7 +32,7 @@ tiers there (5,000 photos a month each), so WhatBox AI adds about nothing to the
    using OIDC so no Azure password is stored in GitHub. It trusts both forms of GitHub's token
    subject (names, and names with ids). It prints five values.
 2. In GitHub → Settings → Environments, create `dev` and add the four printed variables and the
-   `PG_ADMIN_PASSWORD` secret. Optional secrets: `PAYPAL_JSON`, `OAUTH_CLIENTS_JSON`, `EXPO_ACCESS_TOKEN`.
+   `PG_ADMIN_PASSWORD` secret. Optional secrets: `PAYPAL_JSON`, `OAUTH_CLIENTS_JSON`, `EXPO_ACCESS_TOKEN`, `META_CAPI_JSON`.
 3. Run **Deploy to Azure** from the Actions tab. It creates everything, generates each site's
    encryption key straight into Key Vault (never shown or stored in GitHub), builds the images,
    deploys the apps and runs migrations. The first run takes about 20 to 30 minutes.
@@ -72,6 +72,20 @@ Each site uses its own PayPal Business account. Put credentials in the `PAYPAL_J
 one monthly plan per paid level and a webhook pointing at
 `https://<api>/v1/webhooks/paypal/<slug>` (subscription and sale events). The owner pastes the
 plan IDs into Owner Admin → Site settings → Payments.
+
+## Meta sign-up counts from the server (Conversions API)
+
+On the health-related sites (AfterH, HFriends, DateALittle) WhatBox's API tells each site's Meta Pixel when
+someone finishes signing up, with nothing that identifies them: no email, phone, name, IP address, browser
+details or member id (`packages/core/src/analytics.ts` anonymousSignupEvent, `apps/api/src/meta-capi.ts`).
+Owner Admin → Site settings → Meta Pixel → "Send sign-ups from the server" turns it on per site.
+
+Each Pixel needs an access token: Events Manager → the Pixel → Settings → Conversions API → Generate access
+token. Put the tokens in the `META_CAPI_JSON` GitHub secret (prod environment) and run the deploy; it goes to
+Key Vault (`meta-capi-json`) and never into site settings or logs:
+`{"site_afterh":"EAA…","site_hfriends":"EAA…","site_datealittle":"EAA…"}`
+(or `{"*":"EAA…"}` for one system-user token with access to all three Pixels). Then use "Send a test
+sign-up" in Owner Admin with the code from Events Manager → Test events to check it.
 
 ## ID verified badge
 

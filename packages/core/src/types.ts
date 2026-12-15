@@ -120,6 +120,8 @@ export interface SiteSettings {
    *  ask (unset): visitors choose first. paused: no popup, and Google tags + the Pixel stay off.
    *  auto: no popup, and they load for every visitor without asking. */
   cookieNotice?: CookieNotice;
+  /** When an admin last chose the cookie popup setting (unset: chosen by a migration). */
+  cookieNoticeSetAt?: string;
   /** Postal address printed in every announcement email (the US CAN-SPAM law requires one). */
   mailingAddress?: string;
   /** Niche sites (DateALittle, HFriends): who Browse shows by default, and which review checks run. */
@@ -175,6 +177,10 @@ export type CookieNotice = 'ask' | 'paused' | 'auto';
 export interface MetaPixel {
   enabled: boolean;
   pixelId?: string; // digits only, e.g. 123456789012345
+  /** Count sign-ups from WhatBox's server (Meta Conversions API) instead of the browser: every finished sign-up,
+   *  whatever the cookie choice, with no email, phone, IP, browser details or member id. The member app then
+   *  loads no Pixel at all. The access token lives in Key Vault (META_CAPI_JSON), never in these settings. */
+  serverSignups?: boolean;
 }
 
 export type Units = 'imperial' | 'metric';
@@ -1089,8 +1095,9 @@ export interface PublicSite {
   idVerification?: { browseFilter: boolean };
   /** Present only when the owner turned Google tags on. restricted: sensitive site, no ad personalization or Google signals. */
   googleTags?: { ga4Id?: string; adsId?: string; adsJoinLabel?: string; restricted: boolean };
-  /** Present only when the owner turned the Meta Pixel on. restricted: sensitive/niche/adult site, PageView and Join-click Lead only. */
-  metaPixel?: { pixelId: string; restricted: boolean };
+  /** Present only when the owner turned the Meta Pixel on. restricted: sensitive/niche/adult site, PageView and Join-click Lead only.
+   *  serverSignups: WhatBox's server counts sign-ups with no personal details, so the member app loads no Pixel. */
+  metaPixel?: { pixelId: string; restricted: boolean; serverSignups?: boolean };
   /** auto: the cookie popup is off and the tags above load without asking. Unset: visitors choose first. */
   cookieConsent?: 'auto';
   /** Sign-in options besides the emailed code. Passkeys need server support (not in the preview).

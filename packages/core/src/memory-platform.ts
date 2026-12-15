@@ -3,7 +3,7 @@ import { DevKeyProvider, SiteCrypto } from './crypto';
 import { MemoryControlRepo, MemorySiteRepo, type ControlSnapshot, type SiteSnapshot } from './memory-repo';
 import type { IdVerifier } from './id-check';
 import type { Site } from './types';
-import type { AiAdmin, Clock, IdTokenVerifier, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoChecker, PhotoStore, SecurityChange, TextChecker, Translator } from './repo';
+import type { AiAdmin, Clock, ConversionSender, IdTokenVerifier, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoChecker, PhotoStore, SecurityChange, TextChecker, Translator } from './repo';
 import type { LanguageDetector } from './language';
 import type { IpIntel } from './network-risk';
 import { DEMO_MEMBER_EMAIL, seedAdmins, seedSite, seedSites } from './seed';
@@ -43,6 +43,7 @@ export async function createMemoryPlatform(opts: {
   photoChecker?: PhotoChecker;
   textChecker?: TextChecker; // tests only: stands in for the WhatBox AI text check
   translator?: Translator; // "See translation": tests pass a fake; the preview uses previewTranslator
+  conversions?: ConversionSender; // tests and the preview: stands in for the Meta Conversions API
   languageDetector?: LanguageDetector;
   aiAdmin?: AiAdmin;
   publicApiUrl?: string; // tests only: links back to the API (calendar files)
@@ -92,7 +93,7 @@ export async function createMemoryPlatform(opts: {
     allowSelfServeTier: opts.allowSelfServeTier ?? true, payments: opts.payments, idVerifiers: opts.idVerifiers, ipIntel: opts.ipIntel,
     passkeys: opts.passkeys, passwords: opts.passwords,
     photos: opts.photos, photoChecker: opts.photoChecker, textChecker: opts.textChecker, aiAdmin: opts.aiAdmin, publicApiUrl: opts.publicApiUrl,
-    translator: opts.translator, languageDetector: opts.languageDetector,
+    translator: opts.translator, languageDetector: opts.languageDetector, conversions: opts.conversions,
   });
 
   return {

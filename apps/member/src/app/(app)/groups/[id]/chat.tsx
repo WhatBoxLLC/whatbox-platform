@@ -1,6 +1,7 @@
 // A group's chat, emojis welcome. Posts get the same checks as profiles (contact details, sexual or hateful wording,
 // scams): a post that breaks them is never shown to the group, two warnings, then group chat pauses for 7 days,
-// and the author goes to Moderation → Chat. Refreshes every 10 seconds while open.
+// and the author goes to Moderation → Chat. Anyone in the group can report a post (app store rule: every kind of
+// member content can be reported). Refreshes every 10 seconds while open.
 import { ApiError, type GroupChat, type GroupView } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -24,6 +25,9 @@ export default function GroupChatScreen() {
   const pick = (e: string) => { const r = insertEmoji(body, sel.current, e); setBody(r.text); sel.current = { start: r.cursor, end: r.cursor }; };
   const [error, setError] = useState<{ text: string; code: string } | null>(null);
   const scroll = useRef<any>(null);
+  const [reporting, setReporting] = useState<string | null>(null);
+  const [reportReason, setReportReason] = useState('');
+  const [reported, setReported] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     try { setChat(await api.groupChat(id)); } catch (e) { setError({ text: e instanceof ApiError ? e.message : 'Could not load.', code: '' }); }
@@ -80,10 +84,37 @@ export default function GroupChatScreen() {
                   <Txt sub size={12}>{Date.now() - Date.parse(p.at) < 86_400_000 ? clockTime(p.at) : relTime(p.at)}</Txt>
                 </View>
                 <Txt size={15}>{p.body}</Txt>
-                {p.mine || g?.isModerator ? (
-                  <Pressable accessibilityRole="button" onPress={() => remove(p.id)} style={{ alignSelf: 'flex-start', minHeight: 28, justifyContent: 'center' }}>
-                    <Txt sub size={12}>Remove</Txt>
-                  </Pressable>
+                <View style={{ flexDirection: 'row', gap: 14 }}>
+                  {p.mine || g?.isModerator ? (
+                    <Pressable accessibilityRole="button" onPress={() => remove(p.id)} style={{ alignSelf: 'flex-start', minHeight: 28, justifyContent: 'center' }}>
+                      <Txt sub size={12}>Remove</Txt>
+                    </Pressable>
+                  ) : null}
+                  {!p.mine ? (
+                    reported.has(p.id) ? <Txt sub size={12} style={{ minHeight: 28, lineHeight: 28 }}>Reported</Txt> : (
+                      <Pressable accessibilityRole="button" accessibilityLabel="Report this post" onPress={() => { setReporting(reporting === p.id ? null : p.id); setReportReason(''); }} style={{ alignSelf: 'flex-start', minHeight: 28, justifyContent: 'center' }}>
+                        <Txt sub size={12} style={{ textDecorationLine: 'underline' }}>Report</Txt>
+                      </Pressable>
+                    )
+                  ) : null}
+                </View>
+                {reporting === p.id ? (
+                  <View style={{ backgroundColor: t.surface, borderWidth: 1, borderColor: t.line, borderRadius: 12, padding: 12, gap: 8 }}>
+                    <Txt bold size={14}>Report this post</Txt>
+                    <Txt sub size={13}>{`Our safety team will see it with your report. ${p.author.displayName} won't know who reported it. To stop seeing their posts, block them from their profile.`}</Txt>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                      {['Rude or abusive', 'Sexual', 'Hateful', 'Asked for money', 'Spam', 'Seems fake', 'Might be under 18'].map((r) => (
+                        <Btn key={r} size="sm" kind={reportReason === r ? 'primary' : 'secondary'} label={r} onPress={() => setReportReason(r)} />
+                      ))}
+                    </View>
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <Btn size="sm" kind="danger" label="Send report" disabled={!reportReason} onPress={async () => {
+                        try { await api.report(p.author.id, reportReason, { groupPostId: p.id }); setReported(new Set([...reported, p.id])); setReporting(null); }
+                        catch (e) { setError({ text: e instanceof ApiError ? e.message : 'Could not send the report.', code: '' }); }
+                      }} />
+                      <Btn size="sm" kind="secondary" label="Cancel" onPress={() => setReporting(null)} />
+                    </View>
+                  </View>
                 ) : null}
               </View>
             </View>

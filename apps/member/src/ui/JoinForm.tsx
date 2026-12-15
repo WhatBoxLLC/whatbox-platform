@@ -1,7 +1,7 @@
 import { ApiError } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Platform, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 import { passkeysSupported, signPasskey } from '../lib/passkey';
 import { useSession } from '../lib/session';
 import { afterSignIn } from '../lib/after-sign-in';
@@ -78,7 +78,16 @@ export function JoinForm({ title = 'Join free', signIn = false }: { title?: stri
         <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoComplete="current-password" textContentType="password" onSubmitEditing={withPassword} />
       ) : null}
       {!signIn ? (
-        <Check label="I am 18 or older and agree to the Terms and Privacy Policy." value={agree} onChange={setAgree} />
+        <View style={{ gap: 2 }}>
+          <Check label="I am 18 or older and agree to the Terms and Privacy Policy." value={agree} onChange={setAgree} />
+          <View style={{ flexDirection: 'row', gap: 16, paddingLeft: 2 }}>
+            {[['terms', 'Read the Terms'], ['privacy', 'Read the Privacy Policy']].map(([slug, label]) => (
+              <Pressable key={slug} accessibilityRole="link" onPress={() => router.push(`/page/${slug}`)} style={{ minHeight: 32, justifyContent: 'center' }}>
+                <Txt sub size={13} style={{ textDecorationLine: 'underline' }}>{label}</Txt>
+              </Pressable>
+            ))}
+          </View>
+        </View>
       ) : null}
       {web ? <Check label="Keep me signed in on this device" value={remember} onChange={setRemember} /> : null}
       {web && !remember ? <Txt sub size={13} style={{ marginTop: -10 }}>On a shared computer: you'll be signed out when you close this tab, or after 12 hours.</Txt> : null}

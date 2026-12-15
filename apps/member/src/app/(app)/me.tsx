@@ -16,6 +16,7 @@ import { LanguagePicker } from '../../ui/LanguagePicker';
 import { PhotoManager } from '../../ui/PhotoManager';
 import { SecurityCard } from '../../ui/SecurityCard';
 import { IdCheckCard } from '../../ui/IdCheck';
+import * as WebBrowser from 'expo-web-browser';
 
 type Tab = 'profile' | 'photos' | 'access' | 'settings';
 const NOTIFY_ROWS: [keyof NotifyPrefs, string][] = [
@@ -284,6 +285,37 @@ function MembershipCard() {
   );
 }
 
+/**
+ * Help, rules and how to reach the team, from inside the app (Apple 1.2 asks for published contact details;
+ * Google Play's child safety rules ask for a way to raise concerns without leaving the app).
+ * The Report content form lives on the public website, so it opens in an in-app browser.
+ */
+function HelpAndSafety() {
+  const { site } = useSession();
+  const pages: [string, string][] = [
+    ['community-guidelines', 'Community guidelines'], ['safety-tips', 'Safety tips'], ['child-safety', 'Child safety standards'],
+    ['terms', 'Terms of service'], ['privacy', 'Privacy policy'], ['delete-account', 'Deleting your account'],
+  ];
+  const contactUrl = site.webAddress ? `https://${site.webAddress}/report-content` : null;
+  return (
+    <Card style={{ gap: 10 }}>
+      <H size={18} level={2}>Help and safety</H>
+      <Txt sub size={14}>{`To report a member, use Report on their profile, a photo, a message or a group chat post, and Block to stop them contacting you. Our team reviews every report.`}</Txt>
+      {contactUrl ? (
+        <Btn size="sm" kind="secondary" icon="flag" label="Contact the safety team" style={{ alignSelf: 'flex-start' }}
+          onPress={() => (Platform.OS === 'web' ? window.open(contactUrl, '_blank') : WebBrowser.openBrowserAsync(contactUrl))} />
+      ) : null}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 4 }}>
+        {pages.map(([slug, label]) => (
+          <Pressable key={slug} accessibilityRole="link" onPress={() => router.push(`/page/${slug}`)} style={{ minHeight: 36, justifyContent: 'center' }}>
+            <Txt size={14} style={{ textDecorationLine: 'underline' }}>{label}</Txt>
+          </Pressable>
+        ))}
+      </View>
+    </Card>
+  );
+}
+
 function DeleteAccount() {
   const { api, site, signOut } = useSession();
   const [open, setOpen] = useState(false);
@@ -369,6 +401,7 @@ function SettingsTab() {
         <Btn size="sm" kind="secondary" icon="logout" label="Sign out" style={{ alignSelf: 'flex-start' }} onPress={async () => { await signOut(); router.replace('/'); }} />
       </Card>
       <SecurityCard />
+      <HelpAndSafety />
       <DeleteAccount />
     </View>
   );

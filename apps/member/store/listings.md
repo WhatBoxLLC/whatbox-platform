@@ -51,24 +51,35 @@ Google limits: title 30, short description 80 characters.
 
 ## Answers that are the same for every app
 
-**Age rating.** Apple: 18+ (answer "Frequent/Intense" for Mature/Suggestive Themes only if a site
-allows suggestive photos; otherwise "Infrequent/Mild"; "Unrestricted web access" No; user-generated
-content Yes). Google: IARC questionnaire, category Social/Dating, users interact Yes, shares location
-Yes (town only). Target audience 18+ only.
+**Age rating.** Apple (questionnaire updated Nov 16 2026, required for every app by Jan 12 2027): answer
+Yes to "Dating and Relationships", which makes the app 18+; "Shared Location" No (members see a town,
+never a live location); user-generated content Yes; "Unrestricted web access" No; Mature/Suggestive Themes
+"Infrequent/Mild" (suggestive public photos are allowed, nudity never reaches the apps). Google: IARC
+questionnaire, category Dating, users interact Yes, shares location No (town only). Target audience 18+ only.
 
 **Privacy labels / Data safety.** Collected and linked to the member: email or phone, name, photos,
-messages (user content), approximate location (town), and on AfterH sensitive info (health status).
-Used for app functionality only. Not used for tracking or ads, not sold. Encrypted in transit; members
-can delete their account in the app. Google also needs a web link for account deletion:
-`https://app.<domain>/me?tab=settings` (sign in, then Delete account).
+messages (user content), approximate location (town), and on AfterH/HFriends/DateALittle sensitive info
+(health, disability or stature). Used for app functionality and safety only. Not used for tracking or ads,
+not sold (the Meta Pixel and Google tags run on the public website only, never in the apps). Encrypted in
+transit. Deletion: in the app (Me > Settings > Delete account) and on the web.
 
-**Content and safety (Apple 1.2, Google UGC policy).** Terms members accept at sign-up, AI and human
-screening of photos and About me text, report and block on every profile, reports reviewed by the
-site team within 24 hours, and a contact address in the app and listing.
+**Web links for the store forms** (footer pages on every site, added by the deploy):
+- Privacy policy: `https://<domain>/privacy`
+- Account deletion (Google Data safety): `https://<domain>/delete-account`. Names the app, works without
+  the app, and says what is kept for how long (6 months, then erased).
+- Child safety standards (Google Play, required for Dating apps): `https://<domain>/child-safety`.
+  Play Console also needs a named child safety point of contact.
+- Support URL (Apple): `https://<domain>/faq`, or a support email page once there is one.
 
-**Review notes.** Apple and Google need a reviewer login. Sign-in sends a code by email, so before
-the first submission we add a reviewer account with a fixed code on prod (not built yet), with a few
-sample members to browse.
+**Content and safety (Apple 1.2, Google UGC policy).** Terms members accept at sign-up (linked from the
+join form, with a zero-tolerance paragraph), AI and human screening of photos, About me text and group chat,
+Report on every profile, photo, message and group chat post, Block on every profile and conversation,
+reports reviewed by the site team within 24 hours, and Help and safety in Settings (rules, Contact the
+safety team, which opens the site's Report content form).
 
-**Still to decide before the public launch:** support email per site, privacy policy and terms URLs
-(the site's footer pages), designed icons and screenshots.
+**Review notes.** Apple and Google need a reviewer login. Create one normal member account per app on prod
+(a real mailbox you control, a finished profile with a photo), then add a password in Settings > Sign-in.
+Give the reviewer the email + password and say: "Choose Sign in, then Use my password instead." Make sure
+the account is never auto-suspended (US sign-ins are fine) and that the site has members to browse.
+
+**Still to decide before the public launch:** a support email per site, designed icons and screenshots.

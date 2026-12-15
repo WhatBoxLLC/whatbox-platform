@@ -57,3 +57,17 @@ test('AfterH home and FAQ pick up the "here for friends" lines unless an admin e
   assert.match(starterPages(site, now).find((p) => p.slug === 'faq')!.body, /Can I join just to make friends\?/);
   assert.ok(!repo.pages.get('faq')!.body.includes('just to make friends'));
 });
+
+test('every site gets the app store pages: account deletion and child safety, naming the app', () => {
+  for (const site of seedSites(new Date())) {
+    const pages = starterPages(site, new Date());
+    const del = pages.find((p) => p.slug === 'delete-account')!;
+    const child = pages.find((p) => p.slug === 'child-safety')!;
+    assert.ok(del && child, site.slug);
+    assert.equal(del.placement, 'footer');
+    assert.ok(del.body.includes(site.name) && child.body.includes(site.name), 'names the app as on the store listing');
+    assert.match(del.body, /https:\/\/app\.[a-z0-9.-]+\/join\?mode=signin/, 'works without the app');
+    assert.match(del.body, /6 months/, 'says what is kept and for how long');
+    assert.match(child.body, /NCMEC/);
+  }
+});

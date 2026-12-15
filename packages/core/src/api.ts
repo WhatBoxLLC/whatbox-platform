@@ -115,7 +115,7 @@ export interface MemberApi {
   discover(): Promise<DiscoverCard[]>;
   block(id: string, on: boolean): Promise<{ blocked: boolean }>;
   /** Report a member, or one message they sent you, or one of their photos. */
-  report(id: string, reason: string, about?: { messageId?: string; photoId?: string }): Promise<{ ok: boolean }>;
+  report(id: string, reason: string, about?: { messageId?: string; photoId?: string; groupPostId?: string }): Promise<{ ok: boolean }>;
   /** "See translation": a profile's About me / answer, or a message, in my main language. Changes nothing stored. */
   translate(ref: TranslateRef): Promise<Translation>;
   activity(kind: ActivityKind): Promise<ActivityList>;

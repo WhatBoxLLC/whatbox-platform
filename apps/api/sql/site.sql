@@ -347,3 +347,15 @@ CREATE TABLE IF NOT EXISTS translations (
 );
 CREATE INDEX IF NOT EXISTS translations_at_idx ON translations (at);
 CREATE INDEX IF NOT EXISTS translations_member_idx ON translations (member_id);
+
+-- Blurred suggestive/nude private photos a member tapped open on purpose: kept as a record of that choice.
+-- Erased with either member.
+CREATE TABLE IF NOT EXISTS photo_reveals (
+  id          text PRIMARY KEY,
+  viewer_id   text NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  owner_id    text NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  at          timestamptz NOT NULL,
+  doc         jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS photo_reveals_viewer_idx ON photo_reveals (viewer_id, at);
+CREATE INDEX IF NOT EXISTS photo_reveals_owner_idx ON photo_reveals (owner_id, at);

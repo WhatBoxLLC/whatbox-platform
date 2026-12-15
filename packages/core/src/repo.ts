@@ -4,7 +4,7 @@ import type { OutreachNorm } from './fake-profile';
 import type { AiLesson, SharedPattern } from './teach';
 import type { CachedTranslation, OwnerAccount,
   AdminUser, AiCallerPatch, AiCallerRow, AiOverview, AuditEntry, Campaign, MailSend, MailSendStatus, MemberStatus, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost, Block, Favorite, MemberEvent, Pass, ContactOptIn, ContentPage, Gender, Like, Member, Message, ModerationItem,
-  Photo, PhotoRating, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, TrafficHit, KpiDetailRaw, KpiMetric, UsageKind, VerificationChallenge, View,
+  Photo, PhotoRating, PhotoReveal, PrivateAccess, PushToken, Report, Subscription, SubscriptionStatus, ReviewStatus, Site, SiteKpiRaw, TrafficHit, KpiDetailRaw, KpiMetric, UsageKind, VerificationChallenge, View,
 } from './types';
 
 export interface AdminSession { token: string; adminId: string; expiresAt: string; createdAt?: string; lastUsedAt?: string }
@@ -128,6 +128,10 @@ export interface SiteRepo {
   saveAccess(a: PrivateAccess): Promise<void>;
   listAccessForOwner(ownerId: string): Promise<PrivateAccess[]>;
   listAccessForViewer(viewerId: string): Promise<PrivateAccess[]>;
+  /** Tapped-open blurred private photos (kept as a record; erased with either member). */
+  saveReveal(r: PhotoReveal): Promise<void>;
+  /** Newest first: what this member opened (as viewer) and whose opened theirs (as owner). */
+  listReveals(memberId: string, limit: number): Promise<PhotoReveal[]>;
 
   // likes, views, blocks
   addLike(l: Like): Promise<void>; // upsert: a later priority like upgrades a plain one
@@ -292,6 +296,8 @@ export interface PhotoStore {
   put(site: Site, key: string, data: Uint8Array, contentType: string): Promise<void>;
   delete(site: Site, key: string): Promise<void>;
   readUrl(site: Site, key: string): string; // short-lived signed URL
+  /** A tiny, heavily blurred copy of the stored photo as a JPEG data URI (null if the file is gone). */
+  blurred?(site: Site, key: string): Promise<string | null>;
 }
 
 // WhatBox AI photo check (adult content, contact info, QR codes). The photo is not kept by the service.

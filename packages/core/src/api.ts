@@ -9,7 +9,7 @@ import type { RenderedMail } from './mail';
 import type { VetFlag } from './group-vetting';
 import type { SecurityInfo, SignInOptions } from './signin';
 import type { BrandKind } from './types';
-import type { OwnerAccount,
+import type { OwnerAccount, PhotoView,
   ActivityKind, ActivityList, AdminConversationRow, AdminLikeRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, MemberWatch, WatchReason, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
   Campaign, CampaignView, SearchResult, Site, EventView, RsvpStatus, SiteEvent, MemberHome, NewsItem, NewsPost, GeoCountry, GeoPlace, SiteMode, SiteStats, Tier, AdminUser, AuditEntry, NewSiteInput, PlatformOverview, SiteDashboard, NetworkDashboard, KpiDetail, KpiMetric,
@@ -75,6 +75,8 @@ export interface MemberApi {
   privateAccess(): Promise<{ incoming: AccessRow[]; outgoing: AccessRow[] }>;
   requestAccess(ownerId: string): Promise<'requested' | 'granted'>;
   decideAccess(viewerId: string, action: 'grant' | 'deny' | 'revoke'): Promise<{ incoming: AccessRow[]; outgoing: AccessRow[] }>;
+  /** Opens one blurred private photo (website only); the opening is recorded. */
+  revealPhoto(ownerId: string, photoId: string): Promise<PhotoView>;
 
   search(filters: SearchFilters): Promise<SearchResult>;
   profile(id: string): Promise<MemberProfile>;
@@ -290,6 +292,7 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     privateAccess: () => wrap(async () => platform.accessLists(await ctx())),
     requestAccess: (id) => wrap(async () => platform.requestAccess(await ctx(), id)),
     decideAccess: (id, a) => wrap(async () => platform.decideAccess(await ctx(), id, a)),
+    revealPhoto: (o, ph) => wrap(async () => platform.revealPhoto(await ctx(), o, ph)),
     search: (f) => wrap(async () => platform.search(await ctx(), f)),
     profile: (id) => wrap(async () => platform.profile(await ctx(), id)),
     previewProfile: () => wrap(async () => platform.previewProfile(await ctx())),

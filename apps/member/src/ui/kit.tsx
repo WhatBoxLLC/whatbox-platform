@@ -1,5 +1,5 @@
 // Shared UI pieces, styled from the current site's theme so every site is the same app in a different coat.
-import type { PhotoView, SiteTheme } from '@whatbox/core';
+import { RATING_LABEL, type PhotoView, type SiteTheme } from '@whatbox/core';
 import { Link, type Href } from 'expo-router';
 import { createContext, createElement, useContext, useEffect, useState, type ReactNode } from 'react';
 import {
@@ -287,17 +287,31 @@ export function PhotoImage({ url, fit = 'cover' }: { url: string; fit?: 'cover' 
   );
 }
 
-export function PhotoTile({ photo, style, radius = 12, children, silhouette = '78%', fit = 'cover' }: { photo?: PhotoView; style?: StyleProp<ViewStyle>; radius?: number; children?: ReactNode; silhouette?: number | `${number}%`; fit?: 'cover' | 'contain' }) {
+/** blurLabel: a line under the rating on a blurred photo (the big profile photo says how to open it). */
+export function PhotoTile({ photo, style, radius = 12, children, silhouette = '78%', fit = 'cover', blurLabel }: { photo?: PhotoView; style?: StyleProp<ViewStyle>; radius?: number; children?: ReactNode; silhouette?: number | `${number}%`; fit?: 'cover' | 'contain'; blurLabel?: string }) {
   const t = useTheme();
   let inner: ReactNode;
   if (!photo) inner = <Silhouette bg="#EFEAE2" fg="#DCD5CA" size={silhouette} />;
   else if (photo.placeholder === 'locked') {
     inner = <View style={{ ...FILL, backgroundColor: '#DCD5CA', alignItems: 'center', justifyContent: 'center' }}><Icon name="lock" size={22} color="#6B6459" /></View>;
   } else if (photo.placeholder) {
+    // app_safe: the phone apps never get these photos (app store rules), so the tile says nothing about what's in it.
     inner = (
       <View style={{ ...FILL, backgroundColor: '#E5E0D8', alignItems: 'center', justifyContent: 'center', padding: 6, gap: 4 }}>
-        <Icon name={photo.placeholder === 'app_safe' ? 'globe' : 'eyeOff'} size={20} color="#6B6459" />
-        <Text style={{ fontFamily: fonts(t).body, fontSize: 11, color: '#4F4A42', textAlign: 'center' }}>{photo.placeholder === 'app_safe' ? 'View on the website' : 'Hidden by your filter'}</Text>
+        <Icon name={photo.placeholder === 'app_safe' ? 'lock' : 'eyeOff'} size={20} color="#6B6459" />
+        <Text style={{ fontFamily: fonts(t).body, fontSize: 11, color: '#4F4A42', textAlign: 'center' }}>{photo.placeholder === 'app_safe' ? 'Private photo' : 'Hidden by your filter'}</Text>
+      </View>
+    );
+  } else if (photo.blurred) {
+    // Only a tiny pre-blurred copy is here; the photo itself comes after a deliberate tap (revealPhoto).
+    inner = (
+      <View style={{ ...FILL, overflow: 'hidden', backgroundColor: '#3A3632' }}>
+        {photo.url ? <Img url={photo.url} fit="cover" blur /> : photo.tone ? <View style={{ ...FILL, backgroundColor: photo.tone[0], opacity: 0.6 }} /> : null}
+        <View style={{ ...FILL, backgroundColor: 'rgba(30,26,22,0.35)', alignItems: 'center', justifyContent: 'center', padding: 6, gap: 4 }}>
+          <Icon name="eyeOff" size={blurLabel ? 26 : 20} color="#FFFFFF" />
+          <Text style={{ fontFamily: fonts(t).body, fontWeight: '700', fontSize: blurLabel ? 15 : 11, color: '#FFFFFF', textAlign: 'center' }}>{RATING_LABEL[photo.rating]}</Text>
+          {blurLabel ? <Text style={{ fontFamily: fonts(t).body, fontSize: 13, color: '#FFFFFF', textAlign: 'center' }}>{blurLabel}</Text> : null}
+        </View>
       </View>
     );
   } else if (photo.url) inner = <PhotoImage url={photo.url} fit={fit} />;

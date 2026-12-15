@@ -50,7 +50,7 @@ test('explicit photos stay hidden until reviewed, and re-marking one explicit se
   assert.equal(me.photos[0].status, 'pending');
   assert.equal((await viewer.profile(ownerId)).privatePhotoCount, 0, 'explicit and not yet reviewed');
   const q = await pa.moderation('site_swingandscore', 'pending');
-  const item = q.find((i) => i.kind === 'photo' && i.refId === photoId && i.reasons.includes('marked explicit'));
+  const item = q.find((i) => i.kind === 'photo' && i.refId === photoId && i.reasons.includes('marked nude'));
   assert.ok(item);
   await pa.decide('site_swingandscore', item!.id, 'approve');
   assert.equal((await viewer.profile(ownerId)).privatePhotoCount, 1);

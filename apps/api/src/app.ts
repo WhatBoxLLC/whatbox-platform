@@ -277,6 +277,9 @@ export class MembersController extends SiteScoped {
     const about = { ...(typeof b.messageId === 'string' ? { messageId: b.messageId } : {}), ...(typeof b.photoId === 'string' ? { photoId: b.photoId } : {}) };
     return this.p.report(await this.ctx(r), id, String(b.reason ?? ''), about);
   }
+  @Post(':id/photos/:photoId/reveal') async reveal(@Req() r: Request, @Param('id') id: string, @Param('photoId') ph: string) {
+    return this.p.revealPhoto(await this.ctx(r), id, ph);
+  }
   @Post(':id/private-access') async request(@Req() r: Request, @Param('id') id: string) { return { status: await this.p.requestAccess(await this.ctx(r), id) }; }
 }
 

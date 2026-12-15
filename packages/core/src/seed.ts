@@ -5,7 +5,7 @@ import { starterPages } from './starter-content';
 import { ACCESSIBILITY_FIELD, DATEALITTLE_NICHE, DISABILITY_DETAILS_FIELD, DWARFISM_TYPE_FIELD, HFRIENDS_NICHE, STATURE_FIELD, upgradeNicheFields } from './niche';
 import { DEFAULT_LICENSING, WHATBOX_ACCOUNT_ID } from './types';
 import { LATER_COUPLE_SITES, lifestyleFields, upgradeCoupleSites } from './couples';
-import { upgradeCommunityGroups, upgradeHideOptions } from './visibility';
+import { upgradeCommunityGroups, upgradeHideOptions, upgradeNudePrivate } from './visibility';
 import { DEMO_GAMES, gamingFields } from './gaming';
 import { goalField, MARITAL_KEY, maritalField, upgradeGoalField, upgradeMaritalField } from './goals';
 import { FRIENDLY_420_KEY, friendly420Field, KIDS_KEY, currentKids, kidsField, smokingField, upgradeLifestyleFields } from './lifestyle';
@@ -78,7 +78,8 @@ export function upgradeSiteFields(site: Site): boolean {
   const couples = upgradeCoupleSites(site); // after the 420 question exists, so partners answer it too
   const hide = upgradeHideOptions(site);
   const groups = upgradeCommunityGroups(site);
-  return niche || goals || marital || lifestyle || i >= 0 || couples || hide || groups;
+  const nude = upgradeNudePrivate(site);
+  return niche || goals || marital || lifestyle || i >= 0 || couples || hide || groups || nude;
 }
 
 /** Reads a stored field value in the shape its definition now expects (older single answers become a list). */

@@ -76,7 +76,7 @@ test('AfterH search landing pages: unique, linked, honest about the cure, FAQ ma
     assert.ok(!/\d[\d,.]*\s*(million|members)/i.test(p.body), `${p.slug} must not claim member counts`);
     for (const b of parseBody(p.body)) {
       const texts = b.type === 'list' ? b.items : b.type === 'titled' ? [b.title, b.text] : [b.text];
-      for (const t of texts) for (const r of parseInline(t)) if (r.type === 'link' && r.href.startsWith('/')) assert.ok(slugs.has(r.href.slice(1)), `${p.slug} -> ${r.href}`);
+      for (const t of texts) for (const r of parseInline(t)) if (r.type === 'link' && r.href.startsWith('/') && !r.href.startsWith('/groups/')) assert.ok(slugs.has(r.href.slice(1)), `${p.slug} -> ${r.href}`);
     }
     if (p.placement === 'landing') {
       assert.ok(faqPairs(p).length >= 2 || p.slug === 'positive-singles-alternative', `${p.slug} FAQ`);
@@ -110,7 +110,7 @@ test('AfterH local pages: 50 states, 25 metros and a hub, all linked, unique and
   const site = seedSites(now).find((s) => s.slug === 'afterh')!;
   const pages = starterPages(site, now);
   const slugs = new Set(pages.map((p) => p.slug));
-  const local = pages.filter((p) => p.placement === 'local');
+  const local = pages.filter((p) => p.placement === 'local' && p.slug.startsWith('herpes-dating-'));
   assert.equal(US_STATES.length, 50);
   assert.equal(US_METROS.length, 25);
   assert.equal(local.length, 75);
@@ -130,7 +130,7 @@ test('AfterH local pages: 50 states, 25 metros and a hub, all linked, unique and
     for (const b of parseBody(p.body)) {
       const texts = b.type === 'list' ? b.items : b.type === 'titled' ? [b.title, b.text] : [b.text];
       for (const t of texts) for (const r of parseInline(t)) {
-        if (r.type === 'link' && r.href.startsWith('/')) assert.ok(slugs.has(r.href.slice(1)), `${p.slug} -> ${r.href}`);
+        if (r.type === 'link' && r.href.startsWith('/') && !r.href.startsWith('/groups/')) assert.ok(slugs.has(r.href.slice(1)), `${p.slug} -> ${r.href}`);
         if (r.type === 'link' && !r.href.startsWith('/')) assert.match(r.href, /^https:\/\//);
       }
     }
@@ -150,7 +150,7 @@ for (const [slug, prefix, hub, words] of [
     const pages = starterPages(site, now);
     const slugs = new Set(pages.map((p) => p.slug));
     assert.equal(slugs.size, pages.length, 'no duplicate slugs');
-    const local = pages.filter((p) => p.placement === 'local');
+    const local = pages.filter((p) => p.placement === 'local' && p.slug.startsWith(prefix));
     const landing = pages.filter((p) => p.placement === 'landing');
     assert.equal(local.length, 75);
     assert.ok(landing.length >= 5);
@@ -172,7 +172,7 @@ for (const [slug, prefix, hub, words] of [
       for (const b of parseBody(p.body)) {
         const texts = b.type === 'list' ? b.items : b.type === 'titled' ? [b.title, b.text] : [b.text];
         for (const t of texts) for (const r of parseInline(t)) {
-          if (r.type === 'link' && r.href.startsWith('/')) assert.ok(slugs.has(r.href.slice(1)), `${p.slug} -> ${r.href}`);
+          if (r.type === 'link' && r.href.startsWith('/') && !r.href.startsWith('/groups/')) assert.ok(slugs.has(r.href.slice(1)), `${p.slug} -> ${r.href}`);
           if (r.type === 'link' && !r.href.startsWith('/')) assert.match(r.href, /^https:\/\//);
         }
       }

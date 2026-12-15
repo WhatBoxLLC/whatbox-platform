@@ -52,7 +52,8 @@ test('AfterH home and FAQ pick up the "here for friends" lines unless an admin e
   site.starterPages = [HOME_SLUG, 'faq'];
   const wrote = await addStarterPages(site, repo, now);
   assert.ok(wrote.includes(HOME_SLUG) && !wrote.includes('faq'));
-  assert.match(repo.pages.get(HOME_SLUG)!.body, /Here for friends, not dating\?/);
+  assert.match(repo.pages.get(HOME_SLUG)!.body, /## More than dating/);
+  assert.doesNotMatch(repo.pages.get(HOME_SLUG)!.body, /partnered|married/);
   assert.match(starterPages(site, now).find((p) => p.slug === 'faq')!.body, /Can I join just to make friends\?/);
   assert.ok(!repo.pages.get('faq')!.body.includes('just to make friends'));
 });

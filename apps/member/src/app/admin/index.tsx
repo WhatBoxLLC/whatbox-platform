@@ -383,6 +383,7 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
     member: ['Account review', 'Looks fine', 'Suspend account'],
     email: ['Lost access to email', 'Move account to the new email', 'Decline'],
     takedown: ['Removal request', 'Done: content removed', 'No action needed'],
+    chat: ['Hidden group chat posts', 'Looks fine', 'Remove from all groups'],
   };
   const runNiche = async () => {
     setNicheRun({ busy: true });
@@ -447,8 +448,8 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
               <Txt sub size={12} center>Click to enlarge</Txt>
             </Pressable>
           ) : (
-            <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: i.kind === 'message' ? '#FFF4E5' : t.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name={i.kind === 'message' ? 'chat' : i.kind === 'report' || i.kind === 'member' ? 'flag' : i.kind === 'risk' ? 'globe' : i.kind === 'email' ? 'send' : i.kind === 'takedown' ? 'flag' : 'user'} color={i.kind === 'message' ? '#8A5A12' : t.accent} />
+            <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: i.kind === 'message' || i.kind === 'chat' ? '#FFF4E5' : t.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name={i.kind === 'message' || i.kind === 'chat' ? 'chat' : i.kind === 'report' || i.kind === 'member' ? 'flag' : i.kind === 'risk' ? 'globe' : i.kind === 'email' ? 'send' : i.kind === 'takedown' ? 'flag' : 'user'} color={i.kind === 'message' || i.kind === 'chat' ? '#8A5A12' : t.accent} />
             </View>
           )}
           <View style={{ flex: 1, minWidth: 240, gap: 6 }}>
@@ -485,6 +486,12 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
                       </>} />
                   ) : null}
                 </>
+              ) : i.kind === 'chat' ? (
+                i.status === 'pending' && suspendFor === i.id ? suspendForm(i) : (
+                  <ChatReview item={i} api={api} siteId={siteId} onProfile={() => setOpenId(i.memberId)} watchBtn={watchBtn(i)}
+                    onDecide={(d, text) => decide(i.id, d, text)} onSuspend={() => setSuspendFor(i.id)}
+                    onRemoved={(msg) => { setRecheck({ busy: false, note: msg }); load(); onChange(); }} />
+                )
               ) : i.kind === 'takedown' && i.takedown ? (
                 <>
                   {/* From the public "Report content" form. Find the content (See profile on the member, or Members search), remove it, then mark done. */}
@@ -548,10 +555,94 @@ function Moderation({ api, siteId, niche, onChange }: { api: AdminApi; siteId: s
   );
 }
 
+/**
+ * Moderation → Chat (Jeff, Dec 15): a member whose group chat posts were hidden by the chat rules, with every hidden
+ * post, and what to do about them: show a post after all, take them out of a group or all groups, pause their group
+ * chat, suspend them, or take them off the site. Admins (owner, Platform Admin) outrank organizers and moderators.
+ */
+function ChatReview({ item: i, api, siteId, onProfile, onDecide, onSuspend, onRemoved, watchBtn }: {
+  item: ModerationView; api: AdminApi; siteId: string; onProfile: () => void; watchBtn: ReactNode;
+  onDecide: (d: ModerationDecision, text?: string) => Promise<void>; onSuspend: () => void; onRemoved: (msg: string) => void;
+}) {
+  const t = useTheme();
+  const [confirm, setConfirm] = useState<'site' | 'all' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const pending = i.status === 'pending';
+  const run = async (f: () => Promise<unknown>) => { setError(null); try { await f(); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not do that.'); } };
+  const groups = i.chatGroups ?? [];
+  const roleLabel = (r: string) => (r === 'owner' ? ' (organizer)' : r === 'moderator' ? ' (moderator)' : '');
+  return (
+    <>
+      <Txt size={15}>
+        {`${i.summary}${i.chatHiddenTotal && i.chatHiddenTotal > (i.chatPosts?.length ?? 0) ? ` (${i.chatHiddenTotal} hidden in all)` : ''}. The group never saw ${(i.chatPosts?.length ?? 0) === 1 ? 'it' : 'them'}.`}
+      </Txt>
+      {i.chatPausedUntil ? <Notice tone="warn" icon="lock">{`Their group chat is paused until ${usDate(i.chatPausedUntil)}.`}</Notice> : null}
+      <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+        {i.reasons.map((r) => <Badge key={r} label={r} tone={/scam|hateful|fetish|third|paused/.test(r) ? 'alert' : 'accent'} />)}
+      </View>
+      <View style={{ gap: 8 }}>
+        {(i.chatPosts ?? []).map((p) => (
+          <View key={p.id} style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12, gap: 6 }}>
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Txt bold size={14}>{p.groupName}</Txt>
+              <Txt sub size={13}>{relTime(p.at)}</Txt>
+              {p.reasons.map((r) => <Badge key={r} label={r} tone={/scam|hateful|fetish|third/.test(r) ? 'alert' : 'accent'} />)}
+              {p.restoredAt ? <Badge label="Shown after all" tone="dark" /> : null}
+            </View>
+            <Txt size={15}>"{p.body}"</Txt>
+            {!p.restoredAt && !p.removedAt && !p.reasons.includes('contact info') ? (
+              <Btn size="sm" kind="ghost" label="Show it in the chat after all" style={{ alignSelf: 'flex-start' }} onPress={() => run(() => onDecide('chat_restore', p.id))} />
+            ) : null}
+          </View>
+        ))}
+      </View>
+      {pending && groups.length ? (
+        <View style={{ gap: 6 }}>
+          <Txt sub size={13}>Their groups:</Txt>
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            {groups.map((g) => (
+              <Btn key={g.groupId} size="sm" kind="secondary" icon="x" label={`Remove from ${g.name}${roleLabel(g.role)}${g.status === 'pending' ? ' (asked to join)' : ''}`}
+                onPress={() => run(() => onDecide('group_remove', g.groupId))} />
+            ))}
+          </View>
+          <Txt sub size={12}>Removed members can't ask to join that group again for 30 days.</Txt>
+        </View>
+      ) : null}
+      {confirm ? (
+        <Notice tone="warn" title={confirm === 'site' ? `Remove ${i.memberName} from the site?` : `Remove ${i.memberName} from all their groups?`}>
+          <Txt size={14}>{confirm === 'site'
+            ? 'Their account is deleted: they can no longer sign in and disappear from the site. You can restore them from Members within 6 months.'
+            : 'They leave every group and can\'t ask to join again for 30 days. This closes the review.'}</Txt>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+            <Btn size="sm" kind="danger" label={confirm === 'site' ? 'Remove from site' : 'Remove from all groups'} onPress={() => run(async () => {
+              if (confirm === 'site') { await api.setMemberStatus(siteId, i.memberId, 'deleted'); onRemoved(`${i.memberName} was removed from the site. Their other waiting items were closed.`); }
+              else await onDecide('reject');
+              setConfirm(null);
+            })} />
+            <Btn size="sm" kind="secondary" label="Cancel" onPress={() => setConfirm(null)} />
+          </View>
+        </Notice>
+      ) : null}
+      <ErrorText error={error} />
+      {pending && !confirm ? (
+        <ActionRow
+          left={<><Btn size="sm" label="See profile" kind="secondary" onPress={onProfile} />{watchBtn}</>}
+          right={<>
+            <Btn size="sm" kind="danger" label="Remove from site…" onPress={() => setConfirm('site')} />
+            <Btn size="sm" kind="danger" label="Suspend member…" onPress={onSuspend} />
+            {groups.length ? <Btn size="sm" kind="secondary" label="Remove from all groups…" onPress={() => setConfirm('all')} /> : null}
+            <Btn size="sm" kind="secondary" label="Pause group chat 30 days" onPress={() => run(() => onDecide('chat_pause', '30'))} />
+            <Btn size="sm" label="Looks fine" onPress={() => run(() => onDecide('approve'))} />
+          </>} />
+      ) : null}
+    </>
+  );
+}
+
 type Bucket = 'high' | 'medium' | 'low';
 type ModType = ModerationType | ''; // '' = all types
 const MOD_TYPE_KEY = 'whatbox.admin.moderationType';
-const MOD_TYPE_LABEL: Record<ModerationType, string> = { photos: 'Photos', profiles: 'Profiles', messages: 'Messages', other: 'Other' };
+const MOD_TYPE_LABEL: Record<ModerationType, string> = { photos: 'Photos', profiles: 'Profiles', messages: 'Messages', chat: 'Chat', other: 'Other' };
 const BUCKET_LABEL: Record<Bucket, string> = { high: 'High', medium: 'Medium', low: 'Low' };
 const BUCKET_HELP: Record<Bucket, string> = {
   high: 'Several signs together, e.g. signs in from another country plus a random username or scam wording.',
@@ -1765,7 +1856,7 @@ const slugify = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, '-').repla
 
 function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: Site) => void }) {
   const t = useTheme();
-  const gs = { enabled: false, freeChat: false, paidShareContact: true, ...site.settings.groups };
+  const gs = { enabled: false, freeChat: false, ...site.settings.groups };
   const [rows, setRows] = useState<AdminGroupRow[] | null>(null);
   const [f, setF] = useState<GroupForm | null>(null);
   const [orig, setOrig] = useState('');
@@ -1792,7 +1883,7 @@ function Groups({ api, site, onSite }: { api: AdminApi; site: Site; onSite: (s: 
         <H size={18} level={2}>Settings</H>
         <Toggle label="Groups are on" hint="Members see Groups next to Events, and the public site gets a groups directory." value={gs.enabled} onChange={(v) => saveSettings({ enabled: v })} />
         <Toggle label="Free members can use group chat" hint="Off: group chat is a paid feature once the paywall is on. While the paywall is off everyone can chat." value={gs.freeChat} onChange={(v) => saveSettings({ freeChat: v })} />
-        <Toggle label="Paid and VIP members may share contact details in chat" hint="Free members never can: their post is stopped, two warnings, then chat pauses for 7 days and they show up in Moderation." value={gs.paidShareContact} onChange={(v) => saveSettings({ paidShareContact: v })} />
+        <Txt sub size={13} style={{ marginTop: 6 }}>Group chat uses the same rules as profiles for everyone: posts with contact details, sexual, hateful or scam wording are hidden from the group. The author gets two warnings, then their group chat pauses for 7 days, and they show up under Moderation → Chat.</Txt>
         <ErrorText error={error} />
       </Card>
       {done ? <Notice tone="success" icon="check">{done}</Notice> : null}
@@ -1971,7 +2062,7 @@ function GroupPosts({ api, siteId, groupId }: { api: AdminApi; siteId: string; g
   return (
     <Card style={{ gap: 12 }}>
       <H size={18} level={2}>Chat and announcements</H>
-      <Txt sub size={14}>The latest posts in this group. Remove anything that breaks the rules, including posts by the organizer.</Txt>
+      <Txt sub size={14}>The latest posts in this group. Remove anything that breaks the rules, including posts by the organizer. Posts marked Hidden broke the chat rules and were never shown to the group; review their authors under Moderation → Chat.</Txt>
       <ErrorText error={error} />
       {!posts ? <Loading /> : posts.length === 0 ? <Txt sub>No posts yet.</Txt> : (
         <View style={{ borderTopWidth: 1, borderColor: t.line }}>
@@ -1982,9 +2073,10 @@ function GroupPosts({ api, siteId, groupId }: { api: AdminApi; siteId: string; g
                   <Txt bold size={14}>{p.displayName}</Txt>
                   {p.kind === 'announcement' ? <Badge label="Announcement" /> : null}
                   {p.role === 'owner' ? <Badge label="Organizer" tone="accent" /> : p.role === 'moderator' ? <Badge label="Moderator" tone="accent" /> : null}
+                  {p.hiddenReasons ? <Badge label={`Hidden: ${p.hiddenReasons.join(', ')}`} tone="alert" /> : null}
                   <Txt sub size={12}>{relTime(p.at)}</Txt>
                 </View>
-                <Txt size={15}>{p.body}</Txt>
+                <Txt size={15} color={p.hiddenReasons ? t.sub : undefined}>{p.body}</Txt>
               </View>
               <Btn size="sm" kind="ghost" label="Remove" onPress={async () => {
                 setError(null);

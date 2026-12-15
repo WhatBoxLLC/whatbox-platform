@@ -148,6 +148,7 @@ export class GroupsController extends SiteScoped {
     return this.p.decideGroupRequest(await this.ctx(r), id, m, b?.decision === 'approve' ? 'approve' : 'decline');
   }
   @Get(':id/roster') async roster(@Req() r: Request, @Param('id') id: string) { return this.p.groupRoster(await this.ctx(r), id); }
+  @Get(':id/hidden-posts') async hiddenPosts(@Req() r: Request, @Param('id') id: string) { return this.p.groupHiddenPosts(await this.ctx(r), id); }
   @Delete(':id/roster/:member') async removeMember(@Req() r: Request, @Param('id') id: string, @Param('member') m: string) {
     return this.p.removeGroupMember(await this.ctx(r), id, m);
   }

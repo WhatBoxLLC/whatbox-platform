@@ -445,6 +445,17 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
   const { events, rsvps } = seedEvents(site, now, members);
   const groups = seedGroups(site, now, members);
   events.push(...groups.events);
+  // One Chat review item per member whose group chat posts were hidden
+  for (const memberId of new Set(groups.groupPosts.filter((p) => p.hidden).map((p) => p.memberId))) {
+    const posts = groups.groupPosts.filter((p) => p.hidden && p.memberId === memberId);
+    const who = members.find((m) => m.id === memberId);
+    if (who) who.groupChatHidden = posts.length;
+    moderation.push({
+      id: `mod_chat_${memberId}`, kind: 'chat', refId: memberId, memberId, status: 'pending', createdAt: posts[0].at,
+      summary: posts.length === 1 ? '1 group chat post hidden' : `${posts.length} group chat posts hidden`,
+      reasons: [...new Set(posts.flatMap((p) => p.hidden!.reasons))], chatPostIds: posts.map((p) => p.id),
+    });
+  }
   return { members, photos, likes, views, messages, access, moderation, pages: seedPages(site, now), events, rsvps, news: seedNews(site, now), groups: groups.groups, groupMembers: groups.groupMembers, groupPosts: groups.groupPosts };
 }
 
@@ -532,6 +543,15 @@ function seedGroups(site: Site, now: Date, members: Member[]) {
     [alex, 'Dogs welcome. Meet at the trailhead at 9.', 260], [active[2], 'Just joined. Nice to meet everyone here instead of on Facebook.', 45],
   ] as const;
   chat.forEach(([m, body, mins], i) => out.groupPosts.push({ id: `gp_seed_chat_${i}`, groupId: 'grp_seed_frontrange', memberId: m.id, kind: 'chat', body, at: at(mins) }));
+  // Posts the chat rules hid (the group never saw them): they show under Moderation → Chat and Manage group → Chat.
+  const hidden = [
+    [active[4], 'Text me instead 3️⃣0️⃣3️⃣ 5️⃣5️⃣5️⃣ 0️⃣1️⃣4️⃣2️⃣ 😉', 200, ['contact info'], ['contact']],
+    [active[4], 'anyone DTF after the hike? 😈', 150, ['sexual wording'], ['sexual']],
+    [active[6], 'Can someone send me a gift card, I am stuck at the airport 🙏', 90, ['scam wording'], ['scam']],
+  ] as const;
+  hidden.forEach(([m, body, mins, reasons, codes], i) => out.groupPosts.push({
+    id: `gp_seed_hidden_${i}`, groupId: 'grp_seed_frontrange', memberId: m.id, kind: 'chat', body, at: at(mins), hidden: { reasons: [...reasons], codes: [...codes] },
+  }));
   out.events.push({
     id: 'ev_seed_group_brunch', title: 'December brunch (sample)', summary: 'Our monthly brunch. New faces always welcome.', details: 'Sample group event. Only Front Range Friends members see it.',
     startsAt: day(10, 17), timezone: 'America/Denver', online: false, venue: 'Cafe on Larimer (sample)', address: '1500 Sample St, Denver, CO', city: 'Denver', region: 'CO', country: 'US',

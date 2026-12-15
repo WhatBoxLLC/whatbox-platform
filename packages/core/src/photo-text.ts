@@ -80,7 +80,7 @@ export function contactInPhotoText(text: string): PhotoTextMatch[] {
 type Pattern = [RegExp, string, ((sentence: string) => boolean)?];
 // Words that put "hook up" in a romantic or long-term setting: "a good man to hook up with me and show each other the
 // beauty of love" is about getting together, not a one-night stand.
-const ROMANTIC = /\b(?:love|loving|relationships?|long[\s-]?term|companion(?:ship)?|partner|marriage|marry|married|soul\s?mate|friendship|settle|commit(?:ted|ment)?|serious|future|family|romance|romantic|forever|life\s?time|share\s+(?:my|our)\s+life)\b/i;
+const ROMANTIC = /\b(?:love|loving|relationships?|long[\s-]?term|companion(?:ship)?|partner|marriage|marry|married|soul\s?mate|friendships?|friends|settle|commit(?:ted|ment)?|serious|future|family|romance|romantic|forever|life\s?time|share\s+(?:my|our)\s+life)\b/i;
 const SEXUAL_PATTERNS: Pattern[] = [
   // DTF; OCR often runs the next letter into it ("DTFu"), so only the start needs a word edge
   [/\bd\.?\s?t\.?\s?f(?![a-z]{2})/i, 'DTF'],

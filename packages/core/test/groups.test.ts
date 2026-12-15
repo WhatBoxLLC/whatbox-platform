@@ -101,7 +101,7 @@ test('groups: off by default, then join with approval; events and the public pag
   assert.ok(!(await mp.platform.publicGroups(await admin.site(SITE))).some((x) => x.slug === 'north-texas-friends'));
 });
 
-test('group chat: paid feature when the paywall is on; free members get two warnings, then a 7-day pause', async () => {
+test('group chat: paid feature when the paywall is on; no contact details for anyone, two warnings, then a 7-day pause', async () => {
   const { admin, member } = await setup();
   const mod = await member(DEMO_MEMBER_EMAIL, 'Mod');
   const free = await member('free.chat@example.com', 'Free');
@@ -120,28 +120,47 @@ test('group chat: paid feature when the paywall is on; free members get two warn
   assert.ok(chat.access.upgradeTo);
   await assert.rejects(free.api.postGroupChat(g.id, 'hi'), /Group chat is part of/);
 
-  chat = await paid.api.postGroupChat(g.id, 'Anyone up for brunch? my number is 713-555-0123');
-  assert.equal(chat.posts.length, 1, 'paid members may share contact details');
-  assert.equal((await free.api.group(g.id)).chatRecent, 1);
+  // Paid members can't share contact details in group chat either (Jeff, Dec 15)
+  await assert.rejects(paid.api.postGroupChat(g.id, 'Anyone up for brunch? my number is 713-555-0123'), /contact details can’t be shared.*warning 1 of 2/);
+  chat = await paid.api.postGroupChat(g.id, 'Anyone up for brunch? 🥞☕');
+  assert.equal(chat.posts.length, 1);
+  assert.equal(chat.posts[0].body, 'Anyone up for brunch? 🥞☕', 'emojis are kept as written');
+  assert.equal((await free.api.group(g.id)).chatRecent, 1, 'hidden posts are not counted');
 
-  // Open chat to free members: contact details never post, and strikes add up
+  // Open chat to free members: contact details never show, and warnings add up
   await admin.updateSite(SITE, { settings: { groups: { enabled: true, freeChat: true, paidShareContact: true } } });
-  await assert.rejects(free.api.postGroupChat(g.id, 'text me 713 555 0124'), /warning 1 of 2/);
+  await assert.rejects(free.api.postGroupChat(g.id, 'text me 7️⃣1️⃣3️⃣ 5️⃣5️⃣5️⃣ 0️⃣1️⃣2️⃣4️⃣'), /warning 1 of 2/);
   await assert.rejects(free.api.postGroupChat(g.id, 'five five five one two three four five six seven'), /last warning/);
-  chat = await free.api.postGroupChat(g.id, 'See you all at brunch!');
+  chat = await free.api.postGroupChat(g.id, 'See you all at brunch! 😊');
   assert.equal(chat.posts.length, 2);
   assert.equal(chat.access.strikes, 2);
   await assert.rejects(free.api.postGroupChat(g.id, 'my snap is jojo_22'), /paused for 7 days/);
   chat = await free.api.groupChat(g.id);
   assert.equal(chat.access.allowed, false);
   assert.ok(chat.access.pausedUntil);
-  assert.ok(chat.posts.every((p) => !/snap|555/.test(p.body) || p.author.displayName === 'Paid'), 'blocked posts were never saved');
-  const queue = await admin.moderation(SITE, 'pending');
-  assert.ok(queue.some((q) => q.memberId === free.id && /group chat/i.test(q.summary)));
+  assert.ok((await paid.api.groupChat(g.id)).posts.every((p) => !/snap|555|5️⃣/.test(p.body)), 'hidden posts never show to the group');
 
-  // Owner Admin can stop paid members sharing too; scams are held for everyone
-  await admin.updateSite(SITE, { settings: { groups: { enabled: true, freeChat: true, paidShareContact: false } } });
-  await assert.rejects(paid.api.postGroupChat(g.id, 'call 713-555-0125'), /warning 1 of 2/);
+  // Each author is in Moderation → Chat once, with every hidden post
+  const queue = await admin.moderation(SITE, 'pending', { type: 'chat' });
+  const item = queue.find((q) => q.memberId === free.id)!;
+  assert.equal(item.kind, 'chat');
+  assert.equal(item.chatPosts!.length, 3);
+  assert.ok(item.chatPosts!.some((p) => p.body.includes('7️⃣')), 'admins see the post as written');
+  assert.ok(item.reasons.includes('contact info'));
+  assert.ok(item.reasons.includes('group chat paused 7 days'));
+  assert.ok(item.chatPausedUntil);
+  assert.equal(item.level, 'high', '3 hidden posts');
+  await assert.rejects(admin.decide(SITE, item.id, 'chat_restore', item.chatPosts![0].id), /stay hidden/);
+  assert.ok(queue.some((q) => q.memberId === paid.id && q.chatPosts!.length === 1));
+  assert.equal((await admin.moderationCounts(SITE)).all.chat, queue.length);
+
+  // Moderators see the group's hidden posts with the contact details blanked
+  const hidden = await mod.api.groupHiddenPosts(g.id);
+  assert.equal(hidden.length, 4);
+  assert.ok(hidden.every((p) => !/713|jojo_22/.test(p.body)));
+  await assert.rejects(free.api.groupHiddenPosts(g.id), /moderators/);
+
+  // Scams are hidden for everyone
   await assert.rejects(paid.api.postGroupChat(g.id, 'Can you send a gift card? I am stuck at the airport'), /scam/);
 
   // The author or a moderator can take a post down
@@ -149,6 +168,56 @@ test('group chat: paid feature when the paywall is on; free members get two warn
   await assert.rejects(free.api.removeGroupPost(g.id, first.id), /author or a moderator/);
   await mod.api.removeGroupPost(g.id, first.id);
   assert.ok(!(await paid.api.groupChat(g.id)).posts.some((p) => p.id === first.id));
+});
+
+test('group chat: the profile rules hide sexual, explicit and hateful wording; admins act from Moderation → Chat', async () => {
+  const { admin, member } = await setup();
+  const org = await member(DEMO_MEMBER_EMAIL, 'Org');
+  const sam = await member('sam.chatrules@example.com', 'Sam');
+  const kim = await member('kim.chatrules@example.com', 'Kim');
+  await admin.updateSite(SITE, { settings: { groups: { enabled: true, freeChat: true, paidShareContact: true } } });
+  const rows = await admin.saveGroup(SITE, { name: 'Rules Friends', city: 'Dallas', region: 'TX', country: 'US' });
+  const g = rows.find((x) => x.name === 'Rules Friends')!;
+  const g2 = (await admin.saveGroup(SITE, { name: 'Second Friends', city: 'Austin', region: 'TX', country: 'US' })).find((x) => x.name === 'Second Friends')!;
+  await admin.setGroupRole(SITE, g.id, org.id, 'owner');
+  for (const x of [sam, kim]) { await admin.setGroupRole(SITE, g.id, x.id, 'member'); await admin.setGroupRole(SITE, g2.id, x.id, 'member'); }
+
+  // Clean posts (emoji included, talk about herpes and dating) go straight through
+  await sam.api.postGroupChat(g.id, 'Who is going to the HSV support meetup Saturday? 🙌❤️ Not looking for hookups, just friends 😂');
+  await assert.rejects(sam.api.postGroupChat(g.id, 'anyone DTF tonight 😈'), /sexual wording/);
+  await assert.rejects(kim.api.postGroupChat(g.id, 'you are such a retard'), /hateful or threatening/);
+  let posts = (await org.api.groupChat(g.id)).posts;
+  assert.equal(posts.length, 1);
+
+  let item = (await admin.moderation(SITE, 'pending', { type: 'chat' })).find((q) => q.memberId === kim.id)!;
+  assert.equal(item.level, 'high', 'hateful wording is high risk');
+  assert.deepEqual(item.chatGroups!.map((x) => x.name).sort(), ['Rules Friends', 'Second Friends']);
+
+  // Show a post after all (a false positive), remove from one group, pause chat
+  const samItem = (await admin.moderation(SITE, 'pending', { type: 'chat' })).find((q) => q.memberId === sam.id)!;
+  assert.equal(samItem.level, 'medium');
+  await admin.decide(SITE, samItem.id, 'chat_restore', samItem.chatPosts![0].id);
+  posts = (await org.api.groupChat(g.id)).posts;
+  assert.equal(posts.length, 2);
+  await admin.decide(SITE, samItem.id, 'approve');
+
+  await admin.decide(SITE, item.id, 'group_remove', g.id);
+  assert.equal((await kim.api.groupChat(g.id)).access.allowed, false);
+  await assert.rejects(kim.api.joinGroup(g.id, []), /declined|30 days/);
+  item = (await admin.moderation(SITE, 'pending', { type: 'chat' })).find((q) => q.memberId === kim.id)!;
+  assert.deepEqual(item.chatGroups!.map((x) => x.name), ['Second Friends']);
+  await admin.decide(SITE, item.id, 'chat_pause', '30');
+  assert.ok((await kim.api.groupChat(g2.id)).access.pausedUntil);
+  // "Remove from all groups" closes the item
+  await admin.decide(SITE, item.id, 'reject');
+  assert.ok(!(await admin.moderation(SITE, 'pending', { type: 'chat' })).some((q) => q.memberId === kim.id));
+  assert.equal((await kim.api.group(g2.id)).myStatus, 'declined');
+
+  // A new hidden post reopens the member's item
+  await assert.rejects(sam.api.postGroupChat(g.id, 'send nudes'), /sexual/);
+  item = (await admin.moderation(SITE, 'pending', { type: 'chat' })).find((q) => q.memberId === sam.id)!;
+  assert.equal(item.chatPosts!.length, 1);
+  assert.equal(item.chatHiddenTotal, 2);
 });
 
 test('group chat is open to everyone while the paywall is off, but contact details still need a paid membership', async () => {

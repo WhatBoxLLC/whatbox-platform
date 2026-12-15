@@ -35,6 +35,18 @@ export function upgradeCommunityGroups(site: Site): boolean {
   return true;
 }
 
+/** Sites that allow nude private photos from Dec 15 2026 (Jeff). Web only, blurred by default, reviewed by a person. */
+export const NUDE_PRIVATE_SITES = ['afterh', 'hfriends', 'datealittle'];
+const NUDE_PRIVATE_MARK = 'nude-private-v1';
+
+/** Once per site: nude private photos allowed. Marked as done, so an admin who turns it off later keeps that. */
+export function upgradeNudePrivate(site: Site): boolean {
+  if (!NUDE_PRIVATE_SITES.includes(site.slug) || site.upgrades?.includes(NUDE_PRIVATE_MARK)) return false;
+  site.settings = { ...site.settings, explicitPhotosAllowed: true };
+  site.upgrades = [...(site.upgrades ?? []), NUDE_PRIVATE_MARK];
+  return true;
+}
+
 export const hideOptionsOn = (site: Site): boolean => !!site.settings.hideOptions;
 
 /** The member chose to stay off the dating side (only counts while the site offers the switch). */

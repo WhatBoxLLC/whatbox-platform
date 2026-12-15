@@ -134,6 +134,7 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     privateAccess: () => req('GET', '/v1/me/private-access'),
     requestAccess: (ownerId) => req<{ status: 'requested' | 'granted' }>('POST', `/v1/members/${ownerId}/private-access`).then((r) => r.status),
     decideAccess: (viewerId, action) => req('POST', `/v1/me/private-access/${viewerId}`, { action }),
+    revealPhoto: (ownerId, photoId) => req('POST', `/v1/members/${ownerId}/photos/${photoId}/reveal`, {}),
     search: (filters) => req('GET', '/v1/members' + qs(filters as Record<string, unknown>)),
     profile: (id) => req('GET', '/v1/members/' + id),
     previewProfile: () => req('GET', '/v1/me/preview'),

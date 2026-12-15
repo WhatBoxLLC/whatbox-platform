@@ -1,4 +1,4 @@
-import { agesLabel, ApiError, COUPLE_MIXES, coupleLabel, GENDERS, type MemberProfile, type PhotoView, type Translation } from '@whatbox/core';
+import { agesLabel, ApiError, RATING_LABEL, COUPLE_MIXES, coupleLabel, GENDERS, type MemberProfile, type PhotoView, type Translation } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
@@ -23,10 +23,14 @@ export default function ProfileScreen() {
   const [reason, setReason] = useState('');
   const [note, setNote] = useState<string | null>(null);
   const [full, setFull] = useState<PhotoView | null>(null);
+  // Blurred private photos this member chose to open on this visit (they blur again next time).
+  const [opened, setOpened] = useState<Record<string, PhotoView>>({});
+  const [opening, setOpening] = useState(false);
+  const shown = (ph: PhotoView | undefined) => (ph && opened[ph.id]) || ph;
 
   // < > cycle through every photo this member may see: main, public, then private ones shared with them.
   // Locked, explicit-filtered and app-safe stand-ins never come up.
-  const cycle = p ? viewablePhotos([p.mainPhoto, ...p.publicPhotos, ...p.privatePhotos]) : [];
+  const cycle = p ? viewablePhotos([p.mainPhoto, ...p.publicPhotos, ...p.privatePhotos].map(shown)) : [];
   const at = cycle.findIndex((x) => x.id === big?.id);
   const step = (d: number) => { if (cycle.length > 1) setBig(cycle[at < 0 ? 0 : (at + d + cycle.length) % cycle.length]); };
   useArrowKeys(!!p && !full && !safety, () => step(-1), () => step(1));
@@ -75,14 +79,26 @@ export default function ProfileScreen() {
         <View style={{ flexDirection: wide ? 'row' : 'column', gap: 32, marginTop: 8, alignItems: 'flex-start' }}>
           <View style={{ flex: 1, width: '100%', gap: 14 }}>
             <View {...swipe}>
-              <Pressable onPress={() => big && !big.placeholder && setFull(big)} disabled={!big || !!big.placeholder} accessibilityRole="button" accessibilityLabel="View photo full size">
-                <PhotoTile photo={big} radius={22} style={{ height: wide ? 560 : 440 }} silhouette="80%" fit="contain">
+              <Pressable onPress={() => big && !big.placeholder && !big.blurred && setFull(big)} disabled={!big || !!big.placeholder || !!big.blurred} accessibilityRole="button" accessibilityLabel="View photo full size">
+                <PhotoTile photo={big} radius={22} style={{ height: wide ? 560 : 440 }} silhouette="80%" fit="contain"
+                  blurLabel={big?.blurred ? `${p.displayName} marked this photo ${RATING_LABEL[big.rating].toLowerCase()}. It stays blurred unless you choose to view it.` : undefined}>
                   {big?.id === p.mainPhoto?.id ? <View style={{ position: 'absolute', left: 16, top: 16 }}><Badge label="Main photo" tone="online" /></View> : null}
                   {big && p.privatePhotos.some((x) => x.id === big.id) ? <View style={{ position: 'absolute', left: 16, top: 16 }}><Badge label="Private photo" tone="accent" /></View> : null}
                 </PhotoTile>
               </Pressable>
               <PhotoArrows index={Math.max(0, at)} count={cycle.length} onPrev={() => step(-1)} onNext={() => step(1)} />
             </View>
+            {big?.blurred ? (
+              <View style={{ alignItems: 'center', gap: 6 }}>
+                <Btn label={`View this ${RATING_LABEL[big.rating].toLowerCase()} photo`} icon="eye" busy={opening} onPress={async () => {
+                  setOpening(true); setError(null);
+                  try { const r = await api.revealPhoto(p.id, big.id); setOpened((o) => ({ ...o, [r.id]: r })); setBig(r); }
+                  catch (e) { setError(e instanceof ApiError ? e.message : 'Could not open that photo.'); }
+                  finally { setOpening(false); }
+                }} />
+                <Txt sub size={13} style={{ textAlign: 'center' }}>Opens this photo once, and we note that you chose to view it. Turn blurring off in Me → Settings.</Txt>
+              </View>
+            ) : null}
             {!preview && big && !big.placeholder ? (
               <Pressable accessibilityRole="button" onPress={() => { setReportPhoto(big); setReason(''); setSafety(true); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-end', minHeight: 36 }}>
                 <Icon name="flag" size={15} color={t.sub} />
@@ -123,12 +139,13 @@ export default function ProfileScreen() {
                   {p.privateAccess === 'requested' ? <Btn label="Requested" kind="soft" size="sm" disabled /> : null}
                 </View>
                 <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {p.privatePhotos.map((ph) => (
+                  {p.privatePhotos.map(shown).map((ph) => ph && (
                     <Pressable key={ph.id} disabled={!!ph.placeholder} onPress={() => setBig(ph)} style={{ flex: 1, aspectRatio: 1, maxWidth: 90 }}>
                       <PhotoTile photo={ph} style={{ flex: 1, borderWidth: big?.id === ph.id ? 3 : 0, borderColor: t.accent }} />
                     </Pressable>
                   ))}
                 </View>
+                {p.privatePhotos.some((ph) => ph.placeholder === 'app_safe') ? <Txt sub size={13}>Some photos aren't shown in the app.</Txt> : null}
               </Card>
             ) : null}
           </View>

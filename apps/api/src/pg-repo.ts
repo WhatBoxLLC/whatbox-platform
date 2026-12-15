@@ -3,7 +3,7 @@
 import type { CachedTranslation, OwnerAccount, AiLesson, SharedPattern,
   Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus, ListMembersOpts,
   AdminChallenge, AdminSession, AdminUser, Block, MemberCredential, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
-  Message, ModerationItem, Photo, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, KpiDetailRaw, KpiMetric, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
+  Message, ModerationItem, Photo, PhotoReveal, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, KpiDetailRaw, KpiMetric, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
 } from '@whatbox/core';
 import type { Pool } from 'pg';
 import { addDays, NETWORK_KEEP_DAYS, REPORT_TIME_ZONE, reportDayStart, sameFingerprint } from '@whatbox/core';
@@ -304,6 +304,13 @@ export class PgSiteRepo implements SiteRepo {
   }
   async listAccessForOwner(o: string) { return (await this.db.query('SELECT * FROM private_access WHERE owner_id=$1', [o])).rows.map(this.access); }
   async listAccessForViewer(v: string) { return (await this.db.query('SELECT * FROM private_access WHERE viewer_id=$1', [v])).rows.map(this.access); }
+  async saveReveal(r: PhotoReveal) {
+    await this.db.query('INSERT INTO photo_reveals (id, viewer_id, owner_id, at, doc) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING',
+      [r.id, r.viewerId, r.ownerId, r.at, r]);
+  }
+  async listReveals(memberId: string, limit: number) {
+    return docs<PhotoReveal>((await this.db.query('SELECT doc FROM photo_reveals WHERE viewer_id=$1 OR owner_id=$1 ORDER BY at DESC LIMIT $2', [memberId, limit])).rows);
+  }
 
   // ---- likes, views, blocks
   async addLike(l: Like) {

@@ -1,7 +1,7 @@
 import { agesLabel, ApiError, type CoupleMix, DEFAULT_NOTIFY, DEFAULT_STRICT, GENDERS, placeLabel, type NotifyPrefs, type AccessRow, type Gender, type GroupSummary, type Member, type HiddenPrefs, type StrictPrefs } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { useBilling } from '../../lib/billing';
 import { useSession } from '../../lib/session';
 import { usDate } from '../../lib/dates';
@@ -329,10 +329,16 @@ function SettingsTab() {
           ) : null}
         </Card>
       ) : null}
-      <Card style={{ gap: 8 }}>
-        <H size={18} level={2}>Content</H>
-        <Toggle label="Hide explicit photos" hint={site.explicitPhotosAllowed ? 'When on, explicit private photos show as a placeholder.' : `${site.name} does not allow explicit photos, so this has no effect here.`} value={m.hideExplicit} onChange={async (v) => setMe(await api.updateMe({ hideExplicit: v }))} />
-      </Card>
+      {/* Website only: the phone apps never show suggestive or nude private photos, so the setting isn't offered there. */}
+      {Platform.OS === 'web' ? (
+        <Card style={{ gap: 8 }}>
+          <H size={18} level={2}>Private photos</H>
+          <Toggle label="Blur suggestive and nude private photos" hint={m.hideExplicit
+            ? 'On. Private photos that members shared with you and marked suggestive or nude stay blurred until you tap one to view it.'
+            : 'Off. Suggestive and nude private photos shared with you show without blurring. Turn this back on any time.'}
+            value={m.hideExplicit} onChange={async (v) => setMe(await api.updateMe({ hideExplicit: v }))} />
+        </Card>
+      ) : null}
       <Card style={{ gap: 8 }}>
         <H size={18} level={2}>Languages</H>
         <LanguagePicker value={memberLanguages(m)} onChange={async (v) => setMe(await api.updateMe({ languages: v }))} />

@@ -8,7 +8,7 @@ import { addDays, reportDay, reportDayStart } from './analytics';
 import type { AdminChallenge, AdminSession, ControlRepo, MailKind, MailLogEntry, MemberCredential, MemberQuery, MemberSession, SiteRepo, ListMembersOpts } from './repo';
 import type { CachedTranslation, Campaign, MailSend, MailSendStatus, MemberStatus, UsageKind, AuditEntry, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost,
   AdminUser, OwnerAccount, Block, Favorite, Pass, ContactOptIn, ContentPage, Like, Member, Message, ModerationItem, Photo,
-  PrivateAccess, SiteKpiRaw, TrafficDay, TrafficHit, KpiDetailRaw, KpiMetric, PushToken, Report, Subscription, ReviewStatus, Site, VerificationChallenge, View,
+  PhotoReveal, PrivateAccess, SiteKpiRaw, TrafficDay, TrafficHit, KpiDetailRaw, KpiMetric, PushToken, Report, Subscription, ReviewStatus, Site, VerificationChallenge, View,
 } from './types';
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
@@ -119,6 +119,7 @@ export interface SiteSnapshot {
   campaigns?: Campaign[]; mailSends?: MailSend[];
   lessons?: AiLesson[];
   translations?: CachedTranslation[];
+  reveals?: PhotoReveal[];
 }
 export interface MemoryAnalytics {
   activeDays: string[]; // "day|memberId"
@@ -183,6 +184,7 @@ export class MemorySiteRepo implements SiteRepo {
     d.translations = (d.translations ?? []).filter((t) => t.memberId !== id);
     d.photos = d.photos.filter((p) => p.memberId !== id);
     d.access = d.access.filter((x) => !pair(x.ownerId, x.viewerId));
+    d.reveals = (d.reveals ?? []).filter((x) => !pair(x.ownerId, x.viewerId));
     d.likes = d.likes.filter((x) => !pair(x.fromId, x.toId));
     d.passes = d.passes.filter((x) => !pair(x.fromId, x.toId));
     d.favorites = d.favorites.filter((x) => !pair(x.fromId, x.toId));
@@ -293,6 +295,11 @@ export class MemorySiteRepo implements SiteRepo {
   }
   async listAccessForOwner(o: string) { return clone(this.d.access.filter((a) => a.ownerId === o)); }
   async listAccessForViewer(v: string) { return clone(this.d.access.filter((a) => a.viewerId === v)); }
+  async saveReveal(r: PhotoReveal) { (this.d.reveals ??= []).push(clone(r)); }
+  async listReveals(memberId: string, limit: number) {
+    return clone((this.d.reveals ?? []).filter((r) => r.viewerId === memberId || r.ownerId === memberId)
+      .sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit));
+  }
 
   async addLike(l: Like) {
     const i = this.d.likes.findIndex((x) => x.fromId === l.fromId && x.toId === l.toId);

@@ -36,7 +36,7 @@ import { eventIcs } from './calendar';
 import { DEFAULT_LICENSING, WHATBOX_ACCOUNT, WHATBOX_ACCOUNT_ID, accountOfSite, type OwnerAccount, type PlatformAccountRow, DELETED_RETENTION_DAYS, IMPORTED_COMEBACK_DAYS, ABOUT_MIN, NO_ABOUT_DAYS, NO_ABOUT_QUIET_HOURS, NO_ABOUT_RULE_FROM, GROUP_COLORS, type GroupPagePatch, type AdminGroupPost, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, PHOTO_CONSENT_STATEMENT, DEFAULT_NOTIFY, DEFAULT_STRICT, isCoupleMix, isGender, type CoupleMix, type Partner, type PersonView, type ProfileKind, type HiddenPrefs, type NotifyPrefs, type StrictPrefs, WATCH_REASONS, type MemberWatch, type WatchReason } from './types';
 import {
   ageFromBirthYear, checkPhotoAllowed, CODE_MAX_ATTEMPTS, CODE_TTL_MS, findContactInfo, formatHeight, maskContactInfo, milesBetween, redactContactInfo,
-  ONLINE_WINDOW_MS, PHOTO_LIMITS, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals, foldLookalikes,
+  ONLINE_WINDOW_MS, PHOTO_LIMITS, RATING_LABEL, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals, foldLookalikes,
 } from './rules';
 import { findHiddenContact } from './hidden-contact';
 import { CHAT_HIT_LABEL, type ChatHit, chatContentHits, chatHiddenMessage } from './chat-check';
@@ -1008,9 +1008,12 @@ export class Platform {
   private photoView(ctx: MemberCtx, p: Photo, opts: { owner: boolean; unlocked?: boolean }): PhotoView {
     const base: PhotoView = { id: p.id, kind: p.kind, rating: p.rating, status: p.status };
     if (!opts.owner && p.kind === 'private' && !opts.unlocked) return { ...base, placeholder: 'locked' };
-    const vis = photoVisibleTo({
-      rating: p.rating, platform: ctx.platform, viewerHidesExplicit: opts.owner ? false : ctx.me.hideExplicit,
-    });
+    // The owner sees their own photos as they are (nude ones still never in the apps).
+    const vis = opts.owner
+      ? photoVisibleTo({ rating: p.rating, platform: ctx.platform, viewerHidesExplicit: false })
+      : photoVisibleTo({ rating: p.rating, platform: ctx.platform, viewerHidesExplicit: ctx.me.hideExplicit, kind: p.kind });
+    // Blurred: only the tiny pre-blurred copy goes out; the real file comes from revealPhoto after a tap.
+    if (vis === 'blurred') return { ...base, blurred: true, ...(p.blur ? { url: p.blur } : { tone: p.tone }) };
     if (vis !== 'show') return { ...base, placeholder: vis };
     return { ...base, url: this.fileUrl(ctx.site, p), tone: p.tone };
   }
@@ -1180,7 +1183,11 @@ export class Platform {
         m.fields[key] = value;
       }
     }
-    if (patch.hideExplicit !== undefined) m.hideExplicit = patch.hideExplicit;
+    if (patch.hideExplicit !== undefined) {
+      // Turning blurring off is the member's own deliberate choice to see suggestive and nude private photos: keep when.
+      if (m.hideExplicit && !patch.hideExplicit) m.unblurredAt = this.iso();
+      m.hideExplicit = patch.hideExplicit;
+    }
     if (patch.emailNews !== undefined) m.marketingOptOutAt = patch.emailNews ? undefined : (m.marketingOptOutAt ?? this.iso());
     if (patch.units === 'imperial' || patch.units === 'metric') m.units = patch.units;
     if (patch.languages !== undefined) m.languages = checkLanguages(patch.languages);
@@ -1269,7 +1276,17 @@ export class Platform {
     const marked = input.rating ?? 'safe';
     let rating = marked;
     const existing = await ctx.repo.listPhotos(ctx.me.id);
-    checkPhotoAllowed(ctx.site, input.kind, rating, existing);
+    // Nudity is never public: a photo marked (or found) nude goes to the private photos instead, where the site allows them.
+    let kind = input.kind;
+    let moved = false;
+    const toPrivate = () => {
+      if (existing.filter((p) => p.kind === 'private').length >= PHOTO_LIMITS.private) {
+        throw new RuleError('photo_limit', `This photo is rated nude, so it can only be a private photo, and your ${PHOTO_LIMITS.private} private photos are full. Delete one to add it.`);
+      }
+      kind = 'private'; moved = true;
+    };
+    if (marked === 'explicit' && kind !== 'private' && ctx.site.settings.explicitPhotosAllowed) toPrivate();
+    checkPhotoAllowed(ctx.site, kind, rating, existing);
     const consent = this.photoConsent(ctx, input.consent);
     const id = randomId('ph_');
     let blobKey: string | undefined;
@@ -1287,11 +1304,10 @@ export class Platform {
           aiNote = 'WhatBox AI check unavailable'; // people still review it
         }
         if (ai && RATING_RANK[ai.rating] > RATING_RANK[rating]) {
-          if (ai.rating === 'explicit' && (input.kind !== 'private' || !ctx.site.settings.explicitPhotosAllowed)) {
-            throw new RuleError('ai_explicit', ctx.site.settings.explicitPhotosAllowed
-              ? 'This photo looks explicit, so it can only be added as a private photo.'
-              : `This photo looks explicit, and ${ctx.site.name} does not allow explicit photos. Try a different photo.`);
+          if (ai.rating === 'explicit' && !ctx.site.settings.explicitPhotosAllowed) {
+            throw new RuleError('ai_explicit', `This photo looks like it shows nudity, and ${ctx.site.name} does not allow nude photos. Try a different photo.`);
           }
+          if (ai.rating === 'explicit' && kind !== 'private') toPrivate();
           rating = ai.rating;
         }
       }
@@ -1301,7 +1317,7 @@ export class Platform {
     } else if (this.deps.photos && input.url) {
       throw new RuleError('upload_required', 'Upload the photo file.', 400);
     }
-    if (input.kind === 'main') {
+    if (kind === 'main') {
       const oldMain = existing.find((p) => p.kind === 'main');
       if (oldMain) {
         if (existing.filter((p) => p.kind === 'public').length >= PHOTO_LIMITS.public) {
@@ -1315,8 +1331,12 @@ export class Platform {
     // Passed WhatBox AI: checked (not an outage), no contact info, and not adult content (suggestive is fine
     // only on adult sites; explicit always waits for a person). These go live without the queue.
     const passed = !!ai && passesAi(ctx.site, rating, aiFlags);
+    // Suggestive and nude private photos are blurred for viewers until tapped: keep the tiny blurred copy ready.
+    const blur = blobKey && kind === 'private' && rating !== 'safe'
+      ? await this.deps.photos?.blurred?.(ctx.site, blobKey).catch(() => null) : null;
     const photo: Photo = {
-      id, memberId: ctx.me.id, kind: input.kind, rating, status: passed ? 'approved' : 'pending',
+      id, memberId: ctx.me.id, kind, rating, status: passed ? 'approved' : 'pending',
+      ...(blur ? { blur } : {}), ...(moved ? { movedPrivate: this.iso() } : {}),
       url: blobKey ? undefined : input.url, blobKey, tone: input.tone, sort: Date.now(), createdAt: this.iso(),
       ...(consent ? { consent } : {}),
       ...(ai ? { aiRating: ai.rating } : {}), ...(aiFlags.length ? { aiFlags } : {}),
@@ -1325,6 +1345,7 @@ export class Platform {
     };
     await ctx.repo.savePhoto(photo);
     const reasons = ['new upload', ...aiFlags];
+    if (moved) reasons.push(`rated nude, so moved from ${input.kind} to private`);
     if (ai && ai.rating !== marked) reasons.push(`WhatBox AI rated it ${ai.rating}`);
     if (aiNote) reasons.push(aiNote);
     if (passed) reasons.push('passed WhatBox AI');
@@ -1332,7 +1353,7 @@ export class Platform {
     // Passed photos are recorded as already approved, so admins can still find and remove them later.
     await ctx.repo.saveModeration({
       id: randomId('mod_'), kind: 'photo', refId: photo.id, memberId: ctx.me.id,
-      summary: `New ${input.kind} photo, marked ${marked}${ai ? `; WhatBox AI: ${ai.rating}${aiFlags.length ? `, ${aiFlags.join(', ')}` : ''}` : ''}`,
+      summary: `New ${kind} photo, marked ${marked}${ai ? `; WhatBox AI: ${ai.rating}${aiFlags.length ? `, ${aiFlags.join(', ')}` : ''}` : ''}`,
       reasons, status: passed ? 'approved' : 'pending', createdAt: this.iso(),
       ...(passed ? { decidedAt: this.iso(), decidedBy: 'WhatBox AI' } : {}),
     });
@@ -1345,21 +1366,25 @@ export class Platform {
     const photos = await ctx.repo.listPhotos(ctx.me.id);
     const p = photos.find((x) => x.id === id);
     if (!p) throw new RuleError('not_found', 'Photo not found.', 404);
-    const kind = patch.kind ?? p.kind;
     const rating = patch.rating ?? p.rating;
+    // Marking a public or main photo nude moves it to the private photos (nudity is never public).
+    const kind = patch.kind ?? (rating === 'explicit' && p.kind !== 'private' && ctx.site.settings.explicitPhotosAllowed ? 'private' : p.kind);
     if (p.aiRating && RATING_RANK[rating] < RATING_RANK[p.aiRating]) {
-      throw new RuleError('ai_rating', `WhatBox AI rated this photo ${p.aiRating}, so it can't be marked ${rating}.`);
+      throw new RuleError('ai_rating', `WhatBox AI rated this photo ${RATING_LABEL[p.aiRating].toLowerCase()}, so it can't be marked ${RATING_LABEL[rating].toLowerCase()}.`);
     }
     if (kind !== p.kind || rating !== p.rating) {
       const others = photos.filter((x) => x.id !== id);
       checkPhotoAllowed(ctx.site, kind, rating, others);
+      const blur = kind === 'private' && rating !== 'safe' && !p.blur && p.blobKey
+        ? await this.deps.photos?.blurred?.(ctx.site, p.blobKey).catch(() => null) : null;
+      if (blur) p.blur = blur;
       if (rating === 'explicit' && p.rating !== 'explicit') {
         // Newly marked explicit: needs the uploader's confirmation (on adult sites) and a fresh review.
         const consent = p.consent ?? this.photoConsent(ctx, patch.consent);
         await ctx.repo.savePhoto({ ...p, kind, rating, status: 'pending', ...(consent ? { consent } : {}) });
         await ctx.repo.saveModeration({
           id: randomId('mod_'), kind: 'photo', refId: p.id, memberId: ctx.me.id,
-          summary: `Photo re-marked explicit`, reasons: ['marked explicit'], status: 'pending', createdAt: this.iso(),
+          summary: `Photo re-marked nude${kind !== p.kind ? `, moved from ${p.kind} to private` : ''}`, reasons: ['marked nude'], status: 'pending', createdAt: this.iso(),
         });
         this.changed();
         return this.myProfile(ctx);
@@ -1464,6 +1489,39 @@ export class Platform {
     if (status === 'granted') this.emit(ctx, viewerId, { type: 'access', otherId: ctx.me.id, status: 'granted' });
     this.changed();
     return this.accessLists(ctx);
+  }
+
+  /**
+   * Tap to open one blurred suggestive or nude private photo, once. Only with access granted, only on the
+   * website, and every opening is recorded (who, whose photo, its rating, when) as a deliberate choice.
+   */
+  async revealPhoto(ctx: MemberCtx, ownerId: string, photoId: string): Promise<PhotoView> {
+    this.requireComplete(ctx);
+    const owner = await this.other(ctx, ownerId);
+    const p = await ctx.repo.getPhoto(photoId);
+    if (!p || p.memberId !== owner.id || p.kind !== 'private' || !this.visibleToOthers(ctx.site, p)) throw new RuleError('not_found', 'Photo not found.', 404);
+    if ((await ctx.repo.getAccess(owner.id, ctx.me.id))?.status !== 'granted') {
+      throw new RuleError('access_closed', 'This member has not shared their private photos with you.', 403);
+    }
+    if (p.rating !== 'safe' && ctx.platform !== 'web') throw new RuleError('web_only', 'This photo can only be opened on the website.', 403);
+    if (p.rating !== 'safe') {
+      await ctx.repo.saveReveal({ id: randomId('rv_'), viewerId: ctx.me.id, ownerId: owner.id, photoId: p.id, rating: p.rating, at: this.iso() });
+    }
+    return { id: p.id, kind: p.kind, rating: p.rating, status: p.status, url: this.fileUrl(ctx.site, p), tone: p.tone };
+  }
+
+  /** Makes the tiny blurred copy for suggestive and nude private photos that don't have one yet (older uploads). */
+  private async ensureBlurs(site: Site, repo: SiteRepo, photos: Photo[]) {
+    const make = this.deps.photos?.blurred;
+    if (!make) return;
+    for (const p of photos) {
+      if (p.kind !== 'private' || p.rating === 'safe' || p.blur || !p.blobKey) continue;
+      const blur = await make.call(this.deps.photos, site, p.blobKey).catch(() => null);
+      if (!blur) continue;
+      p.blur = blur;
+      const cur = await repo.getPhoto(p.id);
+      if (cur) await repo.savePhoto({ ...cur, blur });
+    }
   }
 
   async accessLists(ctx: MemberCtx): Promise<{ incoming: AccessRow[]; outgoing: AccessRow[] }> {
@@ -1598,6 +1656,7 @@ export class Platform {
     const photos = (await ctx.repo.listPhotos(m.id)).filter((p) => this.visibleToOthers(ctx.site, p));
     const access = preview ? null : await ctx.repo.getAccess(m.id, ctx.me.id);
     const unlocked = access?.status === 'granted';
+    if (unlocked && ctx.platform === 'web' && ctx.me.hideExplicit) await this.ensureBlurs(ctx.site, ctx.repo, photos);
     const blocks = await ctx.repo.listBlocksInvolving(ctx.me.id);
     const details: MemberProfile['details'] = [];
     const cautions: string[] = [];
@@ -4047,6 +4106,15 @@ export class Platform {
         }),
       ...(profile.aboutLang ? { aboutLang: profile.aboutLang } : {}),
       reports: { count: await repo.countReports(m.id), recent },
+      photoOpens: await (async () => {
+        const rv = await repo.listReveals(m.id, 30);
+        const names = new Map((await repo.getMembers([...new Set(rv.map((r) => (r.viewerId === m.id ? r.ownerId : r.viewerId)))])).map((x) => [x.id, x.displayName]));
+        return rv.map((r) => {
+          const opened = r.viewerId === m.id, otherId = opened ? r.ownerId : r.viewerId;
+          return { opened, otherId, otherName: names.get(otherId) ?? 'A former member', rating: r.rating, at: r.at };
+        });
+      })(),
+      ...(!m.hideExplicit && m.unblurredAt ? { unblurredAt: m.unblurredAt } : {}),
       ...(m.safetyNoticeAt ? { safetyNoticeAt: m.safetyNoticeAt } : {}),
       ...(m.status === 'suspended' && m.suspension ? { suspension: m.suspension } : {}),
       ...(m.watch ? { watch: m.watch } : {}),
@@ -4701,7 +4769,10 @@ export class Platform {
     const waiting = new Set((await repo.listModeration('pending', { kind: 'photo', limit: 100_000 })).map((x) => x.refId));
     let sent = 0;
     for (let i = 0; i < all.length; i += 200) {
-      for (const p of await repo.listPhotosFor(all.slice(i, i + 200).map((m) => m.id))) {
+      const batch = await repo.listPhotosFor(all.slice(i, i + 200).map((m) => m.id));
+      const privCount = new Map<string, number>();
+      for (const x of batch) if (x.kind === 'private') privCount.set(x.memberId, (privCount.get(x.memberId) ?? 0) + 1);
+      for (const p of batch) {
         if (p.status !== 'approved') continue; // waiting ones are handled by the "rules" clean-up; rejected ones are gone
         bump(photos, 'live photos');
         if (p.aiRating && !opts.recheck) { bump(photos, 'already checked by WhatBox AI'); continue; }
@@ -4717,17 +4788,26 @@ export class Platform {
           const flags = aiFlagsFor(site, ai);
           let rating = p.rating;
           if (RATING_RANK[ai.rating] > RATING_RANK[rating]) rating = ai.rating;
-          const explicitNotAllowed = rating === 'explicit' && (p.kind !== 'private' || !site.settings.explicitPhotosAllowed);
-          const hold = flags.length > 0 || explicitNotAllowed;
+          // Nude on a public or main photo: moved to the member's private photos where the site allows nudity and
+          // there is room (a person still reviews it); otherwise hidden for review.
+          const move = rating === 'explicit' && p.kind !== 'private' && site.settings.explicitPhotosAllowed
+            && (privCount.get(p.memberId) ?? 0) < PHOTO_LIMITS.private;
+          if (move) privCount.set(p.memberId, (privCount.get(p.memberId) ?? 0) + 1);
+          const explicitNotAllowed = rating === 'explicit' && !move && (p.kind !== 'private' || !site.settings.explicitPhotosAllowed);
+          const hold = flags.length > 0 || explicitNotAllowed || move;
           const cur = (await repo.getPhoto(p.id)) ?? p;
-          await repo.savePhoto({ ...cur, rating, aiRating: ai.rating, ...(flags.length ? { aiFlags: flags } : {}), ...(hold ? { status: 'pending' } : {}) });
+          const blur = (move || (cur.kind === 'private' && rating !== 'safe')) && !cur.blur && cur.blobKey ? await this.deps.photos.blurred?.(site, cur.blobKey).catch(() => null) : null;
+          await repo.savePhoto({ ...cur, rating, aiRating: ai.rating, ...(flags.length ? { aiFlags: flags } : {}), ...(hold ? { status: 'pending' } : {}),
+            ...(move ? { kind: 'private' as const, movedPrivate: this.iso() } : {}), ...(blur ? { blur } : {}) });
+          if (move) bump(photos, `nude: moved from ${p.kind} to private`);
           if (!hold) { bump(photos, rating !== p.rating ? `passed (now rated ${rating})` : 'passed'); continue; }
           for (const f of flags) bump(photos, `held: ${f.replace(/ \(.*\)$/, '')}`);
-          if (explicitNotAllowed) bump(photos, 'held: explicit');
+          if (explicitNotAllowed) bump(photos, 'held: nude');
           if (!waiting.has(p.id)) {
             await repo.saveModeration({
               id: randomId('mod_'), kind: 'photo', refId: p.id, memberId: p.memberId,
-              summary: `Live ${p.kind} photo hidden after a WhatBox AI check: ${[...flags, ...(explicitNotAllowed ? ['explicit'] : [])].join(', ')}`,
+              summary: move ? `Live ${p.kind} photo rated nude by WhatBox AI: moved to private, waiting for review${flags.length ? `; ${flags.join(', ')}` : ''}`
+                : `Live ${p.kind} photo hidden after a WhatBox AI check: ${[...flags, ...(explicitNotAllowed ? ['nude'] : [])].join(', ')}`,
               reasons: ['checked after import', ...flags, ...(ai.rating !== p.rating ? [`WhatBox AI rated it ${ai.rating}`] : [])],
               status: 'pending', createdAt: this.iso(),
             });
@@ -5827,7 +5907,7 @@ export class Platform {
         throw new RuleError('provider_not_allowed', 'Adult sites need an adult-friendly processor such as CCBill.');
       }
       if (site.settings.mode !== 'adult' && rest.explicitPhotosAllowed && admin.role !== 'platform') {
-        throw new RuleError('forbidden', 'Explicit photos need an adult site, set by WhatBox.', 403);
+        throw new RuleError('forbidden', 'Only WhatBox can allow nude photos on a non-adult site.', 403);
       }
     }
     await this.deps.control.saveSite(site);

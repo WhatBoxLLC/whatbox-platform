@@ -19,7 +19,7 @@ import { AuditList } from '../../ui/AuditList';
 import { PhotoViewer } from '../../ui/PhotoViewer';
 import { TeachAiForm, TeachAiPage, type TeachTarget } from '../../ui/TeachAi';
 import { NewsList } from '../../ui/HomeExtras';
-import { NetworkDashboardView, SiteDashboardView, type OpenConversation } from '../../ui/Dashboard';
+import { NetworkDashboardView, SiteDashboardView, SourceLine, type OpenConversation } from '../../ui/Dashboard';
 import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
 import { Translatable } from '../../ui/Translatable';
 import { GroupLogo, GroupLogoPicker } from '../../ui/GroupLogo';
@@ -924,6 +924,7 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
                   {m.flags.map((f) => <Badge key={f.code} label={RISK_BADGE[f.code]} tone={f.review ? 'alert' : 'dark'} />)}
                 </View>
                 <Txt sub size={13}>{m.city || 'No city yet'} · {m.photoCount} photos · joined {joinedLabel(m.createdAt)}{m.imported ? ' (old site)' : ''} · active {joinedLabel(m.lastActiveAt)}{m.purgeAt ? ` · erased for good on ${usDate(m.purgeAt)}` : ''}</Txt>
+                {m.source && !m.imported ? <SourceLine source={m.source} /> : null}
                 {m.watch ? <Txt size={13} color={t.alert}>{`Watching: ${watchLine(m.watch)} (${relTime(m.watch.at)})`}</Txt> : null}
                 {m.removeAt ? <Txt size={13} color={t.sub}>Hasn't signed in since the import. Comes off the site on {usDate(m.removeAt)} unless they do.</Txt> : null}
                 {m.status === 'suspended' && m.suspension ? <Txt size={13} color={t.alert}>{m.suspension.text}</Txt>
@@ -1126,6 +1127,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                     </View>
                     <Txt sub size={14}>{p.gender}{p.seeking ? ` · looking for ${p.seeking.join(', ')}` : ''}{p.ageMin ? ` · ages ${p.ageMin} to ${p.ageMax}` : ''}</Txt>
                     <Txt sub size={14}>Joined {joinedLabel(data.createdAt)}{data.imported ? " on the old site" : ""} · active {joinedLabel(data.lastActiveAt)}</Txt>
+                    {data.source && !data.imported ? <SourceLine source={data.source} size={14} /> : null}
                   </View>
                 </View>
                 {done ? <Notice tone="success" icon="check">{done}</Notice> : null}

@@ -1,6 +1,7 @@
 // Faster sign-in for returning members: how long a device stays signed in, optional passwords and
 // passkeys. The emailed code always keeps working, as the fallback and for recovery.
 import type { PasswordHasher, SecurityChange } from './repo';
+import type { SignupSource } from './signup-source';
 import { RuleError } from './rules';
 import type { ClientPlatform, Site } from './types';
 
@@ -123,4 +124,4 @@ export interface SecurityInfo {
   /** Signed in or confirmed on this device in the last 30 minutes, so passwords and passkeys can be added without a new code. */
   recent: boolean;
 }
-export interface SignInOptions { remember?: boolean }
+export interface SignInOptions { remember?: boolean; /** New accounts: where they came from (signup-source.ts). */ source?: SignupSource }

@@ -40,6 +40,7 @@ import {
   ONLINE_WINDOW_MS, PHOTO_LIMITS, RATING_LABEL, effectivePerms, tierFor, photoVisibleTo, RuleError, scoreCandidate, screenMessage, findScamSignals, foldLookalikes,
 } from './rules';
 import { findHiddenContact } from './hidden-contact';
+import { cleanSignupSource, describeSignupSource } from './signup-source';
 import { CHAT_HIT_LABEL, type ChatHit, chatContentHits, chatHiddenMessage } from './chat-check';
 import type {
   AccessStatus, ActivityKind, ActivityList, ActivityPerson, AdminConversationRow, AdminLikeRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, AdminMessageRow, SuspendReason, SuspendResult, DiscoverCard, Units, Tier, TierPerms, MembershipSettings, Message, MemberEvent, Subscription,
@@ -214,7 +215,7 @@ export function aiPhotoCheckOn(site: Site): boolean {
 }
 
 /** Where a sign-in comes from: for the device list, "stay signed in" and the network check. */
-export interface SignInMeta { ip?: string; userAgent?: string; platform?: ClientPlatform; remember?: boolean }
+export interface SignInMeta { ip?: string; userAgent?: string; platform?: ClientPlatform; remember?: boolean; /** Kept on new accounts only (signup-source.ts). */ source?: unknown }
 
 function maskTarget(channel: 'email' | 'phone', target: string): string {
   if (channel === 'email') {
@@ -403,6 +404,7 @@ export class Platform {
       member = this.newMember();
       if (c.channel === 'email') { member.emailHash = c.targetHash; member.emailEnc = c.targetEnc; }
       else { member.phoneHash = c.targetHash; member.phoneEnc = c.targetEnc; }
+      this.noteSignupSource(site, member, meta.source);
       await repo.saveMember(member);
     } else if (c.channel === 'email' && member.emailBouncedAt) {
       member = { ...member, emailBouncedAt: undefined }; // the code arrived, so the address works again
@@ -598,6 +600,12 @@ export class Platform {
     member.risk = { ...member.risk, openItemId: id };
   }
 
+  /** New accounts only: where they came from, cleaned. Never shared outside this site's database. */
+  private noteSignupSource(site: Site, member: Member, raw: unknown) {
+    const src = cleanSignupSource(raw, site.domains);
+    if (src) member.signupSource = src;
+  }
+
   private newMember(): Member {
     const now = this.iso();
     return {
@@ -663,6 +671,7 @@ export class Platform {
       }
     }
     if (!member) { member = this.newMember(); isNew = true; } // Apple "hide my email" without a relay address
+    if (isNew) this.noteSignupSource(site, member, meta.source);
     member.identityHashes = [...new Set([...(member.identityHashes ?? []), idHash])];
     await repo.saveMember(member);
     if (member.status !== 'suspended') await this.noteNetwork(site, repo, member, meta.ip);
@@ -3383,6 +3392,7 @@ export class Platform {
           id: m.id, displayName: m.displayName || '(no name yet)', age: ageFromBirthYear(m.birthYear, now), city: m.city, status: m.status, tier: m.tier,
           createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, profileComplete: m.profileComplete, imported: !!m.imported, at: p.at, n: p.n,
           ...(contact ? { contact } : {}),
+          source: describeSignupSource(m.signupSource, { imported: !!m.imported }),
           ...(main ? { photo: this.photoView(ctxFor(m), main, { owner: true }) } : {}),
         });
       }
@@ -4147,6 +4157,7 @@ export class Platform {
     } : undefined;
     return {
       profile, photos, status: m.status, ...this.deletionInfo(m), profileComplete: m.profileComplete, createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, imported: !!m.imported,
+      source: describeSignupSource(m.signupSource, { imported: !!m.imported }),
       flags: riskFlags(m), network, country: m.country, birthYear: m.birthYear || undefined,
       nicheFlags: memberFlags(site, m),
       ...(m.nicheReview?.hold?.length ? { limited: true } : {}),
@@ -4290,6 +4301,7 @@ export class Platform {
       const waiting = m.status === 'active' && !!m.imported && m.lastActiveAt <= m.imported.at && !m.keepImported;
       out.push({
         ...(m.imported ? { imported: true } : {}),
+        source: describeSignupSource(m.signupSource, { imported: !!m.imported }),
         ...(waiting && window.deadline ? { removeAt: window.deadline } : {}),
         id: m.id, displayName: m.displayName || '(unfinished signup)', age: ageFromBirthYear(m.birthYear, this.now()),
         city: m.city, status: m.status, ...this.deletionInfo(m), tier: this.tierOf(m), createdAt: m.createdAt, lastActiveAt: m.lastActiveAt,

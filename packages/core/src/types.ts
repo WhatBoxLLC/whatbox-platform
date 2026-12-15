@@ -1,6 +1,7 @@
 // Domain types shared by the API, the member app and the public site.
 // Control-plane records (sites, admins) live in the shared control database.
 // Everything under "Per-site records" lives in that site's own database.
+import type { SignupSource, SignupSourceView } from './signup-source';
 import type { OutreachBurst, PhotoLook } from './fake-profile';
 import type { MemberNetwork, RiskFlag, Suspension } from './network-risk';
 import type { VetFlag } from './group-vetting';
@@ -436,6 +437,8 @@ export interface Member {
   identityHashes?: string[]; // HMACs of "apple:<sub>" / "google:<sub>" for social sign-in
   /** Set on members brought over from an old site: which source systems and when. */
   imported?: { sources: string[]; at: string };
+  /** Where they came from when they signed up (first page, referring site, ad tags). Admin only, first-party; see signup-source.ts. */
+  signupSource?: SignupSource;
   /** An admin restored this imported member after they were taken off for not coming back: never taken off again for that. */
   keepImported?: boolean;
   /** An admin restored this member after they were taken off for an empty About me: never taken off again for that. */
@@ -1271,6 +1274,8 @@ export interface KpiDetailPerson {
   /** Their sign-in email (or phone), masked like j•••@gmail.com, so rows with no name or photo can be told apart. */
   contact?: string;
   photo?: PhotoView;
+  /** Where they came from when they signed up ("Unknown" for older accounts). */
+  source?: SignupSourceView;
 }
 
 /** The rows behind one dashboard number, for one day or the whole period. Admin only, one site. */
@@ -1317,6 +1322,8 @@ export interface AdminMemberRow {
   optedOut?: boolean;
   /** Brought over from an old site. */
   imported?: boolean;
+  /** Where they came from when they signed up ("Unknown" for older accounts). */
+  source?: SignupSourceView;
   /** Imported and hasn't signed in since: when they come off the site unless they do. */
   removeAt?: string;
   tier: Tier;
@@ -1350,6 +1357,8 @@ export interface ImportedComeback {
 }
 
 export interface AdminMemberProfile {
+  /** Where they came from when they signed up ("Unknown" for older accounts). */
+  source?: SignupSourceView;
   /** The member's own switches (visibility.ts), shown only while the site offers them. */
   hiddenFromDating?: boolean;
   hiddenFromGroups?: boolean;

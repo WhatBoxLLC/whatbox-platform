@@ -14,8 +14,13 @@
 //    the API sends no tags or Pixel at all, so nothing loads. Auto (consent="auto"): they load without asking.
 // 5. The cookie choice sits in the page flow right under the header (where layout.tsx renders <Measure>), not over the
 //    page, so it never covers Join free, Sign in or any other button. The header itself never moves.
-// 6. Sign-ups on the health-related sites are also counted by WhatBox's server with no personal details
+// 6. Where sign-ups come from (signup-source.ts in core): the first page of the visit, the referring site's
+//    name, utm_* tags and whether an ad click id was present are kept in this tab's sessionStorage (no cookie,
+//    gone when the tab closes, never sent to anyone) and added to the Join / Sign in link, so the new account
+//    records where its owner came from. First-party only: never shared with Google, Meta or anyone else.
+// 7. Sign-ups on the health-related sites are also counted by WhatBox's server with no personal details
 //    (Meta Conversions API, see the API's meta-capi.ts), whatever the visitor chooses here.
+import { signupSourceFromPage, signupSourceParams, type SignupSource } from '@whatbox/core/src/signup-source';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
@@ -79,6 +84,37 @@ function isJoinClick(e: Event) {
   return !!a && /\/join(\?|$)/.test(a.href) && !/mode=signin/.test(a.href);
 }
 
+// ---- Where this visit started, carried into the Join link (first-party only) ----
+const VISIT_KEY = 'wb_visit';
+function noteVisitStart(): SignupSource | undefined {
+  try {
+    const kept = window.sessionStorage.getItem(VISIT_KEY);
+    const here = signupSourceFromPage(window.location.href, document.referrer);
+    // A new visit in the same tab from outside (another site, or new ad/utm tags) starts over.
+    const fresh = !!(here.referrer || here.utm || here.adClick);
+    if (kept && !fresh) return JSON.parse(kept) as SignupSource;
+    window.sessionStorage.setItem(VISIT_KEY, JSON.stringify(here));
+    return here;
+  } catch { return undefined; }
+}
+let sourceHooked = false;
+function hookJoinSource() {
+  if (sourceHooked) return;
+  sourceHooked = true;
+  document.addEventListener('click', (e) => {
+    const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+    if (!a || !/\/join(\?|$)/.test(a.href)) return;
+    try {
+      const visit = noteVisitStart();
+      if (!visit) return;
+      const u = new URL(a.href);
+      const params = signupSourceParams({ ...visit, joinFrom: window.location.pathname });
+      for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+      a.href = u.toString();
+    } catch { /* leave the link */ }
+  }, { capture: true });
+}
+
 let metaLoaded = false;
 let metaLastPath = '';
 function loadMeta(px: Pixel) {
@@ -130,6 +166,8 @@ function trackMetaPage() {
 export function Measure({ api, site, tags, pixel, consent }: { api: string; site: string; tags?: Tags; pixel?: Pixel; consent?: 'auto' }) {
   const path = usePathname();
   const [ask, setAsk] = useState(false);
+
+  useEffect(() => { noteVisitStart(); hookJoinSource(); }, []);
 
   useEffect(() => {
     try {

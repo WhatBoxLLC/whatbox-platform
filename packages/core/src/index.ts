@@ -37,6 +37,7 @@ export * from './height-check';
 export * from './takedown';
 export * from './content';
 export * from './signin';
+export * from './signup-source';
 export * from './teach';
 export * from './reach-style';
 export * from './moderation-level';

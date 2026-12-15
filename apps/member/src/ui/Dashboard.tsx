@@ -1,6 +1,6 @@
 // KPI dashboard for Owner Admin (one site) and Platform Admin (every site added up).
 // Numbers come from each site's own database; traffic is WhatBox's own cookieless count of the public pages.
-import { addDays, ApiError, REPORT_TIME_ZONE, REPORT_TIME_ZONE_LABEL, type AdminApi, type KpiDay, type KpiDetail, type KpiMetric, type NetworkDashboard, type SiteDashboard } from '@whatbox/core';
+import { addDays, ApiError, REPORT_TIME_ZONE, REPORT_TIME_ZONE_LABEL, type AdminApi, type KpiDay, type KpiDetail, type KpiMetric, type NetworkDashboard, type SignupSourceView, type SiteDashboard } from '@whatbox/core';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Modal, Platform, Pressable, ScrollView, View } from 'react-native';
 import Svg, { Line, Path } from 'react-native-svg';
@@ -468,6 +468,42 @@ function MemberName({ id, name, onOpenMember, bold = true }: { id: string; name:
   );
 }
 
+/** "Came from Google search · landed on /herpes-dating-dallas". Admin only; first-party (signup-source.ts). */
+export function SourceLine({ source, size = 13 }: { source: SignupSourceView; size?: number }) {
+  const t = useTheme();
+  const unknown = source.channel === 'Unknown';
+  return (
+    <Txt size={size} color={unknown ? t.sub : t.ink}>
+      <Txt size={size} sub>Came from: </Txt>
+      <Txt size={size} bold={!unknown}>{source.channel}</Txt>
+      {source.detail ? <Txt size={size} sub>{` · ${source.detail}`}</Txt> : null}
+    </Txt>
+  );
+}
+
+/** Sign-ups by where they came from, biggest first, with the pages that brought the most. */
+function SourceSummary({ people }: { people: NonNullable<KpiDetail['people']> }) {
+  if (people.length < 2) return null;
+  const by = new Map<string, number>();
+  const pages = new Map<string, number>();
+  for (const p of people) {
+    const c = p.source?.channel ?? 'Unknown';
+    by.set(c, (by.get(c) ?? 0) + 1);
+    const lp = p.source?.landing;
+    if (lp && !lp.startsWith('app:')) pages.set(lp, (pages.get(lp) ?? 0) + 1);
+  }
+  const top = [...by].sort((a, b) => b[1] - a[1]);
+  const topPages = [...pages].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  return (
+    <Card pad={14} style={{ gap: 6 }}>
+      <Txt bold size={15}>Where these sign-ups came from</Txt>
+      <Txt size={14}>{top.map(([c, n]) => `${c} ${n}`).join(' · ')}</Txt>
+      {topPages.length ? <Txt sub size={13}>{`First pages: ${topPages.map(([lp, n]) => `${lp === '/' ? 'home page' : lp} ${n}`).join(' · ')}`}</Txt> : null}
+      <Txt sub size={12}>Recorded by the site itself when someone joins, never shared with Google, Facebook or anyone else. Accounts from before Dec 15, 2026 show Unknown.</Txt>
+    </Card>
+  );
+}
+
 function PeopleList({ d, onOpenMember }: { d: KpiDetail; onOpenMember?: (id: string) => void }) {
   const t = useTheme();
   if (!d.people!.length) return <Card pad={16}><Txt sub size={14}>Nobody on these days.</Txt></Card>;
@@ -476,6 +512,8 @@ function PeopleList({ d, onOpenMember }: { d: KpiDetail; onOpenMember?: (id: str
       : d.metric === 'active' ? (d.from === d.to ? `Last seen ${timeLabel(p.lastActiveAt)}` : `Active on ${p.n} day${p.n === 1 ? '' : 's'}`)
         : `${p.n} sign-in${p.n === 1 ? '' : 's'}`;
   return (
+    <>
+    {d.metric === 'signups' ? <SourceSummary people={d.people!} /> : null}
     <Card pad={0} style={{ overflow: 'hidden' }}>
       {d.people!.map((p, i) => (
         <Pressable key={p.id} onPress={onOpenMember ? () => onOpenMember(p.id) : undefined} disabled={!onOpenMember}
@@ -486,6 +524,7 @@ function PeopleList({ d, onOpenMember }: { d: KpiDetail; onOpenMember?: (id: str
             <Txt bold size={15} color={onOpenMember ? t.accent : undefined}>{`${p.displayName}${p.age ? `, ${p.age}` : ''}`}</Txt>
             <Txt sub size={13}>{[p.city, when(p)].filter(Boolean).join(' · ')}</Txt>
             <Txt sub size={13}>{[p.contact || `ID ${p.id}`, d.metric !== 'signups' ? `Joined ${dateLabel(p.createdAt)}` : ''].filter(Boolean).join(' · ')}</Txt>
+            {d.metric === 'signups' && p.source ? <SourceLine source={p.source} /> : null}
           </View>
           <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end', maxWidth: 200 }}>
             {p.imported ? <Badge label="Imported" /> : null}
@@ -496,6 +535,7 @@ function PeopleList({ d, onOpenMember }: { d: KpiDetail; onOpenMember?: (id: str
         </Pressable>
       ))}
     </Card>
+    </>
   );
 }
 

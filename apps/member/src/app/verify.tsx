@@ -3,6 +3,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
 import { afterCodeSignIn } from '../lib/after-sign-in';
+import { clearSignupSource, signupSource } from '../lib/signup-source';
 import { useSession } from '../lib/session';
 import { AuthFrame } from '../ui/AuthFrame';
 import { Btn, ErrorText, Eyebrow, fonts, H, Notice, Txt, useTheme } from '../ui/kit';
@@ -29,7 +30,8 @@ export default function Verify() {
     if (value.length !== 6) { setError('Enter all 6 digits.'); return; }
     setBusy(true); setError(null);
     try {
-      const r = await api.verify(challenge!, value, { remember });
+      const r = await api.verify(challenge!, value, { remember, source: signupSource() });
+      clearSignupSource();
       const me = await signIn(r.token, remember);
       await afterCodeSignIn(api, me);
     } catch (e) {

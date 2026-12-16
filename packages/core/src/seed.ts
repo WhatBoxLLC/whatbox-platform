@@ -8,7 +8,7 @@ import { LATER_COUPLE_SITES, lifestyleFields, upgradeCoupleSites } from './coupl
 import { upgradeCommunityGroups, upgradeHideOptions, upgradeNudePrivate } from './visibility';
 import { DEMO_GAMES, gamingFields } from './gaming';
 import { goalField, MARITAL_KEY, maritalField, upgradeGoalField, upgradeMaritalField } from './goals';
-import { FRIENDLY_420_KEY, friendly420Field, KIDS_KEY, KIDS_PLANS_KEY, currentKids, kidsField, kidsPlansField, smokingField, upgradeKidsPlansField, upgradeLifestyleFields } from './lifestyle';
+import { FRIENDLY_420_KEY, friendly420Field, KIDS_KEY, KIDS_PLANS_KEY, currentKids, currentKidsPlans, kidsField, kidsPlansField, smokingField, upgradeKidsPlansField, upgradeLifestyleFields } from './lifestyle';
 import { INCOME_KEY, INCOME_OPTIONS, incomeField, upgradeIncomeField } from './income';
 import { EDUCATION_KEY, EDUCATION_LEVELS, EDUCATION_WANTED_KEY, ANY_EDUCATION, educationField, educationWantedField, upgradeEducationFields } from './education';
 import { DEMO_SPANISH_ABOUT } from './language';
@@ -92,6 +92,7 @@ export function upgradeSiteFields(site: Site): boolean {
 /** Reads a stored field value in the shape its definition now expects (older single answers become a list). */
 export function normalizeFieldValue(def: ProfileFieldDef, v: unknown): unknown {
   if (def.key === KIDS_KEY && def.type === 'select') return currentKids(v);
+  if (def.key === KIDS_PLANS_KEY && def.type === 'select') { const now = currentKidsPlans(v); return def.options?.includes(now as string) ? now : v; }
   if (def.key === BODY_TYPE_KEY && def.type === 'select') { const now = currentBodyType(v); return def.options?.includes(now as string) ? now : v; }
   if (def.type !== 'multiselect' || typeof v !== 'string' || !v) return v;
   if (def.key === 'hsv_status' && v === 'Both') return ['HSV-1', 'HSV-2'];
@@ -299,7 +300,7 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
       // Plans for kids and Education too (Dec 15 2026).
       else if (f.key === KIDS_PLANS_KEY) {
         const parent = /^Have kids|^Adult/.test(String(fields[KIDS_KEY] ?? ''));
-        const fit = parent ? ['Want more kids', "Don't want more kids", 'Not sure yet', 'Open to kids'] : ['Want kids', 'Open to kids', 'Not sure yet', "Don't want my own, yours are welcome", "Don't want kids"];
+        const fit = parent ? ['Want more kids', "Don't want more, but yours are OK", 'Not sure yet', 'Open to kids'] : ['Want kids', 'Open to kids', 'Not sure yet', "Don't want more, but yours are OK", "Don't want kids"];
         fields[f.key] = fit[i % fit.length];
       }
       else if (f.key === EDUCATION_KEY && f.options) fields[f.key] = f.options[(i * 3) % f.options.length];

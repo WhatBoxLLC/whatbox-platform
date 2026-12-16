@@ -38,9 +38,9 @@ test('profile answers', () => {
   assert.equal(legacyKidsPlans('No', 'Not Sure'), 'Not sure yet');
   assert.equal(legacyKidsPlans('No', 'Yes'), 'Want kids');
   assert.equal(legacyKidsPlans('Yes - but not at home', 'Yes'), 'Want more kids');
-  assert.equal(legacyKidsPlans('Yes - at home full-time', 'No'), "Don't want more kids");
+  assert.equal(legacyKidsPlans('Yes - at home full-time', 'No'), "Don't want more, but yours are OK");
   assert.equal(legacyKidsPlans('No', 'No', 'No'), "Don't want kids");
-  assert.equal(legacyKidsPlans('No', 'No', 'No:Yes - at home full-time'), "Don't want my own, yours are welcome");
+  assert.equal(legacyKidsPlans('No', 'No', 'No:Yes - at home full-time'), "Don't want more, but yours are OK");
   assert.equal(legacyKidsPlans('No', undefined), undefined);
   // Education (Dec 15 2026)
   assert.equal(legacyEducation('PH.D/Post Doctoral'), 'Doctorate');
@@ -213,11 +213,11 @@ test('fill-answers brings back Plans for kids and both Education questions, keep
   const find = async (e: string) => (await repo.findMemberByHash('email', await crypto.lookupHash(e)))!;
   const b = await find('b@example.com');
   await repo.saveMember({ ...b, fields: { ...b.fields, education: 'Trade or technical school' } });
-  const old = { kids_plans: "Don't want my own, yours are welcome", education: "Bachelor's degree", education_wanted: ["Bachelor's degree", 'Graduate degree'] };
+  const old = { kids_plans: "Don't want more, but yours are OK", education: "Bachelor's degree", education_wanted: ["Bachelor's degree", 'Graduate degree'] };
   const r = await fillAnswers([bundle('aspnetdating', [src({ key: 'legacy:a', fields: old }), src({ key: 'legacy:b', email: 'b@example.com', fields: old })], 'datealittle')], { site, repo: repo as any, crypto, dryRun: false });
   assert.equal(r.members.filled, 2);
   const a = await find('a@example.com');
-  assert.equal(a.fields.kids_plans, "Don't want my own, yours are welcome");
+  assert.equal(a.fields.kids_plans, "Don't want more, but yours are OK");
   assert.deepEqual(a.fields.education_wanted, ["Bachelor's degree", 'Graduate degree']);
   assert.equal((await find('b@example.com')).fields.education, 'Trade or technical school', 'their own answer here wins');
 });

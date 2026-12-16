@@ -2,7 +2,7 @@
 // raw daily counts into chart series and period totals. Pure functions, shared by the API and the preview.
 import { RuleError } from './rules';
 import type { ConversionSender, MetaServerEvent } from './repo';
-import type { CookieNotice, DayCount, GoogleTags, MetaPixel, KpiDay, KpiMetric, NetworkDashboard, Site, SiteDashboard, SiteKpiRaw } from './types';
+import type { CookieNotice, DayCount, GoogleTags, MetaPixel, RedditPixel, KpiDay, KpiMetric, NetworkDashboard, Site, SiteDashboard, SiteKpiRaw } from './types';
 
 /** 1 = Today. */
 export const DASHBOARD_DAYS = [1, 7, 30, 90] as const;
@@ -134,6 +134,25 @@ export function publicMetaPixel(site: Site) {
   if (site.settings.cookieNotice === 'paused') return undefined;
   if (!m?.enabled || !m.pixelId) return undefined;
   return { pixelId: m.pixelId, restricted: pixelRestricted(site) };
+}
+
+// ---------- Reddit Pixel ----------
+
+export function validateRedditPixel(input: Partial<RedditPixel> | undefined, current?: RedditPixel): RedditPixel {
+  const t: RedditPixel = { enabled: false, ...current, ...input };
+  t.pixelId = (t.pixelId ?? '').replace(/\s+/g, '').toLowerCase() || undefined;
+  if (t.pixelId && !/^[at]2_[a-z0-9]{4,30}$/.test(t.pixelId)) throw new RuleError('bad_reddit_pixel', 'The Reddit Pixel ID looks like a2_abc123xyz.');
+  if (t.enabled && !t.pixelId) throw new RuleError('no_reddit_pixel', 'Add the Reddit Pixel ID first.');
+  t.enabled = !!t.enabled;
+  return t;
+}
+
+/** What the public site needs to load the Reddit Pixel, or undefined when it is off. */
+export function publicRedditPixel(site: Site) {
+  const r = site.settings.redditPixel;
+  if (site.settings.cookieNotice === 'paused') return undefined;
+  if (!r?.enabled || !r.pixelId) return undefined;
+  return { pixelId: r.pixelId };
 }
 
 /**

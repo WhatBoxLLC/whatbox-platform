@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { takeReturnTo } from '../lib/after-sign-in';
 import { trackSignUpDone } from '../lib/meta-pixel';
+import { trackRedditSignUpDone } from '../lib/reddit-pixel';
 import { IS_PREVIEW } from '../lib/backend';
 import { useSession } from '../lib/session';
 import { AuthFrame } from '../ui/AuthFrame';
@@ -56,7 +57,7 @@ export default function Onboarding() {
       const wasComplete = me!.member.profileComplete;
       const updated = await api.updateMe(patch);
       setMe(updated); setStep(next);
-      if (!wasComplete && updated.member.profileComplete) trackSignUpDone(site, api.siteKey);
+      if (!wasComplete && updated.member.profileComplete) { trackSignUpDone(site, api.siteKey); trackRedditSignUpDone(site, api.siteKey); }
     }
     catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); }
     finally { setBusy(false); }

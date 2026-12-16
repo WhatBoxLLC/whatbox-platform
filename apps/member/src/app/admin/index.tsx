@@ -324,6 +324,7 @@ function Overview({ stats, site }: { stats: SiteStats | null; site: Site; go: (t
         <Txt sub size={15}>Public teasers: {site.settings.mode === 'sensitive' ? 'never (sensitive site)' : site.settings.publicTeasers ? 'members can opt in' : 'off'}.</Txt>
         <Txt sub size={15}>Google tags: {site.settings.googleTags?.enabled ? COOKIE_STATUS[cookieNoticeOf(site)] : 'off'}.</Txt>
         <Txt sub size={15}>Meta Pixel: {site.settings.metaPixel?.enabled ? COOKIE_STATUS[cookieNoticeOf(site)] + (site.settings.metaPixel.serverSignups ? '; sign-ups counted from the server with no personal details' : '') : 'off'}.</Txt>
+        <Txt sub size={15}>Reddit Pixel: {site.settings.redditPixel?.enabled ? COOKIE_STATUS[cookieNoticeOf(site)] : 'off'}.</Txt>
       </Card>
     </View>
   );
@@ -2505,6 +2506,7 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
       <CookieNoticeSection site={site} save={save} />
       <GoogleTagsSection site={site} save={save} />
       <MetaPixelSection api={api} site={site} save={save} />
+      <RedditPixelSection site={site} save={save} />
       {section('Site mode', (
         <ChipPicker options={['standard', 'sensitive', 'adult']} value={site.settings.mode} onChange={(v: any) => save({ settings: { mode: v } })} />
       ), role === 'platform' ? 'Only WhatBox can change this. Adult sites need an adult-friendly processor such as CCBill.' : 'Set by WhatBox. Ask your WhatBox contact to change it.')}
@@ -2557,9 +2559,9 @@ const COOKIE_STATUS = {
   auto: 'on for the public pages, without asking (cookie popup off)',
 } as const;
 const COOKIE_CHOICES = [
-  { value: 'ask', label: 'Show the popup', hint: 'Visitors choose first. Google tags and the Meta Pixel load only after Accept.' },
-  { value: 'paused', label: 'Hide it, pause trackers', hint: 'No popup. Google tags and the Meta Pixel stay off until the popup is back. Visitor counts on the dashboard keep working.' },
-  { value: 'auto', label: 'Hide it, load trackers', hint: 'No popup. Google tags and the Meta Pixel load for every visitor without asking. Visitors in the EU/UK must be asked by law, and on health-related sites tracking without consent carries legal risk.' },
+  { value: 'ask', label: 'Show the popup', hint: 'Visitors choose first. Google tags and the Meta and Reddit Pixels load only after Accept.' },
+  { value: 'paused', label: 'Hide it, pause trackers', hint: 'No popup. Google tags and the Meta and Reddit Pixels stay off until the popup is back. Visitor counts on the dashboard keep working.' },
+  { value: 'auto', label: 'Hide it, load trackers', hint: 'No popup. Google tags and the Meta and Reddit Pixels load for every visitor without asking. Visitors in the EU/UK must be asked by law, and on health-related sites tracking without consent carries legal risk.' },
 ] as const;
 
 function CookieNoticeSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
@@ -2568,7 +2570,7 @@ function CookieNoticeSection({ site, save }: { site: Site; save: (p: Parameters<
   return (
     <Card style={{ gap: 10 }}>
       <H size={18} level={2}>Cookie popup</H>
-      <Txt sub size={14}>The popup asks visitors to accept Google and Meta cookies on the public pages. It only appears when Google tags or the Meta Pixel are on. You can hide it for a while and bring it back here any time.</Txt>
+      <Txt sub size={14}>The popup asks visitors to accept Google, Meta and Reddit cookies on the public pages. It only appears when Google tags or a Pixel are on. You can hide it for a while and bring it back here any time.</Txt>
       <ChipPicker options={COOKIE_CHOICES.map((c) => c.label)} value={pick.label} onChange={(v: string) => save({ settings: { cookieNotice: COOKIE_CHOICES.find((c) => c.label === v)!.value } })} />
       <Txt sub size={12}>{pick.hint}</Txt>
     </Card>
@@ -2629,6 +2631,34 @@ function MetaPixelSection({ api, site, save }: { api: AdminApi; site: Site; save
       <Toggle label="Load the Meta Pixel on the public pages" hint={form.enabled ? 'On. Visitors see a cookie choice first.' : 'Off. Nothing from Meta loads.'} value={form.enabled} onChange={(v) => setForm({ ...form, enabled: v })} />
       <SaveBar dirty={dirty} values={form} onSave={() => save({ settings: { metaPixel: form } })} />
       {m?.enabled && m.pixelId ? <MetaServerSignups api={api} site={site} save={save} /> : null}
+    </Card>
+  );
+}
+
+function RedditPixelSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
+  const r = site.settings.redditPixel;
+  const [form, setForm] = useState({ enabled: !!r?.enabled, pixelId: r?.pixelId ?? '' });
+  const mode = site.settings.mode;
+  const restricted = mode !== 'standard' || !!site.settings.niche;
+  const dirty = form.enabled !== !!r?.enabled || form.pixelId !== (r?.pixelId ?? '');
+  return (
+    <Card style={{ gap: 10 }}>
+      <H size={18} level={2}>Reddit Pixel</H>
+      <Txt sub size={14}>Optional. Lets Reddit ads count visits, Join clicks and finished sign-ups from this site. It loads on the public pages and the Join page, after the cookie choice, and never once someone is signed in (except one "SignUp" when they finish signing up) or in the apps. It sends page visits, a "Lead" on Join and one "SignUp", with no email, phone or other details. In Reddit Events Manager, leave automatic advanced matching off.</Txt>
+      {restricted ? (
+        <Notice tone="warn" title={mode === 'adult' ? 'Adult site' : 'Think twice on this site'}>
+          <Txt size={14} color="#4A3410">
+            {mode === 'adult'
+              ? 'Reddit restricts adult advertising, and ads for this site may be limited or refused.'
+              : `With the Pixel on, Reddit learns that a visitor opened ${site.name}, which can say something about their health${mode === 'sensitive' ? '' : ' or body'}. Reddit's ad rules do not allow targeting or ads that imply someone has a condition. WhatBox sends only page visits, Join clicks and sign-ups here, never personal details.`}
+          </Txt>
+        </Notice>
+      ) : null}
+      <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
+        <View style={{ flex: 1, minWidth: 220 }}><Field label="Reddit Pixel ID" value={form.pixelId} onChangeText={(v) => setForm({ ...form, pixelId: v.trim() })} placeholder="a2_abc123xyz" autoCapitalize="none" hint="Reddit Ads → Events Manager → your Pixel" /></View>
+      </View>
+      <Toggle label="Load the Reddit Pixel" hint={form.enabled ? 'On. Visitors see a cookie choice first.' : 'Off. Nothing from Reddit loads.'} value={form.enabled} onChange={(v) => setForm({ ...form, enabled: v })} />
+      <SaveBar dirty={dirty} values={form} onSave={() => save({ settings: { redditPixel: form } })} />
     </Card>
   );
 }

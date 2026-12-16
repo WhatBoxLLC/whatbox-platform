@@ -118,6 +118,8 @@ export interface SiteSettings {
   googleTags?: GoogleTags;
   /** Optional Meta (Facebook) Pixel. Off unless the owner turns it on. */
   metaPixel?: MetaPixel;
+  /** Optional Reddit Pixel. Off unless the owner turns it on. */
+  redditPixel?: RedditPixel;
   /** Cookie popup on the public pages (only shown when Google tags or the Meta Pixel are on).
    *  ask (unset): visitors choose first. paused: no popup, and Google tags + the Pixel stay off.
    *  auto: no popup, and they load for every visitor without asking. */
@@ -183,6 +185,16 @@ export interface MetaPixel {
    *  whatever the cookie choice, with no email, phone, IP, browser details or member id. The member app then
    *  loads no Pixel at all. The access token lives in Key Vault (META_CAPI_JSON), never in these settings. */
   serverSignups?: boolean;
+}
+
+/**
+ * Reddit Pixel for one site. Same rules as the Meta Pixel: public pages only (never the member app or the
+ * native apps), after the cookie choice. It sends a PageVisit, plus a Lead when a visitor clicks Join.
+ * Never advanced matching: no email, phone, external id or device id goes to Reddit.
+ */
+export interface RedditPixel {
+  enabled: boolean;
+  pixelId?: string; // e.g. a2_abc123xyz (Reddit Ads → Events Manager)
 }
 
 export type Units = 'imperial' | 'metric';
@@ -1164,6 +1176,8 @@ export interface PublicSite {
   /** Present only when the owner turned the Meta Pixel on. restricted: sensitive/niche/adult site, PageView and Join-click Lead only.
    *  serverSignups: WhatBox's server counts sign-ups with no personal details, so the member app loads no Pixel. */
   metaPixel?: { pixelId: string; restricted: boolean; serverSignups?: boolean };
+  /** Present only when the owner turned the Reddit Pixel on: PageVisit and Join-click Lead, no personal details. */
+  redditPixel?: { pixelId: string };
   /** auto: the cookie popup is off and the tags above load without asking. Unset: visitors choose first. */
   cookieConsent?: 'auto';
   /** Sign-in options besides the emailed code. Passkeys need server support (not in the preview).

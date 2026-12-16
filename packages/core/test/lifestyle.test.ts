@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   createLocalMemberApi, createMemoryPlatform, FRIENDLY_420_KEY, FRIENDLY_420_OPTIONS, KIDS_ANSWERS_MARK, KIDS_KEY, KIDS_OPTIONS, KIDS_PLANS_KEY, KIDS_PLANS_OPTIONS, KIDS_SPLIT_MARK,
-  MemorySiteRepo, normalizeFieldValue, seedSite, seedSites, SMOKING_KEY, upgradeMemberAnswers, upgradeSiteFields, type Site,
+  MemorySiteRepo, normalizeFieldValue, seedSite, seedSites, SMOKING_KEY, upgradeKidsPlansAnswers, upgradeMemberAnswers, upgradeSiteFields, type Site,
 } from '../src/index';
 
 const year = new Date().getUTCFullYear();
@@ -122,7 +122,7 @@ test('Kids is split in two: which kids, and Plans for kids right after it', () =
     assert.ok(plans.order > kids.order && !s.fields.some((x) => x.order > kids.order && x.order < plans.order), `${s.slug}: right after Kids`);
   }
   assert.ok(!KIDS_OPTIONS.some((o) => /want|open/i.test(o)), 'plans live in their own question now');
-  assert.ok(KIDS_PLANS_OPTIONS.includes("Don't want my own, yours are welcome") && KIDS_PLANS_OPTIONS.includes("Don't want kids"));
+  assert.ok(KIDS_PLANS_OPTIONS.includes("Don't want more, but yours are OK") && KIDS_PLANS_OPTIONS.includes("Don't want kids"));
 });
 
 test('a site that already moved its kids answers (Dec 12) gets the split once; blanks stay blank', async () => {
@@ -148,4 +148,24 @@ test('a site that already moved its kids answers (Dec 12) gets the split once; b
   assert.equal((await f(c.id))[KIDS_KEY], undefined, 'blank stays blank after the first pass');
   assert.equal((await f(d.id))[KIDS_PLANS_KEY], 'Not sure yet');
   assert.equal(await upgradeMemberAnswers(site, repo), 0, 'once');
+});
+
+test('Plans for kids: the two older "don\'t want" choices become "Don\'t want more, but yours are OK", once', async () => {
+  const site = structuredClone(seedSites(new Date()).find((x) => x.slug === 'afterh')!);
+  const plans = def(site, KIDS_PLANS_KEY)!;
+  plans.options = ['Want kids', 'Want more kids', 'Open to kids', 'Not sure yet', "Don't want more kids", "Don't want my own, yours are welcome", "Don't want kids", 'Prefer not to say', 'Grandkids only'];
+  const seed = seedSite(site, new Date());
+  const [a, b, c] = seed.members;
+  a.fields = { ...a.fields, [KIDS_PLANS_KEY]: "Don't want my own, yours are welcome" };
+  b.fields = { ...b.fields, [KIDS_PLANS_KEY]: "Don't want more kids" };
+  c.fields = { ...c.fields, [KIDS_PLANS_KEY]: "Don't want kids" };
+  const repo = new MemorySiteRepo({ members: seed.members });
+  assert.ok((await upgradeKidsPlansAnswers(site, repo, 2)) >= 2);
+  assert.deepEqual(def(site, KIDS_PLANS_KEY)!.options, [...KIDS_PLANS_OPTIONS, 'Grandkids only'], 'admin extras kept, old wordings gone');
+  const f = async (id: string) => (await repo.getMember(id))!.fields[KIDS_PLANS_KEY];
+  assert.equal(await f(a.id), "Don't want more, but yours are OK");
+  assert.equal(await f(b.id), "Don't want more, but yours are OK");
+  assert.equal(await f(c.id), "Don't want kids");
+  assert.equal(normalizeFieldValue(def(site, KIDS_PLANS_KEY)!, "Don't want more kids"), "Don't want more, but yours are OK");
+  assert.equal(await upgradeKidsPlansAnswers(site, repo), 0, 'once');
 });

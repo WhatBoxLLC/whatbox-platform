@@ -10,6 +10,9 @@
 //    pages only. It sends PageView and, on a Join click, Lead. Nothing else: no advanced matching (no
 //    emails or names), no custom data. On restricted sites (sensitive, niche, adult) Meta's automatic
 //    events (button clicks, page metadata) are also switched off.
+// 3b. The Reddit Pixel follows the same rules too. It sends PageVisit and, on a Join click, Lead. Never advanced
+//    matching: no email, phone, external id or device id. The Join link carries rd=1 (accepted) or rd=0 (No thanks)
+//    so the member app's Join page can send one PageVisit and, when sign-up finishes, one SignUp.
 // 4. The site owner can switch the cookie popup off (Owner Admin → Site settings → Cookie popup). Paused:
 //    the API sends no tags or Pixel at all, so nothing loads. Auto (consent="auto"): they load without asking.
 // 5. The cookie choice sits in the page flow right under the header (where layout.tsx renders <Measure>), not over the
@@ -26,15 +29,16 @@ import { useEffect, useState } from 'react';
 
 type Tags = { ga4Id?: string; adsId?: string; adsJoinLabel?: string; restricted: boolean };
 type Pixel = { pixelId: string; restricted: boolean };
+type Reddit = { pixelId: string };
 const CONSENT_KEY = 'wb_cookie_choice';
 
 declare global {
-  interface Window { dataLayer?: unknown[]; gtag?: (...args: unknown[]) => void; fbq?: any; _fbq?: any }
+  interface Window { dataLayer?: unknown[]; gtag?: (...args: unknown[]) => void; fbq?: any; _fbq?: any; rdt?: any }
 }
 
 // Stored choice: 'no', or 'yes:google,meta' listing who the visitor accepted. A plain 'yes' is from before
 // the Meta Pixel existed and covers Google only, so adding a Pixel later asks once more. 'no' always sticks.
-type Vendor = 'google' | 'meta';
+type Vendor = 'google' | 'meta' | 'reddit';
 function readChoice(need: Vendor[]): 'yes' | 'no' | null {
   try {
     const v = window.localStorage.getItem(CONSENT_KEY);
@@ -152,9 +156,41 @@ function hookJoinOptOut() {
   document.addEventListener('click', (e) => {
     if (!isJoinClick(e)) return;
     const a = (e.target as Element).closest('a[href]') as HTMLAnchorElement;
-    try { const u = new URL(a.href); u.searchParams.set('fb', '0'); a.href = u.toString(); } catch { /* leave the link */ }
+    try { const u = new URL(a.href); u.searchParams.set('fb', '0'); u.searchParams.set('rd', '0'); a.href = u.toString(); } catch { /* leave the link */ }
   }, { capture: true });
 }
+let redditLoaded = false;
+let redditLastPath = '';
+function loadReddit(px: Reddit) {
+  if (redditLoaded) return;
+  redditLoaded = true;
+  // Reddit's standard loader, written out: queues calls until pixel.js arrives.
+  if (!window.rdt) {
+    const p: any = function (...args: unknown[]) { p.sendEvent ? p.sendEvent.apply(p, args) : p.callQueue.push(args); };
+    p.callQueue = [];
+    window.rdt = p;
+    const s = document.createElement('script');
+    s.async = true;
+    s.src = 'https://www.redditstatic.com/ads/pixel.js?pixel_id=' + encodeURIComponent(px.pixelId);
+    document.head.appendChild(s);
+  }
+  window.rdt('init', px.pixelId); // no advanced matching: never an email, phone or id
+  trackRedditPage();
+  document.addEventListener('click', (e) => {
+    if (!isJoinClick(e)) return;
+    window.rdt?.('track', 'Lead'); // no parameters
+    const a = (e.target as Element).closest('a[href]') as HTMLAnchorElement;
+    try { const u = new URL(a.href); u.searchParams.set('rd', '1'); a.href = u.toString(); } catch { /* leave the link */ }
+  }, { capture: true });
+}
+function trackRedditPage() {
+  if (!redditLoaded || !window.rdt) return;
+  const p = window.location.pathname;
+  if (p === redditLastPath) return;
+  redditLastPath = p;
+  window.rdt('track', 'PageVisit');
+}
+
 function trackMetaPage() {
   if (!metaLoaded || !window.fbq) return;
   const p = window.location.pathname;
@@ -163,7 +199,7 @@ function trackMetaPage() {
   window.fbq('track', 'PageView');
 }
 
-export function Measure({ api, site, tags, pixel, consent }: { api: string; site: string; tags?: Tags; pixel?: Pixel; consent?: 'auto' }) {
+export function Measure({ api, site, tags, pixel, reddit, consent }: { api: string; site: string; tags?: Tags; pixel?: Pixel; reddit?: Reddit; consent?: 'auto' }) {
   const path = usePathname();
   const [ask, setAsk] = useState(false);
 
@@ -176,23 +212,26 @@ export function Measure({ api, site, tags, pixel, consent }: { api: string; site
       else fetch(api + '/v1/hit', { method: 'POST', body, keepalive: true, credentials: 'omit', mode: 'no-cors' }).catch(() => {});
     } catch { /* never break the page */ }
     trackMetaPage(); // later pages viewed without a full reload
+    trackRedditPage();
   }, [api, site, path]);
 
-  const any = !!(tags || pixel);
-  const vendors: Vendor[] = [...(tags ? ['google' as const] : []), ...(pixel ? ['meta' as const] : [])];
-  const load = () => { if (tags) loadGoogle(tags); if (pixel) loadMeta(pixel); };
+  const any = !!(tags || pixel || reddit);
+  const vendors: Vendor[] = [...(tags ? ['google' as const] : []), ...(pixel ? ['meta' as const] : []), ...(reddit ? ['reddit' as const] : [])];
+  const load = () => { if (tags) loadGoogle(tags); if (pixel) loadMeta(pixel); if (reddit) loadReddit(reddit); };
+  const optOut = pixel || reddit;
   useEffect(() => {
     if (!any) return;
     const c = readChoice(vendors);
-    if (c === 'no') { if (pixel) hookJoinOptOut(); return; }
+    if (c === 'no') { if (optOut) hookJoinOptOut(); return; }
     if (consent === 'auto') { load(); return; } // popup off: load without asking (an earlier "No thanks" still sticks)
     if (c === 'yes') load();
     else if (c === null) setAsk(true);
-  }, [tags, pixel, consent]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tags, pixel, reddit, consent]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!any || !ask) return null;
-  const choose = (v: 'yes' | 'no') => { saveChoice(v, vendors); setAsk(false); if (v === 'yes') load(); else if (pixel) hookJoinOptOut(); };
-  const who = tags && pixel ? 'Google and Meta (Facebook)' : pixel ? 'Meta (Facebook)' : 'Google';
+  const choose = (v: 'yes' | 'no') => { saveChoice(v, vendors); setAsk(false); if (v === 'yes') load(); else if (optOut) hookJoinOptOut(); };
+  const names = [tags && 'Google', pixel && 'Meta (Facebook)', reddit && 'Reddit'].filter(Boolean) as string[];
+  const who = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
   return (
     <section className="consent" aria-label="Cookie choice" aria-live="polite">
       <div className="wrap">

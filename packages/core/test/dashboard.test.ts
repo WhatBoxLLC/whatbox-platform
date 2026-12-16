@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   ApiError, cleanHitPath, createLocalAdminApi, createLocalMemberApi, createMemoryPlatform, DEMO_MEMBER_EMAIL, DEMO_OWNER_EMAIL, isBotAgent,
-  referrerHost, reportDay, reportDayStart, validateGoogleTags, validateMetaPixel,
+  referrerHost, reportDay, reportDayStart, validateGoogleTags, validateMetaPixel, validateRedditPixel,
 } from '../src/index';
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
@@ -131,6 +131,25 @@ test('Meta Pixel: validated, off by default, restricted on sensitive and niche s
   assert.equal((await pub('hfriends')).metaPixel!.restricted, true); // niche site (disabilities)
   await owner.updateSite('site_datealittle', { settings: { metaPixel: { enabled: true, pixelId: '323456789012345' } } });
   assert.equal((await pub('datealittle')).metaPixel!.restricted, true); // niche site (dwarfism)
+});
+
+test('Reddit Pixel: validated, off by default, paused with the cookie popup', async () => {
+  assert.throws(() => validateRedditPixel({ pixelId: '123456' }), /a2_/);
+  assert.throws(() => validateRedditPixel({ enabled: true }), /first/);
+  assert.equal(validateRedditPixel({ pixelId: ' A2_K75lxze0ek8a ' }).pixelId, 'a2_k75lxze0ek8a');
+  const mp = await createMemoryPlatform();
+  const owner = await adminFor(mp, DEMO_OWNER_EMAIL);
+  const pub = (slug: string) => createLocalMemberApi(mp.platform, slug, 'web').site();
+  assert.equal((await pub('afterh')).redditPixel, undefined);
+  await owner.updateSite('site_afterh', { settings: { redditPixel: { enabled: false, pixelId: 'a2_k75lxze0ek8a' } } });
+  assert.equal((await pub('afterh')).redditPixel, undefined);
+  await owner.updateSite('site_afterh', { settings: { redditPixel: { enabled: true, pixelId: 'a2_k75lxze0ek8a' } } });
+  assert.deepEqual((await pub('afterh')).redditPixel, { pixelId: 'a2_k75lxze0ek8a' });
+  // Leaves Meta and Google alone, and other sites stay off
+  assert.equal((await pub('afterh')).metaPixel, undefined);
+  assert.equal((await pub('hfriends')).redditPixel, undefined);
+  await owner.updateSite('site_afterh', { settings: { cookieNotice: 'paused' } });
+  assert.equal((await pub('afterh')).redditPixel, undefined);
 });
 
 test('Cookie popup switch: ask by default, paused hides trackers, auto loads them without asking', async () => {

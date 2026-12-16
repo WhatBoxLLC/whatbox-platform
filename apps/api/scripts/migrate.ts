@@ -46,6 +46,9 @@ import { createPhotoStore } from '../src/photos';
     // Meta Pixel IDs (Jeff, Dec 12 2026): one per launch site. Filled in once; admins' later changes stick.
     const pixel = ({ afterh: '1593550475271744', hfriends: '1174423988317467', datealittle: '2304545426783383' } as Record<string, string>)[doc.slug];
     if (pixel && !doc.settings.metaPixel) { doc.settings.metaPixel = { enabled: true, pixelId: pixel }; console.log(`${doc.slug}: Meta Pixel on`); }
+    // Reddit Pixel (Jeff, Dec 16 2026): AfterH. Filled in once; admins' later changes stick.
+    const reddit = ({ afterh: 'a2_k75lxze0ek8a' } as Record<string, string>)[doc.slug];
+    if (reddit && !doc.settings.redditPixel) { doc.settings.redditPixel = { enabled: true, pixelId: reddit }; console.log(`${doc.slug}: Reddit Pixel on`); }
     // Cookie popup back (Jeff, Dec 14 2026): on Dec 13 a migration hid it on WhatBox's sites ("load without asking").
     // Those sites ask again, unless an admin has picked a setting in Owner Admin since (cookieNoticeSetAt).
     if (doc.licensing?.owned && doc.settings.cookieNotice === 'auto' && !doc.settings.cookieNoticeSetAt) {

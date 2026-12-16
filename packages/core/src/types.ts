@@ -409,6 +409,9 @@ export interface Member {
   hiddenPrefs?: HiddenPrefs;
   /** Opt in to list the site events they're going to (or went to) on their profile. Off by default. */
   showEvents?: boolean;
+  /** Opt in to show their Income range on their profile (Jeff, Dec 16 2026). Off by default: it's private, but it
+   *  still counts when others filter Browse by income. */
+  showIncome?: boolean;
   /** Times a group chat post of theirs was hidden for breaking the rules (the last 30 days count). */
   groupChatStrikes?: string[];
   /** Group chat is paused for this member until then. */

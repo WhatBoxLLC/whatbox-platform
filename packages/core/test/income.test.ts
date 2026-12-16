@@ -34,7 +34,7 @@ test('older sites get it once; an admin who deletes it keeps it deleted', () => 
   }
 });
 
-test('a free member filters Browse by income; skipping it is fine', async () => {
+test('a free member filters Browse by income, hidden incomes included; shown on the profile only if the member chooses', async () => {
   const year = new Date().getUTCFullYear();
   const mp = await createMemoryPlatform();
   const join = async (email: string, gender: 'woman' | 'man', fields: Record<string, string>) => {
@@ -48,7 +48,7 @@ test('a free member filters Browse by income; skipping it is fine', async () => 
     return m;
   };
   const beckah = await join('beckah@example.com', 'woman', {});
-  await join('hundred@example.com', 'man', { [INCOME_KEY]: '$100,000 to $150,000' });
+  const hundred = await join('hundred@example.com', 'man', { [INCOME_KEY]: '$100,000 to $150,000' });
   await join('forty@example.com', 'man', { [INCOME_KEY]: '$25,000 to $50,000' });
   await join('quiet@example.com', 'man', { [INCOME_KEY]: 'Prefer not to say' });
   await join('skipped@example.com', 'man', {});
@@ -58,5 +58,12 @@ test('a free member filters Browse by income; skipping it is fine', async () => 
   assert.deepEqual(await names({ [INCOME_KEY]: ['$75,000 to $100,000', '$100,000 to $150,000', '$150,000 to $250,000', '$250,000 or more'] }), ['hundred']);
   assert.deepEqual(await names({}), ['forty', 'hundred', 'quiet', 'skipped']);
   const id = (await beckah.search({ fields: {}, everyone: true, pageSize: 48, withinMiles: null })).people.find((p) => p.displayName === 'hundred')!.id;
+  const shown = () => beckah.profile(id).then((p) => p.details.some((d) => d.key === INCOME_KEY));
+  assert.equal(await shown(), false, 'private by default');
+  assert.ok(!(await beckah.discover()).some((c) => c.id === id && c.facts.includes('$100,000 to $150,000')), 'not on Discover cards either');
+  await hundred.updateMe({ showIncome: true });
   assert.ok((await beckah.profile(id)).details.some((d) => d.label === 'Income (US$ a year)' && d.value === '$100,000 to $150,000'));
+  await hundred.updateMe({ showIncome: false });
+  assert.equal(await shown(), false);
+  assert.ok(!(await hundred.previewProfile()).details.some((d) => d.key === INCOME_KEY), 'their own preview matches what others see');
 });

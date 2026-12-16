@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { DevKeyProvider, MemorySiteRepo, SiteCrypto, seedSites } from '@whatbox/core';
 import type { Bundle, SrcMember } from '../src/import/bundle';
 import {
-  bits, cleanText, countryCode, joinAbout, legacyAccessibility, legacyBodyType, legacyGoal, legacyHeight, legacyKids, legacyStatus, legacyStature,
+  bits, cleanText, countryCode, joinAbout, legacyAccessibility, legacyBodyType, legacyGoal, legacyHeight, legacyKids, legacyKidsPlans, legacyEducation, legacyEducationWanted, legacyStatus, legacyStature,
   looksGenerated, seekingFor, skadateGenders, skadateGoal, skadateHeight, skadateInterests, skadateStatus,
 } from '../src/import/map';
 import { choosePhotos, fillAnswers, keepFields, loadBundles, mergeMembers } from '../src/import/load';
@@ -27,12 +27,28 @@ test('profile answers', () => {
   assert.equal(legacyHeight(`5' 6" - 168cm`), 168);
   assert.equal(legacyHeight(`3' 0" - 91 cm`), 91); // DateALittle writes a space
   assert.equal(skadateHeight(31), 168); // 5'6"
-  assert.equal(legacyKids('No', 'Not Sure'), 'None, open to it');
-  assert.equal(legacyKids('Yes - but not at home', 'Yes'), 'Have kids, want more');
-  assert.equal(legacyKids('Yes - at home part-time:Yes - but not at home', 'No'), 'Have kids part-time');
-  assert.equal(legacyKids('Yes - at home full-time:Yes - at home part-time', 'No'), 'Have kids full-time');
-  assert.equal(legacyKids('Yes - but not at home', 'No'), 'Adult children');
-  assert.equal(legacyKids('No', 'No'), 'None');
+  assert.equal(legacyKids('No'), 'No kids');
+  assert.equal(legacyKids(''), undefined);
+  assert.equal(legacyKids('Yes - at home part-time:Yes - but not at home'), 'Have kids part-time');
+  assert.equal(legacyKids('Yes - at home full-time:Yes - at home part-time'), 'Have kids full-time');
+  assert.equal(legacyKids('Yes - but not at home', 58), 'Adult children');
+  assert.equal(legacyKids('Yes - but not at home', 33), 'Have kids, not living with me');
+  assert.equal(legacyKids('No:Yes - but not at home', 33), 'Have kids, not living with me');
+  // Plans for kids (Dec 15 2026)
+  assert.equal(legacyKidsPlans('No', 'Not Sure'), 'Not sure yet');
+  assert.equal(legacyKidsPlans('No', 'Yes'), 'Want kids');
+  assert.equal(legacyKidsPlans('Yes - but not at home', 'Yes'), 'Want more kids');
+  assert.equal(legacyKidsPlans('Yes - at home full-time', 'No'), "Don't want more kids");
+  assert.equal(legacyKidsPlans('No', 'No', 'No'), "Don't want kids");
+  assert.equal(legacyKidsPlans('No', 'No', 'No:Yes - at home full-time'), "Don't want my own, yours are welcome");
+  assert.equal(legacyKidsPlans('No', undefined), undefined);
+  // Education (Dec 15 2026)
+  assert.equal(legacyEducation('PH.D/Post Doctoral'), 'Doctorate');
+  assert.equal(legacyEducation("Associate's Degree"), "Associate's degree");
+  assert.equal(legacyEducation('Some College:High School'), undefined); // the partner question, not their own
+  assert.deepEqual(legacyEducationWanted("Bachelor's Degree:Graduate Degree"), ["Bachelor's degree", 'Graduate degree']);
+  assert.deepEqual(legacyEducationWanted("High School:Some College:Associate's Degree:Bachelor's Degree:Graduate Degree:PH.D/Post Doctoral"), ["Doesn't matter"]);
+  assert.equal(legacyEducationWanted(''), undefined);
   assert.deepEqual(skadateInterests(1 | 2048 | 1048576), ['Reading', 'Travel']);
   assert.deepEqual(legacyAccessibility('Paraplegic:Hearing Impaired', 'Multiple Sclerosis'), ['Wheelchair user', 'Deaf or hard of hearing', 'Chronic illness']);
   assert.deepEqual(legacyAccessibility('No Disability', 'None'), ['No disability']);
@@ -186,4 +202,22 @@ test('fill-answers only fills an empty body type and changes nothing else', asyn
   assert.equal(a.about, '', 'nothing else is touched');
   assert.equal((await find('b@example.com')).fields.body_type, 'Athletic', 'a member\'s own answer here wins');
   assert.equal((await fillAnswers([again], { site, repo: repo as any, crypto, dryRun: false })).members.filled, undefined, 'safe to repeat');
+});
+
+test('fill-answers brings back Plans for kids and both Education questions, keeping answers given here', async () => {
+  const site = seedSites(new Date()).find((s) => s.slug === 'datealittle')!;
+  const repo = new MemorySiteRepo();
+  const crypto = new SiteCrypto(new DevKeyProvider('test-only'), site.id);
+  const geo = { countries: async () => [], postal: async () => ({ id: 'z', name: 'Denver', region: 'CO', country: 'US', lat: 39.7, lng: -105, postal: '80202' }), search: async () => [], place: async () => null, nearest: async () => null };
+  await loadBundles([bundle('aspnetdating', [src({ key: 'legacy:a' }), src({ key: 'legacy:b', email: 'b@example.com' })], 'datealittle')], { site, repo: repo as any, crypto, geo, now: new Date('2026-11-28T00:00:00Z'), dryRun: false });
+  const find = async (e: string) => (await repo.findMemberByHash('email', await crypto.lookupHash(e)))!;
+  const b = await find('b@example.com');
+  await repo.saveMember({ ...b, fields: { ...b.fields, education: 'Trade or technical school' } });
+  const old = { kids_plans: "Don't want my own, yours are welcome", education: "Bachelor's degree", education_wanted: ["Bachelor's degree", 'Graduate degree'] };
+  const r = await fillAnswers([bundle('aspnetdating', [src({ key: 'legacy:a', fields: old }), src({ key: 'legacy:b', email: 'b@example.com', fields: old })], 'datealittle')], { site, repo: repo as any, crypto, dryRun: false });
+  assert.equal(r.members.filled, 2);
+  const a = await find('a@example.com');
+  assert.equal(a.fields.kids_plans, "Don't want my own, yours are welcome");
+  assert.deepEqual(a.fields.education_wanted, ["Bachelor's degree", 'Graduate degree']);
+  assert.equal((await find('b@example.com')).fields.education, 'Trade or technical school', 'their own answer here wins');
 });

@@ -14,7 +14,8 @@
 //   risk-check  one-time clean-up: queues members whose old-site sign-in countries don't fit the
 //     country on their profile ("Sign-in location" in Moderation). Changes nothing else.
 //     npm run import -w @whatbox/api -- risk-check --site afterh --bundle <dir> [--bundle <dir>] [--dry-run]
-//   fill-answers  one-time back-fill (Dec 15 2026): gives old-site members the Body type answer the first import
+//   fill-answers  one-time back-fill (Dec 15 2026): gives old-site members the Body type, Plans for kids, Education
+//     and "Education I'd like in a partner" answers the first import
 //     left behind. Only fills empty answers, changes nothing else, and members who signed in since are included.
 //     npm run import -w @whatbox/api -- fill-answers --site hfriends --bundle <dir> [--dry-run]
 //   apply-rules  one-time clean-up with today's rules (Dec 2026): suspends active members who signed in

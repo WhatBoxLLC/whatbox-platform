@@ -375,8 +375,9 @@ export async function riskCheckImported(bundles: Bundle[], d: Pick<LoadDeps, 'si
   return report;
 }
 
-/** Answers `fill-answers` brings back from the old sites. Only ones the first import left behind. */
-export const FILL_KEYS = ['body_type'];
+/** Answers `fill-answers` brings back from the old sites. Only ones the first import left behind (Body type; Dec 15
+ *  2026: Plans for kids, Education and Education I'd like in a partner). */
+export const FILL_KEYS = ['body_type', 'kids_plans', 'education', 'education_wanted'];
 
 export interface FillReport { site: string; dryRun: boolean; members: Record<string, number>; answers: Record<string, number> }
 

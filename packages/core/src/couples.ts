@@ -45,7 +45,7 @@ export function fieldValues(def: ProfileFieldDef, m: Pick<Member, 'kind' | 'part
 // ---------- Couples on mainstream sites ----------
 
 /** Sites that turned couple profiles on later (Jeff, Dec 12 2026: AfterH), and the questions each partner answers. */
-export const LATER_COUPLE_SITES: Record<string, string[]> = { afterh: ['hsv_status', 'height', 'body_type', 'smoking', 'friendly_420'] };
+export const LATER_COUPLE_SITES: Record<string, string[]> = { afterh: ['hsv_status', 'height', 'body_type', 'education', 'smoking', 'friendly_420'] };
 const COUPLES_MARK = 'couples-v1';
 
 /**

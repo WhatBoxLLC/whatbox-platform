@@ -1,4 +1,4 @@
-import { agesLabel, COUPLE_MIXES, coupleLabel, GENDERS, tierFor, type MemberCard, type SearchFilters, type SearchResult } from '@whatbox/core';
+import { agesLabel, COUPLE_MIXES, coupleLabel, EDUCATION_KEY, GENDERS, startingEducationFilter, tierFor, type MemberCard, type SearchFilters, type SearchResult } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
@@ -47,8 +47,10 @@ function BrowseInner() {
   const { height } = useWindowDimensions();
   const units = me!.member.unitsResolved;
   const defaults = useCallback((): SearchFilters => ({
-    seeking: me!.member.seeking, ageMin: me!.member.ageMin, ageMax: me!.member.ageMax, withinMiles: me!.member.maxMiles === undefined ? 50 : me!.member.maxMiles, withPhoto: true, onlineNow: false, everyone: !!me!.member.showEveryone, sort: 'recent', page: 1, pageSize: 12, fields: {},
-  }), [me]);
+    seeking: me!.member.seeking, ageMin: me!.member.ageMin, ageMax: me!.member.ageMax, withinMiles: me!.member.maxMiles === undefined ? 50 : me!.member.maxMiles, withPhoto: true, onlineNow: false, everyone: !!me!.member.showEveryone, sort: 'recent', page: 1, pageSize: 12,
+    // Starts from the education they said they'd like in a partner (Dec 15 2026), like age and distance.
+    fields: ((): Record<string, string[]> => { const edu = startingEducationFilter(site, me!.member.fields); return edu.length ? { [EDUCATION_KEY]: edu } : {}; })(),
+  }), [me, site]);
   const key = keptKey(site.id, me!.member.id);
   const [filters, setFilters] = useState<SearchFilters>(() => keptFilters(key) ?? defaults());
   const [draft, setDraft] = useState(filters);

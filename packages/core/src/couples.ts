@@ -35,6 +35,16 @@ export function seeks(want: { seeking?: Gender[]; seekingCouples?: CoupleMix[] }
   return mix ? (want.seekingCouples ?? []).includes(mix) : (want.seeking ?? []).includes(m.gender);
 }
 
+/** Two-way match (Cyn's feedback, Dec 16 2026): the other person also wants to meet someone like the viewer.
+ *  Someone with no "who you want to meet" saved at all counts as open to anyone, so they don't vanish. */
+export function seeksBack(
+  them: { seeking?: Gender[]; seekingCouples?: CoupleMix[] },
+  viewer: Pick<Member, 'kind' | 'partner' | 'gender'>,
+): boolean {
+  if (!them.seeking?.length && !them.seekingCouples?.length) return true;
+  return seeks(them, viewer);
+}
+
 /** A field value on a profile: for couples, a per-person field matches if either partner's answer does. */
 export function fieldValues(def: ProfileFieldDef, m: Pick<Member, 'kind' | 'partner' | 'fields'>): (string | string[] | number | boolean)[] {
   const out = [m.fields[def.key]];

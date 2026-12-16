@@ -4,7 +4,7 @@
 // pages, guides) that a site doesn't have yet. It never overwrites a page an admin edited or brings back one an
 // admin deleted. The only member change is a one-time pass per site that moves kids answers to the Dec 2026 list
 // ("Have kids" becomes "Have kids full-time", unanswered becomes "None").
-import { accountOfSite, addPolicyNotices, upgradeMemberAnswers, DEFAULT_REACH_STYLE, addStarterPages, seedSites, WHATBOX_ACCOUNT_ID, WHATBOX_MAILING_ADDRESS, type AdminUser, upgradeSiteFields, upgradeSiteTheme, type Site } from '@whatbox/core';
+import { accountOfSite, addPolicyNotices, upgradeMemberAnswers, upgradeKidsPlansAnswers, DEFAULT_REACH_STYLE, addStarterPages, seedSites, WHATBOX_ACCOUNT_ID, WHATBOX_MAILING_ADDRESS, type AdminUser, upgradeSiteFields, upgradeSiteTheme, type Site } from '@whatbox/core';
 import { Client } from 'pg';
 import { config, dbUrl } from '../src/config';
 import { closePools, pool } from '../src/db-pool';
@@ -34,6 +34,9 @@ import { createPhotoStore } from '../src/photos';
     // Kids answers (Dec 2026): once per site, after the new kids list is in place.
     const kids = await upgradeMemberAnswers(doc, new PgSiteRepo(pool(siteDbName(doc.slug))));
     if (kids) console.log(`${doc.slug}: moved ${kids} kids answers to the new list`);
+    // Plans for kids wording (Dec 16 2026): two "don't want" choices became one, once per site.
+    const plans = await upgradeKidsPlansAnswers(doc, new PgSiteRepo(pool(siteDbName(doc.slug))));
+    if (plans) console.log(`${doc.slug}: moved ${plans} Plans for kids answers to "Don't want more, but yours are OK"`);
     // Owner accounts: WhatBox's own (free) sites go into the built-in WhatBox account.
     if (!doc.accountId && accountOfSite(doc) === WHATBOX_ACCOUNT_ID) { doc.accountId = WHATBOX_ACCOUNT_ID; console.log(`${doc.slug}: put in the WhatBox owner account`); }
     // WhatBox's own sites print WhatBox LLC's address in announcement emails unless an admin set another.

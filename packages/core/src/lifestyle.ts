@@ -3,7 +3,9 @@
 // Kids: a fuller list so people at different life stages match better (part-time vs full-time parents, adult
 // children). The old answers "Have kids" and blank answers are moved over once per site (see upgradeMemberAnswers).
 // Dec 15 2026 (Jeff): split in two. "Kids" says which kids a member has; "Plans for kids" says what they want, including
-// "Don't want my own, yours are welcome". The combined answers ("None, open to it", "Have kids, want more") are split.
+// "Don't want more, but yours are OK". The combined answers ("None, open to it", "Have kids, want more") are split.
+// Dec 16 2026 (Jeff): "Don't want my own, yours are welcome" read like not liking your own kids, so it and "Don't want
+// more kids" became one choice, "Don't want more, but yours are OK" (answers moved once per site, upgradeKidsPlansAnswers).
 // Smoking: adds Vaping. 420 Friendly: a new optional question, a Browse filter, shown on profiles.
 import type { Member, ProfileFieldDef, Site } from './types';
 import type { SiteRepo } from './repo';
@@ -18,8 +20,15 @@ export const OLD_KIDS: Record<string, string> = {
 };
 export const KIDS_PLANS_KEY = 'kids_plans';
 export const KIDS_PLANS_OPTIONS = [
-  'Want kids', 'Want more kids', 'Open to kids', 'Not sure yet', "Don't want more kids", "Don't want my own, yours are welcome", "Don't want kids", 'Prefer not to say',
+  'Want kids', 'Want more kids', 'Open to kids', 'Not sure yet', "Don't want more, but yours are OK", "Don't want kids", 'Prefer not to say',
 ];
+/** Earlier Plans for kids wordings (Dec 15 2026) and the choice each one became. */
+export const OLD_KIDS_PLANS_WORDING: Record<string, string> = {
+  "Don't want my own, yours are welcome": "Don't want more, but yours are OK",
+  "Don't want more kids": "Don't want more, but yours are OK",
+};
+/** A stored Plans for kids answer in today's wording. */
+export const currentKidsPlans = (v: unknown): unknown => (typeof v === 'string' && OLD_KIDS_PLANS_WORDING[v]) || v;
 /** The plans an older combined kids answer said. */
 export const OLD_KIDS_PLANS: Record<string, string> = { 'None, open to it': 'Open to kids', 'Have kids, want more': 'Want more kids' };
 /** Older sites' answers that are still choices, so an admin's list keeps them where they were. */
@@ -132,5 +141,39 @@ export async function upgradeMemberAnswers(site: Site, repo: SiteRepo, batch = 5
     }
   }
   site.upgrades = [...(site.upgrades ?? []).filter((u) => u !== KIDS_ANSWERS_MARK && u !== KIDS_SPLIT_MARK), KIDS_ANSWERS_MARK, KIDS_SPLIT_MARK];
+  return changed;
+}
+
+const PLANS_WORDING_MARK = 'kids-plans-v2';
+
+/**
+ * Once per site (Dec 16 2026): Plans for kids gets the merged "Don't want more, but yours are OK" choice in place of the
+ * two older ones, and every member's answer moves with it. Choices an admin added are kept. Runs before the site is
+ * marked, so a run that stops part way is simply run again.
+ */
+export async function upgradeKidsPlansAnswers(site: Site, repo: SiteRepo, batch = 500): Promise<number> {
+  if (site.upgrades?.includes(PLANS_WORDING_MARK)) return 0;
+  const def = site.fields.find((f) => f.key === KIDS_PLANS_KEY);
+  let changed = 0;
+  if (def?.type === 'select') {
+    def.options = merged(KIDS_PLANS_OPTIONS, def.options, Object.keys(OLD_KIDS_PLANS_WORDING));
+    for (let pass = 0; pass < 5; pass++) {
+      let now = 0;
+      for (let offset = 0; ; offset += batch) {
+        const { rows } = await repo.listAllMembers(batch, offset);
+        for (const m of rows) {
+          const cur = m.fields[KIDS_PLANS_KEY];
+          const next = currentKidsPlans(cur);
+          if (next === cur) continue;
+          m.fields = { ...m.fields, [KIDS_PLANS_KEY]: next as string };
+          await repo.saveMember(m); now++;
+        }
+        if (rows.length < batch) break;
+      }
+      changed += now;
+      if (!now) break;
+    }
+  }
+  site.upgrades = [...(site.upgrades ?? []), PLANS_WORDING_MARK];
   return changed;
 }

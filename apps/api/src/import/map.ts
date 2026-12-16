@@ -51,13 +51,13 @@ export function legacyKids(have: string | undefined, age?: number): string | und
   if (/part-time/i.test(have)) return 'Have kids part-time';
   return age !== undefined && age >= 45 ? 'Adult children' : 'Have kids, not living with me';
 }
-/** "Plans for kids" from Want Kids. Someone who doesn't want kids but would date a parent: "yours are welcome". */
+/** "Plans for kids" from Want Kids. A parent who wants no more, or someone who'd date a parent: "yours are OK". */
 export function legacyKidsPlans(have: string | undefined, want: string | undefined, partnerKids?: string): string | undefined {
   const parent = /^yes|:yes/i.test(have ?? '');
   const w = (want ?? '').trim().toLowerCase();
   if (w === 'yes') return parent ? 'Want more kids' : 'Want kids';
   if (w === 'not sure') return 'Not sure yet';
-  if (w === 'no') return parent ? "Don't want more kids" : /yes/i.test(partnerKids ?? '') ? "Don't want my own, yours are welcome" : "Don't want kids";
+  if (w === 'no') return parent || /yes/i.test(partnerKids ?? '') ? "Don't want more, but yours are OK" : "Don't want kids";
   return undefined;
 }
 

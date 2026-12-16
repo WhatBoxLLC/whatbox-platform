@@ -63,7 +63,7 @@ test('Browse filters on Education and Plans for kids; the partner wish shows on 
     return m;
   };
   const me = await join('me@example.com', {});
-  const grad = await join('grad@example.com', { [EDUCATION_KEY]: 'Graduate degree', [KIDS_PLANS_KEY]: "Don't want my own, yours are welcome", [EDUCATION_WANTED_KEY]: ["Bachelor's degree", 'Graduate degree'] });
+  const grad = await join('grad@example.com', { [EDUCATION_KEY]: 'Graduate degree', [KIDS_PLANS_KEY]: "Don't want more, but yours are OK", [EDUCATION_WANTED_KEY]: ["Bachelor's degree", 'Graduate degree'] });
   await join('trade@example.com', { [EDUCATION_KEY]: 'Trade or technical school', [KIDS_PLANS_KEY]: 'Want kids' });
   const mine = new Set(['grad', 'trade']);
   const names = async (fields: Record<string, string[]>) =>

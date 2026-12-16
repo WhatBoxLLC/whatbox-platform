@@ -13,7 +13,7 @@ import { type AiLesson, aiExamples, findLessons, findPattern, hitSignal, issueLa
   type LessonPattern, type LessonWhere, patternProblem, type SharedPattern } from './teach';
 import { autoSuspendKey, autoSuspendReasons, disabilityPick, excerpt, GENDER_LABEL, inactiveKeep, lpMention, shownInches, TALL_MIN_INCHES, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { DATING_HIDDEN_CONTACT, DATING_HIDDEN_MESSAGE, GROUPS_HIDDEN_MESSAGE, hiddenFromDating, hiddenFromGroups, hideOptionsOn } from './visibility';
-import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks } from './couples';
+import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks, seeksBack } from './couples';
 import { normalizeFieldValue } from './seed';
 import { profileCompletion, requiredGaps } from './completion';
 import { reachSettings, reachStats, reachStyleOf, reachStyleView, REACH_WINDOW_DAYS, validateReachSettings, type ReachStats } from './reach-style';
@@ -1620,6 +1620,7 @@ export class Platform {
       onlyComplete: true,
     });
     if (couples) rows = rows.filter((m) => seeks(want, m) && fitsAges(m, year, ageMin, ageMax));
+    rows = rows.filter((m) => seeksBack(m, ctx.me)); // only people who'd want to meet someone like me too
     if (within && bbox) rows = rows.filter((m) => milesBetween(ctx.me, m) <= within);
     if (!(f.everyone ?? ctx.me.showEveryone)) rows = rows.filter((m) => !outsideNiche(ctx.site, m));
     rows = rows.filter((m) => !m.nicheReview?.hold?.length); // waiting for a gawker/fetish review
@@ -2699,7 +2700,8 @@ export class Platform {
       const dLat = within / 69, dLng = within / (69 * Math.max(0.2, Math.cos((ctx.me.lat * Math.PI) / 180)));
       return { minLat: ctx.me.lat - dLat, maxLat: ctx.me.lat + dLat, minLng: ctx.me.lng - dLng, maxLng: ctx.me.lng + dLng };
     };
-    const inNiche = (m: Member) => (!!ctx.me.showEveryone || !outsideNiche(ctx.site, m)) && !m.nicheReview?.hold?.length && !hiddenFromDating(ctx.site, m);
+    // seeksBack: never show someone who isn't looking for the viewer's gender (or couple mix), even when stretching.
+    const inNiche = (m: Member) => (!!ctx.me.showEveryone || !outsideNiche(ctx.site, m)) && !m.nicheReview?.hold?.length && !hiddenFromDating(ctx.site, m) && seeksBack(m, ctx.me);
     const couples = couplesOn(ctx.site);
     const inPrefs = (m: Member) => seeks(ctx.me, m) && fitsAges(m, year, ctx.me.ageMin, ctx.me.ageMax) && (!miles || !hasLoc || milesBetween(ctx.me, m) <= miles);
     let rows = (await ctx.repo.queryMembers({

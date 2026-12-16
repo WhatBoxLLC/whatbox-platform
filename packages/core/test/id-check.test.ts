@@ -55,6 +55,7 @@ test('ID check: off by default; on, only Paid and VIP can start, once', async ()
 
   // Shown on the card and the profile; Browse can filter
   const bob = await member('bob.idv@example.com', 'Bob');
+  await member('cara.idv@example.com', 'Cara'); // not verified; open to women, so she shows in a woman's Browse
   const p = await bob.api.profile(ann.id);
   assert.equal(p.idVerified, true);
   const all = await bob.api.search({ withinMiles: null, ageMin: 18, ageMax: 99, seeking: ['woman'] });

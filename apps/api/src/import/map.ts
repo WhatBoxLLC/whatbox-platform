@@ -41,14 +41,40 @@ const SKA_GOAL: Record<number, string> = { 1: 'Dating', 4: 'Dating', 8: 'Friends
 export const skadateGoal = (mask: number | undefined) => pickGoals(bits(mask).map((b) => SKA_GOAL[b]).filter(Boolean));
 
 // ---------- Kids ----------
-export function legacyKids(have: string | undefined, want: string | undefined): string | undefined {
+// The old sites asked "Have Kids" (pick several: No / Yes - at home full-time / part-time / but not at home) and
+// "Want Kids" (Yes / No / Not Sure), and in "About My Match" which kids they'd accept in a partner.
+/** "Yes - but not at home" from someone 45 or older is almost always grown children. */
+export function legacyKids(have: string | undefined, age?: number): string | undefined {
   if (!have) return undefined;
-  const hasKids = /^yes/i.test(have);
-  const wants = /^(yes|not sure)/i.test(want ?? '');
-  if (hasKids && /^yes/i.test(want ?? '')) return 'Have kids, want more';
-  // The old sites let members pick several: "at home full-time", "at home part-time", "but not at home".
-  if (hasKids) return /full-time/i.test(have) ? 'Have kids full-time' : /part-time/i.test(have) ? 'Have kids part-time' : /not at home/i.test(have) ? 'Adult children' : 'Have kids full-time';
-  return wants ? 'None, open to it' : 'None';
+  if (!/^yes|:yes/i.test(have)) return 'No kids';
+  if (/full-time/i.test(have)) return 'Have kids full-time';
+  if (/part-time/i.test(have)) return 'Have kids part-time';
+  return age !== undefined && age >= 45 ? 'Adult children' : 'Have kids, not living with me';
+}
+/** "Plans for kids" from Want Kids. Someone who doesn't want kids but would date a parent: "yours are welcome". */
+export function legacyKidsPlans(have: string | undefined, want: string | undefined, partnerKids?: string): string | undefined {
+  const parent = /^yes|:yes/i.test(have ?? '');
+  const w = (want ?? '').trim().toLowerCase();
+  if (w === 'yes') return parent ? 'Want more kids' : 'Want kids';
+  if (w === 'not sure') return 'Not sure yet';
+  if (w === 'no') return parent ? "Don't want more kids" : /yes/i.test(partnerKids ?? '') ? "Don't want my own, yours are welcome" : "Don't want kids";
+  return undefined;
+}
+
+// ---------- Education ----------
+// Question 15 (single) and its "About My Match" twin (pick several, colon-separated). Same six choices on all three sites.
+const EDUCATION: Record<string, string> = {
+  'high school': 'High school', 'some college': 'Some college', "associate's degree": "Associate's degree",
+  "bachelor's degree": "Bachelor's degree", 'graduate degree': 'Graduate degree', 'ph.d/post doctoral': 'Doctorate',
+};
+export function legacyEducation(a: string | undefined): string | undefined {
+  return EDUCATION[(a ?? '').trim().toLowerCase()];
+}
+/** Every old level ticked means it didn't matter to them. */
+export function legacyEducationWanted(a: string | undefined): string[] | undefined {
+  const picked = [...new Set((a ?? '').split(':').map(legacyEducation).filter((v): v is string => !!v))];
+  if (!picked.length) return undefined;
+  return picked.length === Object.keys(EDUCATION).length ? ["Doesn't matter"] : picked;
 }
 
 // ---------- Smoking / drinking ----------

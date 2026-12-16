@@ -10,12 +10,12 @@ import type { LocalIpIntel } from '../ipintel';
 import { deriveNetworks, type IpEntry, RECENT_YEARS } from './network';
 import { bump, type BundleInfo, type SrcMember, type SrcPhoto, type SrcRelation, photoPath, prepareBundleDir, writeBundle } from './bundle';
 import {
-  cleanText, countryCode, isoDate, joinAbout, legacyDrinking, legacyGender, legacyGoal, legacyBodyType, legacyHeight, legacyKids,
+  cleanText, countryCode, isoDate, joinAbout, legacyDrinking, legacyGender, legacyGoal, legacyBodyType, legacyHeight, legacyKids, legacyKidsPlans, legacyEducation, legacyEducationWanted,
   legacySmoking, legacyStatus, legacyAccessibility, legacyStature,
 } from './map';
 
 // ProfileQuestions ids, the same on all three sites. Question 20 (and 21 on HFriends) is each site's own.
-const Q = { height: 1, bodyType: 3, lookingFor: 4, smoking: 7, drinking: 8, about: 10, meet: 11, haveKids: 17, wantKids: 18, q20: 20, q21: 21 };
+const Q = { height: 1, bodyType: 3, lookingFor: 4, smoking: 7, drinking: 8, about: 10, meet: 11, education: 15, haveKids: 17, wantKids: 18, q20: 20, q21: 21 };
 export type LegacySite = 'afterh' | 'hfriends' | 'datealittle';
 export const LEGACY_SITES: LegacySite[] = ['afterh', 'hfriends', 'datealittle'];
 const DELETED_FOLDER = 2147483647;
@@ -35,6 +35,9 @@ export async function extractLegacy(site: LegacySite, connectionString: string, 
       const k = String(a.u_username).toLowerCase();
       (answers.get(k) ?? answers.set(k, new Map()).get(k)!).set(a.pq_id, a.pa_value);
     }
+    // "About My Match" questions differ in id per site; each names the question it mirrors.
+    const match = new Map<number, number>();
+    for (const r of await q(`SELECT pq_id, pq_match_field FROM ProfileQuestions WHERE pq_match_field IS NOT NULL`)) match.set(Number(r.pq_match_field), Number(r.pq_id));
     const ages = new Map<string, { from: number; to: number }>();
     for (const s of await q(`SELECT u_username, ss_agefrom, ss_ageto FROM SavedSearches WHERE ss_agefrom > 0 AND ss_ageto > 0 ORDER BY ss_id`)) {
       ages.set(String(s.u_username).toLowerCase(), { from: s.ss_agefrom, to: s.ss_ageto });
@@ -62,7 +65,12 @@ export async function extractLegacy(site: LegacySite, connectionString: string, 
       set('relationship_goal', legacyGoal(a.get(Q.lookingFor)));
       set('height', legacyHeight(a.get(Q.height)));
       set('body_type', legacyBodyType(a.get(Q.bodyType)));
-      set('kids', legacyKids(a.get(Q.haveKids), a.get(Q.wantKids)));
+      const birthAt = isoDate(u.u_birthdate);
+      const age = birthAt ? Math.floor((Date.now() - Date.parse(birthAt)) / (365.25 * 86_400_000)) : undefined;
+      set('kids', legacyKids(a.get(Q.haveKids), age));
+      set('kids_plans', legacyKidsPlans(a.get(Q.haveKids), a.get(Q.wantKids), a.get(match.get(Q.haveKids) ?? -1)));
+      set('education', legacyEducation(a.get(Q.education)));
+      set('education_wanted', legacyEducationWanted(a.get(match.get(Q.education) ?? -1)));
       set('smoking', legacySmoking(a.get(Q.smoking)));
       set('drinking', legacyDrinking(a.get(Q.drinking)));
       const range = ages.get(uname.toLowerCase());

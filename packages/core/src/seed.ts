@@ -8,7 +8,8 @@ import { LATER_COUPLE_SITES, lifestyleFields, upgradeCoupleSites } from './coupl
 import { upgradeCommunityGroups, upgradeHideOptions, upgradeNudePrivate } from './visibility';
 import { DEMO_GAMES, gamingFields } from './gaming';
 import { goalField, MARITAL_KEY, maritalField, upgradeGoalField, upgradeMaritalField } from './goals';
-import { FRIENDLY_420_KEY, friendly420Field, KIDS_KEY, currentKids, kidsField, smokingField, upgradeLifestyleFields } from './lifestyle';
+import { FRIENDLY_420_KEY, friendly420Field, KIDS_KEY, KIDS_PLANS_KEY, currentKids, kidsField, kidsPlansField, smokingField, upgradeKidsPlansField, upgradeLifestyleFields } from './lifestyle';
+import { EDUCATION_KEY, EDUCATION_LEVELS, EDUCATION_WANTED_KEY, ANY_EDUCATION, educationField, educationWantedField, upgradeEducationFields } from './education';
 import { DEMO_SPANISH_ABOUT } from './language';
 import { BODY_TYPE_KEY, bodyTypeField, currentBodyType, upgradeBodyTypeField } from './body';
 import type {
@@ -75,13 +76,15 @@ export function upgradeSiteFields(site: Site): boolean {
   const marital = upgradeMaritalField(site);
   const lifestyle = upgradeLifestyleFields(site);
   const body = upgradeBodyTypeField(site); // before couples, so each AfterH partner answers it
+  const plans = upgradeKidsPlansField(site);
+  const education = upgradeEducationFields(site); // after Plans for kids, so it lands behind it
   const i = site.fields.findIndex((f) => f.key === 'hsv_status' && f.type === 'select');
   if (i >= 0) site.fields[i] = { ...STATUS_FIELD, label: site.fields[i].label, order: site.fields[i].order };
   const couples = upgradeCoupleSites(site); // after the 420 question exists, so partners answer it too
   const hide = upgradeHideOptions(site);
   const groups = upgradeCommunityGroups(site);
   const nude = upgradeNudePrivate(site);
-  return niche || goals || marital || lifestyle || body || i >= 0 || couples || hide || groups || nude;
+  return niche || goals || marital || lifestyle || body || plans || education || i >= 0 || couples || hide || groups || nude;
 }
 
 /** Reads a stored field value in the shape its definition now expects (older single answers become a list). */
@@ -99,6 +102,9 @@ const commonFields = (start: number, slug: string): ProfileFieldDef[] => eachPar
   { key: 'height', label: 'Height', type: 'height', showOnProfile: true, section: 'details', order: start + 1 },
   bodyTypeField(start + 1.5),
   kidsField(start + 2),
+  kidsPlansField(start + 2.25),
+  educationField(start + 2.5),
+  educationWantedField(start + 2.75),
   smokingField(start + 3),
   friendly420Field(start + 3.5),
   { key: 'drinking', label: 'Drinking', type: 'select', options: ['Never', 'Socially', 'Regularly'], showOnProfile: true, section: 'details', order: start + 4 },
@@ -287,6 +293,14 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
       else if (f.key === FRIENDLY_420_KEY) fields[f.key] = f.options![i % f.options!.length];
       // Body type too (Dec 15 2026).
       else if (f.key === BODY_TYPE_KEY && f.options) fields[f.key] = f.options[(i * 5) % f.options.length];
+      // Plans for kids and Education too (Dec 15 2026).
+      else if (f.key === KIDS_PLANS_KEY) {
+        const parent = /^Have kids|^Adult/.test(String(fields[KIDS_KEY] ?? ''));
+        const fit = parent ? ['Want more kids', "Don't want more kids", 'Not sure yet', 'Open to kids'] : ['Want kids', 'Open to kids', 'Not sure yet', "Don't want my own, yours are welcome", "Don't want kids"];
+        fields[f.key] = fit[i % fit.length];
+      }
+      else if (f.key === EDUCATION_KEY && f.options) fields[f.key] = f.options[(i * 3) % f.options.length];
+      else if (f.key === EDUCATION_WANTED_KEY) fields[f.key] = i % 3 === 0 ? [ANY_EDUCATION] : EDUCATION_LEVELS.slice(i % 4, (i % 4) + 3);
       else if (f.key === 'hsv_status') fields[f.key] = pick(r, [['HSV-1'], ['HSV-2'], ['HSV-2'], ['HSV-1', 'HSV-2'], ['HSV-2', 'HPV'], ['HSV-2', 'Other'], ['Herpes (type unsure)'], ['Prefer not to say']]);
       else if (f.type === 'select' && f.options) fields[f.key] = pick(r, f.options);
       else if (f.type === 'height') fields[f.key] = (gender === 'man' ? 170 : 155) + ((i * 37) % 23);
@@ -332,7 +346,7 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
     if (i % 7 === 5) { m.createdAt = t(60 * 24 * (1 + (i % 9))); m.verifiedAt = m.createdAt; } // a few new members
     if (name === 'Rosa' && big) {
       m.about = "Weekend hiker, weekday baker. I was diagnosed a few years ago and it took a while to feel like myself again. Now I'm ready to meet someone kind, curious and up for a sunrise trail now and then.";
-      m.fields = { ...m.fields, hsv_status: ['HSV-2'], relationship_goal: ['Long-term'], height: 168, kids: 'None, open to it', smoking: 'Never', drinking: 'Socially', interests: ['Hiking', 'Baking', 'Dogs', 'Podcasts', 'Camping'] };
+      m.fields = { ...m.fields, hsv_status: ['HSV-2'], relationship_goal: ['Long-term'], height: 168, kids: 'No kids', kids_plans: 'Open to kids', smoking: 'Never', drinking: 'Socially', interests: ['Hiking', 'Baking', 'Dogs', 'Podcasts', 'Camping'] };
       m.ageMin = 34; m.ageMax = 45; m.lastActiveAt = t(3); m.tier = 'paid';
     }
     // One demo member writes in Spanish, to show "See translation" (no random draws, so the rest stays the same).

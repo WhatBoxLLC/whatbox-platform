@@ -10,6 +10,7 @@ export * from './gaming';
 export * from './goals';
 export * from './lifestyle';
 export * from './body';
+export * from './education';
 export * from './completion';
 export * from './crypto';
 export * from './geo';

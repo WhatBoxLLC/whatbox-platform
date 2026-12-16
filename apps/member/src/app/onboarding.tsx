@@ -1,4 +1,4 @@
-import { ApiError, GENDERS, type CoupleMix, type Gender, type Member } from '@whatbox/core';
+import { ApiError, GENDERS, INCOME_KEY, type CoupleMix, type Gender, type Member } from '@whatbox/core';
 import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
@@ -9,6 +9,7 @@ import { useSession } from '../lib/session';
 import { AuthFrame } from '../ui/AuthFrame';
 import { CoupleFields, KindPicker, PartnerBasics, partnerDraft, partnerPatch, SeekingBoth, type PartnerDraft } from '../ui/CoupleEditor';
 import { FieldsEditor } from '../ui/FieldsEditor';
+import { IncomeToggle } from '../ui/IncomeToggle';
 import { Btn, ChipPicker, ErrorText, Eyebrow, Field, H, Notice, Txt } from '../ui/kit';
 import { PhotoManager } from '../ui/PhotoManager';
 import { LocationPicker, type PickedLocation } from '../ui/LocationPicker';
@@ -39,6 +40,7 @@ export default function Onboarding() {
   const [languages, setLanguages] = useState<string[]>(() => me?.member.languages?.length ? me.member.languages : [deviceLanguage()]);
   const [fields, setFields] = useState<Member['fields']>(me?.member.fields ?? {});
   const [about, setAbout] = useState(me?.member.about ?? '');
+  const [showIncome, setShowIncome] = useState(!!me?.member.showIncome);
   // Couple sites only
   const [kind, setKind] = useState<'single' | 'couple'>(me?.member.kind ?? 'couple');
   const [partner, setPartner] = useState<PartnerDraft>(partnerDraft(me?.member.partner));
@@ -62,6 +64,7 @@ export default function Onboarding() {
 
   const label = (v: Gender) => GENDERS.find((g) => g.value === v)!.label;
 
+  const incomeToggle = <IncomeToggle fields={site.fields} value={showIncome} onChange={setShowIncome} />;
   return (
     <AuthFrame step={step} back={false}>
       {step === 2 ? (
@@ -116,10 +119,10 @@ export default function Onboarding() {
             <H size={32}>{site.couples && kind === 'couple' ? 'About you two' : 'About you'}</H>
             <Txt sub>About me is required. The rest is up to you, and you can change it all later.</Txt>
           </View>
-          {site.couples ? <CoupleFields fields={site.fields} value={fields} onChange={setFields} kind={kind} partner={partner} onPartner={setPartner} /> : <FieldsEditor fields={site.fields} value={fields} onChange={setFields} />}
+          {site.couples ? <CoupleFields fields={site.fields} value={fields} onChange={setFields} kind={kind} partner={partner} onPartner={setPartner} after={{ [INCOME_KEY]: incomeToggle }} /> : <FieldsEditor fields={site.fields} value={fields} onChange={setFields} after={{ [INCOME_KEY]: incomeToggle }} />}
           <AboutField label={site.couples && kind === 'couple' ? 'About us' : 'About me'} value={about} onChange={setAbout} note="Phone numbers, emails and links are not allowed here." />
           <ErrorText error={error} />
-          <Btn label="Continue" size="lg" busy={busy} onPress={() => aboutShort(about) ? setError(ABOUT_SHORT_ERROR) : save(4, { fields, about, ...(site.couples && kind === 'couple' ? { partner: partnerPatch(partner) } : {}) })} />
+          <Btn label="Continue" size="lg" busy={busy} onPress={() => aboutShort(about) ? setError(ABOUT_SHORT_ERROR) : save(4, { fields, about, showIncome, ...(site.couples && kind === 'couple' ? { partner: partnerPatch(partner) } : {}) })} />
         </View>
       ) : null}
 

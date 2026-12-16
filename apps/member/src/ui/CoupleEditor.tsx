@@ -1,6 +1,7 @@
 // Couple sites (SwingAndScore): single or couple, the second person's details, and who to meet,
 // singles and couples. Other sites never show any of this.
 import { COUPLE_MIXES, GENDERS, type CoupleMix, type Gender, type Member, type Partner, type ProfileFieldDef } from '@whatbox/core';
+import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { FieldsEditor } from './FieldsEditor';
 import { ChipPicker, Field, H, Txt } from './kit';
@@ -66,20 +67,22 @@ export function SeekingBoth({ seeking, onSeeking, couples, onCouples }: {
 }
 
 /** Profile fields: shared ones once, then per-person ones for each partner (or just once for a single). */
-export function CoupleFields({ fields, value, onChange, kind, partner, onPartner }: {
+export function CoupleFields({ fields, value, onChange, kind, partner, onPartner, after }: {
   fields: ProfileFieldDef[]; value: Member['fields']; onChange: (v: Member['fields']) => void;
   kind: 'single' | 'couple'; partner: PartnerDraft; onPartner: (p: PartnerDraft) => void;
+  /** Extra controls under a question; shown once (partner one or the shared part), as they cover the whole profile. */
+  after?: Partial<Record<string, ReactNode>>;
 }) {
-  if (kind !== 'couple') return <FieldsEditor fields={fields} value={value} onChange={onChange} />;
+  if (kind !== 'couple') return <FieldsEditor fields={fields} value={value} onChange={onChange} after={after} />;
   const each = fields.filter((f) => f.perPerson), shared = fields.filter((f) => !f.perPerson);
   return (
     <View style={{ gap: 20 }}>
       <H size={18} level={2}>Partner one</H>
-      <FieldsEditor fields={each} value={value} onChange={onChange} />
+      <FieldsEditor fields={each} value={value} onChange={onChange} after={after} />
       <H size={18} level={2}>{partner.name.trim() || 'Partner two'}</H>
       <FieldsEditor fields={each} value={partner.fields} onChange={(f) => onPartner({ ...partner, fields: f })} />
       <H size={18} level={2}>About you both</H>
-      <FieldsEditor fields={shared} value={value} onChange={onChange} />
+      <FieldsEditor fields={shared} value={value} onChange={onChange} after={after} />
     </View>
   );
 }

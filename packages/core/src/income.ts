@@ -1,9 +1,9 @@
-// Income (Jeff, Dec 16 2026): a member asked to filter men by income. One optional answer in yearly ranges, shown on
-// profiles and a Browse filter that every member can use (not a Paid feature). "Prefer not to say" is always there,
+// Income (Jeff, Dec 16 2026): a member asked to filter men by income. One optional answer in yearly ranges, kept off
+// the profile unless the member turns on "Show my income on my profile" (it's private), and a Browse filter that every member can use (not a Paid feature). "Prefer not to say" is always there,
 // and it's never required. On every mainstream site.
 //
 // Sites are worldwide, so the ranges are US dollars and say so; members elsewhere pick the closest range.
-import type { ProfileFieldDef, Site } from './types';
+import type { Member, ProfileFieldDef, Site } from './types';
 import { orderAfter } from './education';
 
 export const INCOME_KEY = 'income';
@@ -38,3 +38,6 @@ export function upgradeIncomeField(site: Site): boolean {
   site.upgrades = [...(site.upgrades ?? []), MARK];
   return true;
 }
+
+/** Income stays off the profile (and Discover cards) unless the member chose to show it. Browse filtering still uses it. */
+export const keptPrivate = (def: Pick<ProfileFieldDef, 'key'>, m: Pick<Member, 'showIncome'>): boolean => def.key === INCOME_KEY && !m.showIncome;

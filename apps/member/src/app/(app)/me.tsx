@@ -1,4 +1,4 @@
-import { agesLabel, ApiError, type CoupleMix, DEFAULT_NOTIFY, DEFAULT_STRICT, GENDERS, placeLabel, type NotifyPrefs, type AccessRow, type Gender, type GroupSummary, type Member, type HiddenPrefs, type StrictPrefs } from '@whatbox/core';
+import { agesLabel, ApiError, INCOME_KEY, type CoupleMix, DEFAULT_NOTIFY, DEFAULT_STRICT, GENDERS, placeLabel, type NotifyPrefs, type AccessRow, type Gender, type GroupSummary, type Member, type HiddenPrefs, type StrictPrefs } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, View } from 'react-native';
@@ -6,6 +6,7 @@ import { useBilling } from '../../lib/billing';
 import { useSession } from '../../lib/session';
 import { usDate } from '../../lib/dates';
 import { FieldsEditor } from '../../ui/FieldsEditor';
+import { IncomeToggle } from '../../ui/IncomeToggle';
 import { CoupleBasics, CoupleFields, partnerDraft, partnerPatch, SeekingBoth, type PartnerDraft } from '../../ui/CoupleEditor';
 import { Avatar, Badge, Btn, Card, ChipPicker, ErrorText, Field, H, Notice, relTime, Segmented, Toggle, Txt, useTheme } from '../../ui/kit';
 import { LocationPicker, type PickedLocation } from '../../ui/LocationPicker';
@@ -101,6 +102,8 @@ function ProfileTab() {
   const [strict, setStrict] = useState<StrictPrefs>({ ...DEFAULT_STRICT, ...m.strict });
   const [hidden, setHidden] = useState<HiddenPrefs>({ ...m.hiddenPrefs });
   const [showEvents, setShowEvents] = useState(!!m.showEvents);
+  const [showIncome, setShowIncome] = useState(!!m.showIncome);
+  const incomeToggle = <IncomeToggle fields={site.fields} value={showIncome} onChange={setShowIncome} />;
   const units = m.unitsResolved;
   const plural = (v: Gender) => GENDERS.find((g) => g.value === v)!.plural;
   const [fields, setFields] = useState<Member['fields']>(m.fields);
@@ -153,7 +156,7 @@ function ProfileTab() {
         <Toggle label="Show events I'm going to on my profile" hint="Off by default. When on, other members see the site events you're going to or went to, and you're listed on those events." value={showEvents} onChange={setShowEvents} />
       </PrefGroup>
       <H size={18} level={2}>About you on {site.name}</H>
-      {site.couples ? <CoupleFields fields={site.fields} value={fields} onChange={setFields} kind={kind} partner={partner} onPartner={setPartner} /> : <FieldsEditor fields={site.fields} value={fields} onChange={setFields} />}
+      {site.couples ? <CoupleFields fields={site.fields} value={fields} onChange={setFields} kind={kind} partner={partner} onPartner={setPartner} after={{ [INCOME_KEY]: incomeToggle }} /> : <FieldsEditor fields={site.fields} value={fields} onChange={setFields} after={{ [INCOME_KEY]: incomeToggle }} />}
       {msg ? <Notice tone="success" icon="check">{msg}</Notice> : null}
       <ErrorText error={error} />
       <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
@@ -161,7 +164,7 @@ function ProfileTab() {
         if (aboutShort(about)) { setError(ABOUT_SHORT_ERROR); return; }
         setBusy(true); setError(null); setMsg(null);
         try {
-          setMe(await api.updateMe({ displayName: name, about, ...(loc ? { location: loc.input } : {}), seeking, ageMin: Number(ageMin) || m.ageMin, ageMax: Number(ageMax) || m.ageMax, maxMiles: miles, strict, hiddenPrefs: hidden, showEvents, fields,
+          setMe(await api.updateMe({ displayName: name, about, ...(loc ? { location: loc.input } : {}), seeking, ageMin: Number(ageMin) || m.ageMin, ageMax: Number(ageMax) || m.ageMax, maxMiles: miles, strict, hiddenPrefs: hidden, showEvents, showIncome, fields,
             ...(site.couples ? { kind, seekingCouples, ...(kind === 'couple' ? { partner: partnerPatch(partner) } : {}) } : {}) }));
           setMsg('Saved.');
         } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); } finally { setBusy(false); }

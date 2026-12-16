@@ -13,6 +13,7 @@ import { type AiLesson, aiExamples, findLessons, findPattern, hitSignal, issueLa
   type LessonPattern, type LessonWhere, patternProblem, type SharedPattern } from './teach';
 import { autoSuspendKey, autoSuspendReasons, disabilityPick, excerpt, GENDER_LABEL, inactiveKeep, lpMention, shownInches, TALL_MIN_INCHES, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { DATING_HIDDEN_CONTACT, DATING_HIDDEN_MESSAGE, GROUPS_HIDDEN_MESSAGE, hiddenFromDating, hiddenFromGroups, hideOptionsOn } from './visibility';
+import { keptPrivate } from './income';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks, seeksBack } from './couples';
 import { normalizeFieldValue } from './seed';
 import { profileCompletion, requiredGaps } from './completion';
@@ -129,6 +130,7 @@ export interface ProfilePatch {
   notify?: Partial<NotifyPrefs>;
   hiddenPrefs?: HiddenPrefs;
   showEvents?: boolean;
+  showIncome?: boolean;
   /** Niche sites: Browse and Discover include members outside the niche too. */
   showEveryone?: boolean;
   /** Sites with hide options (visibility.ts): stay off the dating side, or out of groups. */
@@ -1163,6 +1165,7 @@ export class Platform {
       m.strict = cur;
     }
     if (typeof patch.showEvents === 'boolean') m.showEvents = patch.showEvents;
+    if (typeof patch.showIncome === 'boolean') m.showIncome = patch.showIncome;
     if (typeof patch.showEveryone === 'boolean') m.showEveryone = patch.showEveryone;
     if (typeof patch.hideFromDating === 'boolean') { if (patch.hideFromDating) m.hideFromDating = true; else delete m.hideFromDating; }
     if (typeof patch.hideFromGroups === 'boolean') { if (patch.hideFromGroups) m.hideFromGroups = true; else delete m.hideFromGroups; }
@@ -1693,7 +1696,7 @@ export class Platform {
           if (v === undefined || v === '') continue;
           // e.g. AfterH: either partner's status marked Other shows the caution
           if (def.caution && (Array.isArray(v) ? v.includes(def.caution.option) : v === def.caution.option) && !cautions.includes(def.caution.message)) cautions.push(def.caution.message);
-          if (def.showOnProfile === false) continue;
+          if (def.showOnProfile === false || keptPrivate(def, m)) continue;
           pd.push({ key: def.key, label: def.label, value: this.fieldText(ctx, def, v), ...this.langOf(lang(def, v)) });
         }
         people.push({ ...(i === 1 && who.name ? { name: who.name } : {}), gender: who.gender, age: ageFromBirthYear(who.birthYear, now), details: pd });
@@ -1704,7 +1707,7 @@ export class Platform {
       const v = m.fields[def.key];
       if (v === undefined || v === '') continue;
       if (def.caution && (Array.isArray(v) ? v.includes(def.caution.option) : v === def.caution.option)) cautions.push(def.caution.message);
-      if (def.showOnProfile === false) continue;
+      if (def.showOnProfile === false || keptPrivate(def, m)) continue;
       if (def.section === 'interests' && Array.isArray(v)) { interests = interests.concat(v); continue; }
       details.push({ key: def.key, label: def.label, value: this.fieldText(ctx, def, v), ...this.langOf(lang(def, v)) });
     }
@@ -2738,7 +2741,7 @@ export class Platform {
       let interests: string[] = [];
       for (const def of [...ctx.site.fields].sort((a, b) => a.order - b.order)) {
         const v = m.fields[def.key];
-        if (v === undefined || v === '' || def.showOnProfile === false) continue;
+        if (v === undefined || v === '' || def.showOnProfile === false || keptPrivate(def, m)) continue;
         if (def.section === 'interests' && Array.isArray(v)) interests = v.slice(0, 4);
         else if (facts.length < 3 && !def.sensitive) facts.push(this.fieldText(ctx, def, v));
       }
@@ -4178,7 +4181,7 @@ export class Platform {
         .filter((def) => m.fields[def.key] !== undefined && m.fields[def.key] !== '')
         .map((def) => {
           const v = m.fields[def.key];
-          return { key: def.key, label: def.label, value: this.fieldText(ctx, def, v), hidden: def.showOnProfile === false, ...this.langOf(def.type === 'text' && typeof v === 'string' ? this.translationOffer(v, ADMIN_READS) : undefined) };
+          return { key: def.key, label: def.label, value: this.fieldText(ctx, def, v), hidden: def.showOnProfile === false || keptPrivate(def, m), ...this.langOf(def.type === 'text' && typeof v === 'string' ? this.translationOffer(v, ADMIN_READS) : undefined) };
         }),
       ...(profile.aboutLang ? { aboutLang: profile.aboutLang } : {}),
       reports: { count: await repo.countReports(m.id), recent },

@@ -1,6 +1,6 @@
 // Renders the custom profile fields each site defines in Owner Admin.
 import { cmToFeetInches, feetInchesToCm, HEIGHT_MAX_CM, HEIGHT_MIN_CM, normalizeFieldValue, type Member, type ProfileFieldDef } from '@whatbox/core';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { useSession } from '../lib/session';
 import { ChipPicker, Field, Toggle, Txt } from './kit';
@@ -15,8 +15,10 @@ function exclusivePick(f: ProfileFieldDef, prev: string[] | undefined, next: str
   return next;
 }
 
-export function FieldsEditor({ fields, value, onChange, onlyRequired }: {
+/** after: extra controls shown right under a question, by its key (e.g. the income privacy switch). */
+export function FieldsEditor({ fields, value, onChange, onlyRequired, after }: {
   fields: ProfileFieldDef[]; value: Member['fields']; onChange: (v: Member['fields']) => void; onlyRequired?: boolean;
+  after?: Partial<Record<string, ReactNode>>;
 }) {
   const list = [...fields].filter((f) => (onlyRequired ? f.required : true)).sort((a, b) => a.order - b.order);
   const set = (k: string, v: any) => onChange({ ...value, [k]: v });
@@ -33,6 +35,7 @@ export function FieldsEditor({ fields, value, onChange, onlyRequired }: {
                   onChange={(v) => set(f.key, f.type === 'multiselect' ? exclusivePick(f, normalizeFieldValue(f, value[f.key]) as string[] | undefined, v as string[]) : v)} />
                 {f.exclusive?.length ? <Txt sub size={12}>Pick all that apply. {f.exclusive.map((x) => `"${x}"`).join(' and ')} can't be combined with others.</Txt> : null}
                 {f.sensitive ? <Txt sub size={12}>Encrypted and only shown to signed-in members.</Txt> : null}
+                {after?.[f.key] ?? null}
               </View>
             );
           case 'height':

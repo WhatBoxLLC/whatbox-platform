@@ -9,6 +9,7 @@ import { upgradeCommunityGroups, upgradeHideOptions, upgradeNudePrivate } from '
 import { DEMO_GAMES, gamingFields } from './gaming';
 import { goalField, MARITAL_KEY, maritalField, upgradeGoalField, upgradeMaritalField } from './goals';
 import { FRIENDLY_420_KEY, friendly420Field, KIDS_KEY, KIDS_PLANS_KEY, currentKids, kidsField, kidsPlansField, smokingField, upgradeKidsPlansField, upgradeLifestyleFields } from './lifestyle';
+import { INCOME_KEY, INCOME_OPTIONS, incomeField, upgradeIncomeField } from './income';
 import { EDUCATION_KEY, EDUCATION_LEVELS, EDUCATION_WANTED_KEY, ANY_EDUCATION, educationField, educationWantedField, upgradeEducationFields } from './education';
 import { DEMO_SPANISH_ABOUT } from './language';
 import { BODY_TYPE_KEY, bodyTypeField, currentBodyType, upgradeBodyTypeField } from './body';
@@ -78,13 +79,14 @@ export function upgradeSiteFields(site: Site): boolean {
   const body = upgradeBodyTypeField(site); // before couples, so each AfterH partner answers it
   const plans = upgradeKidsPlansField(site);
   const education = upgradeEducationFields(site); // after Plans for kids, so it lands behind it
+  const income = upgradeIncomeField(site); // after Education
   const i = site.fields.findIndex((f) => f.key === 'hsv_status' && f.type === 'select');
   if (i >= 0) site.fields[i] = { ...STATUS_FIELD, label: site.fields[i].label, order: site.fields[i].order };
   const couples = upgradeCoupleSites(site); // after the 420 question exists, so partners answer it too
   const hide = upgradeHideOptions(site);
   const groups = upgradeCommunityGroups(site);
   const nude = upgradeNudePrivate(site);
-  return niche || goals || marital || lifestyle || body || plans || education || i >= 0 || couples || hide || groups || nude;
+  return niche || goals || marital || lifestyle || body || plans || education || income || i >= 0 || couples || hide || groups || nude;
 }
 
 /** Reads a stored field value in the shape its definition now expects (older single answers become a list). */
@@ -105,6 +107,7 @@ const commonFields = (start: number, slug: string): ProfileFieldDef[] => eachPar
   kidsPlansField(start + 2.25),
   educationField(start + 2.5),
   educationWantedField(start + 2.75),
+  incomeField(start + 2.875),
   smokingField(start + 3),
   friendly420Field(start + 3.5),
   { key: 'drinking', label: 'Drinking', type: 'select', options: ['Never', 'Socially', 'Regularly'], showOnProfile: true, section: 'details', order: start + 4 },
@@ -300,6 +303,8 @@ export function seedSite(site: Site, now: Date, opts: { demoMemberHash?: { email
         fields[f.key] = fit[i % fit.length];
       }
       else if (f.key === EDUCATION_KEY && f.options) fields[f.key] = f.options[(i * 3) % f.options.length];
+      // Income too (Dec 16 2026).
+      else if (f.key === INCOME_KEY) fields[f.key] = INCOME_OPTIONS[(i * 2) % INCOME_OPTIONS.length];
       else if (f.key === EDUCATION_WANTED_KEY) fields[f.key] = i % 3 === 0 ? [ANY_EDUCATION] : EDUCATION_LEVELS.slice(i % 4, (i % 4) + 3);
       else if (f.key === 'hsv_status') fields[f.key] = pick(r, [['HSV-1'], ['HSV-2'], ['HSV-2'], ['HSV-1', 'HSV-2'], ['HSV-2', 'HPV'], ['HSV-2', 'Other'], ['Herpes (type unsure)'], ['Prefer not to say']]);
       else if (f.type === 'select' && f.options) fields[f.key] = pick(r, f.options);

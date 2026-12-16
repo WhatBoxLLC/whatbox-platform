@@ -68,8 +68,9 @@ test('saved on new accounts only and shown in Members, the profile and the sign-
   await api.verify(v2.challengeId, v2.devCode!, { source: { landing: '/', referrer: 'www.bing.com' } });
   assert.equal((await admin.memberProfile(site.id, me.member.id)).source?.channel, 'Google search');
 
-  const today = new Date().toISOString().slice(0, 10);
-  const d = await admin.dashboardDetail(site.id, 'signups', '2000-01-01', '2100-01-01').catch(() => admin.dashboardDetail(site.id, 'signups', today, today));
+  // Yesterday to tomorrow (UTC): the dashboard counts days in the site's time zone, which can differ from UTC's date.
+  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  const d = await admin.dashboardDetail(site.id, 'signups', day(-1), day(1));
   const row = d.people?.find((p) => p.id === me.member.id);
   assert.equal(row?.source?.channel, 'Google search');
 });

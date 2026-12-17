@@ -38,6 +38,7 @@ export default function Me() {
             <H size={28}>{me.member.displayName}</H>
             <Txt sub size={14}>{placeLabel(me.member)} · {site.membership.tiers[me.member.tier ?? 'free'].label} member</Txt>
           </View>
+          <Btn size="sm" kind="secondary" icon="chat" label="Feedback" accessibilityLabel={`Send feedback or a question to the ${site.name} team`} onPress={() => router.push('/feedback')} />
         </View>
         {me.feedbackReplies ? (
           <Notice tone="success" icon="chat" title={`The ${site.name} team answered your feedback`}>

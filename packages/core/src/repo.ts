@@ -1,5 +1,6 @@
 // Storage interfaces. The API implements these on PostgreSQL (one database per site plus
 // a control database); the clickable preview implements them in memory.
+import type { Feedback } from './feedback';
 import type { OutreachNorm } from './fake-profile';
 import type { AiLesson, SharedPattern } from './teach';
 import type { CachedTranslation, OwnerAccount,
@@ -201,6 +202,10 @@ export interface SiteRepo {
   listRsvpsFor(eventIds: string[]): Promise<EventRsvp[]>;
   listRsvpsOf(memberId: string): Promise<EventRsvp[]>;
 
+  // member feedback to the site's team (newest first; one member's only when memberId is given)
+  listFeedback(memberId?: string): Promise<Feedback[]>;
+  getFeedback(id: string): Promise<Feedback | null>;
+  saveFeedback(f: Feedback): Promise<void>;
   // site news (member home page)
   listNews(): Promise<NewsPost[]>;
   getNews(id: string): Promise<NewsPost | null>;
@@ -284,6 +289,8 @@ export interface Notifier {
   sendSecurityNotice?(args: { site: Site; email: string; change: SecurityChange }): Promise<void>;
   /** Tells a member that someone they messaged was removed for breaking the safety guidelines. Sent regardless of email preferences. */
   sendSafetyNotice?(args: { site: Site; email: string; displayName: string }): Promise<void>;
+  /** The team's answer to a member's feedback, through the site's own sender. */
+  sendFeedbackReply?(args: { site: Site; email: string; reply: string; url: string }): Promise<void>;
 }
 
 // Announcement email through the site's own sender. Returns Azure's message id for the delivery report.

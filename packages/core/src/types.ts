@@ -1073,6 +1073,8 @@ export interface MyProfile {
   completion: import('./completion').ProfileCompletion;
   /** "Get ID verified" in Settings. Absent when the site doesn't offer it. */
   idCheck?: IdCheckView;
+  /** Replies from the site's team to my feedback that I haven't opened yet. */
+  feedbackReplies?: number;
 }
 
 export interface ConversationSummary {
@@ -1225,6 +1227,8 @@ export interface SiteStats {
   paid: number; // members on Paid or VIP
   messagesToday: number;
   openModeration: number;
+  /** Member feedback waiting for the team's answer. */
+  openFeedback?: number;
 }
 
 // ---------- Admin dashboard (KPIs) ----------

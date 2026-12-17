@@ -7,6 +7,7 @@ import { moderationLevel, MODERATION_LEVELS, MODERATION_TYPES, MODERATION_TYPE_K
 import { HEIGHT_MAX_CM, HEIGHT_MIN_CM } from './height-check';
 import { COUNTRY_PRESETS, countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
 import { OUTREACH_WATCH_DAYS, type OutreachNorm, outreachLimit, photoLook, PRO_PHOTO_SCORE } from './fake-profile';
+import { type AdminFeedbackRow, type Feedback, FEEDBACK_MAX, FEEDBACK_MIN, FEEDBACK_PER_DAY, type FeedbackView, feedbackView, isFeedbackTopic, type FeedbackTopic } from './feedback';
 import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShowsTo } from './news';
 import { takedownLookups, takedownSpamHints } from './takedown';
 import { type AiLesson, aiExamples, findLessons, findPattern, hitSignal, issueLabel, LESSON_EXAMPLE_MAX, LESSON_ISSUES, LESSON_NOTE_MAX, LESSON_WHERE, type LessonHit, type LessonIssue,
@@ -1121,7 +1122,44 @@ export class Platform {
       limits: PHOTO_LIMITS,
       completion: profileCompletion(ctx.site, ctx.me, { hasMainPhoto: photos.some((p) => p.kind === 'main' && p.status !== 'rejected') }),
       ...(idSettings(ctx.site).enabled ? { idCheck: idCheckView(ctx.site, { idCheck, tier: this.tierOf(ctx.me) }) } : {}),
+      ...await (async () => { const n = (await ctx.repo.listFeedback(ctx.me.id)).filter((f) => f.memberUnread).length; return n ? { feedbackReplies: n } : {}; })(),
     };
+  }
+
+  // ---------------- Feedback to the site's team (feedback.ts) ----------------
+
+  /** My feedback, newest first. Opening the page marks the team's replies as read. */
+  async myFeedback(ctx: MemberCtx): Promise<FeedbackView[]> {
+    const list = await ctx.repo.listFeedback(ctx.me.id);
+    const views = list.map(feedbackView);
+    for (const f of list) if (f.memberUnread) await ctx.repo.saveFeedback({ ...f, memberUnread: false });
+    return views;
+  }
+
+  /**
+   * New feedback, or a follow-up on one of mine (feedbackId). Never blocked for its content: the chat checks and
+   * taught words only flag the note for the admin. Ten notes a day at most.
+   */
+  async sendFeedback(ctx: MemberCtx, input: { topic?: string; body?: string; feedbackId?: string }): Promise<FeedbackView[]> {
+    const body = String(input.body ?? '').trim();
+    if (body.length < FEEDBACK_MIN) throw new RuleError('too_short', 'Tell us a little more first.');
+    if (body.length > FEEDBACK_MAX) throw new RuleError('too_long', `Please keep it under ${FEEDBACK_MAX.toLocaleString('en-US')} characters.`);
+    let f: Feedback | null = null;
+    if (input.feedbackId) {
+      f = await ctx.repo.getFeedback(String(input.feedbackId));
+      if (!f || f.memberId !== ctx.me.id) throw new RuleError('not_found', 'That conversation is gone.', 404);
+    } else if (!isFeedbackTopic(input.topic)) throw new RuleError('bad_topic', 'Pick what it is about.');
+    await this.limit(`feedback:${ctx.site.id}:${ctx.me.id}`, 86_400, FEEDBACK_PER_DAY, 'You’ve sent a lot of feedback today. Please try again tomorrow.');
+    const hits = chatContentHits(ctx.site, body).map((h) => h.label);
+    for (const t of await this.taughtHits(ctx.site, ctx.repo, body)) hits.push(`taught: ${t.issues.map(issueLabel).join(', ')}`);
+    const now = this.iso();
+    const note = { id: randomId('fbn_'), from: 'member' as const, body, at: now, ...(hits.length ? { flags: [...new Set(hits)] } : {}) };
+    const saved: Feedback = f
+      ? { ...f, notes: [...f.notes, note].slice(-100), status: 'open', updatedAt: now, teamUnread: true }
+      : { id: randomId('fb_'), memberId: ctx.me.id, topic: input.topic as FeedbackTopic, status: 'open', createdAt: now, updatedAt: now, notes: [note], teamUnread: true, platform: ctx.platform };
+    await ctx.repo.saveFeedback(saved);
+    this.changed();
+    return this.myFeedback(ctx);
   }
 
   async updateProfile(ctx: MemberCtx, patch: ProfilePatch): Promise<MyProfile> {
@@ -3343,7 +3381,7 @@ export class Platform {
     const repo = await this.repo(site);
     const base = await repo.stats(this.iso());
     await this.closeItemsOfGoneMembers(repo);
-    return { ...base, openModeration: (await repo.listModeration('pending')).length };
+    return { ...base, openModeration: (await repo.listModeration('pending')).length, openFeedback: (await repo.listFeedback()).filter((f) => f.status === 'open').length };
   }
 
   /** KPI dashboard for one site, from that site's own database only. */
@@ -4279,6 +4317,71 @@ export class Platform {
     if (!out.email && !out.phone) throw new RuleError('no_contact', 'This account has no sign-in email or phone on file.', 404);
     await this.audit(admin, 'member.contact.view', site.id, m.id, out.email ? 'email' + (out.phone ? ' and phone' : '') : 'phone');
     return out;
+  /** The site's Feedback inbox, newest first. Owners reach only their own sites (adminSite). */
+  async adminFeedbackList(admin: AdminUser, siteId: string, status: 'waiting' | 'answered' | 'closed' | 'all' = 'waiting'): Promise<AdminFeedbackRow[]> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const all = await repo.listFeedback();
+    const list = all.filter((f) => status === 'all' || (status === 'waiting' ? f.status === 'open' : f.status === status));
+    const members = new Map((await repo.getMembers([...new Set(list.map((f) => f.memberId))])).map((m) => [m.id, m]));
+    return list.map((f) => {
+      const m = members.get(f.memberId);
+      return { ...f, memberName: m?.displayName || 'A former member', ...(m ? { memberStatus: m.status } : {}), flagged: f.notes.some((n) => n.flags?.length) };
+    });
+  }
+
+  /** One feedback conversation. Opening it clears its "new" mark and is recorded in the audit log. */
+  async adminFeedback(admin: AdminUser, siteId: string, id: string): Promise<AdminFeedbackRow> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const f = await repo.getFeedback(id);
+    if (!f) throw new RuleError('not_found', 'Feedback not found.', 404);
+    if (f.teamUnread) await repo.saveFeedback({ ...f, teamUnread: false });
+    await this.audit(admin, 'feedback.view', site.id, f.memberId, f.id);
+    const m = await repo.getMember(f.memberId);
+    return { ...f, teamUnread: false, memberName: m?.displayName || 'A former member', ...(m ? { memberStatus: m.status } : {}), flagged: f.notes.some((n) => n.flags?.length) };
+  }
+
+  /** The team's answer: shown on the member's Feedback page, and emailed to them unless email is false. */
+  async adminFeedbackReply(admin: AdminUser, siteId: string, id: string, input: { body?: string; email?: boolean; close?: boolean }): Promise<AdminFeedbackRow & { emailed: boolean }> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const f = await repo.getFeedback(id);
+    if (!f) throw new RuleError('not_found', 'Feedback not found.', 404);
+    const body = String(input.body ?? '').trim();
+    if (!body) throw new RuleError('empty', 'Write a reply first.');
+    if (body.length > FEEDBACK_MAX) throw new RuleError('too_long', `Please keep it under ${FEEDBACK_MAX.toLocaleString('en-US')} characters.`);
+    const m = await repo.getMember(f.memberId);
+    let emailed = false;
+    if (input.email !== false && m?.emailEnc && !m.emailBouncedAt && m.status !== 'deleted' && this.deps.notifier.sendFeedbackReply) {
+      try {
+        await this.deps.notifier.sendFeedbackReply({ site, email: await this.crypto(site).decrypt(m.emailEnc), reply: body, url: siteAppUrl(site) ? `${siteAppUrl(site)}/feedback` : '' });
+        await this.deps.control.logMail({ siteId: site.id, kind: 'notice', at: this.iso() }).catch(() => {});
+        emailed = true;
+      } catch (e) { console.error('[feedback] reply email failed', (e as Error).message); }
+    }
+    const now = this.iso();
+    const saved: Feedback = {
+      ...f, notes: [...f.notes, { id: randomId('fbn_'), from: 'team' as const, body, at: now, byEmail: admin.email, ...(emailed ? { emailed } : {}) }].slice(-100),
+      status: input.close ? 'closed' : 'answered', updatedAt: now, memberUnread: true, teamUnread: false,
+    };
+    await repo.saveFeedback(saved);
+    await this.audit(admin, 'feedback.reply', site.id, f.memberId, `${f.id}${emailed ? ', emailed' : ''}`);
+    this.changed();
+    return { ...saved, memberName: m?.displayName || 'A former member', ...(m ? { memberStatus: m.status } : {}), flagged: saved.notes.some((n) => n.flags?.length), emailed };
+  }
+
+  /** Close a conversation that needs nothing more (or open it again). The member can still write a follow-up. */
+  async adminFeedbackStatus(admin: AdminUser, siteId: string, id: string, status: 'open' | 'closed'): Promise<{ ok: true }> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const f = await repo.getFeedback(id);
+    if (!f) throw new RuleError('not_found', 'Feedback not found.', 404);
+    if (status !== 'open' && status !== 'closed') throw new RuleError('bad_status', 'Unknown status.');
+    await repo.saveFeedback({ ...f, status, teamUnread: false });
+    await this.audit(admin, 'feedback.' + (status === 'closed' ? 'close' : 'reopen'), site.id, f.memberId, f.id);
+    this.changed();
+    return { ok: true };
   }
 
   /** Everyone a member liked, newest first, for the admin (mass-liking reviews). Recorded in the audit log. */

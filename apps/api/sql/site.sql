@@ -359,3 +359,13 @@ CREATE TABLE IF NOT EXISTS photo_reveals (
 );
 CREATE INDEX IF NOT EXISTS photo_reveals_viewer_idx ON photo_reveals (viewer_id, at);
 CREATE INDEX IF NOT EXISTS photo_reveals_owner_idx ON photo_reveals (owner_id, at);
+
+-- Member feedback to the site's team (questions, ideas, problems) and the team's replies. Erased with the member.
+CREATE TABLE IF NOT EXISTS feedback (
+  id          text PRIMARY KEY,
+  member_id   text NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  updated_at  timestamptz NOT NULL,
+  doc         jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS feedback_member_idx ON feedback (member_id);
+CREATE INDEX IF NOT EXISTS feedback_updated_idx ON feedback (updated_at);

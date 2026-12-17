@@ -39,6 +39,11 @@ export default function Me() {
             <Txt sub size={14}>{placeLabel(me.member)} · {site.membership.tiers[me.member.tier ?? 'free'].label} member</Txt>
           </View>
         </View>
+        {me.feedbackReplies ? (
+          <Notice tone="success" icon="chat" title={`The ${site.name} team answered your feedback`}>
+            <Btn size="sm" label="Read the reply" style={{ alignSelf: 'flex-start', marginTop: 6 }} onPress={() => router.push('/feedback')} />
+          </Notice>
+        ) : null}
         <Segmented<Tab> value={tab} onChange={setTab} options={[
           { value: 'profile', label: 'Profile' }, { value: 'photos', label: 'Photos' }, { value: 'access', label: 'Requests' }, { value: 'settings', label: 'Settings' },
         ]} />
@@ -294,7 +299,7 @@ function MembershipCard() {
  * The Report content form lives on the public website, so it opens in an in-app browser.
  */
 function HelpAndSafety() {
-  const { site } = useSession();
+  const { site, me } = useSession();
   const pages: [string, string][] = [
     ['community-guidelines', 'Community guidelines'], ['safety-tips', 'Safety tips'], ['child-safety', 'Child safety standards'],
     ['terms', 'Terms of service'], ['privacy', 'Privacy policy'], ['delete-account', 'Deleting your account'],
@@ -302,8 +307,11 @@ function HelpAndSafety() {
   const contactUrl = site.webAddress ? `https://${site.webAddress}/report-content` : null;
   return (
     <Card style={{ gap: 10 }}>
-      <H size={18} level={2}>Help and safety</H>
+      <H size={18} level={2}>Help, feedback and safety</H>
       <Txt sub size={14}>{`To report a member, use Report on their profile, a photo, a message or a group chat post, and Block to stop them contacting you. Our team reviews every report.`}</Txt>
+      <Txt sub size={14}>{`Questions, ideas or something not working? Write to the ${site.name} team and we'll answer here and by email.`}</Txt>
+      <Btn size="sm" icon="chat" label={me?.feedbackReplies ? `Feedback · ${me.feedbackReplies} new ${me.feedbackReplies === 1 ? 'reply' : 'replies'}` : 'Send feedback or a question'} style={{ alignSelf: 'flex-start' }}
+        onPress={() => router.push('/feedback')} />
       {contactUrl ? (
         <Btn size="sm" kind="secondary" icon="flag" label="Contact the safety team" style={{ alignSelf: 'flex-start' }}
           onPress={() => (Platform.OS === 'web' ? window.open(contactUrl, '_blank') : WebBrowser.openBrowserAsync(contactUrl))} />

@@ -20,6 +20,7 @@ export interface MemoryPlatform {
   snapshot(): MemoryPlatformSnapshot;
   sentCodes: { site: string; channel: string; target: string; code: string }[];
   sentNotices: { site: string; email: string; displayName: string }[];
+  sentFeedbackReplies: { site: string; email: string; reply: string; url: string }[];
   sentSecurity: { site: string; email: string; change: SecurityChange }[];
 }
 
@@ -53,6 +54,7 @@ export async function createMemoryPlatform(opts: {
   const now = opts.clock?.now() ?? new Date();
   const sentCodes: MemoryPlatform['sentCodes'] = [];
   const sentNotices: MemoryPlatform['sentNotices'] = [];
+  const sentFeedbackReplies: MemoryPlatform['sentFeedbackReplies'] = [];
   const sentSecurity: MemoryPlatform['sentSecurity'] = [];
   let control: MemoryControlRepo;
   const sites = new Map<string, MemorySiteRepo>();
@@ -80,6 +82,7 @@ export async function createMemoryPlatform(opts: {
     async sendCode({ site, channel, target, code }) { sentCodes.push({ site: site.slug, channel, target, code }); },
     async sendSafetyNotice({ site, email, displayName }) { sentNotices.push({ site: site.slug, email, displayName }); },
     async sendSecurityNotice({ site, email, change }) { sentSecurity.push({ site: site.slug, email, change }); },
+    async sendFeedbackReply({ site, email, reply, url }) { sentFeedbackReplies.push({ site: site.slug, email, reply, url }); },
     ...(opts.canText ? { canText: opts.canText } : {}),
   };
 
@@ -98,7 +101,7 @@ export async function createMemoryPlatform(opts: {
   });
 
   return {
-    platform, control, sites, sentCodes, sentNotices, sentSecurity,
+    platform, control, sites, sentCodes, sentNotices, sentFeedbackReplies, sentSecurity,
     snapshot: () => ({
       v: 1, control: control.snapshot(),
       sites: Object.fromEntries([...sites.entries()].map(([k, v]) => [k, v.snapshot()])),

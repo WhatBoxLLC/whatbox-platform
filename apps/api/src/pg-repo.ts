@@ -1,5 +1,6 @@
 // PostgreSQL implementations of the core repositories.
 // PgControlRepo talks to the shared control database; each PgSiteRepo talks to one site's own database.
+import type { Feedback } from '@whatbox/core';
 import type { CachedTranslation, OwnerAccount, AiLesson, SharedPattern,
   Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus, ListMembersOpts,
   AdminChallenge, AdminSession, AdminUser, Block, MemberCredential, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
@@ -490,6 +491,19 @@ export class PgSiteRepo implements SiteRepo {
   async getTranslation(id: string) { return (await this.db.query('SELECT doc FROM translations WHERE id=$1', [id])).rows[0]?.doc ?? null; }
   async saveTranslation(t: CachedTranslation) {
     await this.db.query('INSERT INTO translations (id, member_id, at, doc) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO UPDATE SET at=EXCLUDED.at, doc=EXCLUDED.doc', [t.id, t.memberId, t.at, t]);
+  }
+
+  // ---- member feedback (erased with the member: ON DELETE CASCADE)
+  async listFeedback(memberId?: string) {
+    const r = memberId
+      ? await this.db.query('SELECT doc FROM feedback WHERE member_id=$1 ORDER BY updated_at DESC', [memberId])
+      : await this.db.query('SELECT doc FROM feedback ORDER BY updated_at DESC LIMIT 500');
+    return docs<Feedback>(r.rows);
+  }
+  async getFeedback(id: string) { return (await this.db.query('SELECT doc FROM feedback WHERE id=$1', [id])).rows[0]?.doc ?? null; }
+  async saveFeedback(f: Feedback) {
+    await this.db.query('INSERT INTO feedback (id, member_id, updated_at, doc) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO UPDATE SET updated_at=$3, doc=$4',
+      [f.id, f.memberId, f.updatedAt, f]);
   }
 
   // ---- site news

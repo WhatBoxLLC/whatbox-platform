@@ -1,6 +1,7 @@
 // In-memory repositories. Used by tests and by the browser preview, where state is
 // snapshotted to localStorage. Each site gets its own MemorySiteRepo instance, mirroring
 // the one-database-per-site layout of production.
+import type { Feedback } from './feedback';
 import { sameFingerprint } from './fake-profile';
 import type { AiLesson, SharedPattern } from './teach';
 import { pruneNetwork } from './network-risk';
@@ -120,6 +121,7 @@ export interface SiteSnapshot {
   lessons?: AiLesson[];
   translations?: CachedTranslation[];
   reveals?: PhotoReveal[];
+  feedback?: Feedback[];
 }
 export interface MemoryAnalytics {
   activeDays: string[]; // "day|memberId"
@@ -185,6 +187,7 @@ export class MemorySiteRepo implements SiteRepo {
     d.photos = d.photos.filter((p) => p.memberId !== id);
     d.access = d.access.filter((x) => !pair(x.ownerId, x.viewerId));
     d.reveals = (d.reveals ?? []).filter((x) => !pair(x.ownerId, x.viewerId));
+    d.feedback = (d.feedback ?? []).filter((x) => x.memberId !== id);
     d.likes = d.likes.filter((x) => !pair(x.fromId, x.toId));
     d.passes = d.passes.filter((x) => !pair(x.fromId, x.toId));
     d.favorites = d.favorites.filter((x) => !pair(x.fromId, x.toId));
@@ -409,6 +412,11 @@ export class MemorySiteRepo implements SiteRepo {
   async deleteLesson(id: string) { this.d.lessons = (this.d.lessons ?? []).filter((l) => l.id !== id); }
   async getTranslation(id: string) { return clone((this.d.translations ?? []).find((t) => t.id === id) ?? null); }
   async saveTranslation(t: CachedTranslation) { this.d.translations ??= []; this.upsert(this.d.translations, t, (x) => x.id === t.id); }
+  async listFeedback(memberId?: string) {
+    return clone((this.d.feedback ?? []).filter((f) => !memberId || f.memberId === memberId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+  }
+  async getFeedback(id: string) { return clone((this.d.feedback ?? []).find((f) => f.id === id) ?? null); }
+  async saveFeedback(f: Feedback) { this.upsert(this.d.feedback ??= [], f, (x) => x.id === f.id); }
   async listNews() { return clone(this.d.news!); }
   async getNews(id: string) { return clone(this.d.news!.find((p) => p.id === id) ?? null); }
   async saveNews(p: NewsPost) { this.upsert(this.d.news!, p, (x) => x.id === p.id); }

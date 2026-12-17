@@ -68,6 +68,12 @@ export default function AppLayout() {
                 );
               })}
             </View>
+            <Link href="/feedback" asChild>
+              <Pressable aria-current={path.startsWith('/feedback') ? 'page' : undefined} accessibilityLabel={`Send feedback or a question to the ${site.name} team`} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: path.startsWith('/feedback') ? t.accentSoft : 'transparent', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Icon name="chat" size={18} color={path.startsWith('/feedback') ? t.accent : '#2E3A37'} />
+                {tabLabel('Feedback', path.startsWith('/feedback'), 14)}
+              </Pressable>
+            </Link>
             <Link href="/me" asChild>
               <Pressable accessibilityLabel={me.feedbackReplies ? 'My profile, new reply from the team' : 'My profile'}>
                 <Avatar photo={main} size={44} />

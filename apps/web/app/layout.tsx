@@ -111,12 +111,12 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
                 {topics.map((c) => <a key={c.slug} href={`/guides/${c.slug}`}>{c.name}</a>)}
               </nav>
             ) : null}
-            {footer.length || site.mode === 'adult' ? (
-              <nav aria-label="Footer">
-                {footer.map((p) => <a key={p.slug} href={`/${p.slug}`}>{p.title}</a>)}
-                {site.mode === 'adult' ? <a href="/report-content">Report content</a> : null}
-              </nav>
-            ) : null}
+            <nav aria-label="Footer">
+              {footer.map((p) => <a key={p.slug} href={`/${p.slug}`}>{p.title}</a>)}
+              {/* Members write to the site's team from the app (sign in first); the answer comes back there and by email. */}
+              <a href={`${app}/feedback`}>Member feedback</a>
+              {site.mode === 'adult' ? <a href="/report-content">Report content</a> : null}
+            </nav>
             <AppBadges site={site} />
             <small>© {new Date().getFullYear()} WhatBox, LLC</small>
           </div>

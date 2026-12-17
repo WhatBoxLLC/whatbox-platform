@@ -1,5 +1,5 @@
 // Reddit Pixel in the member app, web only, never the native apps. Only two things are ever sent:
-// a PageVisit on the Join page, and ONE SignUp when a new member finishes sign-up. Signed-in pages send
+// a PageVisit + Lead when the Join page opens, and ONE SignUp when a new member finishes sign-up. Signed-in pages send
 // nothing else. Never advanced matching: no email, phone, external id or device id goes to Reddit.
 //
 // Allowed when the site owner turned the Reddit Pixel on AND either
@@ -43,13 +43,16 @@ function pixel(pixelId: string) {
 }
 
 let joinViewSent = false;
-/** The Join page (not Sign in) was opened: one PageVisit, so Reddit sees the step before sign-up. */
+/** The Join page (not Sign in) was opened: one PageVisit and one Lead. Lead is sent here, not on the public
+ *  site's Join click, because leaving that page cuts the click's request off before it reaches Reddit. */
 export async function trackRedditJoinPage(site: PublicSite, siteKey: string, rd: string | undefined) {
   try {
     if (Platform.OS === 'web' && (rd === '1' || rd === '0')) await storage.set(CONSENT(siteKey), rd);
     if (joinViewSent || !(await allowed(site, siteKey))) return;
     joinViewSent = true;
-    pixel(site.redditPixel!.pixelId)('track', 'PageVisit');
+    const rdt = pixel(site.redditPixel!.pixelId);
+    rdt('track', 'PageVisit');
+    rdt('track', 'Lead'); // no parameters
   } catch { /* never block sign-up */ }
 }
 

@@ -105,6 +105,14 @@ jobs:
           REDDIT_CAPI_JSON: ${{ secrets.REDDIT_CAPI_JSON || '{}' }}
           EXPO_TOKEN: ${{ secrets.EXPO_ACCESS_TOKEN }}
 
+      - name: Check the Reddit token secret's shape (prints key names only, never the token)
+        run: |
+          if [ -z "$REDDIT_CAPI_JSON" ] || [ "$REDDIT_CAPI_JSON" = "{}" ]; then echo "REDDIT_CAPI_JSON: not set"
+          elif jq -e 'type == "object"' >/dev/null 2>&1 <<<"$REDDIT_CAPI_JSON"; then echo "REDDIT_CAPI_JSON keys: $(jq -r 'keys | join(", ")' <<<"$REDDIT_CAPI_JSON")"
+          else echo "::warning::REDDIT_CAPI_JSON is not JSON; the app uses it as one token for every site"; fi
+        env:
+          REDDIT_CAPI_JSON: ${{ secrets.REDDIT_CAPI_JSON || '{}' }}
+
       - name: Site encryption keys and WhatBox AI keys (created in Key Vault if missing, never printed)
         run: |
           # A new role assignment can take a few minutes to apply.

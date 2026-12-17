@@ -5,9 +5,8 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { eventWhen } from '../../../lib/events';
 import { useSession } from '../../../lib/session';
-import { EventsGroupsSwitch } from '../../../ui/EventsGroupsSwitch';
 import { GroupLogo } from '../../../ui/GroupLogo';
-import { Badge, Btn, Card, H, Icon, Loading, Notice, Txt, useTheme } from '../../../ui/kit';
+import { Badge, Btn, Card, H, Icon, Loading, Notice, Txt, useTheme, type IconName } from '../../../ui/kit';
 
 export default function Groups() {
   const { api, site } = useSession();
@@ -23,7 +22,7 @@ export default function Groups() {
           <H size={30}>Groups</H>
           <Txt sub>Local social groups on {site.name}. Only members can see who is in a group, and only after a moderator lets them in.</Txt>
         </View>
-        <EventsGroupsSwitch value="groups" />
+        <GroupFeatures />
         {list?.some((g) => g.myStatus === 'approved') ? (
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
             <Btn size="sm" kind="ghost" icon="file" label="How groups work" onPress={() => router.push('/groups/guide')} />
@@ -44,6 +43,29 @@ export default function Groups() {
         )}
       </View>
     </ScrollView>
+  );
+}
+
+// What joining a group gets you, as one short wrapping row so the group list stays near the top.
+const FEATURES: { icon: IconName; label: string }[] = [
+  { icon: 'pin', label: 'Groups near you' },
+  { icon: 'calendar', label: 'Events and meetups' },
+  { icon: 'file', label: 'Organizer announcements' },
+  { icon: 'chat', label: 'Group chat' },
+  { icon: 'lock', label: 'Private and moderated' },
+];
+
+function GroupFeatures() {
+  const t = useTheme();
+  return (
+    <View role="list" aria-label="What groups offer" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {FEATURES.map((f) => (
+        <View key={f.label} role="listitem" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: t.accentSoft }}>
+          <Icon name={f.icon} size={15} color={t.accent} />
+          <Txt size={13} bold color={t.accent}>{f.label}</Txt>
+        </View>
+      ))}
+    </View>
   );
 }
 

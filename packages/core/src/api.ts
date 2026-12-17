@@ -145,6 +145,8 @@ export interface AdminApi {
   /** Meta sign-ups sent from the server: is the access token set and is it on. With a test code from Events
    *  Manager → Test events, also sends one test sign-up and says how many events Meta received. */
   metaServer(siteId: string, testCode?: string): Promise<{ tokenSet: boolean; on: boolean; sent?: number }>;
+  /** Reddit sign-ups sent from the server: is the access token set and is it on. test: also send one sign-up. */
+  redditServer(siteId: string, test?: boolean): Promise<{ tokenSet: boolean; on: boolean; sent?: number }>;
   /** Upload the site's logo, app icon or tab icon (a data:, blob: or file:// URI), or null to remove it. clean clears a plain background. */
   setBrand(siteId: string, kind: BrandKind, uri: string | null, clean: boolean): Promise<Site>;
   saveField(siteId: string, def: ProfileFieldDef): Promise<Site>;
@@ -369,6 +371,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     site: (s) => wrap(async () => platform.adminSite(await admin(), s)),
     updateSite: (s, p) => wrap(async () => platform.adminUpdateSite(await admin(), s, p)),
     metaServer: (s, code) => wrap(async () => platform.adminMetaServer(await admin(), s, code)),
+    redditServer: (s, test) => wrap(async () => platform.adminRedditServer(await admin(), s, test)),
     setBrand: (s, kind, uri) => wrap(async () => {
       if (uri) throw new RuleError('no_storage', 'Logos can be uploaded on the live site.', 400);
       return platform.adminSetBrand(await admin(), s, kind, null);

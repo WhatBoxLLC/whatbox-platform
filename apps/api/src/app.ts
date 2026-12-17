@@ -361,6 +361,12 @@ export class AdminController {
   @Delete('platform/owners/:id') async delOwner(@Headers('authorization') a: string, @Param('id') id: string) { return this.p.platformDeleteOwner(await this.admin(a), id); }
   @Post('platform/accounts') async saveAcct(@Headers('authorization') a: string, @Body() b: any) { return this.p.platformSaveAccount(await this.admin(a), b ?? {}); }
   @Delete('platform/accounts/:id') async delAccount(@Headers('authorization') a: string, @Param('id') id: string) { return this.p.platformDeleteAccount(await this.admin(a), id); }
+  @Get('sites/:site/reddit-server') async redditServer(@Headers('authorization') a: string, @Param('site') s: string) {
+    return this.p.adminRedditServer(await this.admin(a), s);
+  }
+  @Post('sites/:site/reddit-server/test') async redditServerTest(@Headers('authorization') a: string, @Param('site') s: string) {
+    return this.p.adminRedditServer(await this.admin(a), s, true);
+  }
   @Get('sites/:site/meta-server') async metaServer(@Headers('authorization') a: string, @Param('site') s: string) {
     return this.p.adminMetaServer(await this.admin(a), s);
   }

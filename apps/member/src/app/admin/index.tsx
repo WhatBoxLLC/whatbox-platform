@@ -324,7 +324,7 @@ function Overview({ stats, site }: { stats: SiteStats | null; site: Site; go: (t
         <Txt sub size={15}>Public teasers: {site.settings.mode === 'sensitive' ? 'never (sensitive site)' : site.settings.publicTeasers ? 'members can opt in' : 'off'}.</Txt>
         <Txt sub size={15}>Google tags: {site.settings.googleTags?.enabled ? COOKIE_STATUS[cookieNoticeOf(site)] : 'off'}.</Txt>
         <Txt sub size={15}>Meta Pixel: {site.settings.metaPixel?.enabled ? COOKIE_STATUS[cookieNoticeOf(site)] + (site.settings.metaPixel.serverSignups ? '; sign-ups counted from the server with no personal details' : '') : 'off'}.</Txt>
-        <Txt sub size={15}>Reddit Pixel: {site.settings.redditPixel?.enabled ? COOKIE_STATUS[cookieNoticeOf(site)] : 'off'}.</Txt>
+        <Txt sub size={15}>Reddit Pixel: {site.settings.redditPixel?.enabled ? COOKIE_STATUS[cookieNoticeOf(site)] + (site.settings.redditPixel.serverSignups ? '; sign-ups counted from the server with no personal details' : '') : 'off'}.</Txt>
       </Card>
     </View>
   );
@@ -2506,7 +2506,7 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
       <CookieNoticeSection site={site} save={save} />
       <GoogleTagsSection site={site} save={save} />
       <MetaPixelSection api={api} site={site} save={save} />
-      <RedditPixelSection site={site} save={save} />
+      <RedditPixelSection api={api} site={site} save={save} />
       {section('Site mode', (
         <ChipPicker options={['standard', 'sensitive', 'adult']} value={site.settings.mode} onChange={(v: any) => save({ settings: { mode: v } })} />
       ), role === 'platform' ? 'Only WhatBox can change this. Adult sites need an adult-friendly processor such as CCBill.' : 'Set by WhatBox. Ask your WhatBox contact to change it.')}
@@ -2635,7 +2635,7 @@ function MetaPixelSection({ api, site, save }: { api: AdminApi; site: Site; save
   );
 }
 
-function RedditPixelSection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
+function RedditPixelSection({ api, site, save }: { api: AdminApi; site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
   const r = site.settings.redditPixel;
   const [form, setForm] = useState({ enabled: !!r?.enabled, pixelId: r?.pixelId ?? '' });
   const mode = site.settings.mode;
@@ -2658,8 +2658,47 @@ function RedditPixelSection({ site, save }: { site: Site; save: (p: Parameters<A
         <View style={{ flex: 1, minWidth: 220 }}><Field label="Reddit Pixel ID" value={form.pixelId} onChangeText={(v) => setForm({ ...form, pixelId: v.trim() })} placeholder="a2_abc123xyz" autoCapitalize="none" hint="Reddit Ads → Events Manager → your Pixel" /></View>
       </View>
       <Toggle label="Load the Reddit Pixel" hint={form.enabled ? 'On. Visitors see a cookie choice first.' : 'Off. Nothing from Reddit loads.'} value={form.enabled} onChange={(v) => setForm({ ...form, enabled: v })} />
-      <SaveBar dirty={dirty} values={form} onSave={() => save({ settings: { redditPixel: form } })} />
+      <SaveBar dirty={dirty} values={form} onSave={() => save({ settings: { redditPixel: { ...r, ...form } } })} />
+      {r?.enabled && r.pixelId ? <RedditServerSignups api={api} site={site} save={save} /> : null}
     </Card>
+  );
+}
+
+/** Sign-ups sent to Reddit from WhatBox's server, with nothing that identifies anyone (Conversions API). */
+function RedditServerSignups({ api, site, save }: { api: AdminApi; site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
+  const on = !!site.settings.redditPixel?.serverSignups;
+  const [status, setStatus] = useState<{ tokenSet: boolean; on: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.redditServer(site.id).then((r) => { if (live) setStatus(r); }).catch(() => { if (live) setStatus(null); });
+    return () => { live = false; };
+  }, [api, site.id, on]);
+  const test = async () => {
+    setBusy(true); setResult(null);
+    try {
+      await api.redditServer(site.id, true);
+      setResult({ ok: true, text: 'Sent. Reddit accepted one sign-up; it shows in Events Manager within about an hour and counts as a real sign-up.' });
+    } catch (e) {
+      setResult({ ok: false, text: e instanceof ApiError ? e.message : 'The test could not be sent.' });
+    } finally { setBusy(false); }
+  };
+  return (
+    <View style={{ gap: 10, borderTopWidth: 1, borderTopColor: '#E3E6E8', paddingTop: 14, marginTop: 4 }}>
+      <H size={16} level={3}>Count sign-ups privately from the server</H>
+      <Txt sub size={14}>WhatBox's server tells Reddit each time someone finishes signing up, whatever they chose in the cookie popup. Nothing that points to a person is sent: no email, phone, IP address, browser details or member ID. With this on, the member app sends no SignUp itself.</Txt>
+      <Toggle label="Send sign-ups from the server" hint={on ? 'On.' : 'Off. Sign-ups are counted in the browser, only for visitors who accepted cookies.'} value={on} onChange={(v) => save({ settings: { redditPixel: { ...site.settings.redditPixel!, serverSignups: v } } })} />
+      {status === null ? null : status.tokenSet ? (
+        <Txt sub size={13}>{status.on ? 'Access token is set. Sign-ups are being sent.' : 'Access token is set.'}</Txt>
+      ) : (
+        <Notice tone="warn" title="Access token needed">
+          <Txt size={14} color="#4A3410">Nothing is sent until WhatBox adds this site's Conversions API access token (Reddit Ads → Events Manager → Conversions API → Generate access token). The token is kept in Azure Key Vault, never in these settings.</Txt>
+        </Notice>
+      )}
+      {status?.tokenSet ? <Btn label="Send one test sign-up" kind="secondary" busy={busy} onPress={test} /> : null}
+      {result ? <Txt size={13} color={result.ok ? '#1E6B45' : '#A3261B'}>{result.text}</Txt> : null}
+    </View>
   );
 }
 

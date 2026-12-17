@@ -61,6 +61,7 @@ export const config = {
   // "See translation" (Azure AI Translator). Unset: no translation links anywhere.
   // Meta Conversions API access tokens per site (from Key Vault): {"site_afterh":"EAA...","*":"..."}
   metaCapiJson: process.env.META_CAPI_JSON ?? '',
+  redditCapiJson: process.env.REDDIT_CAPI_JSON ?? '',
   metaGraphVersion: process.env.META_GRAPH_VERSION ?? 'v26.0',
   translatorKey: process.env.TRANSLATOR_KEY ?? '',
   translatorRegion: process.env.TRANSLATOR_REGION ?? '', // the resource's region, e.g. centralus (not needed for 'global')

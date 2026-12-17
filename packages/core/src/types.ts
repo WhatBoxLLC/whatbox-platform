@@ -195,6 +195,10 @@ export interface MetaPixel {
 export interface RedditPixel {
   enabled: boolean;
   pixelId?: string; // e.g. a2_abc123xyz (Reddit Ads → Events Manager)
+  /** Count sign-ups from WhatBox's server (Reddit Conversions API): every finished sign-up, whatever the cookie
+   *  choice, with no email, phone, IP, browser details or member id. The member app then sends no SignUp itself.
+   *  The access token lives in Key Vault (REDDIT_CAPI_JSON), never in these settings. */
+  serverSignups?: boolean;
 }
 
 export type Units = 'imperial' | 'metric';
@@ -1177,7 +1181,7 @@ export interface PublicSite {
    *  serverSignups: WhatBox's server counts sign-ups with no personal details, so the member app loads no Pixel. */
   metaPixel?: { pixelId: string; restricted: boolean; serverSignups?: boolean };
   /** Present only when the owner turned the Reddit Pixel on: PageVisit and Join-click Lead, no personal details. */
-  redditPixel?: { pixelId: string };
+  redditPixel?: { pixelId: string; serverSignups?: boolean };
   /** auto: the cookie popup is off and the tags above load without asking. Unset: visitors choose first. */
   cookieConsent?: 'auto';
   /** Sign-in options besides the emailed code. Passkeys need server support (not in the preview).

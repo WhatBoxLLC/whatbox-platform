@@ -59,6 +59,7 @@ export async function trackRedditJoinPage(site: PublicSite, siteKey: string, rd:
 /** Sign-up just finished: send SignUp if allowed, at most once per site on this device. */
 export async function trackRedditSignUpDone(site: PublicSite, siteKey: string) {
   try {
+    if (site.redditPixel?.serverSignups) return; // WhatBox's server already counts every sign-up
     if (!(await allowed(site, siteKey)) || (await storage.get(SENT(siteKey)))) return;
     await storage.set(SENT(siteKey), '1');
     pixel(site.redditPixel!.pixelId)('track', 'SignUp'); // no parameters

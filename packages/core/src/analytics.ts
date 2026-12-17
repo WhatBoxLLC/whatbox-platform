@@ -1,7 +1,7 @@
 // Admin dashboard helpers: cleaning up page views before they are counted, and turning one site's
 // raw daily counts into chart series and period totals. Pure functions, shared by the API and the preview.
 import { RuleError } from './rules';
-import type { ConversionSender, MetaServerEvent } from './repo';
+import type { ConversionSender, MetaServerEvent, RedditServerEvent } from './repo';
 import type { CookieNotice, DayCount, GoogleTags, MetaPixel, RedditPixel, KpiDay, KpiMetric, NetworkDashboard, Site, SiteDashboard, SiteKpiRaw } from './types';
 
 /** 1 = Today. */
@@ -144,7 +144,16 @@ export function validateRedditPixel(input: Partial<RedditPixel> | undefined, cur
   if (t.pixelId && !/^[at]2_[a-z0-9]{4,30}$/.test(t.pixelId)) throw new RuleError('bad_reddit_pixel', 'The Reddit Pixel ID looks like a2_abc123xyz.');
   if (t.enabled && !t.pixelId) throw new RuleError('no_reddit_pixel', 'Add the Reddit Pixel ID first.');
   t.enabled = !!t.enabled;
+  if (t.serverSignups !== undefined) t.serverSignups = !!t.serverSignups;
   return t;
+}
+
+/**
+ * One finished sign-up for the Reddit Conversions API, with nothing that points to a person: no email, phone,
+ * IP address, browser details, click id or member id. conversion_id is a fresh random value used once.
+ */
+export function anonymousRedditSignup(at: Date, random: () => string): RedditServerEvent {
+  return { event_at: at.getTime(), action_source: 'WEBSITE', type: { tracking_type: 'SIGN_UP' }, metadata: { conversion_id: random() } };
 }
 
 /** What the public site needs to load the Reddit Pixel, or undefined when it is off. */

@@ -344,6 +344,18 @@ export interface ConversionSender {
   /** Sends the events to the Pixel. testCode: shows them under Events Manager → Test events instead. */
   send(siteId: string, pixelId: string, events: MetaServerEvent[], testCode?: string): Promise<{ received: number }>;
 }
+/** Reddit Conversions API (v3): one site's Pixel, events sent from WhatBox's server. */
+export interface RedditConversionSender {
+  /** An access token is set for this site. */
+  ready(siteId: string): boolean;
+  send(siteId: string, pixelId: string, events: RedditServerEvent[]): Promise<{ received: number }>;
+}
+export interface RedditServerEvent {
+  event_at: number; // Unix time in milliseconds
+  action_source: 'WEBSITE';
+  type: { tracking_type: 'SIGN_UP' };
+  metadata: { conversion_id: string };
+}
 export interface MetaServerEvent {
   event_name: 'CompleteRegistration';
   event_time: number;

@@ -5,7 +5,6 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { dateBlock, eventPlace, eventWhen } from '../../../lib/events';
 import { useSession } from '../../../lib/session';
-import { EventsGroupsSwitch } from '../../../ui/EventsGroupsSwitch';
 import { Avatar, Badge, Card, H, Loading, Notice, Segmented, Txt, useTheme, useWide } from '../../../ui/kit';
 
 export default function Events() {
@@ -20,7 +19,6 @@ export default function Events() {
           <H size={30}>Events</H>
           <Txt sub>{`Get-togethers planned by members and local groups, not by ${site.name}. Only members can see them.`}</Txt>
         </View>
-        <EventsGroupsSwitch value="events" />
         <Segmented value={when} onChange={setWhen} options={[{ value: 'upcoming', label: 'Upcoming' }, { value: 'past', label: 'Past' }]} />
         {!list ? <Loading /> : list.length === 0 ? (
           <Notice tone="info" icon="calendar">{when === 'upcoming' ? 'Nothing planned yet. Check back soon.' : 'No past events yet.'}</Notice>

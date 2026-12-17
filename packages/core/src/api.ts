@@ -4,6 +4,7 @@
 import { RuleError } from './rules';
 import type { AccessRow, AdminLessons, AiLessonView, LessonPatch, LessonScan, Platform, ProfilePatch, TeachInput } from './services';
 import type { LessonPattern } from './teach';
+import type { AdminFeedbackRow, FeedbackView } from './feedback';
 import type { ModerationCounts } from './moderation-level';
 import type { RenderedMail } from './mail';
 import type { VetFlag } from './group-vetting';
@@ -131,6 +132,9 @@ export interface MemberApi {
   send(otherId: string, body: string): Promise<ConversationView>;
   shareContact(otherId: string): Promise<ConversationView>;
   unreadCount(): Promise<number>;
+  /** My feedback to the site's team; opening it marks the team's replies read. */
+  feedback(): Promise<FeedbackView[]>;
+  sendFeedback(input: { topic?: string; body: string; feedbackId?: string }): Promise<FeedbackView[]>;
 }
 
 export interface AdminApi {
@@ -188,6 +192,8 @@ export interface AdminApi {
   pauseCampaign(siteId: string, id: string): Promise<CampaignView>;
   memberProfile(siteId: string, memberId: string): Promise<AdminMemberProfile>;
   setMemberStatus(siteId: string, memberId: string, status: MemberStatus, opts?: { reason?: SuspendReason; notifyContacts?: boolean }): Promise<SuspendResult>;
+  /** Platform Admin only: the member's full sign-in email/phone. Every call is written to the audit log. */
+  memberContact(siteId: string, memberId: string): Promise<{ email?: string; phone?: string }>;
   /** Read-only safety review of a member's messages. Every call is written to the audit log. */
   memberConversations(siteId: string, memberId: string): Promise<AdminConversationRow[]>;
   /** Everyone the member liked, newest first. Written to the audit log. */
@@ -212,6 +218,12 @@ export interface AdminApi {
   events(siteId: string): Promise<AdminEventRow[]>;
   saveEvent(siteId: string, e: Partial<SiteEvent>): Promise<AdminEventRow[]>;
   deleteEvent(siteId: string, id: string): Promise<AdminEventRow[]>;
+  /** Member feedback to the site's team. waiting = needs an answer. */
+  feedbackList(siteId: string, status?: 'waiting' | 'answered' | 'closed' | 'all'): Promise<AdminFeedbackRow[]>;
+  /** Opens one (clears its new mark; audited). */
+  feedbackItem(siteId: string, id: string): Promise<AdminFeedbackRow>;
+  replyFeedback(siteId: string, id: string, input: { body: string; email?: boolean; close?: boolean }): Promise<AdminFeedbackRow & { emailed: boolean }>;
+  setFeedbackStatus(siteId: string, id: string, status: 'open' | 'closed'): Promise<{ ok: true }>;
   news(siteId: string): Promise<AdminNewsRow[]>;
   saveNews(siteId: string, p: Partial<NewsPost>): Promise<AdminNewsRow[]>;
   deleteNews(siteId: string, id: string): Promise<AdminNewsRow[]>;
@@ -353,6 +365,8 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     send: (id, b) => wrap(async () => platform.send(await ctx(), id, b)),
     shareContact: (id) => wrap(async () => platform.shareContact(await ctx(), id)),
     unreadCount: () => wrap(async () => platform.unreadCount(await ctx())),
+    feedback: () => wrap(async () => platform.myFeedback(await ctx())),
+    sendFeedback: (i) => wrap(async () => platform.sendFeedback(await ctx(), i)),
   };
 }
 
@@ -404,6 +418,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     startCampaign: (s, id) => wrap(async () => platform.adminCampaignStart(await admin(), s, id)),
     pauseCampaign: (s, id) => wrap(async () => platform.adminCampaignPause(await admin(), s, id)),
     setMemberStatus: (s, m, st, o) => wrap(async () => platform.adminSetMemberStatus(await admin(), s, m, st, o)),
+    memberContact: (s, m) => wrap(async () => platform.adminMemberContact(await admin(), s, m)),
     memberConversations: (s, m) => wrap(async () => platform.adminMemberConversations(await admin(), s, m)),
     memberLikes: (s, m) => wrap(async () => platform.adminMemberLikes(await admin(), s, m)),
     memberConversation: (s, m, o) => wrap(async () => platform.adminMemberConversation(await admin(), s, m, o)),
@@ -432,6 +447,10 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     events: (s) => wrap(async () => platform.adminEvents(await admin(), s)),
     saveEvent: (s, e) => wrap(async () => platform.adminSaveEvent(await admin(), s, e)),
     deleteEvent: (s, id) => wrap(async () => platform.adminDeleteEvent(await admin(), s, id)),
+    feedbackList: (s, st) => wrap(async () => platform.adminFeedbackList(await admin(), s, st)),
+    feedbackItem: (s, id) => wrap(async () => platform.adminFeedback(await admin(), s, id)),
+    replyFeedback: (s, id, i) => wrap(async () => platform.adminFeedbackReply(await admin(), s, id, i)),
+    setFeedbackStatus: (s, id, st) => wrap(async () => platform.adminFeedbackStatus(await admin(), s, id, st)),
     news: (s) => wrap(async () => platform.adminNews(await admin(), s)),
     saveNews: (s, p) => wrap(async () => platform.adminSaveNews(await admin(), s, p)),
     deleteNews: (s, id) => wrap(async () => platform.adminDeleteNews(await admin(), s, id)),

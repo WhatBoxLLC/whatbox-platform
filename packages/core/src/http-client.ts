@@ -182,6 +182,8 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     send: (id, body) => req('POST', '/v1/conversations/' + id, { body }),
     shareContact: (id) => req('POST', `/v1/conversations/${id}/share-contact`),
     unreadCount: () => req<{ count: number }>('GET', '/v1/conversations/unread').then((r) => r.count),
+    feedback: () => req('GET', '/v1/feedback'),
+    sendFeedback: (i) => req('POST', '/v1/feedback', i),
   };
 }
 
@@ -230,6 +232,7 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     pauseCampaign: (id, c) => req('POST', s(id) + '/campaigns/' + encodeURIComponent(c) + '/pause', {}),
     memberProfile: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m)),
     setMemberStatus: (id, m, status, o) => req('PATCH', s(id) + '/members/' + m, { status, ...o }),
+    memberContact: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/contact'),
     memberConversations: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/conversations'),
     memberLikes: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/likes'),
     memberConversation: (id, m, o) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/conversations/' + encodeURIComponent(o)),
@@ -258,6 +261,10 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     events: (id) => req('GET', s(id) + '/events'),
     saveEvent: (id, e) => req('PUT', s(id) + '/events', e),
     deleteEvent: (id, ev) => req('DELETE', s(id) + '/events/' + encodeURIComponent(ev)),
+    feedbackList: (id, st) => req('GET', s(id) + '/feedback' + (st ? '?status=' + encodeURIComponent(st) : '')),
+    feedbackItem: (id, f) => req('GET', s(id) + '/feedback/' + encodeURIComponent(f)),
+    replyFeedback: (id, f, i) => req('POST', s(id) + '/feedback/' + encodeURIComponent(f) + '/reply', i),
+    setFeedbackStatus: (id, f, status) => req('PATCH', s(id) + '/feedback/' + encodeURIComponent(f), { status }),
     news: (id) => req('GET', s(id) + '/news'),
     saveNews: (id, p) => req('PUT', s(id) + '/news', p),
     deleteNews: (id, n) => req('DELETE', s(id) + '/news/' + encodeURIComponent(n)),

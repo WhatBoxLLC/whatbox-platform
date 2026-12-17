@@ -69,7 +69,10 @@ export default function AppLayout() {
               })}
             </View>
             <Link href="/me" asChild>
-              <Pressable accessibilityLabel="My profile"><Avatar photo={main} size={44} /></Pressable>
+              <Pressable accessibilityLabel={me.feedbackReplies ? 'My profile, new reply from the team' : 'My profile'}>
+                <Avatar photo={main} size={44} />
+                {me.feedbackReplies ? <View style={{ position: 'absolute', top: 0, right: 0, width: 12, height: 12, borderRadius: 6, backgroundColor: t.alert, borderWidth: 2, borderColor: t.surface }} /> : null}
+              </Pressable>
             </Link>
           </View>
         </View>
@@ -87,6 +90,7 @@ export default function AppLayout() {
                   <View>
                     <Icon name={tab.icon} size={24} color={on ? t.accent : '#5B6663'} />
                     {tab.label === 'Messages' && unread > 0 ? <View style={{ position: 'absolute', top: -4, right: -10 }}>{unreadBadge}</View> : null}
+                    {tab.label === 'Me' && me.feedbackReplies ? <View style={{ position: 'absolute', top: -2, right: -4, width: 10, height: 10, borderRadius: 5, backgroundColor: t.alert }} accessibilityLabel="New reply from the team" /> : null}
                   </View>
                   {tabLabel(tab.label, on, phoneLabel)}
                 </Pressable>

@@ -3,7 +3,7 @@
 // arriving on a shared phone or inbox gives nothing away (sensitive sites especially).
 import { EmailClient } from '@azure/communication-email';
 import { SmsClient } from '@azure/communication-sms';
-import { type MailSender, type Notifier, safetyNoticeContent, type SecurityChange, securityNoticeContent, type Site } from '@whatbox/core';
+import { feedbackReplyContent, type MailSender, type Notifier, safetyNoticeContent, type SecurityChange, securityNoticeContent, type Site } from '@whatbox/core';
 import { config } from './config';
 
 export function codeText(site: Site, code: string) {
@@ -17,6 +17,9 @@ export const consoleNotifier: Notifier = {
   },
   async sendSafetyNotice({ site, email, displayName }) {
     console.log(`[notify] ${site.slug} safety notice to ${email.replace(/^(.).*@/, '$1•••@')} about "${displayName}"`);
+  },
+  async sendFeedbackReply({ site, email }) {
+    console.log(`[notify] ${site.slug} feedback reply to ${email.replace(/^(.).*@/, '$1•••@')}`);
   },
   async sendSecurityNotice({ site, email, change }) {
     console.log(`[notify] ${site.slug} security notice to ${email.replace(/^(.).*@/, '$1•••@')}: ${change}`);
@@ -105,6 +108,17 @@ export class AcsNotifier implements Notifier, MailSender {
     if (!from) throw new Error(`No email sender configured for ${site.id}`);
     const c = safetyNoticeContent(site, displayName);
     await this.sendEmail(`${site.slug} safety notice ${mask(email)}`, from, {
+      senderAddress: from,
+      recipients: { to: [{ address: email }] },
+      content: { subject: c.subject, plainText: c.text, html: c.html },
+    });
+  }
+
+  async sendFeedbackReply({ site, email, reply, url }: { site: Site; email: string; reply: string; url: string }) {
+    const from = this.siteSender(site);
+    if (!from) throw new Error(`No email sender configured for ${site.id}`);
+    const c = feedbackReplyContent(site, reply, url);
+    await this.sendEmail(`${site.slug} feedback reply ${mask(email)}`, from, {
       senderAddress: from,
       recipients: { to: [{ address: email }] },
       content: { subject: c.subject, plainText: c.text, html: c.html },

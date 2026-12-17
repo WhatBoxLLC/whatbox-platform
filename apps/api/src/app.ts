@@ -294,6 +294,10 @@ export class SocialController extends SiteScoped {
     return this.p.activity(await this.ctx(r), kind);
   }
   @Get('conversations') async list(@Req() r: Request) { return this.p.conversations(await this.ctx(r)); }
+  @Get('feedback') async feedback(@Req() r: Request) { return this.p.myFeedback(await this.ctx(r)); }
+  @Post('feedback') async sendFeedback(@Req() r: Request, @Body() b: { topic?: string; body?: string; feedbackId?: string }) {
+    return this.p.sendFeedback(await this.ctx(r), { topic: b?.topic, body: b?.body, feedbackId: b?.feedbackId });
+  }
   @Get('conversations/unread') async unread(@Req() r: Request) { return { count: await this.p.unreadCount(await this.ctx(r)) }; }
   @Get('conversations/:id') async conv(@Req() r: Request, @Param('id') id: string) { return this.p.conversation(await this.ctx(r), id); }
   @Post('conversations/:id') async send(@Req() r: Request, @Param('id') id: string, @Body() b: { body: string }) {
@@ -457,6 +461,9 @@ export class AdminController {
     const reason = b.reason === 'scam' || b.reason === 'safety' || b.reason === 'other' ? b.reason : undefined;
     return this.p.adminSetMemberStatus(await this.admin(a), s, id, b.status, { reason, notifyContacts: b.notifyContacts === true });
   }
+  @Get('sites/:site/members/:id/contact') async memberContact(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminMemberContact(await this.admin(a), s, id);
+  }
   @Get('sites/:site/members/:id/conversations') async memberConversations(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
     return this.p.adminMemberConversations(await this.admin(a), s, id);
   }
@@ -503,6 +510,19 @@ export class AdminController {
   @Get('sites/:site/events') async events(@Headers('authorization') a: string, @Param('site') s: string) { return this.p.adminEvents(await this.admin(a), s); }
   @Put('sites/:site/events') async saveEvent(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: Partial<SiteEvent>) {
     return this.p.adminSaveEvent(await this.admin(a), s, b);
+  }
+  @Get('sites/:site/feedback') async feedbackList(@Headers('authorization') a: string, @Param('site') s: string, @Query('status') st?: string) {
+    const status = st === 'answered' || st === 'closed' || st === 'all' ? st : 'waiting';
+    return this.p.adminFeedbackList(await this.admin(a), s, status);
+  }
+  @Get('sites/:site/feedback/:id') async feedbackItem(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminFeedback(await this.admin(a), s, id);
+  }
+  @Post('sites/:site/feedback/:id/reply') async replyFeedback(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { body?: string; email?: boolean; close?: boolean }) {
+    return this.p.adminFeedbackReply(await this.admin(a), s, id, { body: b?.body, email: b?.email !== false, close: b?.close === true });
+  }
+  @Patch('sites/:site/feedback/:id') async feedbackStatus(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { status: 'open' | 'closed' }) {
+    return this.p.adminFeedbackStatus(await this.admin(a), s, id, b?.status);
   }
   @Get('sites/:site/news') async news(@Headers('authorization') a: string, @Param('site') s: string) { return this.p.adminNews(await this.admin(a), s); }
   @Put('sites/:site/news') async saveNews(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: Partial<NewsPost>) {

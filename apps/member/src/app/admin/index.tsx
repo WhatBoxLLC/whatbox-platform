@@ -3,7 +3,7 @@
 import {
   ApiError, RATING_LABEL, cookieNoticeOf, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, describeContactMatches, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_DEFAULT_RADIUS_MILES, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
-  type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
+  type AdminFeedbackRow, FEEDBACK_TOPIC_LABEL, type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
   type MemberWatch, type WatchReason, WATCH_REASONS, type ModerationCounts, type ModerationType, MODERATION_TYPES,
   type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse, languageName, type Translation,
 } from '@whatbox/core';
@@ -37,10 +37,11 @@ const ADMIN_THEME: SiteTheme = {
   accentSoft: '#E3ECEA', second: '#D98A5F', alert: '#9A4A2E', headingFont: 'Bricolage Grotesque', bodyFont: 'Figtree', radius: 10,
 };
 const TOKEN_KEY = 'whatbox.admin.token';
-type Tab = 'overview' | 'moderation' | 'teach' | 'members' | 'email' | 'news' | 'fields' | 'events' | 'groups' | 'pages' | 'settings';
+type Tab = 'overview' | 'moderation' | 'feedback' | 'teach' | 'members' | 'email' | 'news' | 'fields' | 'events' | 'groups' | 'pages' | 'settings';
 const TABS: { key: Tab; label: string; icon: IconName }[] = [
   { key: 'overview', label: 'Dashboard', icon: 'grid' },
   { key: 'moderation', label: 'Moderation', icon: 'shield' },
+  { key: 'feedback', label: 'Feedback', icon: 'chat' },
   { key: 'teach', label: 'Teach WhatBox AI', icon: 'flag' },
   { key: 'members', label: 'Members', icon: 'users' },
   { key: 'email', label: 'Email members', icon: 'send' },
@@ -214,6 +215,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
               <Icon name={tb.icon} size={18} color={on ? t.accent : t.sub} />
               <Txt bold={on} size={15} color={on ? t.accent : t.ink}>{tb.label}</Txt>
               {tb.key === 'moderation' && stats?.openModeration ? <View style={{ marginLeft: 'auto' }}><Badge label={String(stats.openModeration)} tone="alert" /></View> : null}
+              {tb.key === 'feedback' && stats?.openFeedback ? <View style={{ marginLeft: 'auto' }}><Badge label={String(stats.openFeedback)} tone="alert" /></View> : null}
             </Pressable>
           );
         })}
@@ -241,7 +243,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
             {isPlatform ? <Chip label="WhatBox AI" selected={platformView && platformPage === 'ai'} onPress={() => showPlatform('ai')} /> : null}
             {me.sites.map((s) => <SitePill key={s.id} s={s} on={!platformView && s.id === siteId} onPress={() => pickSite(s.id)} />)}
           </ScrollView>
-          {!platformView ? <ScrollView horizontal contentContainerStyle={{ gap: 6 }}>{TABS.map((tb) => <Chip key={tb.key} label={tb.label + (tb.key === 'moderation' && stats?.openModeration ? ` · ${stats.openModeration}` : '')} selected={tb.key === tab} onPress={() => pickTab(tb.key)} />)}</ScrollView> : null}
+          {!platformView ? <ScrollView horizontal contentContainerStyle={{ gap: 6 }}>{TABS.map((tb) => <Chip key={tb.key} label={tb.label + (tb.key === 'moderation' && stats?.openModeration ? ` · ${stats.openModeration}` : tb.key === 'feedback' && stats?.openFeedback ? ` · ${stats.openFeedback}` : '')} selected={tb.key === tab} onPress={() => pickTab(tb.key)} />)}</ScrollView> : null}
         </View>
       )}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: wide ? 32 : 16, paddingBottom: 64 }}>
@@ -273,6 +275,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
                 <ConversationPanel api={api} convo={dashMember ? null : convo} onClose={() => setConvo(null)} onOpenMember={(_, member) => setDashMember(member)} />
                 <MemberProfilePanel api={api} siteId={siteId} memberId={dashMember} onClose={() => setDashMember(null)} /><Overview stats={stats} site={site} go={pickTab} /><AuditList api={api} siteId={siteId} refreshKey={site} /></> : null}
               {tab === 'moderation' ? <Moderation api={api} siteId={siteId} niche={!!site.settings.niche} onChange={reloadStats} /> : null}
+              {tab === 'feedback' ? <FeedbackInbox api={api} siteId={siteId} siteName={site.name} onChange={reloadStats} /> : null}
               {tab === 'teach' ? <TeachTab api={api} siteId={siteId} /> : null}
               {tab === 'members' ? <Members api={api} siteId={siteId} /> : null}
               {tab === 'email' ? <EmailMembers api={api} site={site} go={pickTab} /> : null}
@@ -931,6 +934,117 @@ function ComebackCard({ c, onShow }: { c: ImportedComeback; onShow: () => void }
   );
 }
 
+/** Member feedback to this site's team: questions, ideas and problems, answered here (shown on the site and emailed). */
+function FeedbackInbox({ api, siteId, siteName, onChange }: { api: AdminApi; siteId: string; siteName: string; onChange: () => void }) {
+  const t = useTheme();
+  const [status, setStatus] = useState<'waiting' | 'answered' | 'closed' | 'all'>('waiting');
+  const [rows, setRows] = useState<AdminFeedbackRow[] | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [profileId, setProfileId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => { setRows(null); api.feedbackList(siteId, status).then(setRows, (e) => setError(e instanceof ApiError ? e.message : 'Could not load feedback.')); }, [api, siteId, status]);
+  useEffect(() => { load(); }, [load]);
+  const filters: [typeof status, string][] = [['waiting', 'Needs an answer'], ['answered', 'Answered'], ['closed', 'Closed'], ['all', 'All']];
+  return (
+    <View style={{ gap: 14 }}>
+      <Txt sub size={14}>{`What members send from Me → Settings → "Send feedback or a question" on ${siteName}. Your answer shows on their Feedback page and is emailed to them from the site's own address. Only this site's admins see it.`}</Txt>
+      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+        {filters.map(([k, label]) => <Chip key={k} label={label} selected={status === k} onPress={() => { setStatus(k); setOpenId(null); }} />)}
+      </View>
+      <ErrorText error={error} />
+      {openId ? (
+        <FeedbackThread api={api} siteId={siteId} id={openId} onBack={() => { setOpenId(null); load(); onChange(); }} onProfile={setProfileId} />
+      ) : !rows ? <Loading /> : !rows.length ? (
+        <Notice tone="info" icon="chat">{status === 'waiting' ? 'Nothing waiting. New feedback from members shows up here.' : 'No feedback here.'}</Notice>
+      ) : (
+        <Card pad={0} style={{ overflow: 'hidden' }}>
+          {rows.map((f, idx) => {
+            const last = f.notes[f.notes.length - 1];
+            return (
+              <Pressable key={f.id} onPress={() => setOpenId(f.id)} accessibilityRole="button" style={{ padding: 14, gap: 4, borderTopWidth: idx ? 1 : 0, borderColor: t.line }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <Txt bold color={t.accent}>{f.memberName}</Txt>
+                  <Badge label={FEEDBACK_TOPIC_LABEL[f.topic]} />
+                  {f.teamUnread ? <Badge label="New" tone="alert" /> : null}
+                  {f.flagged ? <Badge label="Flagged by WhatBox AI" tone="alert" /> : null}
+                  {f.memberStatus && f.memberStatus !== 'active' ? <Badge label={f.memberStatus === 'suspended' ? 'Suspended' : 'Deleted'} tone="dark" /> : null}
+                  <Txt sub size={13} style={{ marginLeft: 'auto' }}>{relTime(f.updatedAt)}</Txt>
+                </View>
+                <Txt size={15} numberOfLines={2}>{last.from === 'team' ? `You: ${last.body}` : last.body}</Txt>
+                <Txt sub size={13}>{f.notes.length === 1 ? '1 message' : `${f.notes.length} messages`}</Txt>
+              </Pressable>
+            );
+          })}
+        </Card>
+      )}
+      <MemberProfilePanel api={api} siteId={siteId} memberId={profileId} onClose={() => setProfileId(null)} />
+    </View>
+  );
+}
+
+function FeedbackThread({ api, siteId, id, onBack, onProfile }: { api: AdminApi; siteId: string; id: string; onBack: () => void; onProfile: (memberId: string) => void }) {
+  const t = useTheme();
+  const [f, setF] = useState<AdminFeedbackRow | null>(null);
+  const [reply, setReply] = useState('');
+  const [email, setEmail] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  useEffect(() => { api.feedbackItem(siteId, id).then(setF, (e) => setError(e instanceof ApiError ? e.message : 'Could not load it.')); }, [api, siteId, id]);
+  const send = async (close: boolean) => {
+    setBusy(close ? 'close' : 'send'); setError(null);
+    try {
+      const r = await api.replyFeedback(siteId, id, { body: reply, email, close });
+      setF(r); setReply('');
+      setDone(`Reply sent${r.emailed ? ' and emailed' : email ? '. It could not be emailed (no working email on file), so they will see it on the site' : ''}.${close ? ' Closed.' : ''}`);
+    } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not send the reply.'); }
+    finally { setBusy(null); }
+  };
+  const setStatus = async (s: 'open' | 'closed') => {
+    setBusy(s); setError(null);
+    try { await api.setFeedbackStatus(siteId, id, s); setF(await api.feedbackItem(siteId, id)); setDone(s === 'closed' ? 'Closed.' : 'Opened again.'); }
+    catch (e) { setError(e instanceof ApiError ? e.message : 'Could not change it.'); }
+    finally { setBusy(null); }
+  };
+  return (
+    <Card style={{ gap: 12 }}>
+      <Pressable onPress={onBack} accessibilityRole="button"><Txt bold size={14} color={t.accent}>← All feedback</Txt></Pressable>
+      {!f ? <><ErrorText error={error} />{!error ? <Loading /> : null}</> : (
+        <>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <Pressable onPress={() => onProfile(f.memberId)} accessibilityRole="button"><H size={20} level={2} style={{ color: t.accent }}>{f.memberName}</H></Pressable>
+            <Badge label={FEEDBACK_TOPIC_LABEL[f.topic]} />
+            <Badge label={f.status === 'open' ? 'Needs an answer' : f.status === 'answered' ? 'Answered' : 'Closed'} tone={f.status === 'open' ? 'alert' : 'accent'} />
+            {f.platform ? <Txt sub size={13}>{`Sent from the ${f.platform === 'web' ? 'website' : f.platform === 'ios' ? 'iPhone app' : 'Android app'}`}</Txt> : null}
+          </View>
+          {done ? <Notice tone="success" icon="check">{done}</Notice> : null}
+          {f.notes.map((n) => {
+            const contact = n.from === 'member' ? findContactInfo(n.body) : [];
+            return (
+              <View key={n.id} style={{ alignSelf: n.from === 'member' ? 'flex-start' : 'flex-end', maxWidth: '88%', backgroundColor: n.from === 'member' ? t.ground : t.accentSoft, borderRadius: 12, padding: 12, gap: 4 }}>
+                <Txt bold size={13}>{n.from === 'member' ? f.memberName : `Team${n.byEmail ? ` (${n.byEmail})` : ''}`}</Txt>
+                <Txt size={15}><Highlighted text={n.body} matches={contact} /></Txt>
+                {n.flags?.length ? <Txt size={13} color={t.alert}>{`Flagged: ${n.flags.join(', ')}`}</Txt> : null}
+                <Txt sub size={12}>{usDateTime(n.at)}{n.emailed ? ' · emailed' : ''}</Txt>
+              </View>
+            );
+          })}
+          <Field label={`Reply to ${f.memberName}`} value={reply} onChangeText={setReply} multiline numberOfLines={4} style={{ minHeight: 100, textAlignVertical: 'top' }} />
+          <Toggle label="Also email the reply" hint="Sent from the site's own address. The subject on AfterH-style sensitive sites says nothing about the site." value={email} onChange={setEmail} />
+          <ErrorText error={error} />
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <Btn size="sm" label="Send reply" icon="send" busy={busy === 'send'} disabled={!reply.trim()} onPress={() => send(false)} />
+            <Btn size="sm" kind="secondary" label="Send and close" busy={busy === 'close'} disabled={!reply.trim()} onPress={() => send(true)} />
+            {f.status !== 'closed'
+              ? <Btn size="sm" kind="ghost" label="Close without replying" busy={busy === 'closed'} onPress={() => setStatus('closed')} />
+              : <Btn size="sm" kind="ghost" label="Open again" busy={busy === 'open'} onPress={() => setStatus('open')} />}
+          </View>
+        </>
+      )}
+    </Card>
+  );
+}
+
 function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
   const t = useTheme();
   const [search, setSearch] = useState('');
@@ -1179,6 +1293,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                     <Txt sub size={14}>{p.gender}{p.seeking ? ` · looking for ${p.seeking.join(', ')}` : ''}{p.ageMin ? ` · ages ${p.ageMin} to ${p.ageMax}` : ''}</Txt>
                     <Txt sub size={14}>Joined {joinedLabel(data.createdAt)}{data.imported ? " on the old site" : ""} · active {joinedLabel(data.lastActiveAt)}</Txt>
                     {data.source && !data.imported ? <SourceLine source={data.source} size={14} /> : null}
+                    {data.canShowContact ? <SignInContact api={api} siteId={siteId} memberId={data.profile.id} /> : null}
                   </View>
                 </View>
                 {done ? <Notice tone="success" icon="check">{done}</Notice> : null}
@@ -1462,6 +1577,44 @@ function LikesReview({ api, siteId, memberId, name }: { api: AdminApi; siteId: s
           ) : null}
         </>
       )}
+    </View>
+  );
+}
+
+/** Platform Admin only: the full email (or phone) the member signs in with, shown on request. Each look is audited. */
+function SignInContact({ api, siteId, memberId }: { api: AdminApi; siteId: string; memberId: string }) {
+  const t = useTheme();
+  const [c, setC] = useState<{ email?: string; phone?: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { setC(null); setError(null); setCopied(false); }, [memberId]);
+  const value = c?.email ?? c?.phone ?? '';
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(value); setCopied(true); } catch { /* the text can still be selected */ }
+  };
+  return (
+    <View style={{ gap: 4, marginTop: 4 }}>
+      {!c ? (
+        <Btn size="sm" kind="soft" icon="eye" label="Show sign-in email" busy={busy} style={{ alignSelf: 'flex-start' }} onPress={async () => {
+          setBusy(true); setError(null);
+          try { setC(await api.memberContact(siteId, memberId)); }
+          catch (e) { setError(e instanceof ApiError ? e.message : 'Could not load the sign-in email.'); }
+          finally { setBusy(false); }
+        }} />
+      ) : (
+        <View style={{ gap: 2 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <Txt size={15} bold>{c.email ? `Signs in with ${c.email}` : `Signs in with ${c.phone}`}</Txt>
+            {Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard ? (
+              <Pressable onPress={copy} accessibilityRole="button"><Txt size={14} bold color={t.accent}>{copied ? 'Copied' : 'Copy'}</Txt></Pressable>
+            ) : null}
+          </View>
+          {c.email && c.phone ? <Txt sub size={13}>{`Phone: ${c.phone}`}</Txt> : null}
+        </View>
+      )}
+      <Txt sub size={12}>Only WhatBox Platform Admins can see this. Each look is recorded in the audit log.</Txt>
+      <ErrorText error={error} />
     </View>
   );
 }

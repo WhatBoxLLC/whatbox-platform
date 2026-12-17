@@ -4317,6 +4317,8 @@ export class Platform {
     if (!out.email && !out.phone) throw new RuleError('no_contact', 'This account has no sign-in email or phone on file.', 404);
     await this.audit(admin, 'member.contact.view', site.id, m.id, out.email ? 'email' + (out.phone ? ' and phone' : '') : 'phone');
     return out;
+  }
+
   /** The site's Feedback inbox, newest first. Owners reach only their own sites (adminSite). */
   async adminFeedbackList(admin: AdminUser, siteId: string, status: 'waiting' | 'answered' | 'closed' | 'all' = 'waiting'): Promise<AdminFeedbackRow[]> {
     const site = await this.adminSite(admin, siteId);

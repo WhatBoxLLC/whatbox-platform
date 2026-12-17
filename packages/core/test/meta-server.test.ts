@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { anonymousSignupEvent, createLocalAdminApi, createLocalMemberApi, createMemoryPlatform, DEMO_OWNER_EMAIL, type ConversionSender, type MetaServerEvent } from '../src/index';
+import { anonymousRedditSignup, anonymousSignupEvent, createLocalAdminApi, createLocalMemberApi, createMemoryPlatform, DEMO_OWNER_EMAIL, type ConversionSender, type MetaServerEvent, type RedditConversionSender, type RedditServerEvent } from '../src/index';
 
 type Sent = { siteId: string; pixelId: string; events: MetaServerEvent[]; testCode?: string };
 function fakeMeta(tokens: string[]) {
@@ -96,4 +96,33 @@ test('cookie popup: choosing it in Owner Admin records when, so migrations leave
   const a = await owner(mp);
   const s = await a.updateSite('site_afterh', { settings: { cookieNotice: 'ask' } });
   assert.ok(s.settings.cookieNoticeSetAt);
+});
+
+test('Reddit sign-ups from the server: one anonymous SIGN_UP per finished sign-up, member app told to skip', async () => {
+  const sent: { site: string; pixel: string; events: RedditServerEvent[] }[] = [];
+  const redditConversions: RedditConversionSender = {
+    ready: (s) => s === 'site_afterh',
+    async send(site, pixel, events) { sent.push({ site, pixel, events }); return { received: events.length }; },
+  };
+  const ev = anonymousRedditSignup(new Date('2026-12-17T00:00:00Z'), () => 'rnd');
+  assert.deepEqual(ev, { event_at: Date.parse('2026-12-17T00:00:00Z'), action_source: 'WEBSITE', type: { tracking_type: 'SIGN_UP' }, metadata: { conversion_id: 'rnd' } });
+  assert.ok(!('user' in ev)); // nothing that points to a person
+  const mp = await createMemoryPlatform({ redditConversions });
+  const own = await owner(mp);
+  await own.updateSite('site_afterh', { settings: { redditPixel: { enabled: true, pixelId: 'a2_k75lxze0ek8a' } } });
+  const pub = () => createLocalMemberApi(mp.platform, 'afterh', 'web').site();
+  assert.deepEqual((await pub()).redditPixel, { pixelId: 'a2_k75lxze0ek8a' });
+  assert.deepEqual(await own.redditServer('site_afterh'), { tokenSet: true, on: false });
+  await own.updateSite('site_afterh', { settings: { redditPixel: { enabled: true, pixelId: 'a2_k75lxze0ek8a', serverSignups: true } } });
+  assert.deepEqual((await pub()).redditPixel, { pixelId: 'a2_k75lxze0ek8a', serverSignups: true });
+  const r = await own.redditServer('site_afterh', true);
+  assert.equal(r.sent, 1);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].pixel, 'a2_k75lxze0ek8a');
+  assert.match(sent[0].events[0].metadata.conversion_id, /^test-/);
+  // A finished sign-up sends one more
+  await join(mp, 'reddit-new@example.com');
+  await tick();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].events[0].type.tracking_type, 'SIGN_UP');
 });

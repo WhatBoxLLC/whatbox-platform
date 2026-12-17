@@ -20,9 +20,9 @@ import { profileCompletion, requiredGaps } from './completion';
 import { reachSettings, reachStats, reachStyleOf, reachStyleView, REACH_WINDOW_DAYS, validateReachSettings, type ReachStats } from './reach-style';
 import { idCheckView, idRef, idSettings, idTriesLeft, isIdVerified, parseIdRef, type IdCheck, type IdResult, type IdVerifier, type IdVerificationSettings } from './id-check';
 import {
-  buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, publicMetaPixel, publicRedditPixel, validateRedditPixel, anonymousSignupEvent, cookieNoticeOf, validateMetaPixel, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
+  buildSiteDashboard, cleanHitPath, KPI_METRICS, combineDashboards, DASHBOARD_DAYS, emptySiteDashboard, isBotAgent, publicGoogleTags, publicMetaPixel, publicRedditPixel, validateRedditPixel, anonymousRedditSignup, anonymousSignupEvent, cookieNoticeOf, validateMetaPixel, referrerHost, reportDay, compareDays, addDays, validateGoogleTags,
 } from './analytics';
-import type { AiAdmin, ControlRepo, ConversionSender, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoCheck, PhotoChecker, PhotoStore, SecurityChange, TextChecker, SignInMethod, SiteProvisioner, SiteRepo, Translator } from './repo';
+import type { AiAdmin, ControlRepo, ConversionSender, Clock, EventSink, IdTokenVerifier, MailSender, MemberCredential, MemberSession, Notifier, PasskeyVerifier, PasswordHasher, PaymentGateway, PhotoCheck, PhotoChecker, PhotoStore, SecurityChange, TextChecker, SignInMethod, SiteProvisioner, SiteRepo, Translator, RedditConversionSender } from './repo';
 import { checkLanguages, languageName, type LanguageDetector, memberLanguages, normalizeLanguage, offerTranslation, simpleDetector } from './language';
 import type { TranslateRef, Translation } from './types';
 import { noteLocationChange, vetFlags, type VetFlag } from './group-vetting';
@@ -60,6 +60,7 @@ export interface PlatformDeps {
   notifier: Notifier;
   photos?: PhotoStore; // absent in the preview, which keeps data URIs
   textChecker?: TextChecker; // WhatBox AI gawker/fetish text check (niche sites); absent where not configured
+  redditConversions?: RedditConversionSender; // Reddit Conversions API (sign-up counts with no personal details); absent where no token is set
   conversions?: ConversionSender; // Meta Conversions API (sign-up counts with no personal details); absent where no token is set
   translator?: Translator; // "See translation" (Azure AI Translator); absent where not set up, which hides the links
   languageDetector?: LanguageDetector; // which language a text is in; the small built-in one when absent
@@ -291,7 +292,7 @@ export class Platform {
       ...(idSettings(site).enabled ? { idVerification: { browseFilter: idSettings(site).browseFilter } } : {}),
       googleTags: publicGoogleTags(site),
       metaPixel: this.publicPixel(site),
-      redditPixel: publicRedditPixel(site),
+      redditPixel: this.publicReddit(site),
       ...(cookieNoticeOf(site) === 'auto' ? { cookieConsent: 'auto' as const } : {}),
       signIn: { password: true, passkeys: !!this.deps.passkeys, phone: this.canText(site) },
       brand: publicBrand(site),
@@ -1229,7 +1230,7 @@ export class Platform {
     if (nicheCheck && m.profileComplete) await this.nicheCheckMember(ctx.site, ctx.repo, m, { ai: patch.about !== undefined });
     if (m.profileComplete && (patch.about !== undefined || patch.displayName !== undefined)) await this.taughtCheckMember(ctx.site, ctx.repo, m);
     // A new member just finished sign-up (imported members coming back don't count).
-    if (!wasComplete && m.profileComplete && !m.imported) this.countSignupOnServer(ctx.site);
+    if (!wasComplete && m.profileComplete && !m.imported) { this.countSignupOnServer(ctx.site); this.countRedditSignupOnServer(ctx.site); }
     this.changed();
     return this.myProfile(ctx);
   }
@@ -5950,6 +5951,41 @@ export class Platform {
     const ev = anonymousSignupEvent(this.now(), () => randomId());
     this.deps.conversions!.send(site.id, site.settings.metaPixel!.pixelId!, [ev])
       .catch((e) => console.warn(`meta sign-up count for ${site.slug} failed: ${(e as Error).message}`));
+  }
+
+  /** Sign-ups go to Reddit from the server: the owner turned it on and the site's access token is set. */
+  redditServerSignupsOn(site: Site): boolean {
+    const r = site.settings.redditPixel;
+    return !!(r?.enabled && r.pixelId && r.serverSignups && this.deps.redditConversions?.ready(site.id));
+  }
+
+  private publicReddit(site: Site) {
+    const px = publicRedditPixel(site);
+    return px && this.redditServerSignupsOn(site) ? { ...px, serverSignups: true } : px;
+  }
+
+  /** One anonymous SIGN_UP to Reddit, whatever the visitor's cookie choice. Never holds up or breaks sign-up. */
+  private countRedditSignupOnServer(site: Site) {
+    if (!this.redditServerSignupsOn(site)) return;
+    this.deps.redditConversions!.send(site.id, site.settings.redditPixel!.pixelId!, [anonymousRedditSignup(this.now(), () => randomId())])
+      .catch((e) => console.warn(`reddit sign-up count for ${site.slug} failed: ${(e as Error).message}`));
+  }
+
+  /** Owner Admin: is the Reddit access token set; with test=true, also send one sign-up (it counts in Reddit). */
+  async adminRedditServer(admin: AdminUser, siteId: string, test?: boolean): Promise<{ tokenSet: boolean; on: boolean; sent?: number }> {
+    const site = await this.adminSite(admin, siteId);
+    const tokenSet = !!this.deps.redditConversions?.ready(site.id);
+    const out = { tokenSet, on: this.redditServerSignupsOn(site) };
+    if (!test) return out;
+    const px = site.settings.redditPixel?.pixelId;
+    if (!px) throw new RuleError('no_reddit_pixel', 'Add the Reddit Pixel ID first.');
+    if (!tokenSet) throw new RuleError('no_token', 'The Reddit access token for this site isn\'t set yet.');
+    try {
+      const r = await this.deps.redditConversions!.send(site.id, px, [anonymousRedditSignup(this.now(), () => 'test-' + randomId())]);
+      return { ...out, sent: r.received };
+    } catch (e) {
+      throw new RuleError('reddit_error', `Reddit didn't accept the test: ${(e as Error).message}`, 502);
+    }
   }
 
   /** Owner Admin: is the access token set, and (with a code from Events Manager → Test events) send a test sign-up. */

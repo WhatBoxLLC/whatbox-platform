@@ -49,6 +49,8 @@ import { createPhotoStore } from '../src/photos';
     // Reddit Pixel (Jeff, Dec 16 2026): AfterH. Filled in once; admins' later changes stick.
     const reddit = ({ afterh: 'a2_k75lxze0ek8a' } as Record<string, string>)[doc.slug];
     if (reddit && !doc.settings.redditPixel) { doc.settings.redditPixel = { enabled: true, pixelId: reddit }; console.log(`${doc.slug}: Reddit Pixel on`); }
+    // Reddit sign-ups from the server (Jeff, Dec 17 2026), like Meta's. Set once; sends nothing until the token is in Key Vault.
+    if (reddit && doc.settings.redditPixel && doc.settings.redditPixel.serverSignups === undefined) { doc.settings.redditPixel.serverSignups = true; console.log(`${doc.slug}: Reddit sign-ups from the server on`); }
     // Cookie popup back (Jeff, Dec 14 2026): on Dec 13 a migration hid it on WhatBox's sites ("load without asking").
     // Those sites ask again, unless an admin has picked a setting in Owner Admin since (cookieNoticeSetAt).
     if (doc.licensing?.owned && doc.settings.cookieNotice === 'auto' && !doc.settings.cookieNoticeSetAt) {

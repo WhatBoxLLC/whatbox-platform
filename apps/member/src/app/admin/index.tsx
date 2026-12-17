@@ -2644,7 +2644,7 @@ function RedditPixelSection({ site, save }: { site: Site; save: (p: Parameters<A
   return (
     <Card style={{ gap: 10 }}>
       <H size={18} level={2}>Reddit Pixel</H>
-      <Txt sub size={14}>Optional. Lets Reddit ads count visits, Join clicks and finished sign-ups from this site. It loads on the public pages and the Join page, after the cookie choice, and never once someone is signed in (except one "SignUp" when they finish signing up) or in the apps. It sends page visits, a "Lead" on Join and one "SignUp", with no email, phone or other details. In Reddit Events Manager, leave automatic advanced matching off.</Txt>
+      <Txt sub size={14}>Optional. Lets Reddit ads count visits, Join clicks and finished sign-ups from this site. It loads on the public pages and the Join page, after the cookie choice, and never once someone is signed in (except one "SignUp" when they finish signing up) or in the apps. It sends page visits, a "Lead" when the Join page opens and one "SignUp", with no email, phone or other details. In Reddit Events Manager, leave automatic advanced matching off.</Txt>
       {restricted ? (
         <Notice tone="warn" title={mode === 'adult' ? 'Adult site' : 'Think twice on this site'}>
           <Txt size={14} color="#4A3410">

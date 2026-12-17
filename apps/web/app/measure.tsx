@@ -10,9 +10,9 @@
 //    pages only. It sends PageView and, on a Join click, Lead. Nothing else: no advanced matching (no
 //    emails or names), no custom data. On restricted sites (sensitive, niche, adult) Meta's automatic
 //    events (button clicks, page metadata) are also switched off.
-// 3b. The Reddit Pixel follows the same rules too. It sends PageVisit and, on a Join click, Lead. Never advanced
+// 3b. The Reddit Pixel follows the same rules too. It sends PageVisit; Lead and SignUp come from the member app's Join page. Never advanced
 //    matching: no email, phone, external id or device id. The Join link carries rd=1 (accepted) or rd=0 (No thanks)
-//    so the member app's Join page can send one PageVisit and, when sign-up finishes, one SignUp.
+//    so the member app's Join page can send PageVisit + Lead and, when sign-up finishes, one SignUp.
 // 4. The site owner can switch the cookie popup off (Owner Admin → Site settings → Cookie popup). Paused:
 //    the API sends no tags or Pixel at all, so nothing loads. Auto (consent="auto"): they load without asking.
 // 5. The cookie choice sits in the page flow right under the header (where layout.tsx renders <Measure>), not over the
@@ -178,7 +178,7 @@ function loadReddit(px: Reddit) {
   trackRedditPage();
   document.addEventListener('click', (e) => {
     if (!isJoinClick(e)) return;
-    window.rdt?.('track', 'Lead'); // no parameters
+    // Lead is sent by the Join page itself (app.<site>/join): sent here, the page change cuts the request off.
     const a = (e.target as Element).closest('a[href]') as HTMLAnchorElement;
     try { const u = new URL(a.href); u.searchParams.set('rd', '1'); a.href = u.toString(); } catch { /* leave the link */ }
   }, { capture: true });

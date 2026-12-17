@@ -1,7 +1,7 @@
 // Unsaved-changes tracking for admin forms: a Save button that is only enabled when something
 // changed, an "Unsaved changes" / "Saved" label next to it, and a warning before leaving the page
 // (closing the tab, switching tabs or sites, signing out) while any form still has unsaved edits.
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Platform, View } from 'react-native';
 import { Btn, Txt, useTheme } from './kit';
 
@@ -20,14 +20,33 @@ function syncListener() {
   if (!dirtyForms.size && listening) { window.removeEventListener('beforeunload', onBeforeUnload); listening = false; }
 }
 
+// A part of a page (such as one Site settings tab) can ask to hear whether any form inside it has unsaved edits.
+const ScopeCtx = createContext<((id: string, dirty: boolean) => void) | null>(null);
+
+/** Calls `onDirty(true)` while any form inside has unsaved edits, and `onDirty(false)` once none do. */
+export function UnsavedScope({ onDirty, children }: { onDirty: (dirty: boolean) => void; children: ReactNode }) {
+  const ids = useRef(new Set<string>());
+  const cb = useRef(onDirty);
+  cb.current = onDirty;
+  const report = useCallback((id: string, dirty: boolean) => {
+    const before = ids.current.size > 0;
+    if (dirty) ids.current.add(id); else ids.current.delete(id);
+    const now = ids.current.size > 0;
+    if (now !== before) cb.current(now);
+  }, []);
+  return <ScopeCtx.Provider value={report}>{children}</ScopeCtx.Provider>;
+}
+
 /** Marks this form as having unsaved edits while `dirty` is true, so leaving the page asks first. */
 export function useUnsavedGuard(dirty: boolean) {
   const id = useId();
+  const scope = useContext(ScopeCtx);
   useEffect(() => {
     if (dirty) dirtyForms.add(id); else dirtyForms.delete(id);
     syncListener();
-    return () => { dirtyForms.delete(id); syncListener(); };
-  }, [dirty, id]);
+    scope?.(id, dirty);
+    return () => { dirtyForms.delete(id); syncListener(); scope?.(id, false); };
+  }, [dirty, id, scope]);
 }
 
 function ask(): boolean {

@@ -20,7 +20,7 @@ import { PhotoViewer } from '../../ui/PhotoViewer';
 import { TeachAiForm, TeachAiPage, type TeachTarget } from '../../ui/TeachAi';
 import { NewsList } from '../../ui/HomeExtras';
 import { NetworkDashboardView, SiteDashboardView, SourceLine, type OpenConversation } from '../../ui/Dashboard';
-import { confirmDiscard, confirmLeave, SaveBar, SaveState, useUnsavedGuard } from '../../ui/unsaved';
+import { confirmDiscard, confirmLeave, SaveBar, SaveState, UnsavedScope, useUnsavedGuard } from '../../ui/unsaved';
 import { Translatable } from '../../ui/Translatable';
 import { GroupLogo, GroupLogoPicker } from '../../ui/GroupLogo';
 import { BrandSection } from '../../ui/BrandSection';
@@ -1701,7 +1701,7 @@ function CampaignEditor({ api, site, c, onChange, go }: { api: AdminApi; site: S
             ) : <View style={{ backgroundColor: t.ground, borderRadius: 10, padding: 12 }}><Txt size={14}>{pv.mail.text}</Txt></View>}
             {dirty ? <Txt sub size={13}>Save your changes to see them here.</Txt> : null}
             {pv.problems.map((p) => <Notice key={p} tone="warn">{p}</Notice>)}
-            {pv.problems.some((p) => /postal address/.test(p)) ? <Btn size="sm" kind="secondary" label="Open Site settings" style={{ alignSelf: 'flex-start' }} onPress={() => go('settings')} /> : null}
+            {pv.problems.some((p) => /postal address/.test(p)) ? <Btn size="sm" kind="secondary" label="Open Site settings" style={{ alignSelf: 'flex-start' }} onPress={() => { storage.set(SETTINGS_TAB_KEY, 'general'); go('settings'); }} /> : null}
             {c.status === 'draft' ? (
               <Txt size={15}>{`Would go to ${pv.eligible} members right now`}{held.length ? `, leaving out ${held.map(([k, v]) => `${v} ${k}`).join(', ')}` : ''}. At about {perHour} an hour that takes {hours(pv.eligible)}.</Txt>
             ) : null}
@@ -2387,8 +2387,33 @@ function Pages({ api, site }: { api: AdminApi; site: Site }) {
   );
 }
 
+// Site settings grew long, so it is split into tabs (Jeff, Dec 17). Every tab stays mounted (just hidden), so edits
+// survive switching tabs; a tab with unsaved edits shows a dot. The last tab is remembered on this device.
+type SettingsTab = 'membership' | 'safety' | 'look' | 'tracking' | 'general';
+const SETTINGS_TAB_KEY = 'whatbox.admin.settingsTab';
+const SETTINGS_TABS: { key: SettingsTab; label: string; hint: string }[] = [
+  { key: 'membership', label: 'Membership', hint: 'Membership levels, prices and payments.' },
+  { key: 'safety', label: 'Safety', hint: 'Message limits, photos, ID verified badge, reach-out style and hiding from Dating or Groups.' },
+  { key: 'look', label: 'Look', hint: 'Logo, icons, colors and the home page.' },
+  { key: 'tracking', label: 'Tracking & ads', hint: 'Cookie popup, Google, Meta (Facebook) and Reddit.' },
+  { key: 'general', label: 'General', hint: 'Email postal address, height units and site mode.' },
+];
+
+function SettingsPanel({ tab, current, onDirty, children }: { tab: SettingsTab; current: SettingsTab | null; onDirty: (tab: SettingsTab, dirty: boolean) => void; children: ReactNode }) {
+  return (
+    <UnsavedScope onDirty={(d) => onDirty(tab, d)}>
+      <View role="tabpanel" style={{ gap: 16, display: current === tab ? 'flex' : 'none' }}>{children}</View>
+    </UnsavedScope>
+  );
+}
+
 function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSite: (s: Site) => void; role: 'platform' | 'owner' }) {
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<SettingsTab | null>(null);
+  useEffect(() => { storage.get(SETTINGS_TAB_KEY).then((v) => setTab(SETTINGS_TABS.some((x) => x.key === v) ? (v as SettingsTab) : 'membership')); }, []);
+  const pickTab = (v: SettingsTab) => { setTab(v); storage.set(SETTINGS_TAB_KEY, v); };
+  const [dirtyTabs, setDirtyTabs] = useState<Partial<Record<SettingsTab, boolean>>>({});
+  const markDirty = useCallback((t: SettingsTab, d: boolean) => setDirtyTabs((o) => (!!o[t] === d ? o : { ...o, [t]: d })), []);
   const [accent, setAccent] = useState(site.theme.accent);
   const [hero, setHero] = useState({ url: site.theme.heroImage ?? '', alt: site.theme.heroAlt ?? '' });
   const [descriptor, setDescriptor] = useState(site.settings.billingDescriptor);
@@ -2418,98 +2443,113 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
   );
   return (
     <View style={{ gap: 16 }}>
+      {tab === null ? null : (
+        <Segmented<SettingsTab> value={tab} onChange={pickTab}
+          options={SETTINGS_TABS.map((x) => ({ value: x.key, label: dirtyTabs[x.key] ? `${x.label} •` : x.label }))} />
+      )}
+      {tab ? <Txt sub size={13}>{SETTINGS_TABS.find((x) => x.key === tab)!.hint}</Txt> : null}
       <ErrorText error={error} />
-      {section('Membership levels', (
-        <>
-          <Toggle label="Paywall on" hint={site.settings.membership.paywallEnabled ? 'Levels below are live. Free members are limited as shown.' : 'Off: every member gets full access. Set up the levels now and switch on when you are ready.'}
-            value={site.settings.membership.paywallEnabled} onChange={(v) => save({ settings: { membership: { paywallEnabled: v } } })} />
-          <TierMatrix site={site} save={save} />
-          <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-            <View style={{ flex: 1, minWidth: 160 }}><Field label="Billing descriptor" value={descriptor} onChangeText={setDescriptor} hint="What members see on their statement" /></View>
-            <SaveBar dirty={dirty.descriptor} values={descriptor} onSave={() => save({ settings: { billingDescriptor: descriptor } })} />
-          </View>
-        </>
-      ), 'Pricing is by level, the same for every member. Defaults follow the WhatBox plan: Free can browse and reply to VIPs, Paid sees everything, VIP likes go first and anyone can answer VIP messages.')}
-      {section('Payments', (
-        <>
-          <ChipPicker label="Processor" options={['none', 'paypal', 'stripe', 'ccbill']} value={site.settings.paymentProvider} onChange={(v: any) => save({ settings: { paymentProvider: v } })} />
-          <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-            <View style={{ flex: 1, minWidth: 160 }}><Field label={`${site.settings.membership.tiers.paid.label} plan ID`} value={plans.paid} onChangeText={(v) => setPlans({ ...plans, paid: v })} placeholder="P-..." /></View>
-            <View style={{ flex: 1, minWidth: 160 }}><Field label={`${site.settings.membership.tiers.vip.label} plan ID`} value={plans.vip} onChangeText={(v) => setPlans({ ...plans, vip: v })} placeholder="P-..." /></View>
-            <SaveBar label="Save plans" dirty={dirty.plans} values={plans} onSave={() => save({ settings: { paymentPlans: { paid: plans.paid.trim() || undefined, vip: plans.vip.trim() || undefined } } })} />
-          </View>
-        </>
-      ), 'Create one monthly plan per level in your processor account and paste its ID here. Members pay on the processor\'s page; WhatBox never sees card numbers. Merchant credentials are set by WhatBox, not stored here.')}
-      {section('Email', (
-        <>
-          <Field label="Postal address for emails" value={address} onChangeText={setAddress} multiline style={{ minHeight: 80 }} placeholder={'WhatBox LLC\nStreet address or PO box\nCity, State ZIP, Country'} />
-          <SaveBar label="Save address" dirty={dirty.address} values={address} onSave={() => save({ settings: { mailingAddress: address.trim() } })} />
-        </>
-      ), 'Printed at the bottom of every announcement email. US law (CAN-SPAM) requires a valid postal address; a PO box or registered mailbox is fine. Sign-in codes don\'t include it.')}
-      {section('Units', (
-        <Segmented<'imperial' | 'metric'> value={site.settings.units} onChange={(u) => save({ settings: { units: u } })} options={[
-          { value: 'imperial', label: 'Feet and inches' }, { value: 'metric', label: 'Centimeters' },
-        ]} />
-      ), 'Default for new members. Each member can change it, and heights always show both.')}
-      {section('Message safety', (
-        <>
-          <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-            <View style={{ flex: 1, minWidth: 140 }}><Field label="New conversations per hour" keyboardType="number-pad" value={limits.a} onChangeText={(v) => setLimits({ ...limits, a: v })} /></View>
-            <View style={{ flex: 1, minWidth: 140 }}><Field label="Messages per minute" keyboardType="number-pad" value={limits.b} onChangeText={(v) => setLimits({ ...limits, b: v })} /></View>
-            <View style={{ flex: 1, minWidth: 140 }}><Field label="Hold copy-paste sent to" keyboardType="number-pad" value={limits.c} onChangeText={(v) => setLimits({ ...limits, c: v })} hint="people in 24 hours" /></View>
-          </View>
-          <SaveBar label="Save limits" dirty={dirty.limits} values={limits} onSave={async () => {
-            const ok = await save({ settings: { messageLimits: { newConversationsPerHour: Number(limits.a) || 1, messagesPerMinute: Number(limits.b) || 1, duplicateRecipientThreshold: Number(limits.c) || 2 } } });
-            if (ok) setLimits({ a: String(Number(limits.a) || 1), b: String(Number(limits.b) || 1), c: String(Number(limits.c) || 2) }); // show what was stored
-            return ok;
-          }} />
-        </>
-      ), 'These apply to every member, Premium included. Messages asking for money, gift cards or crypto are always held for review.')}
-      {section('Dating and groups', (
-        <Toggle label="Members can hide their profile from Dating or from Groups" hint={site.settings.hideOptions
-          ? 'On. Me → Settings shows "Hide my profile from Dating" and, with groups on, "Hide my profile from Groups". Both start off for every member.'
-          : 'Off. Turn on to let members use the site for friends and groups only, or dating only.'}
-          value={!!site.settings.hideOptions} onChange={(v) => save({ settings: { hideOptions: v } })} />
-      ), 'Hidden from Dating: not in Browse or Discover, and they can only message people they already talked with. Hidden from Groups: group pages close for them; organizers and moderators still see them, marked.')}
-      {section('Photos', (
-        <>
-          <ChipPicker label="New photos" options={['Visible now, reviewed after', 'Hidden until approved']} value={site.settings.photoModeration === 'pre' ? 'Hidden until approved' : 'Visible now, reviewed after'} onChange={(v: string) => save({ settings: { photoModeration: v.startsWith('Hidden') ? 'pre' : 'post' } })} />
-          <Toggle label="Allow nude private photos" hint={'Private photos only, never public: a photo rated nude moves to the member\'s private photos. Website only (the apps never show them), blurred until a member taps one, and reviewed by a person.' + (site.settings.mode === 'adult' ? '' : ' Only WhatBox can turn this on for a non-adult site.')} value={site.settings.explicitPhotosAllowed} onChange={(v) => save({ settings: { explicitPhotosAllowed: v } })} />
-        </>
-      ))}
-      <BrandSection api={api} site={site} onSite={onSite} />
-      {section('Look and discovery', (
-        <>
-          <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
-            <View style={{ width: 180 }}><Field label="Accent color" value={accent} onChangeText={setAccent} /></View>
-            <View style={{ width: 48, height: 48, borderRadius: 10, backgroundColor: /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#CCCCCC' }} />
-            <SaveBar label="Save color" dirty={dirty.accent} values={accent} onSave={() => {
-              if (/^#[0-9a-f]{6}$/i.test(accent)) return save({ theme: { accent } });
-              setError('Use a hex color like #22655F.'); return false;
-            }} />
-          </View>
-          {site.settings.mode !== 'sensitive' ? (
+      <SettingsPanel tab="membership" current={tab} onDirty={markDirty}>
+        {section('Membership levels', (
+          <>
+            <Toggle label="Paywall on" hint={site.settings.membership.paywallEnabled ? 'Levels below are live. Free members are limited as shown.' : 'Off: every member gets full access. Set up the levels now and switch on when you are ready.'}
+              value={site.settings.membership.paywallEnabled} onChange={(v) => save({ settings: { membership: { paywallEnabled: v } } })} />
+            <TierMatrix site={site} save={save} />
             <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-              <View style={{ flex: 2, minWidth: 220 }}><Field label="Home page photo" value={hero.url} onChangeText={(v) => setHero({ ...hero, url: v })} placeholder="https://..." hint="Leave empty to show the illustration. Use licensed stock, never a member's photo." /></View>
-              <View style={{ flex: 2, minWidth: 220 }}><Field label="Photo description" value={hero.alt} onChangeText={(v) => setHero({ ...hero, alt: v })} hint="Read aloud by screen readers" /></View>
-              <SaveBar label="Save photo" dirty={dirty.hero} values={hero} onSave={() => {
-                if (hero.url && !/^(https:\/\/|\/)/.test(hero.url.trim())) { setError('Use an https:// address.'); return false; }
-                return save({ theme: { heroImage: hero.url.trim() || undefined, heroAlt: hero.alt.trim() || undefined } });
+              <View style={{ flex: 1, minWidth: 160 }}><Field label="Billing descriptor" value={descriptor} onChangeText={setDescriptor} hint="What members see on their statement" /></View>
+              <SaveBar dirty={dirty.descriptor} values={descriptor} onSave={() => save({ settings: { billingDescriptor: descriptor } })} />
+            </View>
+          </>
+        ), 'Pricing is by level, the same for every member. Defaults follow the WhatBox plan: Free can browse and reply to VIPs, Paid sees everything, VIP likes go first and anyone can answer VIP messages.')}
+        {section('Payments', (
+          <>
+            <ChipPicker label="Processor" options={['none', 'paypal', 'stripe', 'ccbill']} value={site.settings.paymentProvider} onChange={(v: any) => save({ settings: { paymentProvider: v } })} />
+            <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+              <View style={{ flex: 1, minWidth: 160 }}><Field label={`${site.settings.membership.tiers.paid.label} plan ID`} value={plans.paid} onChangeText={(v) => setPlans({ ...plans, paid: v })} placeholder="P-..." /></View>
+              <View style={{ flex: 1, minWidth: 160 }}><Field label={`${site.settings.membership.tiers.vip.label} plan ID`} value={plans.vip} onChangeText={(v) => setPlans({ ...plans, vip: v })} placeholder="P-..." /></View>
+              <SaveBar label="Save plans" dirty={dirty.plans} values={plans} onSave={() => save({ settings: { paymentPlans: { paid: plans.paid.trim() || undefined, vip: plans.vip.trim() || undefined } } })} />
+            </View>
+          </>
+        ), 'Create one monthly plan per level in your processor account and paste its ID here. Members pay on the processor\'s page; WhatBox never sees card numbers. Merchant credentials are set by WhatBox, not stored here.')}
+      </SettingsPanel>
+      <SettingsPanel tab="safety" current={tab} onDirty={markDirty}>
+        {section('Message safety', (
+          <>
+            <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+              <View style={{ flex: 1, minWidth: 140 }}><Field label="New conversations per hour" keyboardType="number-pad" value={limits.a} onChangeText={(v) => setLimits({ ...limits, a: v })} /></View>
+              <View style={{ flex: 1, minWidth: 140 }}><Field label="Messages per minute" keyboardType="number-pad" value={limits.b} onChangeText={(v) => setLimits({ ...limits, b: v })} /></View>
+              <View style={{ flex: 1, minWidth: 140 }}><Field label="Hold copy-paste sent to" keyboardType="number-pad" value={limits.c} onChangeText={(v) => setLimits({ ...limits, c: v })} hint="people in 24 hours" /></View>
+            </View>
+            <SaveBar label="Save limits" dirty={dirty.limits} values={limits} onSave={async () => {
+              const ok = await save({ settings: { messageLimits: { newConversationsPerHour: Number(limits.a) || 1, messagesPerMinute: Number(limits.b) || 1, duplicateRecipientThreshold: Number(limits.c) || 2 } } });
+              if (ok) setLimits({ a: String(Number(limits.a) || 1), b: String(Number(limits.b) || 1), c: String(Number(limits.c) || 2) }); // show what was stored
+              return ok;
+            }} />
+          </>
+        ), 'These apply to every member, Premium included. Messages asking for money, gift cards or crypto are always held for review.')}
+        {section('Photos', (
+          <>
+            <ChipPicker label="New photos" options={['Visible now, reviewed after', 'Hidden until approved']} value={site.settings.photoModeration === 'pre' ? 'Hidden until approved' : 'Visible now, reviewed after'} onChange={(v: string) => save({ settings: { photoModeration: v.startsWith('Hidden') ? 'pre' : 'post' } })} />
+            <Toggle label="Allow nude private photos" hint={'Private photos only, never public: a photo rated nude moves to the member\'s private photos. Website only (the apps never show them), blurred until a member taps one, and reviewed by a person.' + (site.settings.mode === 'adult' ? '' : ' Only WhatBox can turn this on for a non-adult site.')} value={site.settings.explicitPhotosAllowed} onChange={(v) => save({ settings: { explicitPhotosAllowed: v } })} />
+          </>
+        ))}
+        <IdVerificationSection site={site} save={save} />
+        <ReachStyleSection site={site} save={save} />
+        {section('Dating and groups', (
+          <Toggle label="Members can hide their profile from Dating or from Groups" hint={site.settings.hideOptions
+            ? 'On. Me → Settings shows "Hide my profile from Dating" and, with groups on, "Hide my profile from Groups". Both start off for every member.'
+            : 'Off. Turn on to let members use the site for friends and groups only, or dating only.'}
+            value={!!site.settings.hideOptions} onChange={(v) => save({ settings: { hideOptions: v } })} />
+        ), 'Hidden from Dating: not in Browse or Discover, and they can only message people they already talked with. Hidden from Groups: group pages close for them; organizers and moderators still see them, marked.')}
+      </SettingsPanel>
+      <SettingsPanel tab="look" current={tab} onDirty={markDirty}>
+        <BrandSection api={api} site={site} onSite={onSite} />
+        {section('Look and discovery', (
+          <>
+            <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+              <View style={{ width: 180 }}><Field label="Accent color" value={accent} onChangeText={setAccent} /></View>
+              <View style={{ width: 48, height: 48, borderRadius: 10, backgroundColor: /^#[0-9a-f]{6}$/i.test(accent) ? accent : '#CCCCCC' }} />
+              <SaveBar label="Save color" dirty={dirty.accent} values={accent} onSave={() => {
+                if (/^#[0-9a-f]{6}$/i.test(accent)) return save({ theme: { accent } });
+                setError('Use a hex color like #22655F.'); return false;
               }} />
             </View>
-          ) : null}
-          <Toggle label="Members can opt in to a public teaser" hint={site.settings.mode === 'sensitive' ? 'Always off on sensitive sites. Nothing about members is ever public.' : 'A first name, age, city and main photo on a crawlable page.'} value={site.settings.publicTeasers} onChange={(v) => site.settings.mode === 'sensitive' ? setError('Sensitive sites never show public teasers.') : save({ settings: { publicTeasers: v } })} />
-        </>
-      ))}
-      <IdVerificationSection site={site} save={save} />
-      <ReachStyleSection site={site} save={save} />
-      <CookieNoticeSection site={site} save={save} />
-      <GoogleTagsSection site={site} save={save} />
-      <MetaPixelSection api={api} site={site} save={save} />
-      <RedditPixelSection api={api} site={site} save={save} />
-      {section('Site mode', (
-        <ChipPicker options={['standard', 'sensitive', 'adult']} value={site.settings.mode} onChange={(v: any) => save({ settings: { mode: v } })} />
-      ), role === 'platform' ? 'Only WhatBox can change this. Adult sites need an adult-friendly processor such as CCBill.' : 'Set by WhatBox. Ask your WhatBox contact to change it.')}
+            {site.settings.mode !== 'sensitive' ? (
+              <View style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                <View style={{ flex: 2, minWidth: 220 }}><Field label="Home page photo" value={hero.url} onChangeText={(v) => setHero({ ...hero, url: v })} placeholder="https://..." hint="Leave empty to show the illustration. Use licensed stock, never a member's photo." /></View>
+                <View style={{ flex: 2, minWidth: 220 }}><Field label="Photo description" value={hero.alt} onChangeText={(v) => setHero({ ...hero, alt: v })} hint="Read aloud by screen readers" /></View>
+                <SaveBar label="Save photo" dirty={dirty.hero} values={hero} onSave={() => {
+                  if (hero.url && !/^(https:\/\/|\/)/.test(hero.url.trim())) { setError('Use an https:// address.'); return false; }
+                  return save({ theme: { heroImage: hero.url.trim() || undefined, heroAlt: hero.alt.trim() || undefined } });
+                }} />
+              </View>
+            ) : null}
+            <Toggle label="Members can opt in to a public teaser" hint={site.settings.mode === 'sensitive' ? 'Always off on sensitive sites. Nothing about members is ever public.' : 'A first name, age, city and main photo on a crawlable page.'} value={site.settings.publicTeasers} onChange={(v) => site.settings.mode === 'sensitive' ? setError('Sensitive sites never show public teasers.') : save({ settings: { publicTeasers: v } })} />
+          </>
+        ))}
+      </SettingsPanel>
+      <SettingsPanel tab="tracking" current={tab} onDirty={markDirty}>
+        <CookieNoticeSection site={site} save={save} />
+        <GoogleTagsSection site={site} save={save} />
+        <MetaPixelSection api={api} site={site} save={save} />
+        <RedditPixelSection api={api} site={site} save={save} />
+      </SettingsPanel>
+      <SettingsPanel tab="general" current={tab} onDirty={markDirty}>
+        {section('Email', (
+          <>
+            <Field label="Postal address for emails" value={address} onChangeText={setAddress} multiline style={{ minHeight: 80 }} placeholder={'WhatBox LLC\nStreet address or PO box\nCity, State ZIP, Country'} />
+            <SaveBar label="Save address" dirty={dirty.address} values={address} onSave={() => save({ settings: { mailingAddress: address.trim() } })} />
+          </>
+        ), 'Printed at the bottom of every announcement email. US law (CAN-SPAM) requires a valid postal address; a PO box or registered mailbox is fine. Sign-in codes don\'t include it.')}
+        {section('Units', (
+          <Segmented<'imperial' | 'metric'> value={site.settings.units} onChange={(u) => save({ settings: { units: u } })} options={[
+            { value: 'imperial', label: 'Feet and inches' }, { value: 'metric', label: 'Centimeters' },
+          ]} />
+        ), 'Default for new members. Each member can change it, and heights always show both.')}
+        {section('Site mode', (
+          <ChipPicker options={['standard', 'sensitive', 'adult']} value={site.settings.mode} onChange={(v: any) => save({ settings: { mode: v } })} />
+        ), role === 'platform' ? 'Only WhatBox can change this. Adult sites need an adult-friendly processor such as CCBill.' : 'Set by WhatBox. Ask your WhatBox contact to change it.')}
+      </SettingsPanel>
     </View>
   );
 }

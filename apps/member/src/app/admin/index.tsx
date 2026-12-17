@@ -1179,6 +1179,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                     <Txt sub size={14}>{p.gender}{p.seeking ? ` · looking for ${p.seeking.join(', ')}` : ''}{p.ageMin ? ` · ages ${p.ageMin} to ${p.ageMax}` : ''}</Txt>
                     <Txt sub size={14}>Joined {joinedLabel(data.createdAt)}{data.imported ? " on the old site" : ""} · active {joinedLabel(data.lastActiveAt)}</Txt>
                     {data.source && !data.imported ? <SourceLine source={data.source} size={14} /> : null}
+                    {data.canShowContact ? <SignInContact api={api} siteId={siteId} memberId={data.profile.id} /> : null}
                   </View>
                 </View>
                 {done ? <Notice tone="success" icon="check">{done}</Notice> : null}
@@ -1462,6 +1463,44 @@ function LikesReview({ api, siteId, memberId, name }: { api: AdminApi; siteId: s
           ) : null}
         </>
       )}
+    </View>
+  );
+}
+
+/** Platform Admin only: the full email (or phone) the member signs in with, shown on request. Each look is audited. */
+function SignInContact({ api, siteId, memberId }: { api: AdminApi; siteId: string; memberId: string }) {
+  const t = useTheme();
+  const [c, setC] = useState<{ email?: string; phone?: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { setC(null); setError(null); setCopied(false); }, [memberId]);
+  const value = c?.email ?? c?.phone ?? '';
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(value); setCopied(true); } catch { /* the text can still be selected */ }
+  };
+  return (
+    <View style={{ gap: 4, marginTop: 4 }}>
+      {!c ? (
+        <Btn size="sm" kind="soft" icon="eye" label="Show sign-in email" busy={busy} style={{ alignSelf: 'flex-start' }} onPress={async () => {
+          setBusy(true); setError(null);
+          try { setC(await api.memberContact(siteId, memberId)); }
+          catch (e) { setError(e instanceof ApiError ? e.message : 'Could not load the sign-in email.'); }
+          finally { setBusy(false); }
+        }} />
+      ) : (
+        <View style={{ gap: 2 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <Txt size={15} bold>{c.email ? `Signs in with ${c.email}` : `Signs in with ${c.phone}`}</Txt>
+            {Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard ? (
+              <Pressable onPress={copy} accessibilityRole="button"><Txt size={14} bold color={t.accent}>{copied ? 'Copied' : 'Copy'}</Txt></Pressable>
+            ) : null}
+          </View>
+          {c.email && c.phone ? <Txt sub size={13}>{`Phone: ${c.phone}`}</Txt> : null}
+        </View>
+      )}
+      <Txt sub size={12}>Only WhatBox Platform Admins can see this. Each look is recorded in the audit log.</Txt>
+      <ErrorText error={error} />
     </View>
   );
 }

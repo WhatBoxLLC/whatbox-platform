@@ -230,6 +230,7 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     pauseCampaign: (id, c) => req('POST', s(id) + '/campaigns/' + encodeURIComponent(c) + '/pause', {}),
     memberProfile: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m)),
     setMemberStatus: (id, m, status, o) => req('PATCH', s(id) + '/members/' + m, { status, ...o }),
+    memberContact: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/contact'),
     memberConversations: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/conversations'),
     memberLikes: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/likes'),
     memberConversation: (id, m, o) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/conversations/' + encodeURIComponent(o)),

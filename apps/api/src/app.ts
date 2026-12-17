@@ -457,6 +457,9 @@ export class AdminController {
     const reason = b.reason === 'scam' || b.reason === 'safety' || b.reason === 'other' ? b.reason : undefined;
     return this.p.adminSetMemberStatus(await this.admin(a), s, id, b.status, { reason, notifyContacts: b.notifyContacts === true });
   }
+  @Get('sites/:site/members/:id/contact') async memberContact(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
+    return this.p.adminMemberContact(await this.admin(a), s, id);
+  }
   @Get('sites/:site/members/:id/conversations') async memberConversations(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
     return this.p.adminMemberConversations(await this.admin(a), s, id);
   }

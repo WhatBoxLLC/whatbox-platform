@@ -1380,6 +1380,8 @@ export interface ImportedComeback {
 }
 
 export interface AdminMemberProfile {
+  /** Platform Admin only: the full sign-in email/phone can be shown on request (audited). */
+  canShowContact?: boolean;
   /** Where they came from when they signed up ("Unknown" for older accounts). */
   source?: SignupSourceView;
   /** The member's own switches (visibility.ts), shown only while the site offers them. */

@@ -4173,6 +4173,7 @@ export class Platform {
     } : undefined;
     return {
       profile, photos, status: m.status, ...this.deletionInfo(m), profileComplete: m.profileComplete, createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, imported: !!m.imported,
+      ...(admin.role === 'platform' && (m.emailEnc || m.phoneEnc) ? { canShowContact: true } : {}),
       source: describeSignupSource(m.signupSource, { imported: !!m.imported }),
       flags: riskFlags(m), network, country: m.country, birthYear: m.birthYear || undefined,
       nicheFlags: memberFlags(site, m),
@@ -4258,6 +4259,26 @@ export class Platform {
     const names = new Map((await repo.getMembers([...rows.keys()])).map((x) => [x.id, x.displayName]));
     await this.audit(admin, 'member.messages.list', site.id, m.id, `${rows.size} conversations`);
     return [...rows.values()].map((r) => ({ ...r, otherName: names.get(r.otherId) || 'A former member' })).sort((a, b) => b.lastAt.localeCompare(a.lastAt));
+  }
+
+  /**
+   * The email (or phone) a member signs in with, in full. Platform Admin only: owners never see it. Used to find
+   * the address behind an account (for example an old test account) so the right person can sign in to it.
+   * Every look is written to the audit log.
+   */
+  async adminMemberContact(admin: AdminUser, siteId: string, memberId: string): Promise<{ email?: string; phone?: string }> {
+    if (admin.role !== 'platform') throw new RuleError('forbidden', 'Only a WhatBox Platform Admin can see sign-in emails.', 403);
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const m = await repo.getMember(memberId);
+    if (!m) throw new RuleError('not_found', 'Member not found.', 404);
+    const crypto = this.crypto(site);
+    const out: { email?: string; phone?: string } = {};
+    if (m.emailEnc) out.email = await crypto.decrypt(m.emailEnc);
+    if (m.phoneEnc) out.phone = await crypto.decrypt(m.phoneEnc);
+    if (!out.email && !out.phone) throw new RuleError('no_contact', 'This account has no sign-in email or phone on file.', 404);
+    await this.audit(admin, 'member.contact.view', site.id, m.id, out.email ? 'email' + (out.phone ? ' and phone' : '') : 'phone');
+    return out;
   }
 
   /** Everyone a member liked, newest first, for the admin (mass-liking reviews). Recorded in the audit log. */

@@ -188,6 +188,8 @@ export interface AdminApi {
   pauseCampaign(siteId: string, id: string): Promise<CampaignView>;
   memberProfile(siteId: string, memberId: string): Promise<AdminMemberProfile>;
   setMemberStatus(siteId: string, memberId: string, status: MemberStatus, opts?: { reason?: SuspendReason; notifyContacts?: boolean }): Promise<SuspendResult>;
+  /** Platform Admin only: the member's full sign-in email/phone. Every call is written to the audit log. */
+  memberContact(siteId: string, memberId: string): Promise<{ email?: string; phone?: string }>;
   /** Read-only safety review of a member's messages. Every call is written to the audit log. */
   memberConversations(siteId: string, memberId: string): Promise<AdminConversationRow[]>;
   /** Everyone the member liked, newest first. Written to the audit log. */
@@ -404,6 +406,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     startCampaign: (s, id) => wrap(async () => platform.adminCampaignStart(await admin(), s, id)),
     pauseCampaign: (s, id) => wrap(async () => platform.adminCampaignPause(await admin(), s, id)),
     setMemberStatus: (s, m, st, o) => wrap(async () => platform.adminSetMemberStatus(await admin(), s, m, st, o)),
+    memberContact: (s, m) => wrap(async () => platform.adminMemberContact(await admin(), s, m)),
     memberConversations: (s, m) => wrap(async () => platform.adminMemberConversations(await admin(), s, m)),
     memberLikes: (s, m) => wrap(async () => platform.adminMemberLikes(await admin(), s, m)),
     memberConversation: (s, m, o) => wrap(async () => platform.adminMemberConversation(await admin(), s, m, o)),

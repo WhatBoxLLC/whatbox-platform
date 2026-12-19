@@ -77,7 +77,7 @@ export default function ProfileScreen() {
         ) : null}
 
         <View style={{ flexDirection: wide ? 'row' : 'column', gap: 32, marginTop: 8, alignItems: 'flex-start' }}>
-          <View style={{ flex: 1, width: '100%', gap: 14 }}>
+          <View style={{ flex: wide ? 1 : undefined, width: '100%', gap: 14 }}>
             <View {...swipe}>
               <Pressable onPress={() => big && !big.placeholder && !big.blurred && setFull(big)} disabled={!big || !!big.placeholder || !!big.blurred} accessibilityRole="button" accessibilityLabel="View photo full size">
                 <PhotoTile photo={big} radius={22} style={{ height: wide ? 560 : 440 }} silhouette="80%" fit="contain"
@@ -150,7 +150,7 @@ export default function ProfileScreen() {
             ) : null}
           </View>
 
-          <View style={{ flex: 1, width: '100%', gap: 18 }}>
+          <View style={{ flex: wide ? 1 : undefined, width: '100%', gap: 18 }}>
             <View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <H size={40}>{p.displayName}, {agesLabel(p)}</H>

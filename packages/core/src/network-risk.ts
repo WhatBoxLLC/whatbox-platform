@@ -221,11 +221,43 @@ export interface Suspension {
   at: string;
   by: string;
   /** 'country': the high-risk country rule; otherwise the admin's reason. */
-  reason: 'country' | 'scam' | 'safety' | 'other' | 'niche';
+  reason: 'country' | 'scam' | 'safety' | 'other' | 'niche' | 'network';
   country?: string;
   /** 'niche': the hard rule hits (autoSuspendKey), so a reinstate holds until the profile says something new. */
   key?: string;
   text: string;
+}
+
+// ---------------- Blocked sign-up networks ----------------
+// Jeff, Dec 21 2026: anyone who creates a NEW account from these networks is suspended at once (let them join,
+// then suspend, so the email stays known and blocked). Existing accounts signing in from them are not touched,
+// so Jeff's own logins keep working. IPv4 CIDR ranges, all sites.
+
+/** Rockwall, TX AT&T home line (108.78.141.85 on Dec 21 2026). Only the /24, not AT&T's whole 108.64.0.0/11. */
+export const BLOCKED_SIGNUP_NETWORKS: string[] = ['108.78.141.0/24'];
+
+function ipv4ToInt(ip: string): number | null {
+  const m = ip.trim().replace(/^::ffff:/i, '').match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return null;
+  const parts = m.slice(1).map(Number);
+  if (parts.some((n) => n > 255)) return null;
+  return ((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3];
+}
+
+/** The blocked range the address falls in, or null. Bad or IPv6 addresses never match. */
+export function blockedSignupNetwork(ip: string | undefined, networks: string[] = BLOCKED_SIGNUP_NETWORKS): string | null {
+  if (!ip) return null;
+  const n = ipv4ToInt(ip);
+  if (n === null) return null;
+  for (const cidr of networks) {
+    const [base, lenRaw] = cidr.split('/');
+    const b = ipv4ToInt(base);
+    const len = Number(lenRaw ?? 32);
+    if (b === null || !(len >= 0 && len <= 32)) continue;
+    const mask = len === 0 ? 0 : (0xffffffff << (32 - len)) >>> 0;
+    if (((n & mask) >>> 0) === ((b & mask) >>> 0)) return cidr;
+  }
+  return null;
 }
 
 export type CountryRuleResult =

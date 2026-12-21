@@ -366,3 +366,12 @@ test('"seeking for" is scam wording; "seeking for now" and "seeking a man" are n
   assert.equal(label('Seeking a kind man to share life with'), '');
   assert.equal(label('Not seeking for now, just friends'), '');
 });
+
+test('blocked sign-up networks match the /24 only', async () => {
+  const { blockedSignupNetwork } = await import('../src/network-risk');
+  assert.equal(blockedSignupNetwork('108.78.141.85'), '108.78.141.0/24');
+  assert.equal(blockedSignupNetwork('::ffff:108.78.141.2'), '108.78.141.0/24');
+  assert.equal(blockedSignupNetwork('108.78.142.85'), null);
+  assert.equal(blockedSignupNetwork('2600::1'), null);
+  assert.equal(blockedSignupNetwork(undefined), null);
+});

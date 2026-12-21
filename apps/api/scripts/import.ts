@@ -78,7 +78,7 @@
 // "imports" container, and --report-blob <name> writes the counts back there for the workflow summary.
 //
 // Output is counts only. Member details never go to the console or logs.
-import { SiteCrypto, type Group } from '@whatbox/core';
+import { SiteCrypto, type Group, type Member } from '@whatbox/core';
 import { BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob';
 import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -152,7 +152,7 @@ async function argsFromBlob(): Promise<string[]> {
   const blob = importsContainer().getBlockBlobClient('jobs/next.json');
   const task = JSON.parse((await blob.downloadToBuffer()).toString('utf8')) as { args: string[] };
   await blob.delete(); // single use
-  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'fill-answers', 'apply-rules', 'setup-groups', 'score-photos', 'niche-rules', 'check-content', 'member-dates', 'recheck-flags', 'inactive-members', 'tall-members', 'block-countries', 'profile-gaps', 'contact-text', 'no-about'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "fill-answers" | "apply-rules" | "setup-groups" | "score-photos" | "niche-rules" | "check-content" | "member-dates" | "recheck-flags" | "inactive-members" | "tall-members" | "block-countries" | "profile-gaps" | "contact-text" | "no-about", ...]}');
+  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'fill-answers', 'apply-rules', 'setup-groups', 'score-photos', 'niche-rules', 'check-content', 'member-dates', 'recheck-flags', 'inactive-members', 'tall-members', 'block-countries', 'profile-gaps', 'contact-text', 'no-about', 'suspend-new'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "fill-answers" | "apply-rules" | "setup-groups" | "score-photos" | "niche-rules" | "check-content" | "member-dates" | "recheck-flags" | "inactive-members" | "tall-members" | "block-countries" | "profile-gaps" | "contact-text" | "no-about", ...]}');
   return task.args.map(String);
 }
 
@@ -307,6 +307,28 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
       const bad = [...keep].filter((k) => !['paid', 'verified', 'close', 'mentions', 'short-partner'].includes(k));
       if (bad.length) throw new Error(`--keep takes paid, verified, close, mentions, short-partner (not ${bad.join(', ')})`);
       await output(await platform.removeTallMembers(site, { dryRun, keepPaid: keep.has('paid'), keepVerified: keep.has('verified'), keepClose: keep.has('close'), keepMentions: keep.has('mentions'), keepShortPartner: keep.has('short-partner') }));
+    } else if (cmd === 'suspend-new') {
+      // Jeff, Dec 21 2026: suspend accounts that joined in the last --hours whose display name starts with --name.
+      const prefix = one(a, 'name').trim().toLowerCase();
+      const hours = Number(a.hours?.[0] ?? 2);
+      if (prefix.length < 2) throw new Error('--name needs at least 2 letters');
+      if (!(hours > 0 && hours <= 48)) throw new Error('--hours must be between 1 and 48');
+      const since = new Date(Date.now() - hours * 3_600_000).toISOString();
+      const hits: Member[] = [];
+      for (let offset = 0; ; offset += 500) {
+        const { rows } = await repo.listAllMembers(500, offset, undefined, 'active');
+        if (!rows.length) break;
+        hits.push(...rows.filter((m) => !m.imported && m.createdAt >= since && (m.displayName ?? '').trim().toLowerCase().startsWith(prefix)));
+      }
+      const at = new Date().toISOString();
+      if (!dryRun) {
+        for (const m of hits) {
+          await repo.saveMember({ ...m, status: 'suspended', suspension: { at, by: 'Platform Admin (Jeff)', reason: 'other', text: `Suspended by request: new account named "${m.displayName}".` } });
+          await repo.deleteSessionsOf(m.id);
+          await control.audit({ id: `aud_${m.id}_${Date.now()}`, at, actorId: 'system', actorEmail: 'suspend-new task', siteId: site.id, action: 'member.status', target: m.id, detail: `suspended, new account named ${m.displayName}` }).catch(() => {});
+        }
+      }
+      await output({ site: site.slug, dryRun, name: prefix, since, suspended: hits.map((m) => ({ id: m.id, displayName: m.displayName, createdAt: m.createdAt })) });
     } else if (cmd === 'block-countries') {
       const { platform } = createPlatform();
       await output(await platform.blockCountries(site, { dryRun, presets: (a.lists?.[0] ?? '').split(',').map((x) => x.trim()).filter(Boolean) }));

@@ -458,6 +458,9 @@ export interface Member {
   imported?: { sources: string[]; at: string };
   /** Where they came from when they signed up (first page, referring site, ad tags). Admin only, first-party; see signup-source.ts. */
   signupSource?: SignupSource;
+  /** Jeff, Dec 21 2026: network + device seen at sign-up and at sign-in attempts while suspended, so a troublemaker's
+   *  device can be spotted again. IP and browser are encrypted; newest first, at most DEVICE_LOG_MAX. Platform Admin only. */
+  deviceLog?: { at: string; event: 'signup' | 'suspended_signin'; ipEnc?: string; userAgentEnc?: string; country?: string }[];
   /** An admin restored this imported member after they were taken off for not coming back: never taken off again for that. */
   keepImported?: boolean;
   /** An admin restored this member after they were taken off for an empty About me: never taken off again for that. */
@@ -1386,6 +1389,8 @@ export interface ImportedComeback {
 export interface AdminMemberProfile {
   /** Platform Admin only: the full sign-in email/phone can be shown on request (audited). */
   canShowContact?: boolean;
+  /** Platform Admin only: network and browser seen at sign-up and at sign-in attempts while suspended. */
+  deviceLog?: { at: string; event: 'signup' | 'suspended_signin'; ip?: string; userAgent?: string; country?: string }[];
   /** Where they came from when they signed up ("Unknown" for older accounts). */
   source?: SignupSourceView;
   /** The member's own switches (visibility.ts), shown only while the site offers them. */

@@ -10,6 +10,7 @@
 import { sexualName, sexualWordingMatches } from './photo-text';
 import { fakeFlags, type FakeInput } from './fake-profile';
 import { heightFlags, type HeightInput } from './height-check';
+import { nameHints } from './name-check';
 import { countryName } from './geo';
 import type { Member } from './types';
 
@@ -48,7 +49,7 @@ export interface MemberNetwork {
 
 export type RiskCode = 'country_mismatch' | 'scam_hub' | 'tor' | 'hosting' | 'shared_signup' | 'random_name' | 'dropped_i' | 'spelling' | 'scam_phrases'
   | 'pro_photos' | 'some_pro_photos' | 'outreach_burst' | 'fake_pattern' | 'photo_reused' | 'sexual_name' | 'sexual_text'
-  | 'impossible_height' | 'rare_height';
+  | 'impossible_height' | 'rare_height' | 'full_name' | 'full_name_note' | 'old_name';
 export interface RiskFlag { code: RiskCode; text: string; /** true when it goes to the moderation queue */ review: boolean }
 export type RiskConfidence = 'high' | 'medium' | 'low';
 
@@ -77,6 +78,9 @@ const WEIGHT: Record<RiskCode, number> = {
   // height-check.ts: a height no living person has goes to review on its own (medium) and makes any other hint high;
   // a record-book height (possible, but a handful of people worldwide) is a note that adds to other hints
   impossible_height: 3, rare_height: 1,
+  // name-check.ts (Jeff, Dec 21 2026): a full first + last name on a woman's profile goes to review on its own (low);
+  // on anyone else's, and an old-fashioned "scammer" first name ("Mary"), they are notes that need another hint
+  full_name: 2, full_name_note: 1, old_name: 1,
 };
 export const REVIEW_SCORE = 2;
 export function riskScore(flags: RiskFlag[]): number { return flags.reduce((n, f) => n + WEIGHT[f.code], 0); }
@@ -173,6 +177,7 @@ function nameFlags(m: RiskInput): RiskFlag[] {
     const why = randomName(m.displayName);
     if (why) out.push({ code: 'random_name', review: true, text: `Username "${m.displayName}" looks like ${why}, typical of made-up or bot accounts.` });
   }
+  for (const h of nameHints(m)) out.push({ ...h, review: true });
   return out;
 }
 
@@ -347,6 +352,7 @@ const REASON: Record<RiskCode, string> = {
   pro_photos: 'all photos professional', some_pro_photos: 'professional photos', outreach_burst: 'mass liking', fake_pattern: 'fake-profile pattern', photo_reused: 'photo on another account',
   sexual_name: 'sexual username', sexual_text: 'sexual wording',
   impossible_height: 'impossible height', rare_height: 'extremely rare height',
+  full_name: 'first + last name', full_name_note: 'first + last name', old_name: 'old-fashioned name',
 };
 /** Short labels for the moderation queue's reason chips. */
 export function riskReasons(flags: RiskFlag[]): string[] { return flags.map((f) => REASON[f.code]); }

@@ -4565,15 +4565,25 @@ export class Platform {
    * phrase, say) reaches profiles written before it. Queues the ones that now qualify and refreshes the
    * wording of waiting items. Respects "Looks fine". No AI calls. A dry run only counts. Clean-up job task recheck-flags.
    */
-  async recheckRiskFlags(site: Site, opts: { dryRun: boolean }): Promise<{ site: string; dryRun: boolean; members: Record<string, number> }> {
+  async recheckRiskFlags(site: Site, opts: { dryRun: boolean }): Promise<{ site: string; dryRun: boolean; members: Record<string, number>; names: Record<string, string[]> }> {
     const repo = await this.repo(site);
     const members: Record<string, number> = {};
     const bump = (k: string) => { members[k] = (members[k] ?? 0) + 1; };
+    // Name hints (Dec 21 2026): display names listed so Jeff can judge the rule (up to 60 per group, admins only).
+    const names: Record<string, string[]> = {};
+    const note = (k: string, n: string) => { const l = (names[k] ??= []); if (l.length < 60) l.push(n); };
     for (let offset = 0; ; offset += 500) {
       const { rows } = await repo.listAllMembers(500, offset);
       for (const m of rows) {
         if (m.status !== 'active') continue;
         bump('active members checked');
+        const all0 = riskFlags(m), queued = all0.some((f) => f.review);
+        for (const f of all0) {
+          if (f.code !== 'full_name' && f.code !== 'full_name_note' && f.code !== 'old_name') continue;
+          const label = f.code === 'full_name' ? 'first + last name (woman)' : f.code === 'full_name_note' ? 'first + last name (not a woman)' : 'old-fashioned name';
+          bump(`has ${label}`);
+          note(`${label}: ${queued ? 'with enough other hints to queue' : 'note only'}`, `${m.displayName}${queued ? ` [${riskReasons(all0).join(', ')}]` : ''}`);
+        }
         const key = riskReviewKey(m);
         if (!key || key === m.risk?.clearedKey) continue;
         const open = m.risk?.openItemId ? await repo.getModeration(m.risk.openItemId) : null;
@@ -4582,12 +4592,13 @@ export class Platform {
         bump(`newly queued (${riskConfidence(all) ?? 'low'})`);
         for (const f of all) if (f.code === 'scam_phrases') bump('with scam wording');
         for (const f of all) if (f.code === 'impossible_height' || f.code === 'rare_height') bump(`with ${f.code === 'impossible_height' ? 'an impossible' : 'an extremely rare'} height`);
+        if (all.some((f) => f.code === 'full_name' || f.code === 'full_name_note' || f.code === 'old_name')) bump('newly queued with a name hint');
         if (!opts.dryRun) { await this.checkRisk(site, repo, m); await repo.saveMember(m); }
       }
       if (rows.length < 500) break;
     }
     if (!opts.dryRun) this.changed();
-    return { site: site.slug, dryRun: opts.dryRun, members };
+    return { site: site.slug, dryRun: opts.dryRun, members, names };
   }
 
   // ---------------- One-time clean-up: professional-photo score and fingerprints for photos already here ----------------

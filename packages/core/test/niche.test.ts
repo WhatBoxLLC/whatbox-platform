@@ -18,7 +18,9 @@ test('stature vs. height and gender', () => {
   assert.deepEqual(codes(s, { stature: 'Little person', dwarfism_type: 'Achondroplasia', height: 178 }), ['stature_tall'], 'claims dwarfism, average height');
   // women and men have their own limits
   assert.deepEqual(codes(s, { stature: 'Little person', height: 160 }, 'woman'), ['stature_tall']);
-  assert.deepEqual(codes(s, { stature: 'Little person', height: 160 }, 'man'), ['stature_borderline'], 'past the medical cutoff (147 cm), under the men\'s limit');
+  assert.deepEqual(codes(s, { stature: 'Little person', height: 155 }, 'man'), ['stature_borderline'], 'past the medical cutoff (147 cm), under the men\'s limit');
+  assert.deepEqual(codes(s, { stature: 'Little person', height: 160 }, 'man'), ['stature_tall']);
+  assert.deepEqual(codes(s, { stature: 'Short stature', height: 155 }, 'woman'), ['stature_tall'], 'above the medical short-stature line for women');
   assert.deepEqual(codes(s, { stature: 'Short stature', height: 160 }, 'man'), []);
   assert.deepEqual(codes(s, { stature: 'Short stature', height: 180 }, 'man'), ['stature_tall']);
   assert.deepEqual(codes(s, { stature: 'Average height', dwarfism_type: 'Achondroplasia', height: 170 }), ['stature_mixed']);
@@ -188,18 +190,26 @@ test('hard rules: "midget", far-off heights and devotee wording suspend; boundar
   assert.deepEqual(hard(s, {}, 'I hate the word midget. I am a proud little person.'), []);
   assert.deepEqual(hard(s, {}, 'No midget jokes'), []);
   // heights: 6'2" with dwarfism is out; a short-but-plausible answer stays a review flag
-  assert.deepEqual(hard(s, { stature: 'Little person', dwarfism_type: 'Achondroplasia', height: 175 }), ['stature_far']);
-  assert.deepEqual(hard(s, { stature: 'Prefer not to say', dwarfism_type: 'Achondroplasia', height: 174 }), ['stature_far']);
-  assert.deepEqual(hard(s, { stature: 'Little person', height: 165 }), [], '5\'5" little person: review, not suspend');
+  // Dec 21 2026: past the tallest dwarfism type (hypochondroplasia: men 5'5", women 4'11") is suspended
+  assert.deepEqual(hard(s, { stature: 'Little person', dwarfism_type: 'Achondroplasia', height: 170 }), ['stature_far']);
+  assert.deepEqual(hard(s, { stature: 'Prefer not to say', dwarfism_type: 'Achondroplasia', height: 168 }), ['stature_far'], '5\'6" man');
+  assert.deepEqual(hard(s, { stature: 'Little person', height: 165 }), [], '5\'5" little person man: review, not suspend');
   assert.deepEqual(codes(s, { stature: 'Little person', height: 165 }), ['stature_tall']);
-  assert.deepEqual(hard(s, { stature: 'Short stature', height: 175 }, '', 'man'), []);
-  assert.deepEqual(hard(s, { stature: 'Short stature', height: 175 }, '', 'woman'), ['stature_far']);
-  // Jeff, Dec 12 2026: anyone 5'10" or taller is suspended on DateALittle, whatever their stature answer
+  assert.deepEqual(hard(s, { stature: 'Little person', height: 155 }, '', 'woman'), ['stature_far'], '5\'1" little person woman');
+  assert.deepEqual(hard(s, { stature: 'Little person', height: 150 }, '', 'woman'), [], '4\'11" woman');
+  // short stature: medical line about 5'4" men / 4'11" women; suspended from 5'7" men, 5'3" women
+  assert.deepEqual(hard(s, { stature: 'Short stature', height: 168 }, '', 'man'), [], '5\'6" man: review');
+  assert.deepEqual(hard(s, { stature: 'Short stature', height: 170 }, '', 'man'), ['stature_far']);
+  assert.deepEqual(hard(s, { stature: 'Short stature', height: 157 }, '', 'woman'), [], '5\'2" woman');
+  assert.deepEqual(hard(s, { stature: 'Short stature', height: 160 }, '', 'woman'), ['stature_far'], '5\'3" woman');
+  // Jeff, Dec 21 2026: anyone taller than 5'8" is suspended on DateALittle, whatever their stature answer
   assert.deepEqual(hard(s, { stature: 'Little person', dwarfism_type: 'Achondroplasia', height: 188 }), ['too_tall']);
   assert.deepEqual(hard(s, { stature: 'Short stature', height: 178 }, '', 'man'), ['too_tall']);
-  assert.deepEqual(hard(s, { stature: 'Average height', height: 190 }, "I'm 6'3\" and I love short women."), ['too_tall']);
-  // people under 5'10" who like short people are welcome
-  assert.deepEqual(hard(s, { stature: 'Average height', height: 175 }, "I'm 5'9\" and I love short women."), []);
+  assert.deepEqual(hard(s, { stature: 'Average height', height: 175 }), ['too_tall'], '5\'9"');
+  assert.deepEqual(hard(s, { stature: 'Average height', height: 173 }), [], '5\'8" (173 cm shows as 5\'8")');
+  assert.deepEqual(hard(s, { stature: 'Average height', height: 190 }, "I'm 6'3\" and I love short women."), ['too_tall', 'admits_not_lp']);
+  // people 5'8" or shorter who like short people are welcome
+  assert.deepEqual(hard(s, { stature: 'Average height', height: 172 }, "I'm 5'8\" and I love short women."), []);
   assert.deepEqual(hard(s, {}, 'Not a dwarf fetish, just a regular guy'), []);
   assert.deepEqual(hard(s, {}, 'I have a dwarf fetish'), ['devotee']);
   // HFriends
@@ -230,12 +240,12 @@ test('hard rules suspend at sign-up with a reason; a reinstate sticks for the sa
   const m = (await repo.listAllMembers(500, 0)).rows.find((x: any) => x.displayName === 'tall');
   assert.equal(m.status, 'suspended');
   assert.equal(m.suspension.reason, 'niche');
-  assert.match(m.suspension.text, /height 6′ 2″ \(188 cm\) is 5'10" or taller/);
+  assert.match(m.suspension.text, /height 6′ 2″ \(188 cm\) is taller than 5'8"/);
   await admin.setMemberStatus('site_datealittle', m.id, 'active');
   const back = await repo.getMember(m.id);
   assert.equal(back.status, 'active');
   // re-running the rules leaves a reinstated member alone
-  await (mp.platform as any).applyNicheRules(site, { dryRun: false }); // (demo members 5'10"+ are suspended by it)
+  await (mp.platform as any).applyNicheRules(site, { dryRun: false }); // (demo members taller than 5'8" are suspended by it)
   assert.equal((await repo.getMember(m.id)).status, 'active');
 });
 
@@ -246,8 +256,8 @@ test('WhatBox AI and fetish wording limit an account until an admin decides', as
   });
   const admin = await signedAdmin(mp);
   const viewer = await dalMember(mp, 'lp.viewer2@example.com', { stature: 'Little person', height: 120 }, 'woman');
-  const gawk = await dalMember(mp, 'gawk@example.com', { stature: 'Average height', height: 175 }, 'man', 'I want a pocket sized girlfriend to carry around');
-  const fine = await dalMember(mp, 'fine@example.com', { stature: 'Average height', height: 175 }, 'man', 'Average guy who loves short women and hiking.');
+  const gawk = await dalMember(mp, 'gawk@example.com', { stature: 'Average height', height: 172 }, 'man', 'I want a pocket sized girlfriend to carry around');
+  const fine = await dalMember(mp, 'fine@example.com', { stature: 'Average height', height: 172 }, 'man', 'Average guy who loves short women and hiking.');
   const gid = (await gawk.me()).member.id, fid = (await fine.me()).member.id, vid = (await viewer.me()).member.id;
   assert.ok(calls.some((t) => /pocket/.test(t)) && calls.some((t) => /hiking/.test(t)));
   const wide = { withinMiles: null, withPhoto: false, ageMin: 18, ageMax: 99, pageSize: 48, everyone: true } as const;
@@ -288,4 +298,51 @@ test('the clean-up dry run counts without changing anyone; the sign-up report ha
   assert.ok(rep.signups >= 2);
   assert.ok(rep.byGender.woman >= 1);
   assert.ok(!JSON.stringify(rep).includes('example.com'), 'no member details');
+});
+
+test('DateALittle: "I\'m not a little person, but..." and "I\'m 6\'1"" in About me suspend; short stature and LP family go to review', () => {
+  const s = dal();
+  assert.deepEqual(hard(s, { stature: 'Average height', height: 165 }, "I'm not a little person but I find them so cute."), ['admits_not_lp']);
+  assert.deepEqual(hard(s, { stature: 'Prefer not to say', height: 122 }, "I'm 6'1\" and looking for a short lady."), ['admits_not_lp'], 'says 4\'0", writes 6\'1"');
+  assert.deepEqual(hard(s, { height: 122 }, 'Honestly I am 6 foot 2, love tiny women'), ['admits_not_lp']);
+  assert.deepEqual(hard(s, { height: 122 }, "I'm 185 cm tall"), ['admits_not_lp']);
+  assert.deepEqual(hard(s, { height: 122 }, "I'm 4'2\" and proud"), []);
+  assert.deepEqual(hard(s, { height: 122 }, "I'm 5'8\" and kind"), [], '5\'8" is allowed');
+  // review, not suspend
+  assert.deepEqual(hard(s, { stature: 'Short stature', height: 150 }, "I'm not a little person, I have short stature from a hormone condition."), []);
+  assert.deepEqual(codes(s, { stature: 'Short stature', height: 150 }, 'woman', "I'm not a little person, I have short stature from a hormone condition."), ['not_lp']);
+  assert.deepEqual(hard(s, { stature: 'Average height', height: 165 }, "I'm not a little person myself but my son is, so I know the community."), []);
+  assert.deepEqual(codes(s, { stature: 'Average height', height: 165 }, 'man', "I'm not a little person myself but my son is, so I know the community."), ['not_lp']);
+  assert.deepEqual(codes(s, { stature: 'Average height', height: 165 }, 'man', "I'm average height but love short women."), ['not_lp']);
+  assert.deepEqual(hard(hf(), { height: 122 }, "I'm not a little person but whatever"), [], 'HFriends is left out');
+});
+
+test('DateALittle: a message admitting "not a little person" suspends the sender and is not delivered', async () => {
+  const mp = await createMemoryPlatform();
+  const viewer = await dalMember(mp, 'lp.viewer3@example.com', { stature: 'Little person', height: 120 }, 'woman');
+  const gawk = await dalMember(mp, 'avg3@example.com', { stature: 'Average height', height: 165 });
+  const fam = await dalMember(mp, 'dad3@example.com', { stature: 'Average height', height: 165 });
+  const vid = (await viewer.me()).member.id;
+  await assert.rejects(gawk.send(vid, "Hi! I'm not a little person but I'd love to chat."), /suspended/);
+  await assert.rejects(gawk.me(), /./, 'signed out');
+  await fam.send(vid, "Hi! I'm not a little person but my daughter is, and I'd love to chat.");
+  const site = await (mp.platform as any).resolveSite('datealittle');
+  const repo = await (mp.platform as any).repo(site);
+  const rows = (await repo.listAllMembers(500, 0)).rows;
+  const g = rows.find((x: any) => x.displayName === 'avg3');
+  assert.equal(g.status, 'suspended');
+  assert.match(g.suspension.text, /not a little person \(in a message\)/);
+  assert.equal((await repo.listMessagesBetween(g.id, vid)).length, 0, 'not delivered');
+  const d = rows.find((x: any) => x.displayName === 'dad3');
+  assert.equal(d.status, 'active');
+  assert.ok(await repo.getModeration(`mod_niche_not_lp_${d.id}`), 'family member goes to review');
+});
+
+test('DateALittle: height is required (upgrade makes it so; other sites unchanged)', () => {
+  const s = dal();
+  s.fields = s.fields.map((f) => (f.key === 'height' ? { ...f, required: false } : f));
+  upgradeNicheFields(s);
+  assert.equal(s.fields.find((f) => f.key === 'height')!.required, true);
+  assert.equal(upgradeNicheFields(s), false, 'second run changes nothing');
+  assert.ok(!sites()[0].fields.find((f) => f.key === 'height')?.required);
 });

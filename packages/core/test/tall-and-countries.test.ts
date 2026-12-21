@@ -22,14 +22,14 @@ test('tall members come off DateALittle only; suspended, shorter and kept groups
   tall.fields.height = 185; partnerOfLp.fields.height = 180; partnerOfLp.about = 'My husband is a little person';
   paid.fields.height = 190; paid.tier = 'paid';
   suspended.fields.height = 190; suspended.status = 'suspended';
-  edge.fields.height = 176; // 5'9"
+  edge.fields.height = 173; // 5'8"
   repo.d.moderation.push({ id: 'mod_t1', kind: 'photo', status: 'pending', memberId: tall.id, refId: 'ph_x', reasons: [], createdAt: '2026-01-01T00:00:00Z' } as any);
 
   const dry = await mp.platform.removeTallMembers(site, { dryRun: true });
   assert.equal(dry.members['would be suspended'], 3);
   assert.equal(dry.removed.aboutMe['names a partner/family member and little people'], 1);
   assert.equal(dry.removed.tier.paid, 1);
-  assert.equal(dry.members['5\'10" or taller but suspended (left suspended)'], 1);
+  assert.equal(dry.members['5\'9" or taller but suspended (left suspended)'], 1);
   assert.equal(dry.queueItems['would close: total'], 1);
   assert.ok(dry.samples.length >= 1 && !('id' in dry.samples[0]));
   assert.equal((await repo.getMember(tall.id))!.status, 'active', 'dry run changes nothing');
@@ -41,7 +41,7 @@ test('tall members come off DateALittle only; suspended, shorter and kept groups
   assert.equal(done.members.suspended, 1);
   assert.equal(done.members['removed earlier for height: suspended instead'], 1);
   const gone = (await repo.getMember(tall.id))!;
-  assert.equal(gone.status, 'suspended'); assert.equal(gone.suspension?.reason, 'niche'); assert.match(gone.suspension!.text, /5'10"/);
+  assert.equal(gone.status, 'suspended'); assert.equal(gone.suspension?.reason, 'niche'); assert.match(gone.suspension!.text, /taller than 5'8"/);
   const back = (await repo.getMember(earlier.id))!;
   assert.equal(back.status, 'suspended'); assert.equal(back.deletedReason, undefined);
   for (const m of [partnerOfLp, paid, edge]) assert.equal((await repo.getMember(m.id))!.status, 'active');
@@ -73,12 +73,13 @@ test('block-countries adds Africa (not South Africa) and China, then suspends me
   assert.ok((await mp.platform.resolveSite('afterh')).settings.highRiskCountries!.includes('CN'));
 });
 
-test("DateALittle: a profile 5'10\" or taller is suspended at once by the hard rule; other sites aren't", async () => {
+test("DateALittle: a profile taller than 5'8\" is suspended at once by the hard rule; other sites aren't", async () => {
   const mp = await createMemoryPlatform();
   const dal = await mp.platform.resolveSite('datealittle');
   const afterh = await mp.platform.resolveSite('afterh');
   const base = { gender: 'man' as const, about: 'Love hiking and dogs', displayName: 'Sam' };
   assert.deepEqual(autoSuspendReasons(dal, { ...base, fields: { stature: 'Average height', height: 178 } }).map((h) => h.code), ['too_tall']);
-  assert.deepEqual(autoSuspendReasons(dal, { ...base, fields: { stature: 'Average height', height: 176 } }).map((h) => h.code), [], '5\'9"');
+  assert.deepEqual(autoSuspendReasons(dal, { ...base, fields: { stature: 'Average height', height: 176 } }).map((h) => h.code), ['too_tall'], '5\'9"');
+  assert.deepEqual(autoSuspendReasons(dal, { ...base, fields: { stature: 'Average height', height: 173 } }).map((h) => h.code), [], '5\'8"');
   assert.deepEqual(autoSuspendReasons(afterh, { ...base, fields: { height: 190 } }), []);
 });

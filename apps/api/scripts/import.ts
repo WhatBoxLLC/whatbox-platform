@@ -31,8 +31,10 @@
 //   niche-rules  DateALittle/HFriends (Dec 2026): where recent sign-ups come from (counts only), then the gawker
 //     rules over every active member: hard rules suspend ("midget", devotee wording, a height far above the stated
 //     condition); review flags queue and limit the account. --ai true also scores each About me with WhatBox AI
-//     (sends the texts even in a dry run; nothing is kept). Try --dry-run first.
-//     npm run import -w @whatbox/api -- niche-rules --site datealittle [--ai true] [--dry-run]
+//     (sends the texts even in a dry run; nothing is kept). On DateALittle (Dec 21 2026) it also reads messages
+//     already sent for "I'm not a little person, but..." / "I'm 6'1"" (--messages false skips that), and reports
+//     members with no height and the stature answers of those who stay. Try --dry-run first.
+//     npm run import -w @whatbox/api -- niche-rules --site datealittle [--ai true] [--messages false] [--dry-run]
 //   check-content  (Dec 2026): queues active members with a sexual username ("7in19YO") or sexual wording in About me
 //     ("DTF"), and sends live photos WhatBox AI never checked (most came over from the old sites) through it now;
 //     a phone number, handle or sexual text on a photo hides it for review. --recheck true re-checks every live photo.
@@ -57,7 +59,7 @@
 //     members who state dwarfism or short stature and are 5'6" or shorter, on HFriends members who select a specific disability (not 8+ boxes) (--remove-no-height true also removes those
 //     who state it but gave no height). Suspended members are left alone. Try --dry-run first (counts only).
 //     npm run import -w @whatbox/api -- inactive-members --site datealittle [--months 24] [--remove-no-height true] [--dry-run]
-//   tall-members  (Dec 2026, DateALittle only): active members whose height shows as 5'10" or taller are suspended
+//   tall-members  (Dec 2026, DateALittle only): active members whose height shows as taller than 5'8" (Dec 21; was 5'10"+) are suspended
 //     (hard rule 'too_tall', as for new sign-ups; earlier soft deletes for height become suspensions; queue items close). Report breaks them down for the edge cases.
 //     --keep paid,verified,close,mentions,short-partner keeps those groups. Suspended members are left alone.
 //     npm run import -w @whatbox/api -- tall-members --site datealittle [--keep paid,close] [--dry-run]
@@ -341,7 +343,7 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
     } else if (cmd === 'niche-rules') {
       const { platform } = createPlatform();
       const signups = await platform.signupReport(site, 30);
-      const rules = await platform.applyNicheRules(site, { dryRun, ai: a.ai?.[0] === 'true' });
+      const rules = await platform.applyNicheRules(site, { dryRun, ai: a.ai?.[0] === 'true', messages: a.messages?.[0] !== 'false' });
       await output({ signups, rules });
     } else if (cmd === 'recheck-flags') {
       const { platform } = createPlatform();

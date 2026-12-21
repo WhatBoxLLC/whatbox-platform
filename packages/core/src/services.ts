@@ -12,7 +12,7 @@ import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShows
 import { takedownLookups, takedownSpamHints } from './takedown';
 import { type AiLesson, aiExamples, findLessons, findPattern, hitSignal, issueLabel, LESSON_EXAMPLE_MAX, LESSON_ISSUES, LESSON_NOTE_MAX, LESSON_WHERE, type LessonHit, type LessonIssue,
   type LessonPattern, type LessonWhere, patternProblem, type SharedPattern } from './teach';
-import { autoSuspendKey, autoSuspendReasons, disabilityPick, excerpt, GENDER_LABEL, inactiveKeep, lpMention, shownInches, TALL_MIN_INCHES, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
+import { admissionFlags, autoSuspendKey, autoSuspendReasons, disabilityPick, notLittleAdmission, type NicheAutoSuspend, excerpt, GENDER_LABEL, inactiveKeep, lpMention, shownInches, TALL_MIN_INCHES, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { DATING_HIDDEN_CONTACT, DATING_HIDDEN_MESSAGE, GROUPS_HIDDEN_MESSAGE, hiddenFromDating, hiddenFromGroups, hideOptionsOn } from './visibility';
 import { keptPrivate } from './income';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks, seeksBack } from './couples';
@@ -3256,7 +3256,19 @@ export class Platform {
     // Niche sites: wording that suggests a fetish puts the sender up for review and limits the account; while it
     // waits, the first message to someone new is held for an admin.
     const nicheTo = `Message to ${other.displayName}`;
-    const nicheHits = textFlags(ctx.site, body, nicheTo);
+    // DateALittle (Jeff, Dec 21 2026): "I'm not a little person, but..." or "I'm 6'1"" in a message suspends the
+    // sender at once; the message isn't delivered. Short-statured members and LP partners/parents go to review.
+    if (ctx.site.settings.niche?.kind === 'dwarfism') {
+      const a = notLittleAdmission(body, ctx.me.fields);
+      if (a?.suspend) {
+        const hit: NicheAutoSuspend = { code: 'admits_not_lp', text: `Suspended automatically: ${a.what} (in a message).`, signals: [`${nicheTo}: "${a.excerpt}"`] };
+        if (autoSuspendKey([hit]) !== ctx.me.nicheReview?.allowKey) {
+          await this.suspendNiche(ctx.site, ctx.repo, ctx.me, [hit]);
+          throw new RuleError('suspended', 'This account is suspended.', 403);
+        }
+      }
+    }
+    const nicheHits = [...textFlags(ctx.site, body, nicheTo), ...admissionFlags(ctx.site, body, nicheTo, ctx.me.fields)];
     if (!thread.length && ctx.site.settings.niche) {
       const ai = await this.aiGawker(ctx.site, body);
       if (ai) nicheHits.push(ai.flag(nicheTo));
@@ -4093,23 +4105,39 @@ export class Platform {
    * for the same evidence); otherwise the review flags go to the queue, and fetish/"third"/AI concerns limit the
    * account while they wait. opts.ai sends About me to WhatBox AI. Saves the member when anything changed.
    */
-  private async nicheCheckMember(site: Site, repo: SiteRepo, m: Member, opts: { ai?: boolean; dryRun?: boolean } = {}): Promise<{ suspended?: string; flagged: string[] }> {
+  private async suspendNiche(site: Site, repo: SiteRepo, m: Member, hits: NicheAutoSuspend[]) {
+    m.status = 'suspended';
+    m.suspension = { at: this.iso(), by: 'auto', reason: 'niche', text: hits.map((h) => h.text).join(' '), key: autoSuspendKey(hits) };
+    await repo.saveMember(m);
+    await repo.deleteSessionsOf(m.id);
+    try {
+      await this.deps.control.audit({ id: randomId('aud_'), at: this.iso(), actorId: 'system', actorEmail: 'Automatic rule', siteId: site.id, action: 'member.auto_suspend', target: m.id, detail: `niche: ${hits.map((h) => `${h.code} (${h.signals.join('; ')})`).join(', ')}`.slice(0, 900) });
+    } catch (e) { console.error('[audit] write failed', (e as Error).message); }
+    await this.closeItemsOfGoneMembers(repo, [m.id]).catch(() => {});
+    this.changed();
+  }
+
+  private async nicheCheckMember(site: Site, repo: SiteRepo, m: Member, opts: { ai?: boolean; dryRun?: boolean; messages?: boolean } = {}): Promise<{ suspended?: string; flagged: string[] }> {
     const out: { suspended?: string; flagged: string[] } = { flagged: [] };
     if (!site.settings.niche || m.status !== 'active') return out;
     const hits = autoSuspendReasons(site, m);
     const key = autoSuspendKey(hits);
     if (hits.length && key !== m.nicheReview?.allowKey) {
       out.suspended = hits.map((h) => h.code).join('+');
-      if (opts.dryRun) return out;
-      m.status = 'suspended';
-      m.suspension = { at: this.iso(), by: 'auto', reason: 'niche', text: hits.map((h) => h.text).join(' '), key };
-      await repo.saveMember(m);
-      await repo.deleteSessionsOf(m.id);
-      try {
-        await this.deps.control.audit({ id: randomId('aud_'), at: this.iso(), actorId: 'system', actorEmail: 'Automatic rule', siteId: site.id, action: 'member.auto_suspend', target: m.id, detail: `niche: ${hits.map((h) => `${h.code} (${h.signals.join('; ')})`).join(', ')}`.slice(0, 900) });
-      } catch (e) { console.error('[audit] write failed', (e as Error).message); }
-      this.changed();
+      if (!opts.dryRun) await this.suspendNiche(site, repo, m, hits);
       return out;
+    }
+    // DateALittle: messages already sent that say "I'm not a little person, but..." (one-time clean-up only).
+    if (opts.messages && site.settings.niche.kind === 'dwarfism') {
+      for (const msg of await repo.listMessagesFromSince(m.id, '1970-01-01T00:00:00.000Z')) {
+        const a = notLittleAdmission(msg.body, m.fields);
+        if (!a?.suspend) continue;
+        const hit: NicheAutoSuspend = { code: 'admits_not_lp', text: `Suspended automatically: ${a.what} (in a message).`, signals: [`Message: "${a.excerpt}"`] };
+        if (autoSuspendKey([hit]) === m.nicheReview?.allowKey) continue;
+        out.suspended = 'admits_not_lp (message)';
+        if (!opts.dryRun) await this.suspendNiche(site, repo, m, [hit]);
+        return out;
+      }
     }
     const flags = memberFlags(site, m);
     if (opts.ai && m.about) {
@@ -4138,11 +4166,14 @@ export class Platform {
    * (opts.ai) WhatBox AI over each About me. Dry run changes nothing; with AI it still sends the texts to score them.
    * Counts only.
    */
-  async applyNicheRules(site: Site, opts: { dryRun: boolean; ai?: boolean; maxAi?: number }) {
+  async applyNicheRules(site: Site, opts: { dryRun: boolean; ai?: boolean; maxAi?: number; messages?: boolean }) {
     if (!site.settings.niche) throw new RuleError('no_niche', 'This site has no niche checks.');
     const repo = await this.repo(site);
     const r = { site: site.slug, dryRun: opts.dryRun, ai: !!opts.ai && !!this.deps.textChecker, checked: 0, suspended: {} as Record<string, number>, suspendedNewThisMonth: 0,
-      flagged: {} as Record<string, number>, limited: 0, aiChecked: 0, aiSkipped: 0 };
+      flagged: {} as Record<string, number>, limited: 0, aiChecked: 0, aiSkipped: 0, messagesChecked: !!opts.messages,
+      /** DateALittle: active members with no height (asked for it at their next sign-in) and the stature answers of
+       *  members who stay, so the owner can see who is left (counts only). */
+      noHeight: 0, staying: {} as Record<string, number> };
     const bump = (o: Record<string, number>, k: string) => { o[k] = (o[k] ?? 0) + 1; };
     const month = new Date(this.now().getTime() - 30 * 86_400_000).toISOString();
     let sent = 0;
@@ -4154,8 +4185,12 @@ export class Platform {
         const useAi = !!opts.ai && !!m.about && m.about.trim().length >= 15 && sent < (opts.maxAi ?? 5000);
         if (useAi) sent++;
         else if (opts.ai && m.about) r.aiSkipped++;
-        const res = await this.nicheCheckMember(site, repo, m, { ai: useAi, dryRun: opts.dryRun });
+        const res = await this.nicheCheckMember(site, repo, m, { ai: useAi, dryRun: opts.dryRun, messages: opts.messages });
         if (res.suspended) { bump(r.suspended, res.suspended); if (!m.imported && m.createdAt >= month) r.suspendedNewThisMonth++; }
+        else if (site.settings.niche.kind === 'dwarfism') {
+          if (shownInches(m.fields.height) === undefined) r.noHeight++;
+          bump(r.staying, typeof m.fields.stature === 'string' ? m.fields.stature : 'not answered');
+        }
         for (const c of res.flagged) bump(r.flagged, c);
         if (res.flagged.some((c) => LIMITING_FLAGS.includes(c as NicheFlag['code']))) r.limited++;
       }
@@ -4859,7 +4894,7 @@ export class Platform {
   }
 
   /**
-   * One-time clean-up (Jeff, Dec 12 2026), DateALittle only: active members whose height shows as 5'10" or taller
+   * One-time clean-up (Jeff, Dec 12 2026; taller than 5'8" since Dec 21), DateALittle only: active members whose height shows as at least TALL_MIN_INCHES
    * are suspended (the same hard rule new sign-ups now meet, 'too_tall'), so the account and its email stay known and
    * blocked for good; members the first version soft-deleted (reason 'off_niche') are suspended too, so signing in
    * can't bring them back and they're never erased. Their waiting queue items close. Suspended members are left alone.
@@ -4920,7 +4955,7 @@ export class Platform {
       const type = typeof m.fields.dwarfism_type === 'string' ? m.fields.dwarfism_type : undefined;
       bump(removed.stature, stature);
       if (type && type !== 'Not sure / no diagnosis' && type !== 'Prefer not to say') bump(removed.stature, 'names a type of dwarfism (contradicts the height)');
-      bump(removed.height, i <= 71 ? `5'10"-5'11"` : i <= 74 ? `6'0"-6'2"` : `6'3" or taller`);
+      bump(removed.height, i <= 71 ? `5'9"-5'11"` : i <= 74 ? `6'0"-6'2"` : `6'3" or taller`);
       const used = usedLabel(m);
       bump(removed.lastUsed, used);
       bump(removed.joined, m.imported ? 'came over from the old site' : 'joined on the new site');
@@ -4949,7 +4984,7 @@ export class Platform {
       const at = this.iso();
       const suspend = async (cur: Member) => {
         const hits = autoSuspendReasons(site, cur).filter((h) => h.code === 'too_tall');
-        const text = hits[0]?.text ?? `Suspended automatically: height is 5'10" or taller. DateALittle is for little people and short-statured people.`;
+        const text = hits[0]?.text ?? `Suspended automatically: height is taller than 5'8". DateALittle is for little people and short-statured people.`;
         await repo.saveMember({ ...cur, status: 'suspended', deletedAt: undefined, deletedReason: undefined, suspension: { at, by: 'auto', reason: 'niche', text, key: autoSuspendKey(autoSuspendReasons(site, cur)) } });
         await repo.deleteSessionsOf(cur.id);
         try {

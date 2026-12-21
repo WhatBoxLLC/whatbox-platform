@@ -210,6 +210,9 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     dashboard: (id, days) => req('GET', s(id) + '/dashboard?days=' + days),
     dashboardAll: (days) => req('GET', '/v1/admin/dashboard?days=' + days),
     dashboardDetail: (id, metric, from, to) => req('GET', s(id) + '/dashboard/detail?metric=' + metric + '&from=' + from + (to ? '&to=' + to : '')),
+    memberPlaces: (id) => req('GET', s(id) + '/member-places'),
+    memberPlaceList: (id, country, region, page) => req('GET', s(id) + '/member-places/list?country=' + encodeURIComponent(country)
+      + (region !== undefined ? '&region=' + encodeURIComponent(region) : '') + (page ? '&page=' + page : '')),
     moderation: (id, status, o) => req('GET', s(id) + '/moderation?status=' + status + (o?.kind ? '&kind=' + encodeURIComponent(o.kind) : '') + (o?.confidence ? '&confidence=' + encodeURIComponent(o.confidence) : '') + (o?.level ? '&level=' + encodeURIComponent(o.level) : '') + (o?.type ? '&type=' + encodeURIComponent(o.type) : '')),
     moderationLevels: (id) => req('GET', s(id) + '/moderation-levels'),
     moderationCounts: (id) => req('GET', s(id) + '/moderation-counts'),

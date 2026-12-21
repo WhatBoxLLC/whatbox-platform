@@ -7,6 +7,7 @@ import { moderationLevel, MODERATION_LEVELS, MODERATION_TYPES, MODERATION_TYPE_K
 import { HEIGHT_MAX_CM, HEIGHT_MIN_CM } from './height-check';
 import { blockedSignupNetwork, COUNTRY_PRESETS, countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
 import { OUTREACH_WATCH_DAYS, type OutreachNorm, outreachLimit, photoLook, PRO_PHOTO_SCORE } from './fake-profile';
+import { photoStatureFlag, STATURE_PHOTO, statureCheckOn, statureCheckPhotos } from './stature-photo';
 import { type AdminFeedbackRow, type Feedback, FEEDBACK_MAX, FEEDBACK_MIN, FEEDBACK_PER_DAY, type FeedbackView, feedbackView, isFeedbackTopic, type FeedbackTopic } from './feedback';
 import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShowsTo } from './news';
 import { takedownLookups, takedownSpamHints } from './takedown';
@@ -1377,7 +1378,9 @@ export class Platform {
       // WhatBox AI looks at the photo before it is stored, so a refused photo is never kept.
       if (this.deps.photoChecker && aiPhotoCheckOn(ctx.site)) {
         try {
-          ai = await this.deps.photoChecker.check(ctx.site, input.file.data);
+          // DateALittle: also whether the person looks like a little person (main and public photos only)
+          ai = await this.deps.photoChecker.check(ctx.site, input.file.data,
+            statureCheckOn(ctx.site) && kind !== 'private' ? ['adult', 'contact', 'pro', 'stature'] : undefined);
           await this.deps.control.recordUsage(ctx.site.id, 'ai_photo', 1, this.iso()).catch(() => {});
         } catch {
           aiNote = 'WhatBox AI check unavailable'; // people still review it
@@ -1420,6 +1423,7 @@ export class Platform {
       ...(consent ? { consent } : {}),
       ...(ai ? { aiRating: ai.rating } : {}), ...(aiFlags.length ? { aiFlags } : {}),
       ...(ai?.pro ? { aiPro: ai.pro } : {}),
+      ...(ai?.stature && kind !== 'private' ? { aiStature: ai.stature } : {}),
       ...(input.fingerprint && /^[0-9a-f]{16}$/.test(input.fingerprint) ? { fingerprint: input.fingerprint } : {}),
     };
     await ctx.repo.savePhoto(photo);
@@ -1437,8 +1441,23 @@ export class Platform {
       ...(passed ? { decidedAt: this.iso(), decidedBy: 'WhatBox AI' } : {}),
     });
     await this.fakeHintsAfterPhotoChange(ctx, photo.fingerprint);
+    if (photo.aiStature) await this.statureCheckMember(ctx.site, ctx.repo, ctx.me).catch((e) => console.error('[stature]', ctx.site.id, (e as Error).message));
     this.changed();
     return this.myProfile(ctx);
+  }
+
+  /**
+   * DateALittle (stature-photo.ts): puts the member up for review when their public photos show an average-height
+   * person and none look like a little person. Review only. Returns what happened (dry run: what would).
+   */
+  private async statureCheckMember(site: Site, repo: SiteRepo, m: Member, opts: { dryRun?: boolean } = {}): Promise<'raised' | 'waiting' | 'decided' | null> {
+    if (!statureCheckOn(site) || m.status !== 'active') return null;
+    const f = photoStatureFlag(site, m, await repo.listPhotos(m.id));
+    if (!f) return null;
+    const cur = await repo.getModeration(`mod_niche_${f.code}_${m.id}`);
+    if (opts.dryRun) return cur?.status === 'pending' ? 'waiting' : cur ? 'decided' : 'raised';
+    if (await flagMember(repo, m.id, f, this.iso())) return 'raised';
+    return cur?.status === 'pending' ? 'waiting' : 'decided';
   }
 
   async updatePhoto(ctx: MemberCtx, id: string, patch: { kind?: PhotoKind; rating?: PhotoRating; consent?: boolean }) {
@@ -4216,7 +4235,7 @@ export class Platform {
     await this.fillOutreachBreakdown(site, repo, m);
     const ctx: MemberCtx = { site, repo, me: m, platform: 'web' };
     const profile = await this.buildProfile(ctx, m, true, ADMIN_READS);
-    const photos = (await repo.listPhotos(m.id)).map((p) => this.photoView(ctx, p, { owner: true }));
+    const photos = (await repo.listPhotos(m.id)).map((p) => ({ ...this.photoView(ctx, p, { owner: true }), ...(p.aiStature && statureCheckOn(site) ? { aiStature: p.aiStature } : {}) }));
     const reports = await repo.listReportsAbout(m.id);
     const reporters = new Map((await repo.getMembers([...new Set(reports.map((r) => r.reporterId))])).map((x) => [x.id, x.displayName]));
     const recent = reports.slice(0, 20).map((r) => {
@@ -4626,6 +4645,67 @@ export class Platform {
     members['members with photos scored'] = touched.size;
     this.changed();
     return { site: site.slug, dryRun: false, photos, members };
+  }
+
+  // ---------------- One-time clean-up: DateALittle photos that don't look like a little person ----------------
+
+  /**
+   * Dec 2026 (Jeff). Sends each active member's main and public photos that WhatBox AI hasn't looked at for short
+   * stature yet (recheck: all of them), saves the answer on the photo (admins only), then puts members whose photos
+   * show an average-height person, and none a little person, in the review queue. The dry run also sends and saves
+   * the photo answers (so apply doesn't pay twice; members and the queue see nothing) and reports who would be flagged.
+   */
+  async statureCheckOnSite(site: Site, opts: {
+    dryRun: boolean; recheck?: boolean; maxPhotos?: number;
+    fetchPhoto: (url: string) => Promise<Uint8Array | null>;
+  }) {
+    if (!statureCheckOn(site)) throw new RuleError('no_niche', 'This check is for sites for little people (DateALittle).');
+    const repo = await this.repo(site);
+    const photos: Record<string, number> = {}, members: Record<string, number> = {};
+    const bump = (o: Record<string, number>, k: string, n = 1) => { o[k] = (o[k] ?? 0) + n; };
+    const sample: { memberId: string; name: string; stature: string; result: string }[] = [];
+    const all: Member[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const { rows } = await repo.listAllMembers(500, offset);
+      all.push(...rows.filter((m) => m.status === 'active'));
+      if (rows.length < 500) break;
+    }
+    let sent = 0;
+    for (let i = 0; i < all.length; i += 200) {
+      for (const p of statureCheckPhotos(await repo.listPhotosFor(all.slice(i, i + 200).map((m) => m.id)))) {
+        bump(photos, 'main and public photos');
+        if (p.aiStature && !opts.recheck) { bump(photos, 'already looked at'); continue; }
+        if (!p.blobKey || !this.deps.photos || !this.deps.photoChecker) { bump(photos, 'no photo file (demo or missing)'); continue; }
+        if (sent >= (opts.maxPhotos ?? 20_000)) { bump(photos, "over this run's limit (run again)"); continue; }
+        sent++;
+        try {
+          const data = await opts.fetchPhoto(this.deps.photos.readUrl(site, p.blobKey));
+          if (!data) { bump(photos, 'photo file missing'); continue; }
+          const ai = await this.deps.photoChecker.check(site, data, ['stature']);
+          await this.deps.control.recordUsage(site.id, 'ai_photo', 1, this.iso()).catch(() => {});
+          if (!ai.stature) { bump(photos, 'WhatBox AI declined (left unscored)'); continue; }
+          await repo.savePhoto({ ...(await repo.getPhoto(p.id) ?? p), aiStature: ai.stature });
+          bump(photos, ai.stature.score >= STATURE_PHOTO.SHOWS ? 'looks like a little person'
+            : ai.stature.view === 'upper' || ai.stature.view === 'full' ? (ai.stature.score <= STATURE_PHOTO.NOT_SHOWN ? 'average-height look' : "body shows, can't tell")
+            : ai.stature.view === 'face' ? "face only, can't tell" : "no person or a group, can't tell");
+        } catch (e) {
+          bump(photos, 'WhatBox AI check failed');
+          console.error('[stature-photos]', site.id, (e as Error).message);
+        }
+      }
+    }
+    for (const m of all) {
+      const r = await this.statureCheckMember(site, repo, m, { dryRun: opts.dryRun });
+      if (!r) continue;
+      const stature = typeof m.fields.stature === 'string' ? m.fields.stature : 'not answered';
+      const label = r === 'raised' ? (opts.dryRun ? 'would be queued' : 'queued') : r === 'waiting' ? 'already waiting in the queue' : 'an admin already marked fine';
+      bump(members, label);
+      if (r === 'raised') bump(members, `${label}, stature: ${stature}`);
+      if (r === 'raised' && sample.length < 25) sample.push({ memberId: m.id, name: m.displayName || 'Unnamed member', stature, result: label });
+    }
+    photos['estimated cost (USD, about)'] = Math.round(sent * 0.003 * 100) / 100;
+    if (!opts.dryRun) this.changed();
+    return { site: site.slug, dryRun: opts.dryRun, activeMembers: all.length, photos, members, sample };
   }
 
   // ---------------- One-time clean-up: sexual usernames/About me, and photos never checked by WhatBox AI ----------------

@@ -37,6 +37,7 @@ export * from './safety-notice';
 export * from './network-risk';
 export * from './group-vetting';
 export * from './fake-profile';
+export * from './stature-photo';
 export * from './height-check';
 export * from './takedown';
 export * from './content';

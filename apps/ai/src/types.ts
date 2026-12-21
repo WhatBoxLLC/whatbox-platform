@@ -24,8 +24,14 @@ export interface CheckResult {
   /** How much the photo looks like a professional shoot (studio, model, stock). A hint toward fake profiles,
    *  only meaningful across all of a profile's photos. checked is false when not asked for or the model declined. */
   pro: { checked: boolean; score: number; cues: string[] };
+  /** Dating sites for little people: does the main person show visible features of dwarfism or short stature
+   *  (short arms and legs for the torso, a larger head for the body, much shorter than people or things around them)?
+   *  view says how much of the body shows; a face-only photo can't tell. checked is false when not asked for or the model declined. */
+  stature: { checked: boolean; view: StatureView; score: number; cues: string[] };
   ms: number;
 }
+export type StatureView = 'none' | 'face' | 'upper' | 'full' | 'group';
+export interface StatureLook { view: StatureView; score: number; cues: string[] }
 
 export interface Caller {
   id: string;
@@ -59,6 +65,8 @@ export interface Engines {
   readText(jpeg: Buffer): Promise<string>;
   /** 0 to 1: how professional the photo looks, with short visible cues. Null when no vision model is set up. */
   proLook(jpeg: Buffer): Promise<{ score: number; cues: string[] } | null>;
+  /** 0 to 1: how likely the main person shows visible features of dwarfism or short stature. Null when no vision model is set up. */
+  statureLook(jpeg: Buffer): Promise<StatureLook | null>;
   /** 0 to 1: how likely a dating-profile text or message is from a gawker or fetish account for the given niche.
    *  Null when no language model is set up. */
   gawkerLook(text: string, niche: Niche, examples?: TextExample[]): Promise<GawkerLook | null>;

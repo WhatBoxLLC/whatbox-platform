@@ -7,6 +7,11 @@ name: Apply moderation rules
 #   - photos waiting for review that pass WhatBox AI are approved; never-checked ones are checked now
 # Task score-photos (Dec 2026): professional-photo score + picture fingerprint for photos uploaded before the
 #   fake-profile checks, then members who now look fake go to the Possible scammer queue. Dry run shows the cost.
+# Task stature-photos (Dec 2026, DateALittle only): WhatBox AI looks at every main/public photo for a little-person look
+#   (short limbs for the torso, larger head, much shorter than what's around them). Members whose photos show an average-
+#   height person and none a little person go to the review queue (medium if they say little person, otherwise low).
+#   The dry run sends the photos too (saves the answers, costs ~$0.003 a photo) and reports who would be queued.
+#   "recheck" looks at photos again that were already looked at.
 # Task recheck-flags: re-runs today's possible-scammer hints (e.g. a new scam phrase, or impossible heights) on every active member.
 # Task niche (Dec 2026, DateALittle and HFriends): where the last 30 days of sign-ups came from, then the gawker and
 #   fetish rules over every member (hard rules suspend, the rest queue and limit). "ai" also scores each About me
@@ -51,7 +56,7 @@ on:
       task:
         description: Which clean-up
         type: choice
-        options: [rules, score-photos, niche, check-content, member-dates, recheck-flags, inactive-members, tall-members, block-countries, profile-gaps, contact-text, no-about]
+        options: [rules, score-photos, stature-photos, niche, check-content, member-dates, recheck-flags, inactive-members, tall-members, block-countries, profile-gaps, contact-text, no-about]
         default: rules
       mode:
         description: What to do
@@ -79,7 +84,7 @@ on:
         type: string
         default: "africa,china"
       recheck:
-        description: "Task check-content: also re-check photos WhatBox AI already passed"
+        description: "Tasks check-content and stature-photos: also re-check photos WhatBox AI already looked at"
         type: boolean
         default: false
       imported:
@@ -138,6 +143,8 @@ jobs:
             args=("$TASK" --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = check-content ]; then
             args=(check-content --site "$SITE" --recheck "$RECHECK" --report-blob "$report")
+          elif [ "$TASK" = stature-photos ]; then
+            args=(stature-photos --site "$SITE" --recheck "$RECHECK" --report-blob "$report")
           elif [ "$TASK" = inactive-members ]; then
             args=(inactive-members --site "$SITE" --months 24 --remove-no-height "$REMOVE_NO_HEIGHT" --report-blob "$report")
           elif [ "$TASK" = tall-members ]; then

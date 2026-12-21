@@ -25,6 +25,10 @@
 //   score-photos  one-time (Dec 2026): professional-photo score and picture fingerprint for photos uploaded
 //     before the fake-profile checks, then queues members who now look fake. Try --dry-run first (counts + cost).
 //     npm run import -w @whatbox/api -- score-photos --site afterh [--dry-run]
+//   stature-photos  DateALittle (Dec 2026): WhatBox AI looks at each main/public photo for a little-person look and
+//     saves the answer (the dry run does too, so apply doesn't pay twice), then members whose photos show an
+//     average-height person and none a little person go to the review queue (apply only).
+//     npm run import -w @whatbox/api -- stature-photos --site datealittle [--recheck true] [--dry-run]
 //   recheck-flags  re-runs today's possible-scammer hints on every active member (e.g. after a new scam
 //     phrase is added) and queues the ones that now qualify. No AI calls. Try --dry-run first.
 //     npm run import -w @whatbox/api -- recheck-flags --site afterh [--dry-run]
@@ -152,7 +156,7 @@ async function argsFromBlob(): Promise<string[]> {
   const blob = importsContainer().getBlockBlobClient('jobs/next.json');
   const task = JSON.parse((await blob.downloadToBuffer()).toString('utf8')) as { args: string[] };
   await blob.delete(); // single use
-  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'fill-answers', 'apply-rules', 'setup-groups', 'score-photos', 'niche-rules', 'check-content', 'member-dates', 'recheck-flags', 'inactive-members', 'tall-members', 'block-countries', 'profile-gaps', 'contact-text', 'no-about'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "fill-answers" | "apply-rules" | "setup-groups" | "score-photos" | "niche-rules" | "check-content" | "member-dates" | "recheck-flags" | "inactive-members" | "tall-members" | "block-countries" | "profile-gaps" | "contact-text" | "no-about", ...]}');
+  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'fill-answers', 'apply-rules', 'setup-groups', 'score-photos', 'stature-photos', 'niche-rules', 'check-content', 'member-dates', 'recheck-flags', 'inactive-members', 'tall-members', 'block-countries', 'profile-gaps', 'contact-text', 'no-about'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "fill-answers" | "apply-rules" | "setup-groups" | "score-photos" | "stature-photos" | "niche-rules" | "check-content" | "member-dates" | "recheck-flags" | "inactive-members" | "tall-members" | "block-countries" | "profile-gaps" | "contact-text" | "no-about", ...]}');
   return task.args.map(String);
 }
 
@@ -283,6 +287,13 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
         return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
       };
       await output(await platform.scorePhotosOnSite(site, { dryRun, fetchPhoto, fingerprintOf: (d) => fingerprint(Buffer.from(d)) }));
+    } else if (cmd === 'stature-photos') {
+      const { platform } = createPlatform();
+      const fetchPhoto = async (url: string) => {
+        const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+        return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+      };
+      await output(await platform.statureCheckOnSite(site, { dryRun, fetchPhoto, recheck: a.recheck?.[0] === 'true' }));
     } else if (cmd === 'check-content') {
       const { platform } = createPlatform();
       const fetchPhoto = async (url: string) => {
@@ -325,7 +336,7 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
       const { platform } = createPlatform();
       await output(await platform.recheckRiskFlags(site, { dryRun }));
     } else {
-      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | fill-answers | apply-rules | setup-groups | score-photos | recheck-flags | niche-rules | check-content | member-dates | inactive-members | tall-members | block-countries | profile-gaps | contact-text | no-about (see the top of scripts/import.ts)');
+      throw new Error('Usage: import extract-legacy | extract-skadate | load | remove | risk-check | fill-answers | apply-rules | setup-groups | score-photos | stature-photos | recheck-flags | niche-rules | check-content | member-dates | inactive-members | tall-members | block-countries | profile-gaps | contact-text | no-about (see the top of scripts/import.ts)');
     }
   } finally {
     if (tmp) await rm(tmp, { recursive: true, force: true }); // the downloaded bundle holds member data

@@ -1,5 +1,6 @@
 // Storage interfaces. The API implements these on PostgreSQL (one database per site plus
 // a control database); the clickable preview implements them in memory.
+import type { StatureLook } from './stature-photo';
 import type { Feedback } from './feedback';
 import type { OutreachNorm } from './fake-profile';
 import type { AiLesson, SharedPattern } from './teach';
@@ -317,10 +318,12 @@ export interface PhotoCheck {
   /** looks like a social app screenshot or has a hashtag: the apps ("Snapchat") and/or "hashtag" */
   socialApp?: string[];
   /** professional-photo score, when WhatBox AI ran it */ pro?: { score: number; cues: string[] };
+  /** little-person look (dwarfism sites), when WhatBox AI ran it */ stature?: StatureLook;
 }
+export type PhotoCheckKind = 'adult' | 'contact' | 'pro' | 'stature';
 export interface PhotoChecker {
   /** only: run just these checks (default: all). The photo clean-up sends 'pro' alone for photos already rated. */
-  check(site: Site, data: Uint8Array, only?: ('adult' | 'contact' | 'pro')[]): Promise<PhotoCheck>;
+  check(site: Site, data: Uint8Array, only?: PhotoCheckKind[]): Promise<PhotoCheck>;
 }
 // WhatBox AI text check: how likely a profile or message is from a gawker or fetish account for this site's
 // niche (dwarfism or disability). Nothing is stored by the service. Null when the check isn't set up there.

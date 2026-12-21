@@ -705,8 +705,9 @@ export interface MyStats {
   views: number; // different people who looked at my profile in the window
   likes: number; // likes received in the window
   messages: number; // messages received in the window
-  viewsTotal: number;
-  likesTotal: number;
+  viewsTotal: number; // same as the Viewed tab count on Activity
+  likesTotal: number; // same as the Liked you tab count on Activity
+  messagesTotal: number; // messages received, all time
   matches: number; // mutual likes, all time
   /** Shown when the paywall is on and this member can't see who viewed or liked them: the level that can. */
   upgrade?: { tier: Tier; label: string; what: string };

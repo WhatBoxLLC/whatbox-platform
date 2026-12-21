@@ -1993,12 +1993,13 @@ export class Platform {
     const v = views.filter((x) => active.has(x.viewerId));
     const l = likesIn.filter((x) => active.has(x.fromId));
     const iLike = new Set(likesOut.map((x) => x.toId));
+    const inbox = msgs.filter((m) => m.toId === ctx.me.id && !m.held && !blocked.has(m.fromId));
     const stats: MyStats = {
       days: DAYS,
       views: v.filter((x) => x.at >= since).length,
       likes: l.filter((x) => x.at >= since).length,
-      messages: msgs.filter((m) => m.toId === ctx.me.id && !m.held && !blocked.has(m.fromId) && m.at >= since).length,
-      viewsTotal: v.length, likesTotal: l.length,
+      messages: inbox.filter((m) => m.at >= since).length,
+      viewsTotal: v.length, likesTotal: l.length, messagesTotal: inbox.length,
       matches: l.filter((x) => iLike.has(x.fromId)).length,
     };
     const ms = ctx.site.settings.membership;

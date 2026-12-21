@@ -5,7 +5,7 @@ import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCr
 import { builtinGeo, countryName, placeLabel, unitsForCountry } from './geo';
 import { moderationLevel, MODERATION_LEVELS, MODERATION_TYPES, MODERATION_TYPE_KINDS, moderationType, type ModerationLevel, type ModerationCounts } from './moderation-level';
 import { HEIGHT_MAX_CM, HEIGHT_MIN_CM } from './height-check';
-import { COUNTRY_PRESETS, countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
+import { blockedSignupNetwork, COUNTRY_PRESETS, countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
 import { OUTREACH_WATCH_DAYS, type OutreachNorm, outreachLimit, photoLook, PRO_PHOTO_SCORE } from './fake-profile';
 import { type AdminFeedbackRow, type Feedback, FEEDBACK_MAX, FEEDBACK_MIN, FEEDBACK_PER_DAY, type FeedbackView, feedbackView, isFeedbackTopic, type FeedbackTopic } from './feedback';
 import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShowsTo } from './news';
@@ -418,6 +418,7 @@ export class Platform {
       else { member.phoneHash = c.targetHash; member.phoneEnc = c.targetEnc; }
       this.noteSignupSource(site, member, meta.source);
       await repo.saveMember(member);
+      await this.blockNetworkSignup(site, repo, member, meta.ip);
     } else if (c.channel === 'email' && member.emailBouncedAt) {
       member = { ...member, emailBouncedAt: undefined }; // the code arrived, so the address works again
       await repo.saveMember(member);
@@ -465,6 +466,21 @@ export class Platform {
       await this.checkRisk(site, repo, member);
       await repo.saveMember(member);
     } catch (e) { console.error('[network]', site.id, (e as Error).message); }
+  }
+
+  /** A brand-new account created from a blocked network (BLOCKED_SIGNUP_NETWORKS) is suspended at once and
+   *  the sign-up refused. Existing accounts are never checked here. The IP itself is not stored. */
+  private async blockNetworkSignup(site: Site, repo: SiteRepo, member: Member, ip?: string) {
+    const range = blockedSignupNetwork(ip);
+    if (!range) return;
+    member.status = 'suspended';
+    member.suspension = { at: this.iso(), by: 'auto', reason: 'network', text: `Suspended automatically: signed up from a blocked network (${range}).` };
+    await repo.saveMember(member);
+    await repo.deleteSessionsOf(member.id);
+    try {
+      await this.deps.control.audit({ id: randomId('aud_'), at: this.iso(), actorId: 'system', actorEmail: 'Automatic rule', siteId: site.id, action: 'member.auto_suspend', target: member.id, detail: `signed up from blocked network ${range}` });
+    } catch (e) { console.error('[audit] write failed', (e as Error).message); }
+    this.changed();
   }
 
   /** The high-risk country rule: suspends at sign-in, signs every device out, and records why for the admins.
@@ -686,6 +702,7 @@ export class Platform {
     if (isNew) this.noteSignupSource(site, member, meta.source);
     member.identityHashes = [...new Set([...(member.identityHashes ?? []), idHash])];
     await repo.saveMember(member);
+    if (isNew) await this.blockNetworkSignup(site, repo, member, meta.ip);
     if (member.status !== 'suspended') await this.noteNetwork(site, repo, member, meta.ip);
     return this.startSession(site, member, isNew, { ...meta, method: provider });
   }

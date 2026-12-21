@@ -8,19 +8,16 @@ import { Badge, Btn, Card, H, Icon, relTime, Txt, useTheme, type IconName } from
 
 export function MyStatsCard({ stats, compact, profile }: { stats: MyStats; compact?: boolean; profile?: ProfileCompletion }) {
   const t = useTheme();
-  const tiles: { label: string; value: number; icon: IconName; href: Href; a11y: string }[] = [
-    { label: 'Profile views', value: stats.views, icon: 'eye', href: '/activity?tab=views', a11y: `${stats.views} profile views this week` },
-    { label: 'Likes', value: stats.likes, icon: 'heart', href: '/activity?tab=likes', a11y: `${stats.likes} likes this week` },
-    { label: 'Messages', value: stats.messages, icon: 'chat', href: '/messages', a11y: `${stats.messages} messages this week` },
+  // Big numbers are the same totals as the Activity tabs they open, so the two pages never disagree.
+  // The small line under each says how many of them came in the last week.
+  const tiles: { label: string; value: number; week: number; icon: IconName; href: Href; a11y: string }[] = [
+    { label: 'Profile views', value: stats.viewsTotal, week: stats.views, icon: 'eye', href: '/activity?tab=views', a11y: `${stats.viewsTotal} profile views, ${stats.views} this week` },
+    { label: 'Likes', value: stats.likesTotal, week: stats.likes, icon: 'heart', href: '/activity?tab=likes', a11y: `${stats.likesTotal} likes, ${stats.likes} this week` },
+    { label: 'Messages', value: stats.messagesTotal, week: stats.messages, icon: 'chat', href: '/messages', a11y: `${stats.messagesTotal} messages received, ${stats.messages} this week` },
   ];
   return (
     <Card pad={compact ? 12 : 18} style={{ gap: compact ? 8 : 12 }}>
-      {!compact ? (
-        <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}>
-          <H size={18} level={2}>Your week</H>
-          <Txt sub size={13}>last {stats.days} days</Txt>
-        </View>
-      ) : null}
+      {!compact ? <H size={18} level={2}>Your activity</H> : null}
       <View style={{ flexDirection: 'row', gap: compact ? 6 : 10 }}>
         {tiles.map((x) => (
           <Pressable key={x.label} accessibilityRole="link" accessibilityLabel={x.a11y} onPress={() => router.push(x.href)}
@@ -30,13 +27,12 @@ export function MyStatsCard({ stats, compact, profile }: { stats: MyStats; compa
               <Txt bold size={compact ? 20 : 26}>{x.value}</Txt>
             </View>
             <Txt sub size={12} center>{x.label}</Txt>
+            <Txt size={11} center color={x.week ? t.accent : t.sub} bold={!!x.week}>{x.week ? `+${x.week} this week` : 'none this week'}</Txt>
           </Pressable>
         ))}
       </View>
-      {!compact ? (
-        <Txt sub size={13} center>
-          {[`${stats.viewsTotal} views`, `${stats.likesTotal} likes`, `${stats.matches} ${stats.matches === 1 ? 'match' : 'matches'}`].join(' · ')} in all
-        </Txt>
+      {!compact && stats.matches ? (
+        <Txt sub size={13} center>{`${stats.matches} ${stats.matches === 1 ? 'match' : 'matches'} (you liked each other)`}</Txt>
       ) : null}
       {compact && profile && profile.percent < 100 ? (
         <Pressable accessibilityRole="link" accessibilityLabel={`Your profile is ${profile.percent}% complete. Finish your profile.`} onPress={() => router.push('/me')}

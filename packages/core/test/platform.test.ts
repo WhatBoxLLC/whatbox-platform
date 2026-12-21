@@ -1088,6 +1088,8 @@ test('site news: admins post to some members only; home shows news and my number
   const views = await a.activity('views');
   assert.equal(home.stats.likesTotal, likes.total);
   assert.equal(home.stats.viewsTotal, views.total);
+  assert.ok(home.stats.views <= home.stats.viewsTotal && home.stats.likes <= home.stats.likesTotal, 'this week is part of the total');
+  assert.ok(home.stats.messages <= home.stats.messagesTotal);
   assert.equal(home.stats.upgrade, undefined, 'no upgrade prompt while the paywall is off');
   await admin.updateSite('site_afterh', { settings: { membership: { paywallEnabled: true } } });
   const paid = await a.home();

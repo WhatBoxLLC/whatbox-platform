@@ -233,8 +233,8 @@ export interface Suspension {
 // then suspend, so the email stays known and blocked). Existing accounts signing in from them are not touched,
 // so Jeff's own logins keep working. IPv4 CIDR ranges, all sites.
 
-/** Rockwall, TX AT&T home line (108.78.141.85 on Dec 21 2026). Only the /24, not AT&T's whole 108.64.0.0/11. */
-export const BLOCKED_SIGNUP_NETWORKS: string[] = ['108.78.141.0/24'];
+/** Empty for now. Dec 21 2026: 108.78.141.0/24 was added, then taken out the same night (it was a bar's Wi-Fi). */
+export const BLOCKED_SIGNUP_NETWORKS: string[] = [];
 
 function ipv4ToInt(ip: string): number | null {
   const m = ip.trim().replace(/^::ffff:/i, '').match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);

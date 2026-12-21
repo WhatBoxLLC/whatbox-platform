@@ -417,6 +417,7 @@ export class Platform {
       if (c.channel === 'email') { member.emailHash = c.targetHash; member.emailEnc = c.targetEnc; }
       else { member.phoneHash = c.targetHash; member.phoneEnc = c.targetEnc; }
       this.noteSignupSource(site, member, meta.source);
+      await this.logDevice(site, member, 'signup', meta);
       await repo.saveMember(member);
       await this.blockNetworkSignup(site, repo, member, meta.ip);
     } else if (c.channel === 'email' && member.emailBouncedAt) {
@@ -466,6 +467,22 @@ export class Platform {
       await this.checkRisk(site, repo, member);
       await repo.saveMember(member);
     } catch (e) { console.error('[network]', site.id, (e as Error).message); }
+  }
+
+  /** Adds the sign-in's network and browser to member.deviceLog (encrypted). Changes `member`; the caller saves it. */
+  private async logDevice(site: Site, member: Member, event: 'signup' | 'suspended_signin', meta: SignInMeta) {
+    try {
+      const crypto = this.crypto(site);
+      let country: string | undefined;
+      if (meta.ip && this.deps.ipIntel) { try { country = (await this.deps.ipIntel.lookup(meta.ip))?.country; } catch { /* lookup is optional */ } }
+      const entry = {
+        at: this.iso(), event,
+        ...(meta.ip ? { ipEnc: await crypto.encrypt(meta.ip) } : {}),
+        ...(meta.userAgent ? { userAgentEnc: await crypto.encrypt(meta.userAgent) } : {}),
+        ...(country ? { country } : {}),
+      };
+      member.deviceLog = [entry, ...(member.deviceLog ?? [])].slice(0, 20);
+    } catch (e) { console.error('[device-log]', (e as Error).message); }
   }
 
   /** A brand-new account created from a blocked network (BLOCKED_SIGNUP_NETWORKS) is suspended at once and
@@ -650,8 +667,14 @@ export class Platform {
   }
 
   private async startSession(site: Site, member: Member, isNew: boolean, meta: SignInMeta & { method: SignInMethod }) {
-    if (member.status === 'suspended') throw new RuleError('suspended', 'This account is suspended.', 403);
     const repo = await this.repo(site);
+    if (member.status === 'suspended') {
+      if (!isNew) {
+        try { await this.logDevice(site, member, 'suspended_signin', meta); await repo.saveMember(member); }
+        catch (e) { console.error('[device-log]', (e as Error).message); }
+      }
+      throw new RuleError('suspended', 'This account is suspended.', 403);
+    }
     // Signing in within the 6 months brings a deleted account back, just as it was.
     let restored = false;
     if (member.status === 'deleted') {
@@ -701,6 +724,7 @@ export class Platform {
     if (!member) { member = this.newMember(); isNew = true; } // Apple "hide my email" without a relay address
     if (isNew) this.noteSignupSource(site, member, meta.source);
     member.identityHashes = [...new Set([...(member.identityHashes ?? []), idHash])];
+    if (isNew) await this.logDevice(site, member, 'signup', meta);
     await repo.saveMember(member);
     if (isNew) await this.blockNetworkSignup(site, repo, member, meta.ip);
     if (member.status !== 'suspended') await this.noteNetwork(site, repo, member, meta.ip);
@@ -4229,6 +4253,7 @@ export class Platform {
     return {
       profile, photos, status: m.status, ...this.deletionInfo(m), profileComplete: m.profileComplete, createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, imported: !!m.imported,
       ...(admin.role === 'platform' && (m.emailEnc || m.phoneEnc) ? { canShowContact: true } : {}),
+      ...(admin.role === 'platform' && m.deviceLog?.length ? { deviceLog: await this.readDeviceLog(site, m) } : {}),
       source: describeSignupSource(m.signupSource, { imported: !!m.imported }),
       flags: riskFlags(m), network, country: m.country, birthYear: m.birthYear || undefined,
       nicheFlags: memberFlags(site, m),
@@ -4441,6 +4466,12 @@ export class Platform {
       ...(m.emailBouncedAt ? { emailBounced: true } : {}),
       ...(m.marketingOptOutAt ? { optedOut: true } : {}),
     };
+  }
+
+  private async readDeviceLog(site: Site, m: Member) {
+    const crypto = this.crypto(site);
+    const dec = async (v?: string) => (v ? await crypto.decrypt(v).catch(() => undefined) : undefined);
+    return Promise.all((m.deviceLog ?? []).map(async (d) => ({ at: d.at, event: d.event, ip: await dec(d.ipEnc), userAgent: await dec(d.userAgentEnc), country: d.country ? countryName(d.country) : undefined })));
   }
 
   async adminMembers(admin: AdminUser, siteId: string, opts: { search?: string; page?: number; status?: AdminMemberFilter }) {

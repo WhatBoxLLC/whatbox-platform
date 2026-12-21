@@ -395,6 +395,14 @@ export class AdminController {
     @Query('metric') m: string, @Query('from') from: string, @Query('to') to?: string) {
     return this.p.adminKpiDetail(await this.admin(a), s, m as KpiMetric, String(from ?? ''), to || undefined);
   }
+  @Get('sites/:site/member-places') async memberPlaces(@Headers('authorization') a: string, @Param('site') s: string) {
+    return this.p.adminMemberPlaces(await this.admin(a), s);
+  }
+  // region missing = the whole country; region= (empty) = members with no state or region given.
+  @Get('sites/:site/member-places/list') async memberPlaceList(@Headers('authorization') a: string, @Param('site') s: string,
+    @Query('country') c: string, @Query('region') r?: string, @Query('page') page?: string) {
+    return this.p.adminMemberPlaceList(await this.admin(a), s, String(c ?? ''), typeof r === 'string' ? r : undefined, Number(page) || 1);
+  }
   @Get('dashboard') async dashboardAll(@Headers('authorization') a: string, @Query('days') d?: string) { return this.p.adminDashboardAll(await this.admin(a), Number(d)); }
   @Get('sites/:site/moderation') async mod(@Headers('authorization') a: string, @Param('site') s: string, @Query('status') st = 'pending', @Query('kind') kind?: string, @Query('confidence') confidence?: string, @Query('level') level?: string, @Query('type') type?: string) {
     return this.p.adminModeration(await this.admin(a), s, st as any, { kind: kind || undefined, confidence: confidence || undefined, level: level || undefined, type: type || undefined });

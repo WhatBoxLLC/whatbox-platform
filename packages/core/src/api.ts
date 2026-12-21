@@ -10,6 +10,7 @@ import type { RenderedMail } from './mail';
 import type { VetFlag } from './group-vetting';
 import type { SecurityInfo, SignInOptions } from './signin';
 import type { BrandKind } from './types';
+import type { MemberPlaceList, MemberPlaces } from './member-places';
 import type { OwnerAccount, PhotoView,
   ActivityKind, ActivityList, AdminConversationRow, AdminLikeRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, MemberWatch, WatchReason, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
@@ -162,6 +163,10 @@ export interface AdminApi {
   dashboardAll(days: number): Promise<NetworkDashboard>;
   /** The rows behind one number: one day (from) or a range (from..to), one site. */
   dashboardDetail(siteId: string, metric: KpiMetric, from: string, to?: string): Promise<KpiDetail>;
+  /** Total members on one site by country, then state / province / region. */
+  memberPlaces(siteId: string): Promise<MemberPlaces>;
+  /** The members in a country (region left out) or one of its regions (key from memberPlaces), 50 a page. */
+  memberPlaceList(siteId: string, country: string, region?: string, page?: number): Promise<MemberPlaceList>;
   moderation(siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts?: { kind?: string; confidence?: string; level?: string; type?: string }): Promise<ModerationView[]>;
   /** Waiting items of every kind by risk level. */
   moderationLevels(siteId: string): Promise<Record<'high' | 'medium' | 'low', number>>;
@@ -396,6 +401,8 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     dashboard: (s, d) => wrap(async () => platform.adminDashboard(await admin(), s, d)),
     dashboardAll: (d) => wrap(async () => platform.adminDashboardAll(await admin(), d)),
     dashboardDetail: (s, m, f, t) => wrap(async () => platform.adminKpiDetail(await admin(), s, m, f, t)),
+    memberPlaces: (s) => wrap(async () => platform.adminMemberPlaces(await admin(), s)),
+    memberPlaceList: (s, c, r, p) => wrap(async () => platform.adminMemberPlaceList(await admin(), s, c, r, p)),
     moderation: (s, st, o) => wrap(async () => platform.adminModeration(await admin(), s, st, o)),
     riskBuckets: (s) => wrap(async () => platform.adminRiskBuckets(await admin(), s)),
     moderationLevels: (s) => wrap(async () => platform.adminModerationLevels(await admin(), s)),

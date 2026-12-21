@@ -1,5 +1,6 @@
 // Storage interfaces. The API implements these on PostgreSQL (one database per site plus
 // a control database); the clickable preview implements them in memory.
+import type { PlaceCountRaw } from './member-places';
 import type { Feedback } from './feedback';
 import type { OutreachNorm } from './fake-profile';
 import type { AiLesson, SharedPattern } from './teach';
@@ -272,6 +273,12 @@ export interface SiteRepo {
   noteSignIn(memberId: string, day: string): Promise<void>; // per member per day, for the sign-ins drill-down
   // The rows behind one number, from fromDay to toDay inclusive, at most `limit` of them.
   kpiDetail(metric: KpiMetric, fromDay: string, toDay: string, limit: number): Promise<KpiDetailRaw>;
+
+  // Total members by place (deleted accounts left out): country and region exactly as stored on each member.
+  memberPlaceCounts(): Promise<PlaceCountRaw[]>;
+  // Members (not deleted) whose stored country is one of `countries` and, when given, region one of `regions`.
+  // Last active first.
+  listMembersInPlace(place: { countries: string[]; regions?: string[] }, limit: number, offset: number): Promise<{ total: number; rows: Member[] }>;
 
   // admin stats
   stats(nowIso: string): Promise<{

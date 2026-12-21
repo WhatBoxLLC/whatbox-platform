@@ -3,6 +3,7 @@
 import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, placeLabel, unitsForCountry } from './geo';
+import { groupPlaces, type MemberPlaceList, type MemberPlaces, NO_REGION, placeListLabel, rawValuesFor } from './member-places';
 import { moderationLevel, MODERATION_LEVELS, MODERATION_TYPES, MODERATION_TYPE_KINDS, moderationType, type ModerationLevel, type ModerationCounts } from './moderation-level';
 import { HEIGHT_MAX_CM, HEIGHT_MIN_CM } from './height-check';
 import { blockedSignupNetwork, COUNTRY_PRESETS, countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
@@ -49,7 +50,7 @@ import type {
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
   ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
   PhotoKind, PhotoRating, PhotoView, TakedownInput, TakedownMatch, TakedownRequest, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
-  Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, KpiDetail, KpiMetric, EventView, ProfileEvent, RsvpStatus, SiteEvent, MemberHome, MyStats, NewsItem, NewsPost,
+  Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, KpiDetail, KpiDetailPerson, KpiMetric, EventView, ProfileEvent, RsvpStatus, SiteEvent, MemberHome, MyStats, NewsItem, NewsPost,
   AiCallerPatch, AiOverview,
   AdminGroupRow, Group, GroupChat, GroupChatAccess, HiddenChatPost, GroupJoinRequest, GroupMembership, GroupPost, GroupPostView, GroupRole, GroupRosterRow, GroupSettings, GroupSummary, GroupView, PublicGroup,
 } from './types';
@@ -3469,7 +3470,6 @@ export class Platform {
     const LIMIT = 200;
     const raw = await repo.kpiDetail(metric, fromDay, to, LIMIT);
     const out: KpiDetail = { metric, from: fromDay, to, total: raw.total, shown: 0 };
-    const now = this.now();
     const ids = new Set<string>([
       ...(raw.people ?? []).map((p) => p.id),
       ...(raw.messagePairs ?? []).flatMap((p) => [p.fromId, p.toId]),
@@ -3480,30 +3480,7 @@ export class Platform {
     const name = (id: string) => members.get(id)?.displayName || 'A former member';
     const ctxFor = (m: Member): MemberCtx => ({ site, repo, me: m, platform: 'web' });
     if (raw.people) {
-      const mains = new Map((await repo.listPhotosFor(raw.people.map((p) => p.id))).filter((p) => p.kind === 'main').map((p) => [p.memberId, p]));
-      // Masked like the member sees it on their own settings, so a row with no name or photo can still be told apart.
-      const crypto = this.crypto(site);
-      const contactOf = async (m: Member) => {
-        try {
-          if (m.emailEnc) return maskTarget('email', await crypto.decrypt(m.emailEnc));
-          if (m.phoneEnc) return maskTarget('phone', await crypto.decrypt(m.phoneEnc));
-        } catch { /* unreadable: fall back to no contact */ }
-        return '';
-      };
-      out.people = [];
-      for (const p of raw.people) {
-        const m = members.get(p.id);
-        if (!m) continue;
-        const main = mains.get(m.id);
-        const contact = await contactOf(m);
-        out.people.push({
-          id: m.id, displayName: m.displayName || '(no name yet)', age: ageFromBirthYear(m.birthYear, now), city: m.city, status: m.status, tier: m.tier,
-          createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, profileComplete: m.profileComplete, imported: !!m.imported, at: p.at, n: p.n,
-          ...(contact ? { contact } : {}),
-          source: describeSignupSource(m.signupSource, { imported: !!m.imported }),
-          ...(main ? { photo: this.photoView(ctxFor(m), main, { owner: true }) } : {}),
-        });
-      }
+      out.people = await this.adminPeopleRows(site, repo, raw.people.flatMap((p) => { const m = members.get(p.id); return m ? [{ m, at: p.at, n: p.n }] : []; }));
       out.shown = out.people.length;
       if (metric === 'signIns') out.note = 'Sign-ins by member are recorded from this update on; earlier days show the total only.';
     }
@@ -3528,6 +3505,57 @@ export class Platform {
       out.note = 'Visitors are counted without cookies or IP addresses, so they can\'t be named. Members who use the site are listed under Active members.';
     }
     return out;
+  }
+
+  /** Member rows for admin lists: name, age, main photo, masked sign-in contact, badges. */
+  private async adminPeopleRows(site: Site, repo: SiteRepo, rows: { m: Member; at: string; n: number }[]): Promise<KpiDetailPerson[]> {
+    const now = this.now();
+    const ctxFor = (m: Member): MemberCtx => ({ site, repo, me: m, platform: 'web' });
+    const mains = new Map((await repo.listPhotosFor(rows.map((r) => r.m.id))).filter((p) => p.kind === 'main').map((p) => [p.memberId, p]));
+    // Masked like the member sees it on their own settings, so a row with no name or photo can still be told apart.
+    const crypto = this.crypto(site);
+    const contactOf = async (m: Member) => {
+      try {
+        if (m.emailEnc) return maskTarget('email', await crypto.decrypt(m.emailEnc));
+        if (m.phoneEnc) return maskTarget('phone', await crypto.decrypt(m.phoneEnc));
+      } catch { /* unreadable: fall back to no contact */ }
+      return '';
+    };
+    const out: KpiDetailPerson[] = [];
+    for (const { m, at, n } of rows) {
+      const main = mains.get(m.id);
+      const contact = await contactOf(m);
+      out.push({
+        id: m.id, displayName: m.displayName || '(no name yet)', age: ageFromBirthYear(m.birthYear, now), city: m.city, status: m.status, tier: m.tier,
+        createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, profileComplete: m.profileComplete, imported: !!m.imported, at, n,
+        ...(contact ? { contact } : {}),
+        source: describeSignupSource(m.signupSource, { imported: !!m.imported }),
+        ...(main ? { photo: this.photoView(ctxFor(m), main, { owner: true }) } : {}),
+      });
+    }
+    return out;
+  }
+
+  /** Total members on one site (deleted accounts left out) by country, then state / province / region. */
+  async adminMemberPlaces(admin: AdminUser, siteId: string): Promise<MemberPlaces> {
+    const site = await this.adminSite(admin, siteId);
+    return groupPlaces(await (await this.repo(site)).memberPlaceCounts());
+  }
+
+  /** The members in one country, or one state / province / region of it (regionKey from adminMemberPlaces), last active first. */
+  async adminMemberPlaceList(admin: AdminUser, siteId: string, country: string, regionKey?: string, page = 1): Promise<MemberPlaceList> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const code = String(country ?? '').trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(code)) throw new RuleError('bad_place', 'Pick a country.');
+    const PER = 50;
+    const p = Math.max(1, Math.floor(Number(page) || 1));
+    const raw = rawValuesFor(await repo.memberPlaceCounts(), code, regionKey);
+    const label = placeListLabel(code, regionKey === undefined ? undefined : raw.regionName ?? (regionKey === '' ? NO_REGION : regionKey));
+    if (!raw.countries.length) return { country: code, ...(regionKey !== undefined ? { region: regionKey } : {}), label, total: 0, page: p, perPage: PER, people: [] };
+    const { total, rows } = await repo.listMembersInPlace({ countries: raw.countries, regions: raw.regions }, PER, (p - 1) * PER);
+    const people = await this.adminPeopleRows(site, repo, rows.map((m) => ({ m, at: m.lastActiveAt, n: 1 })));
+    return { country: code, ...(regionKey !== undefined ? { region: regionKey } : {}), label, total, page: p, perPage: PER, people };
   }
 
   private dashboardDays(days?: number) {

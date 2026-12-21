@@ -1,6 +1,7 @@
 // In-memory repositories. Used by tests and by the browser preview, where state is
 // snapshotted to localStorage. Each site gets its own MemorySiteRepo instance, mirroring
 // the one-database-per-site layout of production.
+import type { PlaceCountRaw } from './member-places';
 import type { Feedback } from './feedback';
 import { sameFingerprint } from './fake-profile';
 import type { AiLesson, SharedPattern } from './teach';
@@ -637,6 +638,24 @@ export class MemorySiteRepo implements SiteRepo {
       topPages: sum(a.pages.filter((p) => p.day >= topSince), (p) => p.path, (p) => p.views, 10).map(([path, views]) => ({ path, views })),
       referrers: sum(a.refs.filter((r) => r.day >= topSince), (r) => r.host, (r) => r.views, 10).map(([host, views]) => ({ host, views })),
     };
+  }
+
+  async memberPlaceCounts(): Promise<PlaceCountRaw[]> {
+    const m = new Map<string, PlaceCountRaw>();
+    for (const x of this.d.members) {
+      if (x.status === 'deleted') continue;
+      const country = x.country ?? '', region = x.region ?? '';
+      const k = country + '|' + region;
+      const r = m.get(k) ?? { country, region, n: 0 };
+      r.n++;
+      m.set(k, r);
+    }
+    return [...m.values()];
+  }
+  async listMembersInPlace(place: { countries: string[]; regions?: string[] }, limit: number, offset: number) {
+    const rows = this.d.members.filter((x) => x.status !== 'deleted' && place.countries.includes(x.country ?? '') && (!place.regions || place.regions.includes(x.region ?? '')))
+      .sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt) || a.id.localeCompare(b.id));
+    return { total: rows.length, rows: clone(rows.slice(offset, offset + limit)) };
   }
 
   async stats(nowIso: string) {

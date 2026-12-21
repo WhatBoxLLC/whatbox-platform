@@ -48,3 +48,4 @@ export * from './moderation-level';
 export * from './chat-check';
 export * from './language';
 export * from './brand';
+export * from './member-places';

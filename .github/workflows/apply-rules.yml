@@ -51,7 +51,7 @@ on:
       task:
         description: Which clean-up
         type: choice
-        options: [rules, score-photos, niche, check-content, member-dates, recheck-flags, inactive-members, tall-members, block-countries, profile-gaps, contact-text, no-about]
+        options: [rules, score-photos, niche, check-content, member-dates, recheck-flags, inactive-members, tall-members, block-countries, profile-gaps, contact-text, no-about, suspend-new]
         default: rules
       mode:
         description: What to do
@@ -82,6 +82,10 @@ on:
         description: "Task check-content: also re-check photos WhatBox AI already passed"
         type: boolean
         default: false
+      name:
+        description: "Task suspend-new: display name starts with (joined in the last 2 hours)"
+        type: string
+        default: ""
       imported:
         description: "Task no-about: also members imported from the old sites"
         type: boolean
@@ -113,6 +117,7 @@ jobs:
       REMOVE_NO_HEIGHT: ${{ inputs.remove_no_height }}
       TALL_KEEP: ${{ inputs.tall_keep }}
       COUNTRY_LISTS: ${{ inputs.country_lists }}
+      NAME_PREFIX: ${{ inputs.name }}
     steps:
       - uses: azure/login@v2
         with:
@@ -145,6 +150,8 @@ jobs:
             [ -n "$TALL_KEEP" ] && args+=(--keep "$TALL_KEEP")
           elif [ "$TASK" = block-countries ]; then
             args=(block-countries --site "$SITE" --lists "$COUNTRY_LISTS" --report-blob "$report")
+          elif [ "$TASK" = suspend-new ]; then
+            args=(suspend-new --site "$SITE" --name "$NAME_PREFIX" --hours 2 --report-blob "$report")
           elif [ "$TASK" = contact-text ]; then
             args=(contact-text --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = profile-gaps ]; then

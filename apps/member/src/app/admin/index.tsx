@@ -1656,6 +1656,7 @@ function MessageReview({ api, siteId, memberId, name, onTeach }: { api: AdminApi
           </View>
           {r.flagged ? <Badge label={`${r.flagged} flagged`} tone="alert" /> : null}
           {r.held ? <Badge label={`${r.held} held`} tone="dark" /> : null}
+          {r.deleted ? <Badge label={`deleted by ${name}`} tone="dark" /> : null}
         </Pressable>
       ))}
     </View>
@@ -1679,9 +1680,10 @@ function Thread({ msgs, memberId, name, otherName, onTeach, translate }: { msgs:
                 {(text) => <Highlighted text={text} matches={text === m.body ? contact : findContactInfo(text)} />}
               </Translatable>
             </View>
-            {m.held || m.flags.length || (mine && onTeach) ? (
+            {m.held || m.flags.length || m.deletedBy?.length || (mine && onTeach) ? (
               <View style={{ flexDirection: 'row', gap: 4, flexWrap: 'wrap', alignItems: 'center', alignSelf: mine ? 'flex-start' : 'flex-end' }}>
                 {m.held ? <Badge label="held, not delivered" tone="dark" /> : null}
+                {m.deletedBy?.map((id) => <Badge key={id} label={`deleted by ${id === memberId ? name : otherName}`} tone="dark" />)}
                 {m.flags.map((f) => <Badge key={f} label={f === 'taught' ? 'matches what you taught' : f.replace('_', ' ')} tone="alert" />)}
                 {mine && onTeach ? (
                   <Pressable onPress={() => onTeach(m)} accessibilityRole="button" accessibilityLabel="Report this message as missed by WhatBox AI" style={{ paddingHorizontal: 6 }}>

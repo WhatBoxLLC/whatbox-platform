@@ -90,6 +90,11 @@ export const POLICY_NOTICES: { key: string; slug: 'privacy' | 'terms'; marker: s
     key: 'message-review-2026-11', slug: 'terms', marker: 'Moderators may review',
     text: 'Moderators may review messages, photos and profiles to keep the community safe, including when an account is reported or looks suspicious. If we remove an account for violating our safety guidelines, we may let members who exchanged messages with it know, by display name, so they can take care.',
   },
+  // Members can delete a conversation from their own inbox; Jeff (Dec 22 2026) wants a copy kept for legal questions.
+  {
+    key: 'deleted-messages-2026-12', slug: 'privacy', marker: 'Deleting messages.',
+    text: 'Deleting messages. When you delete a conversation, it disappears from your messages. The other person still has their copy. We also keep a copy, which other members cannot see, for safety reviews and in case we need it for a legal matter. It is erased when your account, or the account of the other person, is erased.',
+  },
   // App store rules (Dec 2026): Apple 1.2 wants zero tolerance for objectionable content in the terms; Google Play
   // wants the deletion route and what is kept, and for how long, spelled out.
   {

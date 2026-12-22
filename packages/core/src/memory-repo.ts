@@ -370,7 +370,13 @@ export class MemorySiteRepo implements SiteRepo {
     return clone(this.d.messages.filter((m) => m.fromId === f && m.at >= since));
   }
   async markRead(toId: string, fromId: string, at: string) {
-    for (const m of this.d.messages) if (m.toId === toId && m.fromId === fromId && !m.readAt && !m.held) m.readAt = at;
+    for (const m of this.d.messages) if (m.toId === toId && m.fromId === fromId && !m.readAt && !m.held && !m.deletedBy?.[toId]) m.readAt = at;
+  }
+  async markDeleted(memberId: string, otherId: string, at: string) {
+    for (const m of this.d.messages) {
+      const pair = (m.fromId === memberId && m.toId === otherId) || (m.fromId === otherId && m.toId === memberId && !m.held);
+      if (pair && !m.deletedBy?.[memberId]) m.deletedBy = { ...m.deletedBy, [memberId]: at };
+    }
   }
   async addOptIn(o: ContactOptIn) {
     if (!this.d.optins.some((x) => x.memberId === o.memberId && x.otherId === o.otherId)) this.d.optins.push(clone(o));

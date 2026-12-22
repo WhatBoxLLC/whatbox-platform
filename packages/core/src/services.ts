@@ -1994,7 +1994,7 @@ export class Platform {
     const v = views.filter((x) => active.has(x.viewerId));
     const l = likesIn.filter((x) => active.has(x.fromId));
     const iLike = new Set(likesOut.map((x) => x.toId));
-    const inbox = msgs.filter((m) => m.toId === ctx.me.id && !m.held && !blocked.has(m.fromId));
+    const inbox = msgs.filter((m) => m.toId === ctx.me.id && !m.held && !m.deletedBy?.[ctx.me.id] && !blocked.has(m.fromId));
     const stats: MyStats = {
       days: DAYS,
       views: v.filter((x) => x.at >= since).length,
@@ -2699,7 +2699,7 @@ export class Platform {
     if ('messageId' in ref) {
       const msg = await ctx.repo.getMessage(String(ref.messageId));
       const mine = msg?.fromId === ctx.me.id;
-      if (!msg || (!mine && msg.toId !== ctx.me.id) || (msg.held && !mine)) throw new RuleError('not_found', 'Message not found.', 404);
+      if (!msg || (!mine && msg.toId !== ctx.me.id) || (msg.held && !mine) || msg.deletedBy?.[ctx.me.id]) throw new RuleError('not_found', 'Message not found.', 404);
       const otherId = mine ? msg.toId : msg.fromId;
       await this.other(ctx, otherId);
       if (!mine && !this.canRead(ctx, msg)) throw new RuleError('sealed', 'Upgrade to read this message first.', 403);
@@ -3143,7 +3143,7 @@ export class Platform {
       if (!incoming.some((m) => this.canRead(ctx, m))) {
         const t = tierFor(ctx.site.settings.membership, (p) => p.startConversations);
         const label = t ? ctx.site.settings.membership.tiers[t].label : 'a paid membership';
-        return incoming.length
+        return incoming.some((m) => !m.deletedBy?.[ctx.me.id])
           ? `Upgrade to ${label} to read and answer this message.`
           : `Upgrade to ${label} to start conversations. When a VIP member writes to you, you can always reply free.`;
       }
@@ -3157,7 +3157,7 @@ export class Platform {
     const blocked = await this.blockedIds(ctx);
     const byOther = new Map<string, typeof msgs>();
     for (const m of msgs) {
-      if (m.held && m.fromId !== ctx.me.id) continue;
+      if ((m.held && m.fromId !== ctx.me.id) || m.deletedBy?.[ctx.me.id]) continue;
       const other = m.fromId === ctx.me.id ? m.toId : m.fromId;
       if (blocked.has(other)) continue;
       if (!byOther.has(other)) byOther.set(other, []);
@@ -3203,11 +3203,12 @@ export class Platform {
   async conversation(ctx: MemberCtx, otherId: string): Promise<ConversationView> {
     this.requireComplete(ctx);
     const other = await this.other(ctx, otherId);
-    let msgs = await ctx.repo.listMessagesBetween(ctx.me.id, otherId);
+    const visible = async () => (await ctx.repo.listMessagesBetween(ctx.me.id, otherId)).filter((m) => !m.deletedBy?.[ctx.me.id]);
+    let msgs = await visible();
     // Sealed messages stay unread, so the sender never sees a read receipt for a message that wasn't read.
     if (!msgs.some((m) => m.fromId === otherId && !this.canRead(ctx, m))) {
       await ctx.repo.markRead(ctx.me.id, otherId, this.iso());
-      msgs = await ctx.repo.listMessagesBetween(ctx.me.id, otherId);
+      msgs = await visible();
     }
     const shared = await this.contactShared(ctx, otherId);
     const both = shared.me && shared.them;
@@ -3309,6 +3310,18 @@ export class Platform {
     }
     this.changed();
     return this.conversation(ctx, otherId);
+  }
+
+  /**
+   * Delete a conversation from my own inbox (Jeff, Dec 22 2026). The messages are only marked deleted: the other
+   * person keeps their copy and isn't told, and admins still see them in case of a safety or legal question. A new
+   * message from either side shows up as a fresh conversation.
+   */
+  async deleteConversation(ctx: MemberCtx, otherId: string): Promise<{ ok: boolean }> {
+    this.requireComplete(ctx);
+    await ctx.repo.markDeleted(ctx.me.id, otherId, this.iso());
+    this.changed();
+    return { ok: true };
   }
 
   async shareContact(ctx: MemberCtx, otherId: string) {
@@ -4391,6 +4404,7 @@ export class Platform {
     if (!m) throw new RuleError('not_found', 'Member not found.', 404);
     const msgs = await repo.listMessagesInvolving(m.id);
     const rows = new Map<string, AdminConversationRow>();
+    const kept = new Set<string>(); // conversations still in this member's inbox
     for (const x of msgs) {
       const otherId = x.fromId === m.id ? x.toId : x.fromId;
       const r = rows.get(otherId) ?? { otherId, otherName: '', sent: 0, received: 0, held: 0, flagged: 0, lastAt: x.at };
@@ -4398,10 +4412,13 @@ export class Platform {
       if (x.held) r.held++;
       if (x.flags.length) r.flagged++;
       if (x.at > r.lastAt) r.lastAt = x.at;
+      if (!x.deletedBy?.[m.id] && !(x.held && x.toId === m.id)) kept.add(otherId);
+      if (x.deletedBy?.[m.id]) r.deleted = true;
       rows.set(otherId, r);
     }
     const names = new Map((await repo.getMembers([...rows.keys()])).map((x) => [x.id, x.displayName]));
     await this.audit(admin, 'member.messages.list', site.id, m.id, `${rows.size} conversations`);
+    for (const id of kept) delete rows.get(id)!.deleted;
     return [...rows.values()].map((r) => ({ ...r, otherName: names.get(r.otherId) || 'A former member' })).sort((a, b) => b.lastAt.localeCompare(a.lastAt));
   }
 
@@ -4521,7 +4538,7 @@ export class Platform {
     if (!m) throw new RuleError('not_found', 'Member not found.', 404);
     const msgs = await repo.listMessagesBetween(m.id, otherId);
     await this.audit(admin, 'member.messages.view', site.id, m.id, `with ${otherId}, ${msgs.length} messages`);
-    return msgs.map((x) => ({ id: x.id, fromId: x.fromId, body: x.body, at: x.at, flags: x.flags, held: x.held, ...(x.readAt ? { readAt: x.readAt } : {}), ...this.langOf(this.translationOffer(x.body, ADMIN_READS)) }));
+    return msgs.map((x) => ({ id: x.id, fromId: x.fromId, body: x.body, at: x.at, flags: x.flags, held: x.held, ...(x.readAt ? { readAt: x.readAt } : {}), ...(x.deletedBy ? { deletedBy: Object.keys(x.deletedBy) } : {}), ...this.langOf(this.translationOffer(x.body, ADMIN_READS)) }));
   }
 
   private deletionInfo(m: Member) {

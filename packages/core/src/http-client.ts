@@ -180,6 +180,7 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     conversations: () => req('GET', '/v1/conversations'),
     conversation: (id) => req('GET', '/v1/conversations/' + id),
     send: (id, body) => req('POST', '/v1/conversations/' + id, { body }),
+    deleteConversation: (id) => req('DELETE', '/v1/conversations/' + id),
     shareContact: (id) => req('POST', `/v1/conversations/${id}/share-contact`),
     unreadCount: () => req<{ count: number }>('GET', '/v1/conversations/unread').then((r) => r.count),
     feedback: () => req('GET', '/v1/feedback'),

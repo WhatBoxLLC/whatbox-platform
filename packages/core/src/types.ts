@@ -591,6 +591,9 @@ export interface Message {
   senderTier?: Tier; // the sender's tier when sent; decides who can read it
   at: string;
   readAt?: string;
+  /** Who deleted it from their own inbox (member id -> when). The message itself is kept for safety reviews and legal
+   *  requests, and the other person still sees it. */
+  deletedBy?: Record<string, string>;
 }
 
 export interface ContactOptIn { memberId: string; otherId: string; at: string }
@@ -707,7 +710,7 @@ export interface MyStats {
   messages: number; // messages received in the window
   viewsTotal: number; // same as the Viewed tab count on Activity
   likesTotal: number; // same as the Liked you tab count on Activity
-  messagesTotal: number; // messages received, all time
+  messagesTotal: number; // messages received, all time (not the ones I deleted)
   matches: number; // mutual likes, all time
   /** Shown when the paywall is on and this member can't see who viewed or liked them: the level that can. */
   upgrade?: { tier: Tier; label: string; what: string };
@@ -1514,6 +1517,8 @@ export interface SuspendResult { ok: boolean; notified: number; noEmail: number 
 /** One conversation of a member, for the admin message review (read-only). */
 export interface AdminConversationRow {
   otherId: string; otherName: string; sent: number; received: number; held: number; flagged: number; lastAt: string;
+  /** This member deleted the whole conversation from their inbox. */
+  deleted?: boolean;
 }
 /** One like a member sent, for the admin. likedBack: the other person liked them first. */
 export interface AdminLikeRow {
@@ -1521,6 +1526,8 @@ export interface AdminLikeRow {
 }
 export interface AdminMessageRow {
   id: string; fromId: string; body: string; at: string; flags: MessageFlag[]; held: boolean; readAt?: string;
+  /** Ids of the members who deleted it from their own inbox. */
+  deletedBy?: string[];
   /** Not in English (this language): the admin is offered "See translation". */
   lang?: string;
 }

@@ -26,7 +26,8 @@
 //     before the fake-profile checks, then queues members who now look fake. Try --dry-run first (counts + cost).
 //     npm run import -w @whatbox/api -- score-photos --site afterh [--dry-run]
 //   recheck-flags  re-runs today's possible-scammer hints on every active member (e.g. after a new scam
-//     phrase is added) and queues the ones that now qualify. No AI calls. Try --dry-run first.
+//     phrase is added) and queues the ones that now qualify. No AI calls. Try --dry-run first. The report also lists
+//     display names with a first + last name or an old-fashioned first name (Dec 21 2026 name hints).
 //     npm run import -w @whatbox/api -- recheck-flags --site afterh [--dry-run]
 //   niche-rules  DateALittle/HFriends (Dec 2026): where recent sign-ups come from (counts only), then the gawker
 //     rules over every active member: hard rules suspend ("midget", devotee wording, a height far above the stated

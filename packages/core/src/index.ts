@@ -38,6 +38,7 @@ export * from './network-risk';
 export * from './group-vetting';
 export * from './fake-profile';
 export * from './height-check';
+export * from './name-check';
 export * from './takedown';
 export * from './content';
 export * from './signin';

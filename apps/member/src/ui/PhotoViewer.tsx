@@ -1,8 +1,7 @@
 import type { PhotoView } from '@whatbox/core';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Dimensions, Image, Modal, PanResponder, Platform, Pressable, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Icon, PhotoTile } from './kit';
+import { Icon, PhotoTile, useAppInsets } from './kit';
 
 /** Only photos the viewer can actually see: locked, filtered (explicit) and "view on the website" stand-ins are skipped. */
 export function viewablePhotos(photos: (PhotoView | undefined | null)[]): PhotoView[] {
@@ -162,7 +161,9 @@ export function PhotoViewer({ photo, photos, onClose, onChange, caption, actions
   const prev = () => go(-1);
   const next = () => go(1);
   const open = !!photo;
-  const top = 18 + useSafeAreaInsets().top; // clear of the phone's clock and camera cutout
+  // Clear of the phone's clock and camera cutout: at the top on most phones, down one side on iPhone Duo.
+  const insets = useAppInsets();
+  const top = 18 + insets.top;
   useArrowKeys(open, prev, next, onClose);
   const gestures = usePhotoGestures({ count, onPrev: prev, onNext: next, onTap: onClose });
   const { style: gestureStyle, ...gestureHandlers } = gestures;
@@ -172,7 +173,8 @@ export function PhotoViewer({ photo, photos, onClose, onChange, caption, actions
 
   return (
     <Modal visible={open} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: 'rgba(10,14,13,0.92)' }}>
+      <View style={{ flex: 1, backgroundColor: 'rgba(10,14,13,0.92)', paddingLeft: insets.left, paddingRight: insets.right }}>
+      <View style={{ flex: 1 }}>
         <View {...gestureHandlers} accessibilityLabel="Close photo" style={[{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 24, paddingHorizontal: count > 1 ? 64 : 24 }, gestureStyle]}>
           {current?.url
             ? <Image source={{ uri: current.url }} resizeMode="contain" style={{ width: '100%', height: '100%', maxWidth: 1100 }} accessibilityIgnoresInvertColors />
@@ -190,6 +192,7 @@ export function PhotoViewer({ photo, photos, onClose, onChange, caption, actions
         <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close photo" style={{ position: 'absolute', top, right: 18, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="x" color="#1C2321" />
         </Pressable>
+      </View>
       </View>
     </Modal>
   );

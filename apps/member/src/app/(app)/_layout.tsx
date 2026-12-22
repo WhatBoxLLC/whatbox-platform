@@ -4,11 +4,10 @@
 import { Link, Redirect, Slot, usePathname, type Href } from 'expo-router';
 import { useEffect } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { setReturnTo } from '../../lib/after-sign-in';
 import { useSession } from '../../lib/session';
 import { useHiddenFromGroups } from '../../ui/HiddenNotice';
-import { Avatar, fonts, Icon, Logo, useTheme, useWide, type IconName } from '../../ui/kit';
+import { Avatar, fonts, Icon, Logo, useAppInsets, useTheme, useWide, type IconName } from '../../ui/kit';
 
 const TABS: { href: Href; match: string; label: string; icon: IconName }[] = [
   { href: '/discover', match: '/discover', label: 'Discover', icon: 'star' },
@@ -20,12 +19,16 @@ const TABS: { href: Href; match: string; label: string; icon: IconName }[] = [
   { href: '/me', match: '/me', label: 'Me', icon: 'user' },
 ];
 
+/** Is this tab the page we're on? Whole path parts only, so "/me" doesn't also light up on "/messages". */
+const isOn = (path: string, match: string) => path === match || path.startsWith(`${match}/`);
+
 export default function AppLayout() {
   const { signedIn, me, unread, refreshUnread, site } = useSession();
   const t = useTheme();
   const wide = useWide(760);
+  const roomy = useWide(960); // below this (an open iPhone Duo, small tablets) the top menu is packed tighter so nothing overlaps
   const path = usePathname();
-  const insets = useSafeAreaInsets();
+  const insets = useAppInsets();
   const hiddenFromGroups = useHiddenFromGroups();
   useEffect(() => { refreshUnread(); }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -52,15 +55,15 @@ export default function AppLayout() {
   return (
     <View style={{ flex: 1 }}>
       {wide ? (
-        <View style={{ backgroundColor: t.surface, borderBottomWidth: 1, borderColor: t.line }}>
-          <View style={{ maxWidth: 1200, width: '100%', alignSelf: 'center', paddingHorizontal: 20, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 24 }}>
+        <View style={{ backgroundColor: t.surface, borderBottomWidth: 1, borderColor: t.line, paddingLeft: insets.left, paddingRight: insets.right }}>
+          <View style={{ maxWidth: 1200, width: '100%', alignSelf: 'center', paddingHorizontal: 20, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: roomy ? 24 : 12 }}>
             <Logo />
             <View role="navigation" style={{ flexDirection: 'row', gap: 4, flex: 1 }}>
               {tabs.filter((x) => x.label !== 'Me').map((tab) => {
-                const on = path.startsWith(tab.match);
+                const on = isOn(path, tab.match);
                 return (
                   <Link key={tab.label} href={tab.href} asChild>
-                    <Pressable aria-current={on ? 'page' : undefined} style={{ paddingHorizontal: 14, paddingVertical: 10, borderRadius: 999, backgroundColor: on ? t.accentSoft : 'transparent', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Pressable aria-current={on ? 'page' : undefined} style={{ paddingHorizontal: roomy ? 14 : 10, paddingVertical: 10, borderRadius: 999, backgroundColor: on ? t.accentSoft : 'transparent', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                       {tabLabel(tab.label, on, 15)}
                       {tab.label === 'Messages' ? unreadBadge : null}
                     </Pressable>
@@ -71,7 +74,7 @@ export default function AppLayout() {
             <Link href="/feedback" asChild>
               <Pressable aria-current={path.startsWith('/feedback') ? 'page' : undefined} accessibilityLabel={`Send feedback or a question to the ${site.name} team`} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: path.startsWith('/feedback') ? t.accentSoft : 'transparent', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Icon name="chat" size={18} color={path.startsWith('/feedback') ? t.accent : '#2E3A37'} />
-                {tabLabel('Feedback', path.startsWith('/feedback'), 14)}
+                {roomy ? tabLabel('Feedback', path.startsWith('/feedback'), 14) : null}
               </Pressable>
             </Link>
             <Link href="/me" asChild>
@@ -83,13 +86,13 @@ export default function AppLayout() {
           </View>
         </View>
       ) : null}
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: wide ? insets.bottom : 0 }}>
         <Slot />
       </View>
       {!wide ? (
-        <View role="navigation" style={{ flexDirection: 'row', backgroundColor: t.surface, borderTopWidth: 1, borderColor: t.line, paddingBottom: Math.max(insets.bottom, 10), paddingTop: 8 }}>
+        <View role="navigation" style={{ flexDirection: 'row', backgroundColor: t.surface, borderTopWidth: 1, borderColor: t.line, paddingBottom: Math.max(insets.bottom, 10), paddingTop: 8, paddingLeft: insets.left, paddingRight: insets.right }}>
           {tabs.map((tab) => {
-            const on = path.startsWith(tab.match);
+            const on = isOn(path, tab.match);
             return (
               <Link key={tab.label} href={tab.href} asChild>
                 <Pressable aria-current={on ? 'page' : undefined} style={{ flex: 1, alignItems: 'center', gap: 3, minHeight: 48, justifyContent: 'center' }}>

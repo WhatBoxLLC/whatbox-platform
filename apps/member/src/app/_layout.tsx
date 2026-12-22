@@ -1,12 +1,13 @@
 import { router, Stack, usePathname } from 'expo-router';
 import { useEffect } from 'react';
 import { ActivityIndicator, Platform, View } from 'react-native';
-import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ON_ADMIN_HOST } from '../lib/backend';
 import { SessionProvider, useSession } from '../lib/session';
 import { PrototypeBar } from '../ui/PrototypeBar';
 import { UpdateBanner } from '../ui/UpdateBanner';
 import { AgeGate } from '../ui/AgeGate';
+import { useAppInsets } from '../ui/kit';
 
 function WebHead() {
   const { site } = useSession();
@@ -34,15 +35,20 @@ function Shell() {
   const { site } = useSession();
   // The WhatBox admin address only shows the admin, never member pages.
   const path = usePathname();
-  // The apps draw behind the clock and camera cutout, so every screen starts below them. On the web this is 0.
-  const top = useSafeAreaInsets().top;
+  // The apps draw behind the clock and camera cutout, so every screen keeps clear of them. They are at the
+  // top on most phones and down one side on iPhone Duo. On the web this is all 0.
+  const { top, left, right } = useAppInsets();
   useEffect(() => { if (ON_ADMIN_HOST && !path.startsWith('/admin')) router.replace('/admin'); }, [path]);
   return (
-    <View style={{ flex: 1, backgroundColor: site.theme.ground, paddingTop: Platform.OS === 'web' ? 0 : top }}>
+    <View style={{ flex: 1, backgroundColor: site.theme.ground, paddingTop: top }}>
       <WebHead />
       <PrototypeBar />
       <UpdateBanner />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: site.theme.ground } }} />
+      <Stack screenOptions={({ route }) => ({
+        headerShown: false,
+        // (app)/_layout.tsx handles its own sides, so its menu bars still reach the edge of the screen.
+        contentStyle: { backgroundColor: site.theme.ground, ...(route.name === '(app)' ? null : { paddingLeft: left, paddingRight: right }) },
+      })} />
       <AgeGate />
     </View>
   );

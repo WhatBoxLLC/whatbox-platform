@@ -8,6 +8,8 @@ name: Custom domains
 #   remove:  take the domains off this environment's apps (moving them from dev to prod)
 # Sign-in email from each site's own domain (infra/scripts/email-domain.sh):
 #   email-check:   recent email errors and delivery results
+#   email-report:  are codes arriving? counts only, read-only (infra/scripts/email-report.sh); run on prod for
+#                  Azure's delivery results and on dev for the API log
 #   email-records: create mail.<domain> sending domains and print their DNS records
 #   email-verify:  after the records are in DNS, have Azure check them
 #   email-link:    switch each verified site's codes to DoNotReply@mail.<domain>
@@ -23,7 +25,7 @@ on:
       step:
         description: Step
         type: choice
-        options: [records, add, bind, status, remove, email-check, email-records, email-verify, email-link, email-events]
+        options: [records, add, bind, status, remove, email-check, email-report, email-records, email-verify, email-link, email-events]
         default: records
       domains:
         description: "Domains, space-separated (web:<domain> = public site only; admin:admin.whatboxdating.com = the admin address)"
@@ -35,7 +37,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: deploy-${{ inputs.environment }}
+  # The report only reads, so it needn't wait for (or push aside) a deploy.
+  group: ${{ inputs.step == 'email-report' && 'email-report' || 'deploy' }}-${{ inputs.environment }}
   cancel-in-progress: false
 
 jobs:
@@ -65,7 +68,10 @@ jobs:
           az extension add --name containerapp --upgrade --only-show-errors
           [ "$SHARED_ENV" = none ] && SHARED_ENV=''
           export CAE_ID="$SHARED_ENV"
-          if [[ "$STEP" == email-* ]]; then
+          if [ "$STEP" = email-report ]; then
+            az extension add --name communication --upgrade --only-show-errors
+            infra/scripts/email-report.sh "$RG" "$ENV" | tee out.txt
+          elif [[ "$STEP" == email-* ]]; then
             az extension add --name communication --upgrade --only-show-errors
             set -f; doms=()
             for d in $DOMAINS; do [[ "$d" =~ ^[A-Za-z0-9.-]+$ ]] && doms+=("$d"); done

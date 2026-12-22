@@ -122,7 +122,7 @@ test('clean-up task: dry run saves the photo answers and reports; apply queues',
   assert.equal(dry.photos['average-height look'], 1);
   assert.equal(dry.members['would be queued'], 1);
   assert.equal(dry.members['would be queued, stature: Average height'], 1);
-  assert.ok(dry.sample.some((s) => s.memberId === m.id));
+  assert.ok(!JSON.stringify(dry).includes(m.id) && !JSON.stringify(dry).includes('old'), 'counts only: no member ids or names');
   assert.equal((await t.items(m.id)).length, 0, 'dry run queues nothing');
   const run = await t.mp.platform.statureCheckOnSite(site, { dryRun: false, fetchPhoto });
   assert.equal(run.photos['already looked at'], 1, 'the dry run\'s answers are reused');

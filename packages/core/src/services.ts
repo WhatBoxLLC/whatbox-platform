@@ -4850,7 +4850,7 @@ export class Platform {
    * Dec 2026 (Jeff). Sends each active member's main and public photos that WhatBox AI hasn't looked at for short
    * stature yet (recheck: all of them), saves the answer on the photo (admins only), then puts members whose photos
    * show an average-height person, and none a little person, in the review queue. The dry run also sends and saves
-   * the photo answers (so apply doesn't pay twice; members and the queue see nothing) and reports who would be flagged.
+   * the photo answers (so apply doesn't pay twice; members and the queue see nothing) and counts who would be flagged.
    */
   async statureCheckOnSite(site: Site, opts: {
     dryRun: boolean; recheck?: boolean; maxPhotos?: number;
@@ -4860,7 +4860,6 @@ export class Platform {
     const repo = await this.repo(site);
     const photos: Record<string, number> = {}, members: Record<string, number> = {};
     const bump = (o: Record<string, number>, k: string, n = 1) => { o[k] = (o[k] ?? 0) + n; };
-    const sample: { memberId: string; name: string; stature: string; result: string }[] = [];
     const all: Member[] = [];
     for (let offset = 0; ; offset += 500) {
       const { rows } = await repo.listAllMembers(500, offset);
@@ -4898,11 +4897,11 @@ export class Platform {
       const label = r === 'raised' ? (opts.dryRun ? 'would be queued' : 'queued') : r === 'waiting' ? 'already waiting in the queue' : 'an admin already marked fine';
       bump(members, label);
       if (r === 'raised') bump(members, `${label}, stature: ${stature}`);
-      if (r === 'raised' && sample.length < 25) sample.push({ memberId: m.id, name: m.displayName || 'Unnamed member', stature, result: label });
     }
     photos['estimated cost (USD, about)'] = Math.round(sent * 0.003 * 100) / 100;
     if (!opts.dryRun) this.changed();
-    return { site: site.slug, dryRun: opts.dryRun, activeMembers: all.length, photos, members, sample };
+    // counts only: the report is printed in the workflow log, which the public can read. Admins see who in the queue.
+    return { site: site.slug, dryRun: opts.dryRun, activeMembers: all.length, photos, members };
   }
 
   // ---------------- One-time clean-up: sexual usernames/About me, and photos never checked by WhatBox AI ----------------

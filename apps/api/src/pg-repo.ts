@@ -448,6 +448,7 @@ export class PgSiteRepo implements SiteRepo {
          AND NOT COALESCE(doc->'deletedBy' ? $1::text, false)`, [memberId, otherId, at]);
   }
   async addOptIn(o: ContactOptIn) { await this.db.query('INSERT INTO contact_optins VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [o.memberId, o.otherId, o.at]); }
+  async removeOptIn(memberId: string, otherId: string) { await this.db.query('DELETE FROM contact_optins WHERE member_id=$1 AND other_id=$2', [memberId, otherId]); }
   async listOptIns(a: string, b: string) {
     return (await this.db.query(
       'SELECT * FROM contact_optins WHERE (member_id=$1 AND other_id=$2) OR (member_id=$2 AND other_id=$1)', [a, b])).rows

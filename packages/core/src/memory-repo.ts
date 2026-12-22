@@ -381,6 +381,9 @@ export class MemorySiteRepo implements SiteRepo {
   async addOptIn(o: ContactOptIn) {
     if (!this.d.optins.some((x) => x.memberId === o.memberId && x.otherId === o.otherId)) this.d.optins.push(clone(o));
   }
+  async removeOptIn(memberId: string, otherId: string) {
+    this.d.optins = this.d.optins.filter((x) => !(x.memberId === memberId && x.otherId === otherId));
+  }
   async listOptIns(a: string, b: string) {
     return clone(this.d.optins.filter((o) => (o.memberId === a && o.otherId === b) || (o.memberId === b && o.otherId === a)));
   }

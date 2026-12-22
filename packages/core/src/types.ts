@@ -1137,6 +1137,7 @@ export interface ActivityList {
 // Real-time events. Content-free on purpose: they say something happened, never what.
 export type MemberEvent =
   | { type: 'message'; fromId: string }
+  | { type: 'contact'; fromId: string; shared: boolean } // they started or stopped sharing contact info with me
   | { type: 'like'; fromId: string; vip: boolean }
   | { type: 'match'; otherId: string }
   | { type: 'access'; otherId: string; status: 'requested' | 'granted' }
@@ -1149,6 +1150,7 @@ export function wantsPush(prefs: Partial<NotifyPrefs> | undefined, ev: MemberEve
   const p = { ...DEFAULT_NOTIFY, ...prefs };
   switch (ev.type) {
     case 'message': return p.messages;
+    case 'contact': return false; // only refreshes an open conversation
     case 'match': return p.matches;
     case 'like': return p.likes;
     case 'photo': return p.photos;

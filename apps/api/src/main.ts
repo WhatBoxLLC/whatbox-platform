@@ -134,8 +134,10 @@ async function main() {
       ctx = await platform.memberCtx(site, auth?.startsWith('Bearer ') ? auth.slice(7) : undefined, 'web');
       await events.ensureListening(site);
     } catch (e) {
-      const status = (e as { status?: number }).status ?? 500;
-      res.status(status === 403 ? 403 : status === 404 ? 404 : 401).json({ code: 'signed_out', message: 'Please sign in.' });
+      const status = (e as { status?: number }).status;
+      if (status === 401 || status === 403 || status === 404) res.status(status).json({ code: 'signed_out', message: 'Please sign in.' });
+      // A brief server or database problem: the app retries. (It stops for good on a 401.)
+      else res.status(503).json({ code: 'unavailable', message: 'Please try again.' });
       return;
     }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });

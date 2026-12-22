@@ -1,9 +1,12 @@
 import type { MemberApi, MemberEvent, MyProfile, PublicSite } from '@whatbox/core';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { registerForPush } from './push';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { brandFileUrl, DEFAULT_SITE, IS_PREVIEW, memberApi, ON_ADMIN_HOST } from './backend';
 import { storage, tabStorage } from './storage';
+
+/** resync: the live stream just (re)connected or the app came back to the front, so anything missed needs loading. */
+export type LiveEvent = MemberEvent | { type: 'resync' };
 
 interface SessionState {
   api: MemberApi;
@@ -20,7 +23,7 @@ interface SessionState {
   switchSite(key: string): Promise<void>;
   unread: number;
   refreshUnread(): void;
-  onEvent(fn: (ev: MemberEvent) => void): () => void; // live updates for screens
+  onEvent(fn: (ev: LiveEvent) => void): () => void; // live updates for screens
 }
 
 const Ctx = createContext<SessionState | null>(null);
@@ -46,18 +49,31 @@ export function SessionProvider({ children, fallback }: { children: ReactNode; f
   const [signedIn, setSignedIn] = useState(false);
   const [unread, setUnread] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const listeners = useRef(new Set<(ev: MemberEvent) => void>());
+  const listeners = useRef(new Set<(ev: LiveEvent) => void>());
 
   // One live stream per signed-in session; screens listen through onEvent.
   const live = signedIn && !!me?.member.profileComplete;
   useEffect(() => {
     if (!api || !live) return;
-    const off = api.subscribe((ev) => {
-      if (ev.type === 'message') api.unreadCount().then(setUnread).catch(() => {});
+    const tell = (ev: LiveEvent) => {
+      if (ev.type === 'message' || ev.type === 'resync') api.unreadCount().then(setUnread).catch(() => {});
       for (const fn of listeners.current) fn(ev);
+    };
+    const connect = () => api.subscribe(tell, () => tell({ type: 'resync' }));
+    let off = connect();
+    // A phone (or a sleeping laptop) drops the stream in the background, sometimes without telling us. On return,
+    // start a new one; it resyncs when it opens.
+    let awaySince = 0;
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'background') awaySince = Date.now();
+      else if (s === 'active' && awaySince) {
+        const away = Date.now() - awaySince;
+        awaySince = 0;
+        if (Platform.OS !== 'web' || away > 10_000) { off(); off = connect(); }
+      }
     });
     registerForPush(api).catch(() => {});
-    return off;
+    return () => { sub.remove(); off(); };
   }, [api, live]);
 
   const load = useCallback(async (key: string) => {

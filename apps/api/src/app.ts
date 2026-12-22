@@ -305,6 +305,7 @@ export class SocialController extends SiteScoped {
   }
   @Delete('conversations/:id') async deleteConv(@Req() r: Request, @Param('id') id: string) { return this.p.deleteConversation(await this.ctx(r), id); }
   @Post('conversations/:id/share-contact') async share(@Req() r: Request, @Param('id') id: string) { return this.p.shareContact(await this.ctx(r), id); }
+  @Delete('conversations/:id/share-contact') async unshare(@Req() r: Request, @Param('id') id: string) { return this.p.stopSharingContact(await this.ctx(r), id); }
   // "See translation" on a profile or message: the server looks the text up itself.
   @Post('translate') async translate(@Req() r: Request, @Body() b: { memberId?: unknown; field?: unknown; messageId?: unknown }) {
     return this.p.translate(await this.ctx(r), translateRef(b));

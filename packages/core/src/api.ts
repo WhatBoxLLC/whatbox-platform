@@ -131,6 +131,8 @@ export interface MemberApi {
   conversations(): Promise<ConversationSummary[]>;
   conversation(otherId: string): Promise<ConversationView>;
   send(otherId: string, body: string): Promise<ConversationView>;
+  /** Removes the conversation from my inbox only. The other person keeps their copy; admins can still see it. */
+  deleteConversation(otherId: string): Promise<{ ok: boolean }>;
   shareContact(otherId: string): Promise<ConversationView>;
   unreadCount(): Promise<number>;
   /** My feedback to the site's team; opening it marks the team's replies read. */
@@ -368,6 +370,7 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     conversations: () => wrap(async () => platform.conversations(await ctx())),
     conversation: (id) => wrap(async () => platform.conversation(await ctx(), id)),
     send: (id, b) => wrap(async () => platform.send(await ctx(), id, b)),
+    deleteConversation: (id) => wrap(async () => platform.deleteConversation(await ctx(), id)),
     shareContact: (id) => wrap(async () => platform.shareContact(await ctx(), id)),
     unreadCount: () => wrap(async () => platform.unreadCount(await ctx())),
     feedback: () => wrap(async () => platform.myFeedback(await ctx())),

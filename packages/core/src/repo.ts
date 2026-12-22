@@ -159,7 +159,10 @@ export interface SiteRepo {
   listMessagesInvolving(memberId: string): Promise<Message[]>;
   listMessagesBetween(a: string, b: string): Promise<Message[]>;
   listMessagesFromSince(fromId: string, sinceIso: string): Promise<Message[]>;
-  markRead(toId: string, fromId: string, at: string): Promise<void>;
+  markRead(toId: string, fromId: string, at: string): Promise<void>; // skips messages toId deleted unread
+  /** Marks every message between them that memberId can see as deleted by memberId. Nothing is erased. A held message
+   *  still waiting to reach memberId is left alone, so it arrives normally if it's released. */
+  markDeleted(memberId: string, otherId: string, at: string): Promise<void>;
   addOptIn(o: ContactOptIn): Promise<void>;
   listOptIns(a: string, b: string): Promise<ContactOptIn[]>;
 

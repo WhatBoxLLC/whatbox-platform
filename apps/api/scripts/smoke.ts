@@ -147,6 +147,16 @@ const base = process.env.API_URL ?? 'http://localhost:4000';
   assert.equal(adm.sites.length, 5);
   const queue = await admin.moderation('site_afterh', 'pending');
   assert.ok(queue.some((q) => q.kind === 'message' && q.messageBody?.includes('gift card')));
+  // Deleting a conversation clears the member's own inbox; admins keep the messages, marked
+  const before = (await admin.memberConversation('site_afterh', me.member.id, rosa.id)).length;
+  assert.ok(before >= 2);
+  await api.deleteConversation(rosa.id);
+  assert.ok(!(await api.conversations()).some((c) => c.other.id === rosa.id));
+  assert.equal((await api.conversation(rosa.id)).messages.length, 0);
+  const kept = await admin.memberConversation('site_afterh', me.member.id, rosa.id);
+  assert.equal(kept.length, before);
+  assert.ok(kept.every((m) => m.deletedBy?.includes(me.member.id)));
+  assert.equal((await api.send(rosa.id, 'Hope your week is going well.')).messages.length, 1);
   const site2 = await admin.updateSite('site_afterh', { settings: { membership: { paywallEnabled: true } } });
   assert.equal(site2.settings.membership.paywallEnabled, true);
   const locked = await api.activity('likes');

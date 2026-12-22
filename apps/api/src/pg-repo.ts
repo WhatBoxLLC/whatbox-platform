@@ -439,7 +439,13 @@ export class PgSiteRepo implements SiteRepo {
   async markRead(toId: string, fromId: string, at: string) {
     await this.db.query(
       `UPDATE messages SET read_at=$3, doc = jsonb_set(doc, '{readAt}', to_jsonb($4::text))
-       WHERE to_id=$1 AND from_id=$2 AND read_at IS NULL AND NOT held`, [toId, fromId, at, at]);
+       WHERE to_id=$1 AND from_id=$2 AND read_at IS NULL AND NOT held AND NOT COALESCE(doc->'deletedBy' ? $1::text, false)`, [toId, fromId, at, at]);
+  }
+  async markDeleted(memberId: string, otherId: string, at: string) {
+    await this.db.query(
+      `UPDATE messages SET doc = jsonb_set(doc, '{deletedBy}', COALESCE(doc->'deletedBy', '{}'::jsonb) || jsonb_build_object($1::text, $3::text))
+       WHERE ((from_id=$1 AND to_id=$2) OR (from_id=$2 AND to_id=$1 AND NOT held))
+         AND NOT COALESCE(doc->'deletedBy' ? $1::text, false)`, [memberId, otherId, at]);
   }
   async addOptIn(o: ContactOptIn) { await this.db.query('INSERT INTO contact_optins VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [o.memberId, o.otherId, o.at]); }
   async listOptIns(a: string, b: string) {

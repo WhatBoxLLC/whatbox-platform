@@ -5,6 +5,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSession } from '../../../lib/session';
 import { Avatar, Btn, clockTime, ErrorText, fonts, Icon, Loading, Notice, Txt, useTheme } from '../../../ui/kit';
+import { DeleteConversation } from '../../../ui/DeleteConversation';
 import { EmojiPanel, EmojiToggle, insertEmoji } from '../../../ui/EmojiPicker';
 import { Translatable } from '../../../ui/Translatable';
 
@@ -21,6 +22,7 @@ export default function Conversation() {
   const pick = (e: string) => { const r = insertEmoji(body, sel.current, e); setBody(r.text); sel.current = { start: r.cursor, end: r.cursor }; };
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [reporting, setReporting] = useState<string | null>(null);
   const [reportReason, setReportReason] = useState('');
   const [reported, setReported] = useState<Set<string>>(new Set());
@@ -59,7 +61,7 @@ export default function Conversation() {
               <Txt size={13} color={other.online ? '#2F7A52' : t.sub}>{other.online ? 'Online now' : other.city}</Txt>
             </View>
           </Pressable>
-          <Pressable accessibilityLabel="Safety options" onPress={() => setMenu(!menu)} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <Pressable accessibilityLabel="Conversation options" onPress={() => { setMenu(!menu); setDeleting(false); }} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="dots" color={t.sub} />
           </Pressable>
         </View>
@@ -67,9 +69,11 @@ export default function Conversation() {
           <View style={{ backgroundColor: t.surface, borderBottomWidth: 1, borderColor: t.line, padding: 12, gap: 8, flexDirection: 'row', flexWrap: 'wrap' }}>
             <Btn size="sm" kind="secondary" label="View profile" onPress={() => router.push(`/member/${other.id}`)} />
             {!c.contactShared.me ? <Btn size="sm" kind="secondary" label="Share my contact info" onPress={async () => setC(await api.shareContact(other.id))} /> : null}
+            {c.messages.length ? <Btn size="sm" kind="secondary" label="Delete conversation" onPress={() => { setMenu(false); setDeleting(true); }} /> : null}
             <Btn size="sm" kind="danger" label="Block" onPress={async () => { await api.block(other.id, true); router.replace('/messages'); }} />
           </View>
         ) : null}
+        {deleting ? <DeleteConversation otherId={other.id} name={other.displayName} onCancel={() => setDeleting(false)} onDeleted={() => router.replace('/messages')} /> : null}
 
         <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 10 }}>
           {c.messages.map((m) => (

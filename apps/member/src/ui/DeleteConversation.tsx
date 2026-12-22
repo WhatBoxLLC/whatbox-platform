@@ -19,7 +19,7 @@ export function DeleteConversation({ otherId, name, onDeleted, onCancel }: { oth
     <View accessibilityLiveRegion="polite" style={{ backgroundColor: t.surface, borderTopWidth: 1, borderBottomWidth: 1, borderColor: t.line, padding: 16, gap: 8 }}>
       <Txt bold>Delete your conversation with {name}?</Txt>
       <Txt size={14}>It will be gone from your messages for good. {name} keeps their copy and won't be told, and can still write to you unless you block them.</Txt>
-      <Txt sub size={13}>We keep a private copy for safety and legal reasons. Other members can't see that it exists.</Txt>
+      <Txt sub size={13}>We keep a private copy for safety and legal reasons.</Txt>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         <Btn size="sm" kind="danger" label="Delete conversation" busy={busy} onPress={remove} />
         <Btn size="sm" kind="secondary" label="Cancel" disabled={busy} onPress={onCancel} />

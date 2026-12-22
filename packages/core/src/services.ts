@@ -3225,7 +3225,7 @@ export class Platform {
           const fromVip = !mine && m.senderTier === 'vip';
           let notice: string | undefined;
           if (m.held) notice = 'Delivery is paused while our safety team takes a look.';
-          else if (mine && !both && m.flags.includes('contact_info')) notice = `Contact details are hidden from ${other.displayName} until you both choose to share.`;
+          else if (mine && !both && m.flags.includes('contact_info')) notice = `Contact details are hidden from ${other.displayName} until you both tap Share contact info.`;
           else if (fromVip && !this.perms(ctx).startConversations) notice = `${other.displayName} is a VIP member, so you can read and reply free.`;
           const body = mine ? m.body : sealed ? this.sealedText(ctx) : this.renderBody(m.body, both);
           return {
@@ -3326,8 +3326,22 @@ export class Platform {
 
   async shareContact(ctx: MemberCtx, otherId: string) {
     await this.other(ctx, otherId);
-    await ctx.repo.addOptIn({ memberId: ctx.me.id, otherId, at: this.iso() });
-    this.changed();
+    if (!(await this.contactShared(ctx, otherId)).me) {
+      await ctx.repo.addOptIn({ memberId: ctx.me.id, otherId, at: this.iso() });
+      this.emit(ctx, otherId, { type: 'contact', fromId: ctx.me.id, shared: true });
+      this.changed();
+    }
+    return this.conversation(ctx, otherId);
+  }
+
+  /** Takes back shareContact: contact details in this conversation are hidden again for both of us. */
+  async stopSharingContact(ctx: MemberCtx, otherId: string) {
+    await this.other(ctx, otherId);
+    if ((await this.contactShared(ctx, otherId)).me) {
+      await ctx.repo.removeOptIn(ctx.me.id, otherId);
+      this.emit(ctx, otherId, { type: 'contact', fromId: ctx.me.id, shared: false });
+      this.changed();
+    }
     return this.conversation(ctx, otherId);
   }
 

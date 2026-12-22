@@ -64,6 +64,8 @@ const base = process.env.API_URL ?? 'http://localhost:4000';
   await pump;
   assert.deepEqual(got[0], { type: 'match', otherId: liker.id }, JSON.stringify(got));
   await api.like(liker.id, false);
+  assert.equal((await api.shareContact(liker.id)).contactShared.me, true);
+  assert.equal((await api.stopSharingContact(liker.id)).contactShared.me, false);
   assert.equal((await fetch(base + '/v1/live', { headers: { 'X-Site': 'afterh', Authorization: 'Bearer afterh.nope' } })).status, 401);
 
   const likes = await api.activity('likes');

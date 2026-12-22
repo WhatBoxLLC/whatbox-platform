@@ -121,8 +121,9 @@ export interface MemberApi {
   /** "See translation": a profile's About me / answer, or a message, in my main language. Changes nothing stored. */
   translate(ref: TranslateRef): Promise<Translation>;
   activity(kind: ActivityKind): Promise<ActivityList>;
-  // Live updates while the app is open. Returns an unsubscribe function.
-  subscribe(onEvent: (ev: MemberEvent) => void): () => void;
+  // Live updates while the app is open. onOpen runs each time the stream connects: anything sent while it was
+  // down is not replayed, so that is when to load again. Returns an unsubscribe function.
+  subscribe(onEvent: (ev: MemberEvent) => void, onOpen?: () => void): () => void;
   registerPush(token: string, platform: 'ios' | 'android' | 'web'): Promise<{ ok: boolean }>;
   favorite(id: string, on: boolean): Promise<{ favorite: boolean }>;
   deleteAccount(confirm: string): Promise<{ deleted: boolean; purgeAt?: string }>;
@@ -134,6 +135,7 @@ export interface MemberApi {
   /** Removes the conversation from my inbox only. The other person keeps their copy; admins can still see it. */
   deleteConversation(otherId: string): Promise<{ ok: boolean }>;
   shareContact(otherId: string): Promise<ConversationView>;
+  stopSharingContact(otherId: string): Promise<ConversationView>;
   unreadCount(): Promise<number>;
   /** My feedback to the site's team; opening it marks the team's replies read. */
   feedback(): Promise<FeedbackView[]>;
@@ -353,12 +355,12 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     translate: (ref) => wrap(async () => platform.translate(await ctx(), ref)),
     activity: (k) => wrap(async () => platform.activity(await ctx(), k)),
     favorite: (id, on) => wrap(async () => platform.favorite(await ctx(), id, on)),
-    subscribe: (onEvent) => {
+    subscribe: (onEvent, onOpen) => {
       let off: (() => void) | null = null;
       let closed = false;
       ctx().then((c) => {
         const hub = platform.localEvents();
-        if (!closed && hub) off = hub.subscribe(c.site.id, c.me.id, onEvent);
+        if (!closed && hub) { off = hub.subscribe(c.site.id, c.me.id, onEvent); onOpen?.(); }
       }).catch(() => {});
       return () => { closed = true; off?.(); };
     },
@@ -372,6 +374,7 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     send: (id, b) => wrap(async () => platform.send(await ctx(), id, b)),
     deleteConversation: (id) => wrap(async () => platform.deleteConversation(await ctx(), id)),
     shareContact: (id) => wrap(async () => platform.shareContact(await ctx(), id)),
+    stopSharingContact: (id) => wrap(async () => platform.stopSharingContact(await ctx(), id)),
     unreadCount: () => wrap(async () => platform.unreadCount(await ctx())),
     feedback: () => wrap(async () => platform.myFeedback(await ctx())),
     sendFeedback: (i) => wrap(async () => platform.sendFeedback(await ctx(), i)),

@@ -12,7 +12,7 @@ export default function Messages() {
   const [list, setList] = useState<ConversationSummary[] | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   useEffect(() => { api.conversations().then(setList); }, [api]);
-  useEffect(() => onEvent((ev) => { if (ev.type === 'message') api.conversations().then(setList); }), [api, onEvent]);
+  useEffect(() => onEvent((ev) => { if (ev.type === 'message' || ev.type === 'contact' || ev.type === 'resync') api.conversations().then(setList).catch(() => {}); }), [api, onEvent]);
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
       <View style={{ maxWidth: 760, width: '100%', alignSelf: 'center', paddingHorizontal: 20, paddingTop: 24, gap: 16 }}>

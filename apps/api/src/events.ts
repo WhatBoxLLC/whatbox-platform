@@ -34,6 +34,7 @@ export function pushText(site: Site, ev: MemberEvent): { title: string; body: st
   const title = site.settings.mode === 'sensitive' ? 'New activity' : site.name;
   switch (ev.type) {
     case 'message': return { title, body: 'You have a new message.', url: '/messages' };
+    case 'contact': return { title, body: 'You have new activity.', url: '/messages' }; // never pushed (wantsPush)
     case 'match': return { title, body: "It's mutual. Say hello!", url: '/activity' };
     case 'like': return { title, body: 'Someone liked you.', url: '/activity' };
     case 'access': return ev.status === 'granted' ? { title, body: 'Someone shared private photos with you.', url: '/me?tab=access' } : { title, body: 'You have a new photo request.', url: '/me?tab=access' };

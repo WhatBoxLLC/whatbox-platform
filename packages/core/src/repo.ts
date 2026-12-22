@@ -164,6 +164,7 @@ export interface SiteRepo {
    *  still waiting to reach memberId is left alone, so it arrives normally if it's released. */
   markDeleted(memberId: string, otherId: string, at: string): Promise<void>;
   addOptIn(o: ContactOptIn): Promise<void>;
+  removeOptIn(memberId: string, otherId: string): Promise<void>;
   listOptIns(a: string, b: string): Promise<ContactOptIn[]>;
 
   // safety

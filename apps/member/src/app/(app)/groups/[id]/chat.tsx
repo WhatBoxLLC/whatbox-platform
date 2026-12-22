@@ -6,6 +6,7 @@ import { ApiError, type GroupChat, type GroupView } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSession } from '../../../../lib/session';
 import { usDate } from '../../../../lib/dates';
 import { EmojiPanel, EmojiToggle, insertEmoji } from '../../../../ui/EmojiPicker';
@@ -15,6 +16,7 @@ export default function GroupChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { api } = useSession();
   const t = useTheme();
+  const insets = useSafeAreaInsets();
   const [g, setG] = useState<GroupView | null>(null);
   const [chat, setChat] = useState<GroupChat | null>(null);
   const [body, setBody] = useState('');
@@ -52,7 +54,7 @@ export default function GroupChatScreen() {
   const blocked = error && (error.code === 'contact_blocked' || error.code === 'chat_paused');
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={insets.top}>
       <View style={{ backgroundColor: t.surface, borderBottomWidth: 1, borderColor: t.line }}>
         <View style={{ maxWidth: 900, width: '100%', alignSelf: 'center', paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <Pressable accessibilityLabel="Back to the group" onPress={() => (router.canGoBack() ? router.back() : router.replace(`/groups/${id}`))} style={{ minHeight: 44, minWidth: 44, justifyContent: 'center' }}>

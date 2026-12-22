@@ -1,7 +1,7 @@
 import { router, Stack, usePathname } from 'expo-router';
 import { useEffect } from 'react';
 import { ActivityIndicator, Platform, View } from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ON_ADMIN_HOST } from '../lib/backend';
 import { SessionProvider, useSession } from '../lib/session';
 import { PrototypeBar } from '../ui/PrototypeBar';
@@ -34,9 +34,11 @@ function Shell() {
   const { site } = useSession();
   // The WhatBox admin address only shows the admin, never member pages.
   const path = usePathname();
+  // The apps draw behind the clock and camera cutout, so every screen starts below them. On the web this is 0.
+  const top = useSafeAreaInsets().top;
   useEffect(() => { if (ON_ADMIN_HOST && !path.startsWith('/admin')) router.replace('/admin'); }, [path]);
   return (
-    <View style={{ flex: 1, backgroundColor: site.theme.ground }}>
+    <View style={{ flex: 1, backgroundColor: site.theme.ground, paddingTop: Platform.OS === 'web' ? 0 : top }}>
       <WebHead />
       <PrototypeBar />
       <UpdateBanner />

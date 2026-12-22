@@ -36,7 +36,7 @@ export function JoinForm({ title = 'Join free', signIn = false }: { title?: stri
     if (!agree) { setError('Please confirm you are 18 or older and agree to the terms.'); return; }
     return run('code', async () => {
       const r = await api.startVerification(channel, target);
-      router.push({ pathname: '/verify', params: { challengeId: r.challengeId, sentTo: r.sentTo, channel, devCode: r.devCode ?? '', remember: remember ? '1' : '0' } });
+      router.push({ pathname: '/verify', params: { challengeId: r.challengeId, sentTo: r.sentTo, channel, devCode: r.devCode ?? '', remember: remember ? '1' : '0', signIn: signIn ? '1' : '0' } });
     });
   };
 
@@ -104,6 +104,10 @@ export function JoinForm({ title = 'Join free', signIn = false }: { title?: stri
         </View>
       ) : null}
       <SocialSignIn />
+      {!web ? (
+        <Btn kind="ghost" size="sm" label={signIn ? 'New here? Create an account' : 'Already have an account? Sign in'}
+          onPress={() => router.replace(signIn ? '/join' : '/join?mode=signin')} />
+      ) : null}
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
         <Icon name="lock" size={16} color={t.sub} />
         <Txt sub size={13}>{phoneOk ? 'Your email or number is never shown to other members.' : 'Your email is never shown to other members.'}</Txt>

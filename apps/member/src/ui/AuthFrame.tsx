@@ -6,7 +6,7 @@ import { Icon, Logo, useTheme } from './kit';
 export function AuthFrame({ children, step, back = true }: { children: ReactNode; step?: number; back?: boolean }) {
   const t = useTheme();
   return (
-    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, alignItems: 'center' }} keyboardShouldPersistTaps="handled">
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, alignItems: 'center' }} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
       <View style={{ width: '100%', maxWidth: 460, paddingHorizontal: 24, paddingTop: 16, paddingBottom: 40, flexGrow: 1 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 48 }}>
           {back ? (

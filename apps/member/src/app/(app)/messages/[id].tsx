@@ -2,6 +2,7 @@ import { agesLabel, ApiError, type ConversationView } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSession } from '../../../lib/session';
 import { Avatar, Btn, clockTime, ErrorText, fonts, Icon, Loading, Notice, Txt, useTheme } from '../../../ui/kit';
 import { EmojiPanel, EmojiToggle, insertEmoji } from '../../../ui/EmojiPicker';
@@ -11,6 +12,7 @@ export default function Conversation() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { api, refreshUnread, onEvent } = useSession();
   const t = useTheme();
+  const insets = useSafeAreaInsets();
   const [c, setC] = useState<ConversationView | null>(null);
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
@@ -44,7 +46,7 @@ export default function Conversation() {
   const meetingTalk = c.messages.some((m) => /coffee|meet|dinner|drink|weekend/i.test(m.body));
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={insets.top}>
       <View style={{ flex: 1, maxWidth: 760, width: '100%', alignSelf: 'center', backgroundColor: t.ground }}>
         <View style={{ backgroundColor: t.surface, borderBottomWidth: 1, borderColor: t.line, paddingVertical: 10, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Pressable accessibilityLabel="Back to messages" onPress={() => router.replace('/messages')} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>

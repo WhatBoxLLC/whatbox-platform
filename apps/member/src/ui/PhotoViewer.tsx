@@ -1,6 +1,7 @@
 import type { PhotoView } from '@whatbox/core';
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Dimensions, Image, Modal, PanResponder, Platform, Pressable, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon, PhotoTile } from './kit';
 
 /** Only photos the viewer can actually see: locked, filtered (explicit) and "view on the website" stand-ins are skipped. */
@@ -161,6 +162,7 @@ export function PhotoViewer({ photo, photos, onClose, onChange, caption, actions
   const prev = () => go(-1);
   const next = () => go(1);
   const open = !!photo;
+  const top = 18 + useSafeAreaInsets().top; // clear of the phone's clock and camera cutout
   useArrowKeys(open, prev, next, onClose);
   const gestures = usePhotoGestures({ count, onPrev: prev, onNext: next, onTap: onClose });
   const { style: gestureStyle, ...gestureHandlers } = gestures;
@@ -184,8 +186,8 @@ export function PhotoViewer({ photo, photos, onClose, onChange, caption, actions
             </View>
           </View>
         ) : null}
-        {act ? <View style={{ position: 'absolute', top: 18, left: 18, right: 80, flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>{act}</View> : null}
-        <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close photo" style={{ position: 'absolute', top: 18, right: 18, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center' }}>
+        {act ? <View style={{ position: 'absolute', top, left: 18, right: 80, flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>{act}</View> : null}
+        <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close photo" style={{ position: 'absolute', top, right: 18, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="x" color="#1C2321" />
         </Pressable>
       </View>

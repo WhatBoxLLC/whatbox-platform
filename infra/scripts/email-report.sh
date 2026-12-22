@@ -21,9 +21,10 @@ echo "Linked senders:"; az communication show -n "$ACS" -g "$RG" --query "linked
 
 echo; echo "## Delivery results by sending domain, last $DAYS days"
 start=$(date -u -d "$DAYS days ago" +%Y-%m-%dT%H:%M:%SZ)
+end=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 metric() { # dimensions...
   local f="" d; for d in "$@"; do f+="${f:+ and }$d eq '*'"; done
-  az monitor metrics list --resource "$acsid" --metric DeliveryStatusUpdate --start-time "$start" --interval P1D \
+  az monitor metrics list --resource "$acsid" --metric DeliveryStatusUpdate --start-time "$start" --end-time "$end" --interval P1D \
     --aggregation Count --filter "$f" --top 500 -o json 2>&1 || true
 }
 show() { jq -r '.value[]?.timeseries[]? | [([.data[].count // 0] | add), (.metadatavalues | sort_by(.name.value) | map("\(.name.value)=\(.value)") | join("  "))] | select(.[0] > 0) | @tsv' 2>/dev/null | sort -rn; }
@@ -43,11 +44,11 @@ base="ContainerAppConsoleLogs_CL
   | extend app=ContainerAppName_s, site=tostring(p[0]), who=strcat(p[1],'@',p[2]), host=tolower(tostring(p[2])), sender=tostring(p[3]), result=tostring(p[4])
   | extend provider=case(host in ('gmail.com','googlemail.com'),'gmail', host in ('yahoo.com','ymail.com','rocketmail.com','aol.com'),'yahoo/aol', host in ('outlook.com','hotmail.com','live.com','msn.com'),'microsoft', host in ('icloud.com','me.com','mac.com'),'icloud','other')"
 echo "### By site, sender and result"
-q "$base | summarize codes=count(), first=min(TimeGenerated), last=max(TimeGenerated) by app, site, sender, result | order by app, codes desc"
-echo "### By site and mail provider; again = codes asked for within an hour of an earlier one to the same address"
-q "$base | where app has 'prod' | sort by site asc, who asc, TimeGenerated asc
-  | extend again = who == prev(who) and site == prev(site) and TimeGenerated - prev(TimeGenerated) < 1h
-  | summarize codes=count(), again=countif(again) by site, provider | order by site asc, codes desc"
+q "$base | summarize codes=count(), from_=min(TimeGenerated), to_=max(TimeGenerated) by app, site, sender, result | order by app, codes desc"
+echo "### By site and mail provider"
+q "$base | where app has 'prod' | summarize codes=count() by site, provider | order by site asc, codes desc"
+echo "### Busiest hours (each sender may send about 100 an hour until Azure raises it)"
+q "$base | where app has 'prod' | summarize codes=count() by sender, hour=bin(TimeGenerated, 1h) | order by codes desc | take 5"
 echo "### Failed sends, by reason (addresses removed)"
 q "$base | where result == 'FAILED' | extend why=substring(replace_regex(extract('FAILED (.*)', 1, Log_s), @'\S+@\S+', '(address)'), 0, 200)
-  | summarize n=count(), last=max(TimeGenerated) by app, site, why | order by n desc | take 30"
+  | summarize n=count(), latest=max(TimeGenerated) by app, site, why | order by n desc | take 30"

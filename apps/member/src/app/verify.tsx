@@ -9,8 +9,9 @@ import { AuthFrame } from '../ui/AuthFrame';
 import { Btn, ErrorText, Eyebrow, fonts, H, Notice, Txt, useTheme } from '../ui/kit';
 
 export default function Verify() {
-  const params = useLocalSearchParams<{ challengeId: string; sentTo: string; channel: string; devCode?: string; remember?: string }>();
+  const params = useLocalSearchParams<{ challengeId: string; sentTo: string; channel: string; devCode?: string; remember?: string; signIn?: string }>();
   const remember = params.remember !== '0';
+  const signingIn = params.signIn === '1'; // came from Sign in: no "Step 1 of 4" or display-name note
   const { api, signIn } = useSession();
   const t = useTheme();
   const [code, setCode] = useState('');
@@ -45,9 +46,9 @@ export default function Verify() {
   }
 
   return (
-    <AuthFrame step={1}>
+    <AuthFrame step={signingIn ? undefined : 1}>
       <View style={{ gap: 10 }}>
-        <Eyebrow>Step 1 of 4</Eyebrow>
+        {signingIn ? null : <Eyebrow>Step 1 of 4</Eyebrow>}
         <H size={32}>Enter your code</H>
         <Txt sub>We sent a 6-digit code to <Txt bold>{params.sentTo}</Txt>. It expires in 10 minutes.</Txt>
       </View>
@@ -93,8 +94,8 @@ export default function Verify() {
       </View>
       <View style={{ flexGrow: 1, minHeight: 32 }} />
       <View style={{ gap: 18 }}>
-        <Notice>Next you'll pick a display name. Use a nickname, not your full name. You can't browse until you're verified.</Notice>
-        <Btn label="Verify and continue" size="lg" onPress={() => submit()} busy={busy} />
+        {signingIn ? null : <Notice>Next you'll pick a display name. Use a nickname, not your full name. You can't browse until you're verified.</Notice>}
+        <Btn label={signingIn ? 'Sign in' : 'Verify and continue'} size="lg" onPress={() => submit()} busy={busy} />
       </View>
     </AuthFrame>
   );

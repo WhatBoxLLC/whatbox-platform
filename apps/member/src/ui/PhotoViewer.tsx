@@ -1,7 +1,7 @@
 import type { PhotoView } from '@whatbox/core';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Image, Modal, PanResponder, Platform, Pressable, Text, View } from 'react-native';
-import { Icon, PhotoTile } from './kit';
+import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { Dimensions, Image, Modal, PanResponder, Platform, Pressable, Text, View } from 'react-native';
+import { Icon, PhotoTile, useAppInsets } from './kit';
 
 /** Only photos the viewer can actually see: locked, filtered (explicit) and "view on the website" stand-ins are skipped. */
 export function viewablePhotos(photos: (PhotoView | undefined | null)[]): PhotoView[] {
@@ -31,21 +31,68 @@ export function useArrowKeys(enabled: boolean, onPrev: () => void, onNext: () =>
   }, [enabled]);
 }
 
-/** Horizontal swipe handlers: swipe left for the next photo, right for the previous. Taps still reach children. */
-export function useSwipe(onPrev: () => void, onNext: () => void) {
-  const ref = useRef({ onPrev, onNext });
-  ref.current = { onPrev, onNext };
-  return useMemo(() => PanResponder.create({
-    onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
-    onPanResponderTerminationRequest: () => false,
+/** Most a finger may drift and still count as a tap. Real taps on a phone roll a little. */
+const TAP_SLOP = 24;
+/** Least sideways travel that counts as a swipe. */
+const SWIPE_MIN = 30;
+
+/**
+ * One touch handler for a photo with < >, so taps and swipes never fight each other (PR 84 had a
+ * swipe handler and separate small arrow buttons; a tap that rolled a few pixels was dropped).
+ * - Swipe left: next photo. Swipe right: previous photo.
+ * - Tap near the left or right edge: previous / next. On phones the edge zones are about a third
+ *   of the photo each, so a thumb can't miss the arrow; on bigger screens they hug the arrows, so a
+ *   click on the photo still opens it.
+ * - Tap anywhere else: `onTap` (open full size, or close the viewer).
+ * The handler claims every touch and click on the photo. Buttons inside it (the arrows, the photo's
+ * own "open" button) must not react to the pointer too, or one tap would count twice: give them
+ * `pointerEvents: 'none'` (PhotoArrows does); they still work from the keyboard and screen readers.
+ * Vertical drags are left to the page so it still scrolls.
+ */
+export function usePhotoGestures({ count, onPrev, onNext, onTap }: {
+  count: number; onPrev: () => void; onNext: () => void; onTap?: () => void;
+}) {
+  const ref = useRef({ count, onPrev, onNext, onTap });
+  ref.current = { count, onPrev, onNext, onTap };
+  const view = useRef<ComponentRef<typeof View>>(null);
+  // Where the photo sits across the screen, measured when a touch starts: the tap's position is
+  // taken from the screen, since on the web the touch's own offsets are relative to whatever
+  // element the finger landed on (the arrow, the badge, the image).
+  const box = useRef({ x: 0, w: 0 });
+  const measure = () => view.current?.measureInWindow((x, _y, w) => { if (w > 0) box.current = { x, w }; });
+  const handlers = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponderCapture: () => true,
+    onMoveShouldSetPanResponderCapture: () => true,
+    onPanResponderGrant: () => { measure(); },
+    onPanResponderTerminationRequest: (_, g) => Math.abs(g.dy) > Math.abs(g.dx),
     onPanResponderRelease: (_, g) => {
-      if (g.dx <= -40) ref.current.onNext();
-      else if (g.dx >= 40) ref.current.onPrev();
+      const { count: n, onPrev: prev, onNext: nxt, onTap: tap } = ref.current;
+      const ax = Math.abs(g.dx), ay = Math.abs(g.dy);
+      if (n > 1 && ax >= SWIPE_MIN && ax > ay) { if (g.dx < 0) nxt(); else prev(); return; }
+      if (ax > TAP_SLOP || ay > TAP_SLOP) return;
+      const { x, w } = box.current;
+      const at = g.x0 - x;
+      const phone = Dimensions.get('window').width < 700;
+      const zone = n > 1 && w > 0 ? (phone ? w * 0.34 : 84) : 0;
+      if (zone && at <= zone) prev();
+      else if (zone && at >= w - zone) nxt();
+      else tap?.();
     },
   }).panHandlers, []);
+  return {
+    ...handlers,
+    ref: view,
+    onLayout: () => measure(),
+    // Web: the page still scrolls up and down, but the browser leaves sideways drags and double-tap zoom to us.
+    style: Platform.OS === 'web' ? ({ touchAction: 'pan-y', userSelect: 'none', WebkitTapHighlightColor: 'transparent' } as object) : undefined,
+  };
 }
 
-/** Round < and > buttons plus a "2 / 5" counter, laid over a photo. Nothing shows for a single photo. */
+/**
+ * Round < and > buttons plus a "2 / 5" counter, laid over a photo. Nothing shows for a single photo.
+ * Put them inside a usePhotoGestures view: on touch and mouse that view handles the taps;
+ * the buttons stay for the keyboard and screen readers.
+ */
 export function PhotoArrows({ index, count, onPrev, onNext, size = 44 }: {
   index: number; count: number; onPrev: () => void; onNext: () => void; size?: number;
 }) {
@@ -56,11 +103,12 @@ export function PhotoArrows({ index, count, onPrev, onNext, size = 44 }: {
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={10}
-      style={({ pressed }) => ({
-        position: 'absolute', [side]: 10, top: '50%', marginTop: -size / 2,
+      focusable
+      style={({ pressed, focused }: { pressed: boolean; focused?: boolean }) => ({
+        position: 'absolute', [side]: 10, pointerEvents: 'none', top: '50%', marginTop: -size / 2,
         width: size, height: size, borderRadius: size / 2,
         backgroundColor: 'rgba(255,255,255,0.9)',
-        alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1,
+        alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1, borderWidth: focused ? 2 : 0, borderColor: '#1C2321',
         shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 3,
       })}
     >
@@ -113,21 +161,26 @@ export function PhotoViewer({ photo, photos, onClose, onChange, caption, actions
   const prev = () => go(-1);
   const next = () => go(1);
   const open = !!photo;
+  // Clear of the phone's clock and camera cutout: at the top on most phones, down one side on iPhone Duo.
+  const insets = useAppInsets();
+  const top = 18 + insets.top;
   useArrowKeys(open, prev, next, onClose);
-  const swipe = useSwipe(prev, next);
+  const gestures = usePhotoGestures({ count, onPrev: prev, onNext: next, onTap: onClose });
+  const { style: gestureStyle, ...gestureHandlers } = gestures;
   const current = open ? list[index] ?? photo : null;
   const cap = current && caption ? caption(current) : null;
   const act = current && actions ? actions(current) : null;
 
   return (
     <Modal visible={open} transparent animationType="fade" onRequestClose={onClose}>
-      <View {...swipe} style={{ flex: 1, backgroundColor: 'rgba(10,14,13,0.92)' }}>
-        <Pressable onPress={onClose} accessibilityLabel="Close photo" style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 24, paddingHorizontal: count > 1 ? 64 : 24 }}>
+      <View style={{ flex: 1, backgroundColor: 'rgba(10,14,13,0.92)', paddingLeft: insets.left, paddingRight: insets.right }}>
+      <View style={{ flex: 1 }}>
+        <View {...gestureHandlers} accessibilityLabel="Close photo" style={[{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 24, paddingHorizontal: count > 1 ? 64 : 24 }, gestureStyle]}>
           {current?.url
             ? <Image source={{ uri: current.url }} resizeMode="contain" style={{ width: '100%', height: '100%', maxWidth: 1100 }} accessibilityIgnoresInvertColors />
             : current ? <PhotoTile photo={current} style={{ width: 320, height: 320 }} /> : null}
-        </Pressable>
-        <PhotoArrows index={index} count={count} onPrev={prev} onNext={next} size={48} />
+          <PhotoArrows index={index} count={count} onPrev={prev} onNext={next} size={48} />
+        </View>
         {cap ? (
           <View pointerEvents="none" style={{ position: 'absolute', bottom: count > 1 ? 44 : 14, left: 0, right: 0, alignItems: 'center' }}>
             <View style={{ backgroundColor: 'rgba(10,14,13,0.62)', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3 }}>
@@ -135,10 +188,11 @@ export function PhotoViewer({ photo, photos, onClose, onChange, caption, actions
             </View>
           </View>
         ) : null}
-        {act ? <View style={{ position: 'absolute', top: 18, left: 18, right: 80, flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>{act}</View> : null}
-        <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close photo" style={{ position: 'absolute', top: 18, right: 18, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center' }}>
+        {act ? <View style={{ position: 'absolute', top, left: 18, right: 80, flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>{act}</View> : null}
+        <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close photo" style={{ position: 'absolute', top, right: 18, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(255,255,255,0.92)', alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="x" color="#1C2321" />
         </Pressable>
+      </View>
       </View>
     </Modal>
   );

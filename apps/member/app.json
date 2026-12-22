@@ -57,6 +57,12 @@
     ],
     "experiments": {
       "typedRoutes": false
+    },
+    "owner": "whatbox-llc",
+    "extra": {
+      "eas": {
+        "projectId": "1eed69b1-ab79-4a7c-8b91-e23af1cf70ef"
+      }
     }
   }
 }

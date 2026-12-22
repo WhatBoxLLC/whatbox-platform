@@ -31,7 +31,7 @@ async function logoForm(uri: string, clean: boolean) {
 
 // Server-sent events over XMLHttpRequest: works in browsers and React Native alike, and unlike
 // EventSource it can send the Authorization header. Reconnects with backoff until unsubscribed.
-function streamEvents(url: string, headers: () => Record<string, string>, onEvent: (ev: MemberEvent) => void): () => void {
+function streamEvents(url: string, headers: () => Record<string, string>, onEvent: (ev: MemberEvent) => void, onOpen?: () => void): () => void {
   let xhr: XMLHttpRequest | null = null;
   let stopped = false;
   let retry = 1000;
@@ -39,6 +39,7 @@ function streamEvents(url: string, headers: () => Record<string, string>, onEven
   const connect = () => {
     if (stopped) return;
     let seen = 0;
+    let openedAt = 0;
     let buf = '';
     xhr = new XMLHttpRequest();
     xhr.open('GET', url);
@@ -46,6 +47,7 @@ function streamEvents(url: string, headers: () => Record<string, string>, onEven
     xhr.setRequestHeader('Accept', 'text/event-stream');
     xhr.onprogress = () => {
       const text = xhr!.responseText;
+      if (!openedAt && xhr!.status === 200) { openedAt = Date.now(); onOpen?.(); }
       buf += text.slice(seen);
       seen = text.length;
       let i: number;
@@ -61,6 +63,8 @@ function streamEvents(url: string, headers: () => Record<string, string>, onEven
     const again = () => {
       if (stopped) return;
       if (xhr && xhr.status === 401) { stopped = true; return; }
+      // It worked for a while, so this is a fresh drop: reconnect quickly.
+      if (openedAt && Date.now() - openedAt > 10_000) retry = 1000;
       timer = setTimeout(connect, retry);
       retry = Math.min(retry * 2, 30_000);
     };
@@ -167,11 +171,11 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     report: (id, reason, about) => req('POST', `/v1/members/${id}/report`, { reason, ...about }),
     translate: (ref) => req('POST', '/v1/translate', ref),
     activity: (kind) => req('GET', '/v1/activity/' + kind),
-    subscribe: (onEvent) => {
+    subscribe: (onEvent, onOpen) => {
       if (typeof XMLHttpRequest === 'undefined' || !token) return () => {};
       return streamEvents(baseUrl.replace(/\/$/, '') + '/v1/live', () => ({
         'X-Site': siteKey, 'X-Client-Platform': platform, ...(token ? { Authorization: 'Bearer ' + token } : {}),
-      }), onEvent);
+      }), onEvent, onOpen);
     },
     registerPush: (t, p) => req('POST', '/v1/me/push', { token: t, platform: p }),
     favorite: (id, on) => req(on ? 'POST' : 'DELETE', `/v1/members/${id}/favorite`),
@@ -180,7 +184,9 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     conversations: () => req('GET', '/v1/conversations'),
     conversation: (id) => req('GET', '/v1/conversations/' + id),
     send: (id, body) => req('POST', '/v1/conversations/' + id, { body }),
+    deleteConversation: (id) => req('DELETE', '/v1/conversations/' + id),
     shareContact: (id) => req('POST', `/v1/conversations/${id}/share-contact`),
+    stopSharingContact: (id) => req('DELETE', `/v1/conversations/${id}/share-contact`),
     unreadCount: () => req<{ count: number }>('GET', '/v1/conversations/unread').then((r) => r.count),
     feedback: () => req('GET', '/v1/feedback'),
     sendFeedback: (i) => req('POST', '/v1/feedback', i),
@@ -210,6 +216,9 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     dashboard: (id, days) => req('GET', s(id) + '/dashboard?days=' + days),
     dashboardAll: (days) => req('GET', '/v1/admin/dashboard?days=' + days),
     dashboardDetail: (id, metric, from, to) => req('GET', s(id) + '/dashboard/detail?metric=' + metric + '&from=' + from + (to ? '&to=' + to : '')),
+    memberPlaces: (id) => req('GET', s(id) + '/member-places'),
+    memberPlaceList: (id, country, region, page) => req('GET', s(id) + '/member-places/list?country=' + encodeURIComponent(country)
+      + (region !== undefined ? '&region=' + encodeURIComponent(region) : '') + (page ? '&page=' + page : '')),
     moderation: (id, status, o) => req('GET', s(id) + '/moderation?status=' + status + (o?.kind ? '&kind=' + encodeURIComponent(o.kind) : '') + (o?.confidence ? '&confidence=' + encodeURIComponent(o.confidence) : '') + (o?.level ? '&level=' + encodeURIComponent(o.level) : '') + (o?.type ? '&type=' + encodeURIComponent(o.type) : '')),
     moderationLevels: (id) => req('GET', s(id) + '/moderation-levels'),
     moderationCounts: (id) => req('GET', s(id) + '/moderation-counts'),

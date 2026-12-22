@@ -459,6 +459,9 @@ export interface Member {
   imported?: { sources: string[]; at: string };
   /** Where they came from when they signed up (first page, referring site, ad tags). Admin only, first-party; see signup-source.ts. */
   signupSource?: SignupSource;
+  /** Jeff, Dec 21 2026: network + device seen at sign-up and at sign-in attempts while suspended, so a troublemaker's
+   *  device can be spotted again. IP and browser are encrypted; newest first, at most DEVICE_LOG_MAX. Platform Admin only. */
+  deviceLog?: { at: string; event: 'signup' | 'suspended_signin'; ipEnc?: string; userAgentEnc?: string; country?: string }[];
   /** An admin restored this imported member after they were taken off for not coming back: never taken off again for that. */
   keepImported?: boolean;
   /** An admin restored this member after they were taken off for an empty About me: never taken off again for that. */
@@ -591,6 +594,9 @@ export interface Message {
   senderTier?: Tier; // the sender's tier when sent; decides who can read it
   at: string;
   readAt?: string;
+  /** Who deleted it from their own inbox (member id -> when). The message itself is kept for safety reviews and legal
+   *  requests, and the other person still sees it. */
+  deletedBy?: Record<string, string>;
 }
 
 export interface ContactOptIn { memberId: string; otherId: string; at: string }
@@ -705,8 +711,9 @@ export interface MyStats {
   views: number; // different people who looked at my profile in the window
   likes: number; // likes received in the window
   messages: number; // messages received in the window
-  viewsTotal: number;
-  likesTotal: number;
+  viewsTotal: number; // same as the Viewed tab count on Activity
+  likesTotal: number; // same as the Liked you tab count on Activity
+  messagesTotal: number; // messages received, all time (not the ones I deleted)
   matches: number; // mutual likes, all time
   /** Shown when the paywall is on and this member can't see who viewed or liked them: the level that can. */
   upgrade?: { tier: Tier; label: string; what: string };
@@ -1135,6 +1142,7 @@ export interface ActivityList {
 // Real-time events. Content-free on purpose: they say something happened, never what.
 export type MemberEvent =
   | { type: 'message'; fromId: string }
+  | { type: 'contact'; fromId: string; shared: boolean } // they started or stopped sharing contact info with me
   | { type: 'like'; fromId: string; vip: boolean }
   | { type: 'match'; otherId: string }
   | { type: 'access'; otherId: string; status: 'requested' | 'granted' }
@@ -1147,6 +1155,7 @@ export function wantsPush(prefs: Partial<NotifyPrefs> | undefined, ev: MemberEve
   const p = { ...DEFAULT_NOTIFY, ...prefs };
   switch (ev.type) {
     case 'message': return p.messages;
+    case 'contact': return false; // only refreshes an open conversation
     case 'match': return p.matches;
     case 'like': return p.likes;
     case 'photo': return p.photos;
@@ -1391,6 +1400,8 @@ export interface ImportedComeback {
 export interface AdminMemberProfile {
   /** Platform Admin only: the full sign-in email/phone can be shown on request (audited). */
   canShowContact?: boolean;
+  /** Platform Admin only: network and browser seen at sign-up and at sign-in attempts while suspended. */
+  deviceLog?: { at: string; event: 'signup' | 'suspended_signin'; ip?: string; userAgent?: string; country?: string }[];
   /** Where they came from when they signed up ("Unknown" for older accounts). */
   source?: SignupSourceView;
   /** The member's own switches (visibility.ts), shown only while the site offers them. */
@@ -1513,6 +1524,8 @@ export interface SuspendResult { ok: boolean; notified: number; noEmail: number 
 /** One conversation of a member, for the admin message review (read-only). */
 export interface AdminConversationRow {
   otherId: string; otherName: string; sent: number; received: number; held: number; flagged: number; lastAt: string;
+  /** This member deleted the whole conversation from their inbox. */
+  deleted?: boolean;
 }
 /** One like a member sent, for the admin. likedBack: the other person liked them first. */
 export interface AdminLikeRow {
@@ -1520,6 +1533,8 @@ export interface AdminLikeRow {
 }
 export interface AdminMessageRow {
   id: string; fromId: string; body: string; at: string; flags: MessageFlag[]; held: boolean; readAt?: string;
+  /** Ids of the members who deleted it from their own inbox. */
+  deletedBy?: string[];
   /** Not in English (this language): the admin is offered "See translation". */
   lang?: string;
 }

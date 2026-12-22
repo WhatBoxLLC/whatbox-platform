@@ -2,8 +2,11 @@ import { agesLabel, ApiError, type ConversationView } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSession } from '../../../lib/session';
 import { Avatar, Btn, clockTime, ErrorText, fonts, Icon, Loading, Notice, Txt, useTheme } from '../../../ui/kit';
+import { DeleteConversation } from '../../../ui/DeleteConversation';
+import { ShareContact } from '../../../ui/ShareContact';
 import { EmojiPanel, EmojiToggle, insertEmoji } from '../../../ui/EmojiPicker';
 import { Translatable } from '../../../ui/Translatable';
 
@@ -11,6 +14,7 @@ export default function Conversation() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { api, refreshUnread, onEvent } = useSession();
   const t = useTheme();
+  const insets = useSafeAreaInsets();
   const [c, setC] = useState<ConversationView | null>(null);
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
@@ -19,32 +23,47 @@ export default function Conversation() {
   const pick = (e: string) => { const r = insertEmoji(body, sel.current, e); setBody(r.text); sel.current = { start: r.cursor, end: r.cursor }; };
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [reporting, setReporting] = useState<string | null>(null);
   const [reportReason, setReportReason] = useState('');
   const [reported, setReported] = useState<Set<string>>(new Set());
   const scroll = useRef<any>(null);
 
+  const loads = useRef({ asked: 0, shown: 0, saves: 0 });
+  const [loadError, setLoadError] = useState<string | null>(null); // only shown while there is nothing to show yet
+
   const load = useCallback(async () => {
-    try { setC(await api.conversation(id)); refreshUnread(); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not load.'); }
+    const n = ++loads.current.asked;
+    const saves = loads.current.saves;
+    try {
+      const v = await api.conversation(id);
+      if (n < loads.current.shown) return; // a newer load already showed
+      if (saves !== loads.current.saves) { load(); return; } // I sent or shared meanwhile, so this copy may be older
+      loads.current.shown = n;
+      setC(v); refreshUnread();
+    } catch (e) { setLoadError(e instanceof ApiError ? e.message : 'Could not load.'); }
   }, [api, id, refreshUnread]);
+  const saved = useCallback((v: ConversationView) => { loads.current.saves++; setC(v); }, []);
   useEffect(() => { load(); }, [load]);
-  // New message from this person while the thread is open
-  useEffect(() => onEvent((ev) => { if (ev.type === 'message' && ev.fromId === id) load(); }), [onEvent, id, load]);
+  // While the conversation is open: a new message from this person, they started or stopped sharing contact info,
+  // or the app came back and may have missed either.
+  useEffect(() => onEvent((ev) => { if (ev.type === 'resync' || ((ev.type === 'message' || ev.type === 'contact') && ev.fromId === id)) load(); }), [onEvent, id, load]);
   useEffect(() => { setTimeout(() => scroll.current?.scrollToEnd({ animated: false }), 30); }, [c?.messages.length]);
 
   async function send() {
     if (!body.trim()) return;
     setBusy(true); setError(null);
-    try { setC(await api.send(id, body)); setBody(''); sel.current = null; setEmojis(false); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not send.'); }
+    try { saved(await api.send(id, body)); setBody(''); sel.current = null; setEmojis(false); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not send.'); }
     finally { setBusy(false); }
   }
 
-  if (!c) return error ? <View style={{ padding: 20 }}><Notice tone="error">{error}</Notice></View> : <Loading />;
+  if (!c) return loadError ? <View style={{ padding: 20 }}><Notice tone="error">{loadError}</Notice></View> : <Loading />;
   const other = c.other;
   const meetingTalk = c.messages.some((m) => /coffee|meet|dinner|drink|weekend/i.test(m.body));
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={insets.top}>
       <View style={{ flex: 1, maxWidth: 760, width: '100%', alignSelf: 'center', backgroundColor: t.ground }}>
         <View style={{ backgroundColor: t.surface, borderBottomWidth: 1, borderColor: t.line, paddingVertical: 10, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Pressable accessibilityLabel="Back to messages" onPress={() => router.replace('/messages')} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
@@ -57,17 +76,19 @@ export default function Conversation() {
               <Txt size={13} color={other.online ? '#2F7A52' : t.sub}>{other.online ? 'Online now' : other.city}</Txt>
             </View>
           </Pressable>
-          <Pressable accessibilityLabel="Safety options" onPress={() => setMenu(!menu)} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <Pressable accessibilityLabel="Conversation options" onPress={() => { setMenu(!menu); setDeleting(false); setSharing(false); }} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="dots" color={t.sub} />
           </Pressable>
         </View>
         {menu ? (
           <View style={{ backgroundColor: t.surface, borderBottomWidth: 1, borderColor: t.line, padding: 12, gap: 8, flexDirection: 'row', flexWrap: 'wrap' }}>
             <Btn size="sm" kind="secondary" label="View profile" onPress={() => router.push(`/member/${other.id}`)} />
-            {!c.contactShared.me ? <Btn size="sm" kind="secondary" label="Share my contact info" onPress={async () => setC(await api.shareContact(other.id))} /> : null}
+            {!c.contactShared.me ? <Btn size="sm" kind="secondary" label="Share contact info" onPress={() => { setMenu(false); setSharing(true); }} /> : null}
+            {c.messages.length ? <Btn size="sm" kind="secondary" label="Delete conversation" onPress={() => { setMenu(false); setDeleting(true); }} /> : null}
             <Btn size="sm" kind="danger" label="Block" onPress={async () => { await api.block(other.id, true); router.replace('/messages'); }} />
           </View>
         ) : null}
+        {deleting ? <DeleteConversation otherId={other.id} name={other.displayName} onCancel={() => setDeleting(false)} onDeleted={() => router.replace('/messages')} /> : null}
 
         <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ padding: 16, gap: 10 }}>
           {c.messages.map((m) => (
@@ -118,14 +139,10 @@ export default function Conversation() {
               <Notice tone="warn" title="Meeting up? Stay safe.">Meet somewhere public and tell a friend. Never send money to someone you met here.</Notice>
             </View>
           ) : null}
-          {c.contactShared.them && !c.contactShared.me ? (
-            <Notice title={`${other.displayName} is ready to share contact info`}>
-              <Btn size="sm" kind="soft" label="Share mine too" style={{ alignSelf: 'flex-start', marginTop: 6 }} onPress={async () => setC(await api.shareContact(other.id))} />
-            </Notice>
-          ) : null}
         </ScrollView>
 
         <View style={{ backgroundColor: t.surface, borderTopWidth: 1, borderColor: t.line, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 14, gap: 8 }}>
+          <ShareContact otherId={other.id} name={other.displayName} shared={c.contactShared} open={sharing} setOpen={setSharing} onChange={saved} />
           {c.lockReason ? (
             <View style={{ gap: 8 }}>
               <Notice tone="warn" icon="lock">{c.lockReason}</Notice>
@@ -133,9 +150,6 @@ export default function Conversation() {
             </View>
           ) : (
             <>
-              <Txt sub size={12}>
-                {c.contactShared.me && c.contactShared.them ? 'You both shared contact info, so numbers and emails now show.' : 'Phone numbers, emails and links are hidden until you both opt in.'}
-              </Txt>
               {emojis ? <EmojiPanel onPick={pick} /> : null}
               <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end' }}>
                 <EmojiToggle open={emojis} onPress={() => setEmojis(!emojis)} />

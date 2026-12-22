@@ -1,6 +1,6 @@
 // KPI dashboard for Owner Admin (one site) and Platform Admin (every site added up).
 // Numbers come from each site's own database; traffic is WhatBox's own cookieless count of the public pages.
-import { addDays, ApiError, REPORT_TIME_ZONE, REPORT_TIME_ZONE_LABEL, type AdminApi, type KpiDay, type KpiDetail, type KpiMetric, type NetworkDashboard, type SignupSourceView, type SiteDashboard } from '@whatbox/core';
+import { addDays, ApiError, REPORT_TIME_ZONE, REPORT_TIME_ZONE_LABEL, type AdminApi, type KpiDay, type KpiDetail, type KpiMetric, type MemberPlaceList, type MemberPlaces, type NetworkDashboard, type SignupSourceView, type SiteDashboard } from '@whatbox/core';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Modal, Platform, Pressable, ScrollView, View } from 'react-native';
 import Svg, { Line, Path } from 'react-native-svg';
@@ -66,7 +66,8 @@ export function SiteDashboardView({ api, siteId, onModeration, onOpenMember, onO
 }) {
   const { days, setDays, data, error } = usePeriod((d) => api.dashboard(siteId, d), [api, siteId]);
   const [pick, setPick] = useState<Pick | null>(null);
-  useEffect(() => { setPick(null); }, [siteId]);
+  const [places, setPlaces] = useState(false);
+  useEffect(() => { setPick(null); setPlaces(false); }, [siteId]);
   const open = (metric: KpiMetric, from?: string, to?: string) => data && setPick({ metric, from: from ?? data.from, to: to ?? from ?? data.to });
   return (
     <View style={{ gap: 16 }}>
@@ -74,7 +75,7 @@ export function SiteDashboardView({ api, siteId, onModeration, onOpenMember, onO
       {error ? <ErrorText error={error} /> : !data ? <Loading /> : (
         <>
           {data.error ? <Notice tone="error" title="Some numbers are missing">{data.error}</Notice> : null}
-          <Tiles d={data} onModeration={onModeration} onOpen={(m) => open(m)} />
+          <Tiles d={data} onModeration={onModeration} onOpen={(m) => open(m)} onMembers={() => setPlaces(true)} />
           {data.imported.total ? <ImportNote d={data} /> : null}
           <ChartGrid series={data.series} totals={data.totals} today={data.days === 1} onDay={(m, day) => open(m, day)} onAll={(m) => open(m)} />
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
@@ -85,6 +86,8 @@ export function SiteDashboardView({ api, siteId, onModeration, onOpenMember, onO
           <DetailPanel api={api} siteId={siteId} pick={pick} setPick={setPick} today={data.to} hidden={memberOpen}
             onOpenMember={onOpenMember} onModeration={onModeration ? () => { setPick(null); onModeration(); } : undefined}
             onOpenPair={onOpenConversation ? (m) => onOpenConversation({ siteId, ...pairOf(m) }) : undefined} />
+          {places ? <MembersByPlace api={api} sites={[{ siteId, name: data.name }]} total={data.members} hidden={memberOpen} onClose={() => setPlaces(false)}
+            onOpenMember={onOpenMember ? (_, id) => onOpenMember(id) : undefined} /> : null}
         </>
       )}
     </View>
@@ -101,6 +104,7 @@ export function NetworkDashboardView({ api, title = 'All sites', onPickSite, onO
   const { days, setDays, data, error } = usePeriod((d) => api.dashboardAll(d), [api]);
   const [pick, setPick] = useState<Pick | null>(null);
   const [waiting, setWaiting] = useState(false);
+  const [places, setPlaces] = useState(false);
   const open = (metric: KpiMetric, from?: string, to?: string) => data && setPick({ metric, from: from ?? data.from, to: to ?? from ?? data.to });
   const leave = (go?: (id: string) => void) => (go ? (id: string) => { setPick(null); setWaiting(false); go(id); } : undefined);
   return (
@@ -109,12 +113,14 @@ export function NetworkDashboardView({ api, title = 'All sites', onPickSite, onO
       {error ? <ErrorText error={error} /> : !data ? <Loading /> : (
         <>
           <Tiles d={data} onModeration={() => setWaiting(true)} moderationMore="See by site ›"
-            onOpen={(m) => open(m)} />
+            onOpen={(m) => open(m)} onMembers={() => setPlaces(true)} />
           <SiteTable sites={data.sites} onPickSite={onPickSite} />
           <ChartGrid series={data.series} totals={data.totals} today={data.days === 1} onDay={(m, day) => open(m, day)} onAll={(m) => open(m)} />
           <TrafficNote />
           <NetworkDetailPanel api={api} sites={data.sites} pick={pick} setPick={setPick} today={data.to} hidden={memberOpen}
             onOpenMember={onOpenMember} onOpenConversation={onOpenConversation} onPickSite={leave(onPickSite)} onModeration={leave(onModeration)} />
+          {places ? <MembersByPlace api={api} sites={data.sites.map((x) => ({ siteId: x.siteId, name: x.name }))} total={data.members} hidden={memberOpen}
+            onClose={() => setPlaces(false)} onOpenMember={onOpenMember} /> : null}
           {waiting ? <WaitingBySite sites={data.sites} onClose={() => setWaiting(false)} onModeration={leave(onModeration)} /> : null}
         </>
       )}
@@ -175,11 +181,12 @@ function activeContext(d: SiteDashboard | NetworkDashboard) {
   return `${num(d.active.month)} in the last 30 days`;
 }
 
-function Tiles({ d, onModeration, onOpen, moderationMore = 'Open the queue ›' }: { d: SiteDashboard | NetworkDashboard; onModeration?: () => void; onOpen?: (m: KpiMetric) => void; moderationMore?: string }) {
+function Tiles({ d, onModeration, onOpen, onMembers, moderationMore = 'Open the queue ›' }: { d: SiteDashboard | NetworkDashboard; onModeration?: () => void; onOpen?: (m: KpiMetric) => void; onMembers?: () => void; moderationMore?: string }) {
   const go = (m: KpiMetric) => (onOpen ? () => onOpen(m) : undefined);
   const t = useTheme();
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+      <Tile label="Total members" value={num(d.members)} sub={<Txt sub size={13}>Deleted accounts not counted</Txt>} onPress={onMembers} more="By country and state ›" />
       <Tile label="Unique visitors" value={num(d.totals.visitors.now)} sub={<Delta {...d.totals.visitors} today={d.days === 1} />} onPress={go('visitors')} more="Pages and sources ›" />
       <Tile label="New sign-ups" value={num(d.totals.signups.now)} sub={<Delta {...d.totals.signups} today={d.days === 1} />} onPress={go('signups')} />
       <Tile label={activeLabel(d.days)} value={num(d.active.period)} sub={<Txt sub size={13}>{activeContext(d)}</Txt>} onPress={go('active')} />
@@ -700,5 +707,166 @@ function WaitingBySite({ sites, onClose, onModeration }: { sites: SiteDashboard[
       </Card>
       <Txt sub size={13}>Open a site to work through its own queue. It opens on the type you reviewed last (Photos at first).</Txt>
     </Sheet>
+  );
+}
+
+// ---- Total members by place: countries, then states / provinces / regions, then the members there.
+// Counts and lists come from each site's own database; on All sites they are added up for the counts only,
+// and the member lists stay one section per site.
+type PlaceSite = { siteId: string; name: string };
+type PlaceRegionRow = { key: string; name: string; n: number; bySite: Record<string, number> };
+type PlaceCountryRow = { code: string; name: string; n: number; bySite: Record<string, number>; regions: PlaceRegionRow[] };
+type PlaceStep = { country: string } | { country: string; region?: string; list: true };
+
+function mergePlaces(per: { siteId: string; places: MemberPlaces }[]): PlaceCountryRow[] {
+  const countries = new Map<string, PlaceCountryRow>();
+  for (const { siteId, places } of per) {
+    for (const c of places.countries) {
+      const row = countries.get(c.code) ?? { code: c.code, name: c.name, n: 0, bySite: {}, regions: [] };
+      row.n += c.n; row.bySite[siteId] = (row.bySite[siteId] ?? 0) + c.n;
+      for (const r of c.regions) {
+        let x = row.regions.find((y) => y.key === r.key);
+        if (!x) { x = { key: r.key, name: r.name, n: 0, bySite: {} }; row.regions.push(x); }
+        x.n += r.n; x.bySite[siteId] = (x.bySite[siteId] ?? 0) + r.n;
+      }
+      countries.set(c.code, row);
+    }
+  }
+  const order = <T extends { n: number; name: string }>(a: T, b: T) => b.n - a.n || a.name.localeCompare(b.name);
+  return [...countries.values()].map((c) => ({ ...c, regions: c.regions.sort((a, b) => (a.key === '' ? 1 : 0) - (b.key === '' ? 1 : 0) || order(a, b)) })).sort(order);
+}
+
+const regionWord = (code: string) => (code === 'US' ? 'state' : code === 'CA' ? 'province' : 'region');
+
+function MembersByPlace({ api, sites, total, hidden, onClose, onOpenMember }: {
+  api: AdminApi; sites: PlaceSite[]; total: number; hidden?: boolean; onClose: () => void;
+  onOpenMember?: (siteId: string, memberId: string) => void;
+}) {
+  const t = useTheme();
+  const [rows, setRows] = useState<PlaceCountryRow[] | null>(null);
+  const [failed, setFailed] = useState<string[]>([]);
+  const [step, setStep] = useState<PlaceStep | null>(null);
+  useEffect(() => {
+    let live = true;
+    Promise.all(sites.map((s) => api.memberPlaces(s.siteId).then((places) => ({ siteId: s.siteId, places }), () => ({ siteId: s.siteId, places: null as MemberPlaces | null }))))
+      .then((r) => {
+        if (!live) return;
+        setFailed(r.filter((x) => !x.places).map((x) => sites.find((s) => s.siteId === x.siteId)?.name ?? x.siteId));
+        setRows(mergePlaces(r.flatMap((x) => (x.places ? [{ siteId: x.siteId, places: x.places }] : []))));
+      });
+    return () => { live = false; };
+  }, [api, sites]);
+  const many = sites.length > 1;
+  const splitLine = (bySite: Record<string, number>) => (many ? sites.filter((s) => bySite[s.siteId]).map((s) => `${s.name} ${num(bySite[s.siteId])}`).join(' · ') : '');
+  const country = step && rows ? rows.find((c) => c.code === step.country) : undefined;
+  const region = step && 'list' in step && step.region !== undefined ? country?.regions.find((r) => r.key === step.region) : undefined;
+  const back = !step ? null : 'list' in step && (country?.regions.length ?? 0) > 1
+    ? { label: `‹ ${country?.name ?? 'Back'}`, go: () => setStep({ country: step.country }) }
+    : { label: '‹ All countries', go: () => setStep(null) };
+  const title = !step ? 'Total members' : region ? region.name : country?.name ?? 'Members';
+  const sub = !step ? `${num(total)} members${many ? ' across all sites' : ''}, by country`
+    : region ? `${num(region.n)} in ${country?.name}` : 'list' in step ? `${num(country?.n ?? 0)} in all of ${country?.name}` : `${num(country?.n ?? 0)} members, by ${regionWord(step.country)}`;
+  // Rows tap through: a country opens its states (or straight to its members when it has no breakdown).
+  const openCountry = (c: PlaceCountryRow) => setStep(c.regions.length === 1 ? { country: c.code, region: c.regions[0].key, list: true } : { country: c.code });
+  const Row = ({ label, n, split, onPress, strong }: { label: string; n: number; split?: string; onPress: () => void; strong?: boolean }) => (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${label}: ${num(n)} members. Show`}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 14 }}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt bold size={15} color={t.accent}>{label}</Txt>
+        {split ? <Txt sub size={13}>{split}</Txt> : null}
+      </View>
+      <Txt bold={strong} size={15}>{num(n)}</Txt>
+      <Txt size={15} color={t.accent}>›</Txt>
+    </Pressable>
+  );
+  const List = ({ children }: { children: ReactNode[] }) => (
+    <Card pad={0} style={{ overflow: 'hidden' }}>
+      {children.map((c, i) => <View key={i} style={{ borderTopWidth: i ? 1 : 0, borderColor: t.line }}>{c}</View>)}
+    </Card>
+  );
+  return (
+    <Sheet hidden={hidden} title={title} sub={sub} onClose={onClose}
+      nav={back ? <Btn label={back.label} size="sm" kind="secondary" onPress={back.go} accessibilityLabel={back.label.replace('‹ ', 'Back to ')} /> : undefined}>
+      {failed.length ? <ErrorText error={`Could not load ${failed.join(', ')} right now.`} /> : null}
+      {!rows ? <Loading /> : !step ? (
+        !rows.length ? <Card pad={16}><Txt sub size={14}>No members yet.</Txt></Card> : (
+          <>
+            <Txt sub size={13}>Where members say they live on their profile. Tap a country for its states, provinces or regions.</Txt>
+            <List>{rows.map((c) => <Row key={c.code} label={c.name} n={c.n} split={splitLine(c.bySite)} onPress={() => openCountry(c)} strong />)}</List>
+          </>
+        )
+      ) : !country ? <Card pad={16}><Txt sub size={14}>No members there now.</Txt></Card> : 'list' in step ? (
+        <PlaceMembers api={api} sites={sites.filter((s) => (region ?? country).bySite[s.siteId])} country={country.code} region={step.region} onOpenMember={onOpenMember} many={many} />
+      ) : (
+        <>
+          <List>{[
+            <Row key="all" label={`Everyone in ${country.name}`} n={country.n} onPress={() => setStep({ country: country.code, list: true })} strong />,
+            ...country.regions.map((r) => <Row key={r.key} label={r.name} n={r.n} split={splitLine(r.bySite)} onPress={() => setStep({ country: country.code, region: r.key, list: true })} />),
+          ]}</List>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+function PlaceMembers({ api, sites, country, region, many, onOpenMember }: {
+  api: AdminApi; sites: PlaceSite[]; country: string; region?: string; many: boolean; onOpenMember?: (siteId: string, memberId: string) => void;
+}) {
+  if (!sites.length) return <Card pad={16}><Txt sub size={14}>No members there now.</Txt></Card>;
+  return <>{sites.map((s) => <PlaceSiteMembers key={s.siteId} api={api} site={s} country={country} region={region} heading={many} onOpenMember={onOpenMember} />)}</>;
+}
+
+function PlaceSiteMembers({ api, site, country, region, heading, onOpenMember }: {
+  api: AdminApi; site: PlaceSite; country: string; region?: string; heading: boolean; onOpenMember?: (siteId: string, memberId: string) => void;
+}) {
+  const t = useTheme();
+  const [pages, setPages] = useState<MemberPlaceList[]>([]);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const load = (page: number) => {
+    setBusy(true); setError(null);
+    return api.memberPlaceList(site.siteId, country, region, page).then(
+      (r) => { setPages((p) => (page === 1 ? [r] : [...p, r])); setBusy(false); },
+      (e) => { setError(e instanceof ApiError ? e.message : 'Could not load the members.'); setBusy(false); },
+    );
+  };
+  useEffect(() => { setPages([]); void load(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [api, site.siteId, country, region]);
+  const people = pages.flatMap((p) => p.people);
+  const last = pages[pages.length - 1];
+  const more = last ? last.total - people.length : 0;
+  const open = onOpenMember ? (id: string) => onOpenMember(site.siteId, id) : undefined;
+  return (
+    <View style={{ gap: 10, paddingTop: heading ? 4 : 0 }}>
+      {heading ? (
+        <View style={{ borderBottomWidth: 1, borderColor: t.line, paddingBottom: 6 }}>
+          <H size={17} level={3}>{`${site.name}${last ? ` · ${num(last.total)}` : ''}`}</H>
+        </View>
+      ) : null}
+      {error ? <ErrorText error={error} /> : null}
+      {!pages.length && busy ? <Loading /> : null}
+      {last && !people.length ? <Card pad={16}><Txt sub size={14}>No members there now.</Txt></Card> : null}
+      {people.length ? (
+        <Card pad={0} style={{ overflow: 'hidden' }}>
+          {people.map((p, i) => (
+            <View key={p.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderTopWidth: i ? 1 : 0, borderColor: t.line }}>
+              <Avatar photo={p.photo} size={44} />
+              <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
+                <Txt bold size={15}>{`${p.displayName}${p.age ? `, ${p.age}` : ''}`}</Txt>
+                <Txt sub size={13}>{[p.city, `Last active ${dateLabel(p.lastActiveAt)}`].filter(Boolean).join(' · ')}</Txt>
+                <Txt sub size={13}>{[p.contact || `ID ${p.id}`, `Joined ${dateLabel(p.createdAt)}`].join(' · ')}</Txt>
+                <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                  {p.imported ? <Badge label="Imported" /> : null}
+                  {!p.profileComplete ? <Badge label="Profile not finished" /> : null}
+                  {p.tier !== 'free' ? <Badge label={p.tier === 'vip' ? 'VIP' : 'Paid'} /> : null}
+                  {p.status !== 'active' ? <Badge label={p.status === 'suspended' ? 'Suspended' : 'Deleted'} tone="alert" /> : null}
+                </View>
+              </View>
+              {open ? <Btn label="View profile" size="sm" kind="secondary" onPress={() => open(p.id)} accessibilityLabel={`View ${p.displayName}'s profile`} /> : null}
+            </View>
+          ))}
+        </Card>
+      ) : null}
+      {more > 0 ? <Btn label={`Show more (${num(more)} left)`} size="sm" kind="secondary" busy={busy} style={{ alignSelf: 'flex-start' }} onPress={() => void load(last.page + 1)} /> : null}
+    </View>
   );
 }

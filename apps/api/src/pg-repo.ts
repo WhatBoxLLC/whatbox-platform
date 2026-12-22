@@ -1,5 +1,6 @@
 // PostgreSQL implementations of the core repositories.
 // PgControlRepo talks to the shared control database; each PgSiteRepo talks to one site's own database.
+import type { PlaceCountRaw } from '@whatbox/core';
 import type { Feedback } from '@whatbox/core';
 import type { CachedTranslation, OwnerAccount, AiLesson, SharedPattern,
   Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus, ListMembersOpts,
@@ -438,9 +439,16 @@ export class PgSiteRepo implements SiteRepo {
   async markRead(toId: string, fromId: string, at: string) {
     await this.db.query(
       `UPDATE messages SET read_at=$3, doc = jsonb_set(doc, '{readAt}', to_jsonb($4::text))
-       WHERE to_id=$1 AND from_id=$2 AND read_at IS NULL AND NOT held`, [toId, fromId, at, at]);
+       WHERE to_id=$1 AND from_id=$2 AND read_at IS NULL AND NOT held AND NOT COALESCE(doc->'deletedBy' ? $1::text, false)`, [toId, fromId, at, at]);
+  }
+  async markDeleted(memberId: string, otherId: string, at: string) {
+    await this.db.query(
+      `UPDATE messages SET doc = jsonb_set(doc, '{deletedBy}', COALESCE(doc->'deletedBy', '{}'::jsonb) || jsonb_build_object($1::text, $3::text))
+       WHERE ((from_id=$1 AND to_id=$2) OR (from_id=$2 AND to_id=$1 AND NOT held))
+         AND NOT COALESCE(doc->'deletedBy' ? $1::text, false)`, [memberId, otherId, at]);
   }
   async addOptIn(o: ContactOptIn) { await this.db.query('INSERT INTO contact_optins VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [o.memberId, o.otherId, o.at]); }
+  async removeOptIn(memberId: string, otherId: string) { await this.db.query('DELETE FROM contact_optins WHERE member_id=$1 AND other_id=$2', [memberId, otherId]); }
   async listOptIns(a: string, b: string) {
     return (await this.db.query(
       'SELECT * FROM contact_optins WHERE (member_id=$1 AND other_id=$2) OR (member_id=$2 AND other_id=$1)', [a, b])).rows
@@ -714,6 +722,19 @@ export class PgSiteRepo implements SiteRepo {
       referrers: (await q('SELECT host, sum(views)::int AS views FROM traffic_referrers WHERE day >= $1 GROUP BY host ORDER BY 2 DESC, 1 LIMIT 10', [topSince]))
         .map((r: any) => ({ host: r.host, views: Number(r.views) })),
     };
+  }
+
+  async memberPlaceCounts(): Promise<PlaceCountRaw[]> {
+    const rows = (await this.db.query(`SELECT COALESCE(doc->>'country', '') AS country, COALESCE(doc->>'region', '') AS region, count(*)::int AS n
+      FROM members WHERE status <> 'deleted' GROUP BY 1, 2`)).rows;
+    return rows.map((r: any) => ({ country: r.country, region: r.region, n: Number(r.n) }));
+  }
+  async listMembersInPlace(place: { countries: string[]; regions?: string[] }, limit: number, offset: number) {
+    const args: unknown[] = [limit, offset, place.countries];
+    let where = `status <> 'deleted' AND COALESCE(doc->>'country', '') = ANY($3::text[])`;
+    if (place.regions) { args.push(place.regions); where += ` AND COALESCE(doc->>'region', '') = ANY($4::text[])`; }
+    const rows = (await this.db.query(`SELECT doc, count(*) OVER() AS total FROM members WHERE ${where} ORDER BY last_active_at DESC, id LIMIT $1 OFFSET $2`, args)).rows;
+    return { total: Number(rows[0]?.total ?? 0), rows: rows.map((r: any) => r.doc as Member) };
   }
 
   async stats(nowIso: string) {

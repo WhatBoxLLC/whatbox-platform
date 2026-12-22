@@ -7,7 +7,7 @@ import { useSession } from '../../../lib/session';
 import { usDate } from '../../../lib/dates';
 import { IdBadge } from '../../../ui/IdCheck';
 import { Badge, Btn, Card, Chip, ErrorText, Field, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide } from '../../../ui/kit';
-import { PhotoArrows, PhotoViewer, useArrowKeys, useSwipe, viewablePhotos } from '../../../ui/PhotoViewer';
+import { PhotoArrows, PhotoViewer, useArrowKeys, usePhotoGestures, viewablePhotos } from '../../../ui/PhotoViewer';
 import { Translatable } from '../../../ui/Translatable';
 
 export default function ProfileScreen() {
@@ -32,9 +32,19 @@ export default function ProfileScreen() {
   // Locked, explicit-filtered and app-safe stand-ins never come up.
   const cycle = p ? viewablePhotos([p.mainPhoto, ...p.publicPhotos, ...p.privatePhotos].map(shown)) : [];
   const at = cycle.findIndex((x) => x.id === big?.id);
-  const step = (d: number) => { if (cycle.length > 1) setBig(cycle[at < 0 ? 0 : (at + d + cycle.length) % cycle.length]); };
+  // From the photo showing right now, so two quick taps always move two photos.
+  const step = (d: number) => {
+    if (cycle.length < 2) return;
+    setBig((cur) => {
+      const i = cycle.findIndex((x) => x.id === cur?.id);
+      return cycle[i < 0 ? 0 : (i + d + cycle.length) % cycle.length];
+    });
+  };
   useArrowKeys(!!p && !full && !safety, () => step(-1), () => step(1));
-  const swipe = useSwipe(() => step(-1), () => step(1));
+  const canOpen = !!big && !big.placeholder && !big.blurred;
+  const { style: gestureStyle, ...gestures } = usePhotoGestures({
+    count: cycle.length, onPrev: () => step(-1), onNext: () => step(1), onTap: () => { if (canOpen) setFull(big); },
+  });
 
   const load = useCallback(async () => {
     try { const r = id === 'me' ? await api.previewProfile() : await api.profile(id); setP(r); setBig(r.mainPhoto); } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not load.'); }
@@ -78,8 +88,8 @@ export default function ProfileScreen() {
 
         <View style={{ flexDirection: wide ? 'row' : 'column', gap: 32, marginTop: 8, alignItems: 'flex-start' }}>
           <View style={{ flex: wide ? 1 : undefined, width: '100%', gap: 14 }}>
-            <View {...swipe}>
-              <Pressable onPress={() => big && !big.placeholder && !big.blurred && setFull(big)} disabled={!big || !!big.placeholder || !!big.blurred} accessibilityRole="button" accessibilityLabel="View photo full size">
+            <View {...gestures} style={gestureStyle}>
+              <Pressable onPress={() => canOpen && setFull(big)} disabled={!canOpen} accessibilityRole="button" accessibilityLabel="View photo full size" style={{ pointerEvents: 'none' }}>
                 <PhotoTile photo={big} radius={22} style={{ height: wide ? 560 : 440 }} silhouette="80%" fit="contain"
                   blurLabel={big?.blurred ? `${p.displayName} marked this photo ${RATING_LABEL[big.rating].toLowerCase()}. It stays blurred unless you choose to view it.` : undefined}>
                   {big?.id === p.mainPhoto?.id ? <View style={{ position: 'absolute', left: 16, top: 16 }}><Badge label="Main photo" tone="online" /></View> : null}

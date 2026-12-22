@@ -1,22 +1,28 @@
-// Landing page inside the app. The crawlable public version of this page is served by apps/web;
-// this one is what app users and signed-out web visitors of the member app see.
+// Signed-out home. The phone apps open on a short sign in / create account screen (AppWelcome).
+// Signed-out web visitors of the member app get the landing page below; its crawlable public version is served by apps/web.
 import type { ContentPage } from '@whatbox/core';
 import { Link, Redirect, router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { IS_PREVIEW } from '../lib/backend';
 import { useSession } from '../lib/session';
+import { AppWelcome } from '../ui/AppWelcome';
 import { JoinForm } from '../ui/JoinForm';
 import { Btn, Card, Eyebrow, H, Icon, Logo, Notice, Txt, useTheme, useWide, type IconName } from '../ui/kit';
 
-export default function Landing() {
-  const { site, signedIn, me, api } = useSession();
+export default function Home() {
+  const { signedIn, me } = useSession();
+  if (signedIn && me) return <Redirect href={me.member.profileComplete ? '/discover' : '/onboarding'} />;
+  return Platform.OS === 'web' ? <WebLanding /> : <AppWelcome />;
+}
+
+function WebLanding() {
+  const { site, api } = useSession();
   const t = useTheme();
   const wide = useWide(960);
   const [pages, setPages] = useState<ContentPage[]>([]);
   useEffect(() => { api.pages().then(setPages).catch(() => {}); }, [api]);
 
-  if (signedIn && me) return <Redirect href={me.member.profileComplete ? '/discover' : '/onboarding'} />;
   const sensitive = site.mode === 'sensitive';
   const guides = pages.filter((p) => p.placement === 'guides');
   const footer = pages.filter((p) => p.placement === 'footer');

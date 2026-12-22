@@ -1306,6 +1306,13 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
                 {data.status === 'suspended' && data.suspension ? (
                   <Notice tone="warn">{`${data.suspension.text} ${data.suspension.by === 'auto' ? '' : `By ${data.suspension.by}, `}${usDateTime(data.suspension.at)}.${data.suspension.reason === 'country' && data.suspension.country ? ` Reinstate if this is a real member: they can then sign in from ${countryName(data.suspension.country)} without being suspended again.` : data.suspension.reason === 'niche' ? ' Reinstate if this is a real member: the same answers and wording won\'t suspend them again.' : ''}`}</Notice>
                 ) : null}
+                {data.deviceLog?.length ? (
+                  <Notice tone="info" title="Devices (sign-up and blocked sign-ins)">
+                    {data.deviceLog.map((d, i) => (
+                      <Txt key={i} size={14}>{`${usDateTime(d.at)} · ${d.event === 'signup' ? 'Signed up' : 'Tried to sign in while suspended'} · ${d.ip ?? 'no IP'}${d.country ? ` (${d.country})` : ''} · ${d.userAgent ?? 'unknown browser'}`}</Txt>
+                    ))}
+                  </Notice>
+                ) : null}
                 {data.watch && !watching ? (
                   <Notice tone="warn" icon="eye" title={`Watching: ${WATCH_LABEL[data.watch.reason] ?? 'gut feeling'}`}>
                     <Txt size={15}>{data.watch.note ? `"${data.watch.note}"` : 'No note.'}</Txt>
@@ -1655,6 +1662,7 @@ function MessageReview({ api, siteId, memberId, name, onTeach }: { api: AdminApi
           </View>
           {r.flagged ? <Badge label={`${r.flagged} flagged`} tone="alert" /> : null}
           {r.held ? <Badge label={`${r.held} held`} tone="dark" /> : null}
+          {r.deleted ? <Badge label={`deleted by ${name}`} tone="dark" /> : null}
         </Pressable>
       ))}
     </View>
@@ -1678,9 +1686,10 @@ function Thread({ msgs, memberId, name, otherName, onTeach, translate }: { msgs:
                 {(text) => <Highlighted text={text} matches={text === m.body ? contact : findContactInfo(text)} />}
               </Translatable>
             </View>
-            {m.held || m.flags.length || (mine && onTeach) ? (
+            {m.held || m.flags.length || m.deletedBy?.length || (mine && onTeach) ? (
               <View style={{ flexDirection: 'row', gap: 4, flexWrap: 'wrap', alignItems: 'center', alignSelf: mine ? 'flex-start' : 'flex-end' }}>
                 {m.held ? <Badge label="held, not delivered" tone="dark" /> : null}
+                {m.deletedBy?.map((id) => <Badge key={id} label={`deleted by ${id === memberId ? name : otherName}`} tone="dark" />)}
                 {m.flags.map((f) => <Badge key={f} label={f === 'taught' ? 'matches what you taught' : f.replace('_', ' ')} tone="alert" />)}
                 {mine && onTeach ? (
                   <Pressable onPress={() => onTeach(m)} accessibilityRole="button" accessibilityLabel="Report this message as missed by WhatBox AI" style={{ paddingHorizontal: 6 }}>

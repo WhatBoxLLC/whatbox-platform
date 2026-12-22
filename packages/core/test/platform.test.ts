@@ -906,8 +906,9 @@ test('policy paragraph is added once to existing Privacy and Terms pages', async
     ['terms', { slug: 'terms', body: 'Old terms text', updatedAt: '' }],
   ]);
   const repo = { listPages: async () => [...pages.values()], savePage: async (p: any) => { pages.set(p.slug, p); } };
-  // one paragraph per page for each notice key (message review Nov 2026, app store rules Dec 2026)
-  assert.deepEqual((await addPolicyNotices(site, repo, new Date())).sort(), ['privacy', 'privacy', 'terms', 'terms']);
+  // one paragraph per page for each notice key (message review Nov 2026, deleted messages and app store rules Dec 2026)
+  assert.deepEqual((await addPolicyNotices(site, repo, new Date())).sort(), ['privacy', 'privacy', 'privacy', 'terms', 'terms']);
+  assert.match(pages.get('privacy').body, /Deleting messages\..*We also keep a copy/);
   assert.match(pages.get('privacy').body, /^Old privacy text\n\nSafety reviews\./);
   assert.match(pages.get('privacy').body, /Deleting your account\..*\/delete-account/);
   assert.match(pages.get('terms').body, /Moderators may review/);
@@ -1088,6 +1089,8 @@ test('site news: admins post to some members only; home shows news and my number
   const views = await a.activity('views');
   assert.equal(home.stats.likesTotal, likes.total);
   assert.equal(home.stats.viewsTotal, views.total);
+  assert.ok(home.stats.views <= home.stats.viewsTotal && home.stats.likes <= home.stats.likesTotal, 'this week is part of the total');
+  assert.ok(home.stats.messages <= home.stats.messagesTotal);
   assert.equal(home.stats.upgrade, undefined, 'no upgrade prompt while the paywall is off');
   await admin.updateSite('site_afterh', { settings: { membership: { paywallEnabled: true } } });
   const paid = await a.home();

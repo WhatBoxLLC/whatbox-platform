@@ -13,7 +13,7 @@ name: Apply moderation rules
 #   The dry run sends the photos too (saves the answers, costs ~$0.003 a photo) and reports who would be queued.
 #   "recheck" looks at photos again that were already looked at.
 # Task recheck-flags: re-runs today's possible-scammer hints (e.g. a new scam phrase, or impossible heights) on every active member.
-# Task niche (Dec 2026, DateALittle and HFriends): where the last 30 days of sign-ups came from, then the gawker and
+# Task niche (Dec 2026, DateALittle and HFriends; on DateALittle it also reads sent messages for "I'm not a little person"): where the last 30 days of sign-ups came from, then the gawker and
 #   fetish rules over every member (hard rules suspend, the rest queue and limit). "ai" also scores each About me
 #   with WhatBox AI. Choose site datealittle or hfriends.
 # Task check-content (Dec 2026): members with a sexual username ("7in19YO") or sexual wording in About me go to the
@@ -28,7 +28,7 @@ name: Apply moderation rules
 # Task inactive-members (Dec 2026): active members who haven't used the site for 24+ months come off it (soft delete,
 #   erased 6 months later, signing in brings them back); their waiting queue items close. Paid/VIP kept; on DateALittle
 #   members who state dwarfism or short stature and are 5'6" or shorter are kept; on HFriends, members who select a disability.
-# Task tall-members (Dec 2026, DateALittle only): active members whose height shows as 5'10" or taller are suspended
+# Task tall-members (Dec 2026, DateALittle only): active members whose height shows as taller than 5'8" (Dec 21; was 5'10"+) are suspended
 #   (so their email stays blocked; new sign-ups at that height are suspended at once too); their waiting queue items close.
 #   Members an earlier run soft-deleted for height are suspended instead. tall_keep keeps groups (paid, verified, close, mentions, short-partner).
 # Task block-countries (Dec 2026, AfterH and DateALittle): adds all of Africa except South Africa, and China, to the site's
@@ -56,7 +56,7 @@ on:
       task:
         description: Which clean-up
         type: choice
-        options: [rules, score-photos, stature-photos, niche, check-content, member-dates, recheck-flags, inactive-members, tall-members, block-countries, profile-gaps, contact-text, no-about]
+        options: [rules, score-photos, stature-photos, niche, check-content, member-dates, recheck-flags, inactive-members, tall-members, block-countries, profile-gaps, contact-text, no-about, suspend-new]
         default: rules
       mode:
         description: What to do
@@ -87,6 +87,10 @@ on:
         description: "Tasks check-content and stature-photos: also re-check photos WhatBox AI already looked at"
         type: boolean
         default: false
+      name:
+        description: "Task suspend-new: display name starts with (joined in the last 2 hours)"
+        type: string
+        default: ""
       imported:
         description: "Task no-about: also members imported from the old sites"
         type: boolean
@@ -118,6 +122,7 @@ jobs:
       REMOVE_NO_HEIGHT: ${{ inputs.remove_no_height }}
       TALL_KEEP: ${{ inputs.tall_keep }}
       COUNTRY_LISTS: ${{ inputs.country_lists }}
+      NAME_PREFIX: ${{ inputs.name }}
     steps:
       - uses: azure/login@v2
         with:
@@ -152,6 +157,8 @@ jobs:
             [ -n "$TALL_KEEP" ] && args+=(--keep "$TALL_KEEP")
           elif [ "$TASK" = block-countries ]; then
             args=(block-countries --site "$SITE" --lists "$COUNTRY_LISTS" --report-blob "$report")
+          elif [ "$TASK" = suspend-new ]; then
+            args=(suspend-new --site "$SITE" --name "$NAME_PREFIX" --hours 2 --report-blob "$report")
           elif [ "$TASK" = contact-text ]; then
             args=(contact-text --site "$SITE" --report-blob "$report")
           elif [ "$TASK" = profile-gaps ]; then

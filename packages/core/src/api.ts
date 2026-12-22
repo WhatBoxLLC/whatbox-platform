@@ -10,6 +10,7 @@ import type { RenderedMail } from './mail';
 import type { VetFlag } from './group-vetting';
 import type { SecurityInfo, SignInOptions } from './signin';
 import type { BrandKind } from './types';
+import type { MemberPlaceList, MemberPlaces } from './member-places';
 import type { OwnerAccount, PhotoView,
   ActivityKind, ActivityList, AdminConversationRow, AdminLikeRow, AdminMemberFilter, AdminMemberProfile, AdminMemberRow, ImportedComeback, MemberWatch, WatchReason, AdminMessageRow, SuspendReason, SuspendResult, ClientPlatform, MemberEvent, DiscoverCard, ContentPage, ConversationSummary, ConversationView, MemberProfile,
   MemberStatus, ModerationDecision, ModerationView, MyProfile, PhotoKind, PhotoRating, ProfileFieldDef, PublicSite, SearchFilters,
@@ -120,8 +121,9 @@ export interface MemberApi {
   /** "See translation": a profile's About me / answer, or a message, in my main language. Changes nothing stored. */
   translate(ref: TranslateRef): Promise<Translation>;
   activity(kind: ActivityKind): Promise<ActivityList>;
-  // Live updates while the app is open. Returns an unsubscribe function.
-  subscribe(onEvent: (ev: MemberEvent) => void): () => void;
+  // Live updates while the app is open. onOpen runs each time the stream connects: anything sent while it was
+  // down is not replayed, so that is when to load again. Returns an unsubscribe function.
+  subscribe(onEvent: (ev: MemberEvent) => void, onOpen?: () => void): () => void;
   registerPush(token: string, platform: 'ios' | 'android' | 'web'): Promise<{ ok: boolean }>;
   favorite(id: string, on: boolean): Promise<{ favorite: boolean }>;
   deleteAccount(confirm: string): Promise<{ deleted: boolean; purgeAt?: string }>;
@@ -130,7 +132,10 @@ export interface MemberApi {
   conversations(): Promise<ConversationSummary[]>;
   conversation(otherId: string): Promise<ConversationView>;
   send(otherId: string, body: string): Promise<ConversationView>;
+  /** Removes the conversation from my inbox only. The other person keeps their copy; admins can still see it. */
+  deleteConversation(otherId: string): Promise<{ ok: boolean }>;
   shareContact(otherId: string): Promise<ConversationView>;
+  stopSharingContact(otherId: string): Promise<ConversationView>;
   unreadCount(): Promise<number>;
   /** My feedback to the site's team; opening it marks the team's replies read. */
   feedback(): Promise<FeedbackView[]>;
@@ -162,6 +167,10 @@ export interface AdminApi {
   dashboardAll(days: number): Promise<NetworkDashboard>;
   /** The rows behind one number: one day (from) or a range (from..to), one site. */
   dashboardDetail(siteId: string, metric: KpiMetric, from: string, to?: string): Promise<KpiDetail>;
+  /** Total members on one site by country, then state / province / region. */
+  memberPlaces(siteId: string): Promise<MemberPlaces>;
+  /** The members in a country (region left out) or one of its regions (key from memberPlaces), 50 a page. */
+  memberPlaceList(siteId: string, country: string, region?: string, page?: number): Promise<MemberPlaceList>;
   moderation(siteId: string, status: 'pending' | 'approved' | 'rejected' | 'all', opts?: { kind?: string; confidence?: string; level?: string; type?: string }): Promise<ModerationView[]>;
   /** Waiting items of every kind by risk level. */
   moderationLevels(siteId: string): Promise<Record<'high' | 'medium' | 'low', number>>;
@@ -346,12 +355,12 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     translate: (ref) => wrap(async () => platform.translate(await ctx(), ref)),
     activity: (k) => wrap(async () => platform.activity(await ctx(), k)),
     favorite: (id, on) => wrap(async () => platform.favorite(await ctx(), id, on)),
-    subscribe: (onEvent) => {
+    subscribe: (onEvent, onOpen) => {
       let off: (() => void) | null = null;
       let closed = false;
       ctx().then((c) => {
         const hub = platform.localEvents();
-        if (!closed && hub) off = hub.subscribe(c.site.id, c.me.id, onEvent);
+        if (!closed && hub) { off = hub.subscribe(c.site.id, c.me.id, onEvent); onOpen?.(); }
       }).catch(() => {});
       return () => { closed = true; off?.(); };
     },
@@ -363,7 +372,9 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     conversations: () => wrap(async () => platform.conversations(await ctx())),
     conversation: (id) => wrap(async () => platform.conversation(await ctx(), id)),
     send: (id, b) => wrap(async () => platform.send(await ctx(), id, b)),
+    deleteConversation: (id) => wrap(async () => platform.deleteConversation(await ctx(), id)),
     shareContact: (id) => wrap(async () => platform.shareContact(await ctx(), id)),
+    stopSharingContact: (id) => wrap(async () => platform.stopSharingContact(await ctx(), id)),
     unreadCount: () => wrap(async () => platform.unreadCount(await ctx())),
     feedback: () => wrap(async () => platform.myFeedback(await ctx())),
     sendFeedback: (i) => wrap(async () => platform.sendFeedback(await ctx(), i)),
@@ -396,6 +407,8 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     dashboard: (s, d) => wrap(async () => platform.adminDashboard(await admin(), s, d)),
     dashboardAll: (d) => wrap(async () => platform.adminDashboardAll(await admin(), d)),
     dashboardDetail: (s, m, f, t) => wrap(async () => platform.adminKpiDetail(await admin(), s, m, f, t)),
+    memberPlaces: (s) => wrap(async () => platform.adminMemberPlaces(await admin(), s)),
+    memberPlaceList: (s, c, r, p) => wrap(async () => platform.adminMemberPlaceList(await admin(), s, c, r, p)),
     moderation: (s, st, o) => wrap(async () => platform.adminModeration(await admin(), s, st, o)),
     riskBuckets: (s) => wrap(async () => platform.adminRiskBuckets(await admin(), s)),
     moderationLevels: (s) => wrap(async () => platform.adminModerationLevels(await admin(), s)),

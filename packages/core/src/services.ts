@@ -3,6 +3,7 @@
 import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, placeLabel, unitsForCountry } from './geo';
+import { groupPlaces, type MemberPlaceList, type MemberPlaces, NO_REGION, placeListLabel, rawValuesFor } from './member-places';
 import { moderationLevel, MODERATION_LEVELS, MODERATION_TYPES, MODERATION_TYPE_KINDS, moderationType, type ModerationLevel, type ModerationCounts } from './moderation-level';
 import { HEIGHT_MAX_CM, HEIGHT_MIN_CM } from './height-check';
 import { blockedSignupNetwork, COUNTRY_PRESETS, countryRule, DEFAULT_HIGH_RISK_COUNTRIES, type IpIntel, noteSignIn, riskConfidence, riskFlags, riskKey, riskReasons, type RiskConfidence, type Suspension } from './network-risk';
@@ -13,7 +14,7 @@ import { audienceLabel, cleanAudience, HOME_NEWS_LIMIT, NEWS_NEW_DAYS, newsShows
 import { takedownLookups, takedownSpamHints } from './takedown';
 import { type AiLesson, aiExamples, findLessons, findPattern, hitSignal, issueLabel, LESSON_EXAMPLE_MAX, LESSON_ISSUES, LESSON_NOTE_MAX, LESSON_WHERE, type LessonHit, type LessonIssue,
   type LessonPattern, type LessonWhere, patternProblem, type SharedPattern } from './teach';
-import { autoSuspendKey, autoSuspendReasons, disabilityPick, excerpt, GENDER_LABEL, inactiveKeep, lpMention, shownInches, TALL_MIN_INCHES, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
+import { admissionFlags, autoSuspendKey, autoSuspendReasons, disabilityPick, notLittleAdmission, type NicheAutoSuspend, excerpt, GENDER_LABEL, inactiveKeep, lpMention, shownInches, TALL_MIN_INCHES, LIMITING_FLAGS, memberFlags, type NicheFlag, outsideNiche, textFlags } from './niche';
 import { DATING_HIDDEN_CONTACT, DATING_HIDDEN_MESSAGE, GROUPS_HIDDEN_MESSAGE, hiddenFromDating, hiddenFromGroups, hideOptionsOn } from './visibility';
 import { keptPrivate } from './income';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks, seeksBack } from './couples';
@@ -50,7 +51,7 @@ import type {
   NewSiteInput, SiteMode, PlatformOverview, PlatformSiteRow, SiteLicensing, SiteStatus, UsageKind, AdminUser, ClientPlatform, ContentPage, ConversationSummary,
   ConversationView, Gender, GeoPlace, GeoProvider, LocationInput, Member, MemberCard, MemberProfile, MemberStatus, ModerationDecision, ModerationItem, ModerationView, MyProfile, Photo,
   PhotoKind, PhotoRating, PhotoView, TakedownInput, TakedownMatch, TakedownRequest, ProfileFieldDef, PublicSite, SearchFilters, SearchResult, Site,
-  Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, KpiDetail, KpiMetric, EventView, ProfileEvent, RsvpStatus, SiteEvent, MemberHome, MyStats, NewsItem, NewsPost,
+  Campaign, CampaignView, MailSend, SiteSettings, SiteStats, SiteTheme, EventRsvp, NetworkDashboard, SiteDashboard, KpiDetail, KpiDetailPerson, KpiMetric, EventView, ProfileEvent, RsvpStatus, SiteEvent, MemberHome, MyStats, NewsItem, NewsPost,
   AiCallerPatch, AiOverview,
   AdminGroupRow, Group, GroupChat, GroupChatAccess, HiddenChatPost, GroupJoinRequest, GroupMembership, GroupPost, GroupPostView, GroupRole, GroupRosterRow, GroupSettings, GroupSummary, GroupView, PublicGroup,
 } from './types';
@@ -418,6 +419,7 @@ export class Platform {
       if (c.channel === 'email') { member.emailHash = c.targetHash; member.emailEnc = c.targetEnc; }
       else { member.phoneHash = c.targetHash; member.phoneEnc = c.targetEnc; }
       this.noteSignupSource(site, member, meta.source);
+      await this.logDevice(site, member, 'signup', meta);
       await repo.saveMember(member);
       await this.blockNetworkSignup(site, repo, member, meta.ip);
     } else if (c.channel === 'email' && member.emailBouncedAt) {
@@ -467,6 +469,22 @@ export class Platform {
       await this.checkRisk(site, repo, member);
       await repo.saveMember(member);
     } catch (e) { console.error('[network]', site.id, (e as Error).message); }
+  }
+
+  /** Adds the sign-in's network and browser to member.deviceLog (encrypted). Changes `member`; the caller saves it. */
+  private async logDevice(site: Site, member: Member, event: 'signup' | 'suspended_signin', meta: SignInMeta) {
+    try {
+      const crypto = this.crypto(site);
+      let country: string | undefined;
+      if (meta.ip && this.deps.ipIntel) { try { country = (await this.deps.ipIntel.lookup(meta.ip))?.country; } catch { /* lookup is optional */ } }
+      const entry = {
+        at: this.iso(), event,
+        ...(meta.ip ? { ipEnc: await crypto.encrypt(meta.ip) } : {}),
+        ...(meta.userAgent ? { userAgentEnc: await crypto.encrypt(meta.userAgent) } : {}),
+        ...(country ? { country } : {}),
+      };
+      member.deviceLog = [entry, ...(member.deviceLog ?? [])].slice(0, 20);
+    } catch (e) { console.error('[device-log]', (e as Error).message); }
   }
 
   /** A brand-new account created from a blocked network (BLOCKED_SIGNUP_NETWORKS) is suspended at once and
@@ -651,8 +669,14 @@ export class Platform {
   }
 
   private async startSession(site: Site, member: Member, isNew: boolean, meta: SignInMeta & { method: SignInMethod }) {
-    if (member.status === 'suspended') throw new RuleError('suspended', 'This account is suspended.', 403);
     const repo = await this.repo(site);
+    if (member.status === 'suspended') {
+      if (!isNew) {
+        try { await this.logDevice(site, member, 'suspended_signin', meta); await repo.saveMember(member); }
+        catch (e) { console.error('[device-log]', (e as Error).message); }
+      }
+      throw new RuleError('suspended', 'This account is suspended.', 403);
+    }
     // Signing in within the 6 months brings a deleted account back, just as it was.
     let restored = false;
     if (member.status === 'deleted') {
@@ -702,6 +726,7 @@ export class Platform {
     if (!member) { member = this.newMember(); isNew = true; } // Apple "hide my email" without a relay address
     if (isNew) this.noteSignupSource(site, member, meta.source);
     member.identityHashes = [...new Set([...(member.identityHashes ?? []), idHash])];
+    if (isNew) await this.logDevice(site, member, 'signup', meta);
     await repo.saveMember(member);
     if (isNew) await this.blockNetworkSignup(site, repo, member, meta.ip);
     if (member.status !== 'suspended') await this.noteNetwork(site, repo, member, meta.ip);
@@ -1988,12 +2013,13 @@ export class Platform {
     const v = views.filter((x) => active.has(x.viewerId));
     const l = likesIn.filter((x) => active.has(x.fromId));
     const iLike = new Set(likesOut.map((x) => x.toId));
+    const inbox = msgs.filter((m) => m.toId === ctx.me.id && !m.held && !m.deletedBy?.[ctx.me.id] && !blocked.has(m.fromId));
     const stats: MyStats = {
       days: DAYS,
       views: v.filter((x) => x.at >= since).length,
       likes: l.filter((x) => x.at >= since).length,
-      messages: msgs.filter((m) => m.toId === ctx.me.id && !m.held && !blocked.has(m.fromId) && m.at >= since).length,
-      viewsTotal: v.length, likesTotal: l.length,
+      messages: inbox.filter((m) => m.at >= since).length,
+      viewsTotal: v.length, likesTotal: l.length, messagesTotal: inbox.length,
       matches: l.filter((x) => iLike.has(x.fromId)).length,
     };
     const ms = ctx.site.settings.membership;
@@ -2692,7 +2718,7 @@ export class Platform {
     if ('messageId' in ref) {
       const msg = await ctx.repo.getMessage(String(ref.messageId));
       const mine = msg?.fromId === ctx.me.id;
-      if (!msg || (!mine && msg.toId !== ctx.me.id) || (msg.held && !mine)) throw new RuleError('not_found', 'Message not found.', 404);
+      if (!msg || (!mine && msg.toId !== ctx.me.id) || (msg.held && !mine) || msg.deletedBy?.[ctx.me.id]) throw new RuleError('not_found', 'Message not found.', 404);
       const otherId = mine ? msg.toId : msg.fromId;
       await this.other(ctx, otherId);
       if (!mine && !this.canRead(ctx, msg)) throw new RuleError('sealed', 'Upgrade to read this message first.', 403);
@@ -3136,7 +3162,7 @@ export class Platform {
       if (!incoming.some((m) => this.canRead(ctx, m))) {
         const t = tierFor(ctx.site.settings.membership, (p) => p.startConversations);
         const label = t ? ctx.site.settings.membership.tiers[t].label : 'a paid membership';
-        return incoming.length
+        return incoming.some((m) => !m.deletedBy?.[ctx.me.id])
           ? `Upgrade to ${label} to read and answer this message.`
           : `Upgrade to ${label} to start conversations. When a VIP member writes to you, you can always reply free.`;
       }
@@ -3150,7 +3176,7 @@ export class Platform {
     const blocked = await this.blockedIds(ctx);
     const byOther = new Map<string, typeof msgs>();
     for (const m of msgs) {
-      if (m.held && m.fromId !== ctx.me.id) continue;
+      if ((m.held && m.fromId !== ctx.me.id) || m.deletedBy?.[ctx.me.id]) continue;
       const other = m.fromId === ctx.me.id ? m.toId : m.fromId;
       if (blocked.has(other)) continue;
       if (!byOther.has(other)) byOther.set(other, []);
@@ -3196,11 +3222,12 @@ export class Platform {
   async conversation(ctx: MemberCtx, otherId: string): Promise<ConversationView> {
     this.requireComplete(ctx);
     const other = await this.other(ctx, otherId);
-    let msgs = await ctx.repo.listMessagesBetween(ctx.me.id, otherId);
+    const visible = async () => (await ctx.repo.listMessagesBetween(ctx.me.id, otherId)).filter((m) => !m.deletedBy?.[ctx.me.id]);
+    let msgs = await visible();
     // Sealed messages stay unread, so the sender never sees a read receipt for a message that wasn't read.
     if (!msgs.some((m) => m.fromId === otherId && !this.canRead(ctx, m))) {
       await ctx.repo.markRead(ctx.me.id, otherId, this.iso());
-      msgs = await ctx.repo.listMessagesBetween(ctx.me.id, otherId);
+      msgs = await visible();
     }
     const shared = await this.contactShared(ctx, otherId);
     const both = shared.me && shared.them;
@@ -3217,7 +3244,7 @@ export class Platform {
           const fromVip = !mine && m.senderTier === 'vip';
           let notice: string | undefined;
           if (m.held) notice = 'Delivery is paused while our safety team takes a look.';
-          else if (mine && !both && m.flags.includes('contact_info')) notice = `Contact details are hidden from ${other.displayName} until you both choose to share.`;
+          else if (mine && !both && m.flags.includes('contact_info')) notice = `Contact details are hidden from ${other.displayName} until you both tap Share contact info.`;
           else if (fromVip && !this.perms(ctx).startConversations) notice = `${other.displayName} is a VIP member, so you can read and reply free.`;
           const body = mine ? m.body : sealed ? this.sealedText(ctx) : this.renderBody(m.body, both);
           return {
@@ -3251,7 +3278,19 @@ export class Platform {
     // Niche sites: wording that suggests a fetish puts the sender up for review and limits the account; while it
     // waits, the first message to someone new is held for an admin.
     const nicheTo = `Message to ${other.displayName}`;
-    const nicheHits = textFlags(ctx.site, body, nicheTo);
+    // DateALittle (Jeff, Dec 21 2026): "I'm not a little person, but..." or "I'm 6'1"" in a message suspends the
+    // sender at once; the message isn't delivered. Short-statured members and LP partners/parents go to review.
+    if (ctx.site.settings.niche?.kind === 'dwarfism') {
+      const a = notLittleAdmission(body, ctx.me.fields);
+      if (a?.suspend) {
+        const hit: NicheAutoSuspend = { code: 'admits_not_lp', text: `Suspended automatically: ${a.what} (in a message).`, signals: [`${nicheTo}: "${a.excerpt}"`] };
+        if (autoSuspendKey([hit]) !== ctx.me.nicheReview?.allowKey) {
+          await this.suspendNiche(ctx.site, ctx.repo, ctx.me, [hit]);
+          throw new RuleError('suspended', 'This account is suspended.', 403);
+        }
+      }
+    }
+    const nicheHits = [...textFlags(ctx.site, body, nicheTo), ...admissionFlags(ctx.site, body, nicheTo, ctx.me.fields)];
     if (!thread.length && ctx.site.settings.niche) {
       const ai = await this.aiGawker(ctx.site, body);
       if (ai) nicheHits.push(ai.flag(nicheTo));
@@ -3292,10 +3331,36 @@ export class Platform {
     return this.conversation(ctx, otherId);
   }
 
+  /**
+   * Delete a conversation from my own inbox (Jeff, Dec 22 2026). The messages are only marked deleted: the other
+   * person keeps their copy and isn't told, and admins still see them in case of a safety or legal question. A new
+   * message from either side shows up as a fresh conversation.
+   */
+  async deleteConversation(ctx: MemberCtx, otherId: string): Promise<{ ok: boolean }> {
+    this.requireComplete(ctx);
+    await ctx.repo.markDeleted(ctx.me.id, otherId, this.iso());
+    this.changed();
+    return { ok: true };
+  }
+
   async shareContact(ctx: MemberCtx, otherId: string) {
     await this.other(ctx, otherId);
-    await ctx.repo.addOptIn({ memberId: ctx.me.id, otherId, at: this.iso() });
-    this.changed();
+    if (!(await this.contactShared(ctx, otherId)).me) {
+      await ctx.repo.addOptIn({ memberId: ctx.me.id, otherId, at: this.iso() });
+      this.emit(ctx, otherId, { type: 'contact', fromId: ctx.me.id, shared: true });
+      this.changed();
+    }
+    return this.conversation(ctx, otherId);
+  }
+
+  /** Takes back shareContact: contact details in this conversation are hidden again for both of us. */
+  async stopSharingContact(ctx: MemberCtx, otherId: string) {
+    await this.other(ctx, otherId);
+    if ((await this.contactShared(ctx, otherId)).me) {
+      await ctx.repo.removeOptIn(ctx.me.id, otherId);
+      this.emit(ctx, otherId, { type: 'contact', fromId: ctx.me.id, shared: false });
+      this.changed();
+    }
     return this.conversation(ctx, otherId);
   }
 
@@ -3451,7 +3516,6 @@ export class Platform {
     const LIMIT = 200;
     const raw = await repo.kpiDetail(metric, fromDay, to, LIMIT);
     const out: KpiDetail = { metric, from: fromDay, to, total: raw.total, shown: 0 };
-    const now = this.now();
     const ids = new Set<string>([
       ...(raw.people ?? []).map((p) => p.id),
       ...(raw.messagePairs ?? []).flatMap((p) => [p.fromId, p.toId]),
@@ -3462,30 +3526,7 @@ export class Platform {
     const name = (id: string) => members.get(id)?.displayName || 'A former member';
     const ctxFor = (m: Member): MemberCtx => ({ site, repo, me: m, platform: 'web' });
     if (raw.people) {
-      const mains = new Map((await repo.listPhotosFor(raw.people.map((p) => p.id))).filter((p) => p.kind === 'main').map((p) => [p.memberId, p]));
-      // Masked like the member sees it on their own settings, so a row with no name or photo can still be told apart.
-      const crypto = this.crypto(site);
-      const contactOf = async (m: Member) => {
-        try {
-          if (m.emailEnc) return maskTarget('email', await crypto.decrypt(m.emailEnc));
-          if (m.phoneEnc) return maskTarget('phone', await crypto.decrypt(m.phoneEnc));
-        } catch { /* unreadable: fall back to no contact */ }
-        return '';
-      };
-      out.people = [];
-      for (const p of raw.people) {
-        const m = members.get(p.id);
-        if (!m) continue;
-        const main = mains.get(m.id);
-        const contact = await contactOf(m);
-        out.people.push({
-          id: m.id, displayName: m.displayName || '(no name yet)', age: ageFromBirthYear(m.birthYear, now), city: m.city, status: m.status, tier: m.tier,
-          createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, profileComplete: m.profileComplete, imported: !!m.imported, at: p.at, n: p.n,
-          ...(contact ? { contact } : {}),
-          source: describeSignupSource(m.signupSource, { imported: !!m.imported }),
-          ...(main ? { photo: this.photoView(ctxFor(m), main, { owner: true }) } : {}),
-        });
-      }
+      out.people = await this.adminPeopleRows(site, repo, raw.people.flatMap((p) => { const m = members.get(p.id); return m ? [{ m, at: p.at, n: p.n }] : []; }));
       out.shown = out.people.length;
       if (metric === 'signIns') out.note = 'Sign-ins by member are recorded from this update on; earlier days show the total only.';
     }
@@ -3510,6 +3551,57 @@ export class Platform {
       out.note = 'Visitors are counted without cookies or IP addresses, so they can\'t be named. Members who use the site are listed under Active members.';
     }
     return out;
+  }
+
+  /** Member rows for admin lists: name, age, main photo, masked sign-in contact, badges. */
+  private async adminPeopleRows(site: Site, repo: SiteRepo, rows: { m: Member; at: string; n: number }[]): Promise<KpiDetailPerson[]> {
+    const now = this.now();
+    const ctxFor = (m: Member): MemberCtx => ({ site, repo, me: m, platform: 'web' });
+    const mains = new Map((await repo.listPhotosFor(rows.map((r) => r.m.id))).filter((p) => p.kind === 'main').map((p) => [p.memberId, p]));
+    // Masked like the member sees it on their own settings, so a row with no name or photo can still be told apart.
+    const crypto = this.crypto(site);
+    const contactOf = async (m: Member) => {
+      try {
+        if (m.emailEnc) return maskTarget('email', await crypto.decrypt(m.emailEnc));
+        if (m.phoneEnc) return maskTarget('phone', await crypto.decrypt(m.phoneEnc));
+      } catch { /* unreadable: fall back to no contact */ }
+      return '';
+    };
+    const out: KpiDetailPerson[] = [];
+    for (const { m, at, n } of rows) {
+      const main = mains.get(m.id);
+      const contact = await contactOf(m);
+      out.push({
+        id: m.id, displayName: m.displayName || '(no name yet)', age: ageFromBirthYear(m.birthYear, now), city: m.city, status: m.status, tier: m.tier,
+        createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, profileComplete: m.profileComplete, imported: !!m.imported, at, n,
+        ...(contact ? { contact } : {}),
+        source: describeSignupSource(m.signupSource, { imported: !!m.imported }),
+        ...(main ? { photo: this.photoView(ctxFor(m), main, { owner: true }) } : {}),
+      });
+    }
+    return out;
+  }
+
+  /** Total members on one site (deleted accounts left out) by country, then state / province / region. */
+  async adminMemberPlaces(admin: AdminUser, siteId: string): Promise<MemberPlaces> {
+    const site = await this.adminSite(admin, siteId);
+    return groupPlaces(await (await this.repo(site)).memberPlaceCounts());
+  }
+
+  /** The members in one country, or one state / province / region of it (regionKey from adminMemberPlaces), last active first. */
+  async adminMemberPlaceList(admin: AdminUser, siteId: string, country: string, regionKey?: string, page = 1): Promise<MemberPlaceList> {
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const code = String(country ?? '').trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(code)) throw new RuleError('bad_place', 'Pick a country.');
+    const PER = 50;
+    const p = Math.max(1, Math.floor(Number(page) || 1));
+    const raw = rawValuesFor(await repo.memberPlaceCounts(), code, regionKey);
+    const label = placeListLabel(code, regionKey === undefined ? undefined : raw.regionName ?? (regionKey === '' ? NO_REGION : regionKey));
+    if (!raw.countries.length) return { country: code, ...(regionKey !== undefined ? { region: regionKey } : {}), label, total: 0, page: p, perPage: PER, people: [] };
+    const { total, rows } = await repo.listMembersInPlace({ countries: raw.countries, regions: raw.regions }, PER, (p - 1) * PER);
+    const people = await this.adminPeopleRows(site, repo, rows.map((m) => ({ m, at: m.lastActiveAt, n: 1 })));
+    return { country: code, ...(regionKey !== undefined ? { region: regionKey } : {}), label, total, page: p, perPage: PER, people };
   }
 
   private dashboardDays(days?: number) {
@@ -4088,23 +4180,39 @@ export class Platform {
    * for the same evidence); otherwise the review flags go to the queue, and fetish/"third"/AI concerns limit the
    * account while they wait. opts.ai sends About me to WhatBox AI. Saves the member when anything changed.
    */
-  private async nicheCheckMember(site: Site, repo: SiteRepo, m: Member, opts: { ai?: boolean; dryRun?: boolean } = {}): Promise<{ suspended?: string; flagged: string[] }> {
+  private async suspendNiche(site: Site, repo: SiteRepo, m: Member, hits: NicheAutoSuspend[]) {
+    m.status = 'suspended';
+    m.suspension = { at: this.iso(), by: 'auto', reason: 'niche', text: hits.map((h) => h.text).join(' '), key: autoSuspendKey(hits) };
+    await repo.saveMember(m);
+    await repo.deleteSessionsOf(m.id);
+    try {
+      await this.deps.control.audit({ id: randomId('aud_'), at: this.iso(), actorId: 'system', actorEmail: 'Automatic rule', siteId: site.id, action: 'member.auto_suspend', target: m.id, detail: `niche: ${hits.map((h) => `${h.code} (${h.signals.join('; ')})`).join(', ')}`.slice(0, 900) });
+    } catch (e) { console.error('[audit] write failed', (e as Error).message); }
+    await this.closeItemsOfGoneMembers(repo, [m.id]).catch(() => {});
+    this.changed();
+  }
+
+  private async nicheCheckMember(site: Site, repo: SiteRepo, m: Member, opts: { ai?: boolean; dryRun?: boolean; messages?: boolean } = {}): Promise<{ suspended?: string; flagged: string[] }> {
     const out: { suspended?: string; flagged: string[] } = { flagged: [] };
     if (!site.settings.niche || m.status !== 'active') return out;
     const hits = autoSuspendReasons(site, m);
     const key = autoSuspendKey(hits);
     if (hits.length && key !== m.nicheReview?.allowKey) {
       out.suspended = hits.map((h) => h.code).join('+');
-      if (opts.dryRun) return out;
-      m.status = 'suspended';
-      m.suspension = { at: this.iso(), by: 'auto', reason: 'niche', text: hits.map((h) => h.text).join(' '), key };
-      await repo.saveMember(m);
-      await repo.deleteSessionsOf(m.id);
-      try {
-        await this.deps.control.audit({ id: randomId('aud_'), at: this.iso(), actorId: 'system', actorEmail: 'Automatic rule', siteId: site.id, action: 'member.auto_suspend', target: m.id, detail: `niche: ${hits.map((h) => `${h.code} (${h.signals.join('; ')})`).join(', ')}`.slice(0, 900) });
-      } catch (e) { console.error('[audit] write failed', (e as Error).message); }
-      this.changed();
+      if (!opts.dryRun) await this.suspendNiche(site, repo, m, hits);
       return out;
+    }
+    // DateALittle: messages already sent that say "I'm not a little person, but..." (one-time clean-up only).
+    if (opts.messages && site.settings.niche.kind === 'dwarfism') {
+      for (const msg of await repo.listMessagesFromSince(m.id, '1970-01-01T00:00:00.000Z')) {
+        const a = notLittleAdmission(msg.body, m.fields);
+        if (!a?.suspend) continue;
+        const hit: NicheAutoSuspend = { code: 'admits_not_lp', text: `Suspended automatically: ${a.what} (in a message).`, signals: [`Message: "${a.excerpt}"`] };
+        if (autoSuspendKey([hit]) === m.nicheReview?.allowKey) continue;
+        out.suspended = 'admits_not_lp (message)';
+        if (!opts.dryRun) await this.suspendNiche(site, repo, m, [hit]);
+        return out;
+      }
     }
     const flags = memberFlags(site, m);
     if (opts.ai && m.about) {
@@ -4133,11 +4241,14 @@ export class Platform {
    * (opts.ai) WhatBox AI over each About me. Dry run changes nothing; with AI it still sends the texts to score them.
    * Counts only.
    */
-  async applyNicheRules(site: Site, opts: { dryRun: boolean; ai?: boolean; maxAi?: number }) {
+  async applyNicheRules(site: Site, opts: { dryRun: boolean; ai?: boolean; maxAi?: number; messages?: boolean }) {
     if (!site.settings.niche) throw new RuleError('no_niche', 'This site has no niche checks.');
     const repo = await this.repo(site);
     const r = { site: site.slug, dryRun: opts.dryRun, ai: !!opts.ai && !!this.deps.textChecker, checked: 0, suspended: {} as Record<string, number>, suspendedNewThisMonth: 0,
-      flagged: {} as Record<string, number>, limited: 0, aiChecked: 0, aiSkipped: 0 };
+      flagged: {} as Record<string, number>, limited: 0, aiChecked: 0, aiSkipped: 0, messagesChecked: !!opts.messages,
+      /** DateALittle: active members with no height (asked for it at their next sign-in) and the stature answers of
+       *  members who stay, so the owner can see who is left (counts only). */
+      noHeight: 0, staying: {} as Record<string, number> };
     const bump = (o: Record<string, number>, k: string) => { o[k] = (o[k] ?? 0) + 1; };
     const month = new Date(this.now().getTime() - 30 * 86_400_000).toISOString();
     let sent = 0;
@@ -4149,8 +4260,12 @@ export class Platform {
         const useAi = !!opts.ai && !!m.about && m.about.trim().length >= 15 && sent < (opts.maxAi ?? 5000);
         if (useAi) sent++;
         else if (opts.ai && m.about) r.aiSkipped++;
-        const res = await this.nicheCheckMember(site, repo, m, { ai: useAi, dryRun: opts.dryRun });
+        const res = await this.nicheCheckMember(site, repo, m, { ai: useAi, dryRun: opts.dryRun, messages: opts.messages });
         if (res.suspended) { bump(r.suspended, res.suspended); if (!m.imported && m.createdAt >= month) r.suspendedNewThisMonth++; }
+        else if (site.settings.niche.kind === 'dwarfism') {
+          if (shownInches(m.fields.height) === undefined) r.noHeight++;
+          bump(r.staying, typeof m.fields.stature === 'string' ? m.fields.stature : 'not answered');
+        }
         for (const c of res.flagged) bump(r.flagged, c);
         if (res.flagged.some((c) => LIMITING_FLAGS.includes(c as NicheFlag['code']))) r.limited++;
       }
@@ -4248,6 +4363,7 @@ export class Platform {
     return {
       profile, photos, status: m.status, ...this.deletionInfo(m), profileComplete: m.profileComplete, createdAt: m.createdAt, lastActiveAt: m.lastActiveAt, imported: !!m.imported,
       ...(admin.role === 'platform' && (m.emailEnc || m.phoneEnc) ? { canShowContact: true } : {}),
+      ...(admin.role === 'platform' && m.deviceLog?.length ? { deviceLog: await this.readDeviceLog(site, m) } : {}),
       source: describeSignupSource(m.signupSource, { imported: !!m.imported }),
       flags: riskFlags(m), network, country: m.country, birthYear: m.birthYear || undefined,
       nicheFlags: memberFlags(site, m),
@@ -4321,6 +4437,7 @@ export class Platform {
     if (!m) throw new RuleError('not_found', 'Member not found.', 404);
     const msgs = await repo.listMessagesInvolving(m.id);
     const rows = new Map<string, AdminConversationRow>();
+    const kept = new Set<string>(); // conversations still in this member's inbox
     for (const x of msgs) {
       const otherId = x.fromId === m.id ? x.toId : x.fromId;
       const r = rows.get(otherId) ?? { otherId, otherName: '', sent: 0, received: 0, held: 0, flagged: 0, lastAt: x.at };
@@ -4328,10 +4445,13 @@ export class Platform {
       if (x.held) r.held++;
       if (x.flags.length) r.flagged++;
       if (x.at > r.lastAt) r.lastAt = x.at;
+      if (!x.deletedBy?.[m.id] && !(x.held && x.toId === m.id)) kept.add(otherId);
+      if (x.deletedBy?.[m.id]) r.deleted = true;
       rows.set(otherId, r);
     }
     const names = new Map((await repo.getMembers([...rows.keys()])).map((x) => [x.id, x.displayName]));
     await this.audit(admin, 'member.messages.list', site.id, m.id, `${rows.size} conversations`);
+    for (const id of kept) delete rows.get(id)!.deleted;
     return [...rows.values()].map((r) => ({ ...r, otherName: names.get(r.otherId) || 'A former member' })).sort((a, b) => b.lastAt.localeCompare(a.lastAt));
   }
 
@@ -4451,7 +4571,7 @@ export class Platform {
     if (!m) throw new RuleError('not_found', 'Member not found.', 404);
     const msgs = await repo.listMessagesBetween(m.id, otherId);
     await this.audit(admin, 'member.messages.view', site.id, m.id, `with ${otherId}, ${msgs.length} messages`);
-    return msgs.map((x) => ({ id: x.id, fromId: x.fromId, body: x.body, at: x.at, flags: x.flags, held: x.held, ...(x.readAt ? { readAt: x.readAt } : {}), ...this.langOf(this.translationOffer(x.body, ADMIN_READS)) }));
+    return msgs.map((x) => ({ id: x.id, fromId: x.fromId, body: x.body, at: x.at, flags: x.flags, held: x.held, ...(x.readAt ? { readAt: x.readAt } : {}), ...(x.deletedBy ? { deletedBy: Object.keys(x.deletedBy) } : {}), ...this.langOf(this.translationOffer(x.body, ADMIN_READS)) }));
   }
 
   private deletionInfo(m: Member) {
@@ -4460,6 +4580,12 @@ export class Platform {
       ...(m.emailBouncedAt ? { emailBounced: true } : {}),
       ...(m.marketingOptOutAt ? { optedOut: true } : {}),
     };
+  }
+
+  private async readDeviceLog(site: Site, m: Member) {
+    const crypto = this.crypto(site);
+    const dec = async (v?: string) => (v ? await crypto.decrypt(v).catch(() => undefined) : undefined);
+    return Promise.all((m.deviceLog ?? []).map(async (d) => ({ at: d.at, event: d.event, ip: await dec(d.ipEnc), userAgent: await dec(d.userAgentEnc), country: d.country ? countryName(d.country) : undefined })));
   }
 
   async adminMembers(admin: AdminUser, siteId: string, opts: { search?: string; page?: number; status?: AdminMemberFilter }) {
@@ -4908,7 +5034,7 @@ export class Platform {
   }
 
   /**
-   * One-time clean-up (Jeff, Dec 12 2026), DateALittle only: active members whose height shows as 5'10" or taller
+   * One-time clean-up (Jeff, Dec 12 2026; taller than 5'8" since Dec 21), DateALittle only: active members whose height shows as at least TALL_MIN_INCHES
    * are suspended (the same hard rule new sign-ups now meet, 'too_tall'), so the account and its email stay known and
    * blocked for good; members the first version soft-deleted (reason 'off_niche') are suspended too, so signing in
    * can't bring them back and they're never erased. Their waiting queue items close. Suspended members are left alone.
@@ -4969,7 +5095,7 @@ export class Platform {
       const type = typeof m.fields.dwarfism_type === 'string' ? m.fields.dwarfism_type : undefined;
       bump(removed.stature, stature);
       if (type && type !== 'Not sure / no diagnosis' && type !== 'Prefer not to say') bump(removed.stature, 'names a type of dwarfism (contradicts the height)');
-      bump(removed.height, i <= 71 ? `5'10"-5'11"` : i <= 74 ? `6'0"-6'2"` : `6'3" or taller`);
+      bump(removed.height, i <= 71 ? `5'9"-5'11"` : i <= 74 ? `6'0"-6'2"` : `6'3" or taller`);
       const used = usedLabel(m);
       bump(removed.lastUsed, used);
       bump(removed.joined, m.imported ? 'came over from the old site' : 'joined on the new site');
@@ -4998,7 +5124,7 @@ export class Platform {
       const at = this.iso();
       const suspend = async (cur: Member) => {
         const hits = autoSuspendReasons(site, cur).filter((h) => h.code === 'too_tall');
-        const text = hits[0]?.text ?? `Suspended automatically: height is 5'10" or taller. DateALittle is for little people and short-statured people.`;
+        const text = hits[0]?.text ?? `Suspended automatically: height is taller than 5'8". DateALittle is for little people and short-statured people.`;
         await repo.saveMember({ ...cur, status: 'suspended', deletedAt: undefined, deletedReason: undefined, suspension: { at, by: 'auto', reason: 'niche', text, key: autoSuspendKey(autoSuspendReasons(site, cur)) } });
         await repo.deleteSessionsOf(cur.id);
         try {

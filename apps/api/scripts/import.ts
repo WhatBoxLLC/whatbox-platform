@@ -35,8 +35,10 @@
 //   niche-rules  DateALittle/HFriends (Dec 2026): where recent sign-ups come from (counts only), then the gawker
 //     rules over every active member: hard rules suspend ("midget", devotee wording, a height far above the stated
 //     condition); review flags queue and limit the account. --ai true also scores each About me with WhatBox AI
-//     (sends the texts even in a dry run; nothing is kept). Try --dry-run first.
-//     npm run import -w @whatbox/api -- niche-rules --site datealittle [--ai true] [--dry-run]
+//     (sends the texts even in a dry run; nothing is kept). On DateALittle (Dec 21 2026) it also reads messages
+//     already sent for "I'm not a little person, but..." / "I'm 6'1"" (--messages false skips that), and reports
+//     members with no height and the stature answers of those who stay. Try --dry-run first.
+//     npm run import -w @whatbox/api -- niche-rules --site datealittle [--ai true] [--messages false] [--dry-run]
 //   check-content  (Dec 2026): queues active members with a sexual username ("7in19YO") or sexual wording in About me
 //     ("DTF"), and sends live photos WhatBox AI never checked (most came over from the old sites) through it now;
 //     a phone number, handle or sexual text on a photo hides it for review. --recheck true re-checks every live photo.
@@ -61,7 +63,7 @@
 //     members who state dwarfism or short stature and are 5'6" or shorter, on HFriends members who select a specific disability (not 8+ boxes) (--remove-no-height true also removes those
 //     who state it but gave no height). Suspended members are left alone. Try --dry-run first (counts only).
 //     npm run import -w @whatbox/api -- inactive-members --site datealittle [--months 24] [--remove-no-height true] [--dry-run]
-//   tall-members  (Dec 2026, DateALittle only): active members whose height shows as 5'10" or taller are suspended
+//   tall-members  (Dec 2026, DateALittle only): active members whose height shows as taller than 5'8" (Dec 21; was 5'10"+) are suspended
 //     (hard rule 'too_tall', as for new sign-ups; earlier soft deletes for height become suspensions; queue items close). Report breaks them down for the edge cases.
 //     --keep paid,verified,close,mentions,short-partner keeps those groups. Suspended members are left alone.
 //     npm run import -w @whatbox/api -- tall-members --site datealittle [--keep paid,close] [--dry-run]
@@ -82,7 +84,7 @@
 // "imports" container, and --report-blob <name> writes the counts back there for the workflow summary.
 //
 // Output is counts only. Member details never go to the console or logs.
-import { SiteCrypto, type Group } from '@whatbox/core';
+import { SiteCrypto, type Group, type Member } from '@whatbox/core';
 import { BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob';
 import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -156,7 +158,7 @@ async function argsFromBlob(): Promise<string[]> {
   const blob = importsContainer().getBlockBlobClient('jobs/next.json');
   const task = JSON.parse((await blob.downloadToBuffer()).toString('utf8')) as { args: string[] };
   await blob.delete(); // single use
-  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'fill-answers', 'apply-rules', 'setup-groups', 'score-photos', 'stature-photos', 'niche-rules', 'check-content', 'member-dates', 'recheck-flags', 'inactive-members', 'tall-members', 'block-countries', 'profile-gaps', 'contact-text', 'no-about'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "fill-answers" | "apply-rules" | "setup-groups" | "score-photos" | "stature-photos" | "niche-rules" | "check-content" | "member-dates" | "recheck-flags" | "inactive-members" | "tall-members" | "block-countries" | "profile-gaps" | "contact-text" | "no-about", ...]}');
+  if (!Array.isArray(task.args) || !['load', 'remove', 'risk-check', 'fill-answers', 'apply-rules', 'setup-groups', 'score-photos', 'stature-photos', 'niche-rules', 'check-content', 'member-dates', 'recheck-flags', 'inactive-members', 'tall-members', 'block-countries', 'profile-gaps', 'contact-text', 'no-about', 'suspend-new'].includes(task.args[0])) throw new Error('jobs/next.json must hold {"args": ["load" | "remove" | "risk-check" | "fill-answers" | "apply-rules" | "setup-groups" | "score-photos" | "stature-photos" | "niche-rules" | "check-content" | "member-dates" | "recheck-flags" | "inactive-members" | "tall-members" | "block-countries" | "profile-gaps" | "contact-text" | "no-about", ...]}');
   return task.args.map(String);
 }
 
@@ -318,6 +320,28 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
       const bad = [...keep].filter((k) => !['paid', 'verified', 'close', 'mentions', 'short-partner'].includes(k));
       if (bad.length) throw new Error(`--keep takes paid, verified, close, mentions, short-partner (not ${bad.join(', ')})`);
       await output(await platform.removeTallMembers(site, { dryRun, keepPaid: keep.has('paid'), keepVerified: keep.has('verified'), keepClose: keep.has('close'), keepMentions: keep.has('mentions'), keepShortPartner: keep.has('short-partner') }));
+    } else if (cmd === 'suspend-new') {
+      // Jeff, Dec 21 2026: suspend accounts that joined in the last --hours whose display name starts with --name.
+      const prefix = one(a, 'name').trim().toLowerCase();
+      const hours = Number(a.hours?.[0] ?? 2);
+      if (prefix.length < 2) throw new Error('--name needs at least 2 letters');
+      if (!(hours > 0 && hours <= 48)) throw new Error('--hours must be between 1 and 48');
+      const since = new Date(Date.now() - hours * 3_600_000).toISOString();
+      const hits: Member[] = [];
+      for (let offset = 0; ; offset += 500) {
+        const { rows } = await repo.listAllMembers(500, offset, undefined, 'active');
+        if (!rows.length) break;
+        hits.push(...rows.filter((m) => !m.imported && m.createdAt >= since && (m.displayName ?? '').trim().toLowerCase().startsWith(prefix)));
+      }
+      const at = new Date().toISOString();
+      if (!dryRun) {
+        for (const m of hits) {
+          await repo.saveMember({ ...m, status: 'suspended', suspension: { at, by: 'Platform Admin (Jeff)', reason: 'other', text: `Suspended by request: new account named "${m.displayName}".` } });
+          await repo.deleteSessionsOf(m.id);
+          await control.audit({ id: `aud_${m.id}_${Date.now()}`, at, actorId: 'system', actorEmail: 'suspend-new task', siteId: site.id, action: 'member.status', target: m.id, detail: `suspended, new account named ${m.displayName}` }).catch(() => {});
+        }
+      }
+      await output({ site: site.slug, dryRun, name: prefix, since, suspended: hits.map((m) => ({ id: m.id, displayName: m.displayName, createdAt: m.createdAt })) });
     } else if (cmd === 'block-countries') {
       const { platform } = createPlatform();
       await output(await platform.blockCountries(site, { dryRun, presets: (a.lists?.[0] ?? '').split(',').map((x) => x.trim()).filter(Boolean) }));
@@ -330,7 +354,7 @@ async function setupGroups(site: NonNullable<Awaited<ReturnType<PgControlRepo['f
     } else if (cmd === 'niche-rules') {
       const { platform } = createPlatform();
       const signups = await platform.signupReport(site, 30);
-      const rules = await platform.applyNicheRules(site, { dryRun, ai: a.ai?.[0] === 'true' });
+      const rules = await platform.applyNicheRules(site, { dryRun, ai: a.ai?.[0] === 'true', messages: a.messages?.[0] !== 'false' });
       await output({ signups, rules });
     } else if (cmd === 'recheck-flags') {
       const { platform } = createPlatform();

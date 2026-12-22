@@ -60,7 +60,7 @@ export class AcsNotifier implements Notifier, MailSender {
     if (channel === 'email') {
       const from = this.siteSender(site);
       if (!from) throw new Error(`No email sender configured for ${site.id}`);
-      await this.sendEmail(`${site.slug} email ${mask(target)}`, from, {
+      const messageId = await this.sendEmail(`${site.slug} email ${mask(target)}`, from, {
         senderAddress: from,
         recipients: { to: [{ address: target }] },
         content: {
@@ -71,7 +71,7 @@ export class AcsNotifier implements Notifier, MailSender {
 <p style="font:14px/1.5 sans-serif;color:#555">It expires in 10 minutes. If you didn't ask for it, you can ignore this email.</p>`,
         },
       });
-      return;
+      return { messageId };
     }
     const from = this.smsFrom[site.id] ?? this.smsFrom['*'];
     if (!from) throw new Error(`No SMS number configured for ${site.id}`);

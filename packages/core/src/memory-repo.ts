@@ -1,6 +1,7 @@
 // In-memory repositories. Used by tests and by the browser preview, where state is
 // snapshotted to localStorage. Each site gets its own MemorySiteRepo instance, mirroring
 // the one-database-per-site layout of production.
+import { CODE_SENDS_KEEP_DAYS, type CodeSend, type CodeSendPatch } from './code-delivery';
 import type { PlaceCountRaw } from './member-places';
 import type { Feedback } from './feedback';
 import { sameFingerprint } from './fake-profile';
@@ -123,6 +124,7 @@ export interface SiteSnapshot {
   translations?: CachedTranslation[];
   reveals?: PhotoReveal[];
   feedback?: Feedback[];
+  codeSends?: CodeSend[];
 }
 export interface MemoryAnalytics {
   activeDays: string[]; // "day|memberId"
@@ -463,6 +465,14 @@ export class MemorySiteRepo implements SiteRepo {
 
   async saveChallenge(c: VerificationChallenge) { this.upsert(this.d.challenges, c, (x) => x.id === c.id); }
   async getChallenge(id: string) { return clone(this.d.challenges.find((c) => c.id === id) ?? null); }
+  async saveCodeSend(c: CodeSend) { this.upsert((this.d.codeSends ??= []), c, (x) => x.id === c.id); }
+  async updateCodeSend(id: string, patch: CodeSendPatch) { const c = this.d.codeSends?.find((x) => x.id === id); if (c) Object.assign(c, clone(patch)); }
+  async getCodeSend(id: string) { return clone(this.d.codeSends?.find((c) => c.id === id) ?? null); }
+  async findCodeSend(messageId: string) { return clone(this.d.codeSends?.find((c) => c.messageId === messageId) ?? null); }
+  async listCodeSends(o: { targetHash?: string; failedOnly?: boolean; limit: number }) {
+    return clone((this.d.codeSends ?? []).filter((c) => (!o.targetHash || c.targetHash === o.targetHash) && (!o.failedOnly || c.status === 'failed'))
+      .sort((a, b) => b.at.localeCompare(a.at)).slice(0, o.limit));
+  }
   async saveSession(s: MemberSession) { this.upsert(this.d.sessions, s, (x) => x.token === s.token); }
   async listSessionsOf(memberId: string) { return clone(this.d.sessions.filter((s) => s.memberId === memberId)); }
   async listCredentials(memberId: string) { return clone((this.d.credentials ?? []).filter((c) => c.memberId === memberId)); }
@@ -490,6 +500,8 @@ export class MemorySiteRepo implements SiteRepo {
     const d = this.d;
     d.sessions = d.sessions.filter((s) => s.expiresAt > now);
     d.challenges = d.challenges.filter((c) => c.expiresAt > now);
+    const oldCodes = new Date(Date.parse(now) - CODE_SENDS_KEEP_DAYS * 86400e3).toISOString();
+    d.codeSends = (d.codeSends ?? []).filter((c) => c.at >= oldCodes);
     // Visitor hashes and their salts are only needed for today's counts; daily totals stay.
     const a = (d.analytics ??= emptyAnalytics());
     const keep = new Date(Date.parse(now) - 2 * 86400e3).toISOString().slice(0, 10);

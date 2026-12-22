@@ -1,6 +1,7 @@
 // The client-facing contract. The Expo app talks to `MemberApi` / `AdminApi` and never
 // knows whether it is backed by HTTP (packages/core/src/http-client.ts -> apps/api)
 // or by the in-browser Platform (createLocalApis, used for the clickable preview).
+import type { AdminCodeSend, CodeStatus } from './code-delivery';
 import { RuleError } from './rules';
 import type { AccessRow, AdminLessons, AiLessonView, LessonPatch, LessonScan, Platform, ProfilePatch, TeachInput } from './services';
 import type { LessonPattern } from './teach';
@@ -34,6 +35,8 @@ export interface MemberApi {
   page(slug: string): Promise<ContentPage | null>;
 
   startVerification(channel: 'email' | 'phone', target: string): Promise<{ challengeId: string; sentTo: string; devCode?: string }>;
+  /** While waiting for a code: whether it is known not to arrive (a typo, a full mailbox…). */
+  codeStatus(challengeId: string): Promise<CodeStatus>;
   verify(challengeId: string, code: string, opts?: SignInOptions): Promise<{ token: string; isNew: boolean; restored?: boolean }>;
   /** Optional password, for members who set one in Settings. */
   signInWithPassword(email: string, password: string, opts?: SignInOptions): Promise<{ token: string; isNew: boolean; restored?: boolean }>;
@@ -203,6 +206,8 @@ export interface AdminApi {
   setMemberStatus(siteId: string, memberId: string, status: MemberStatus, opts?: { reason?: SuspendReason; notifyContacts?: boolean }): Promise<SuspendResult>;
   /** Platform Admin only: the member's full sign-in email/phone. Every call is written to the audit log. */
   memberContact(siteId: string, memberId: string): Promise<{ email?: string; phone?: string }>;
+  /** Platform Admin only: what happened to the codes sent to one address, or the site's latest failures. Audited. */
+  codeSends(siteId: string, address?: string): Promise<AdminCodeSend[]>;
   /** Read-only safety review of a member's messages. Every call is written to the audit log. */
   memberConversations(siteId: string, memberId: string): Promise<AdminConversationRow[]>;
   /** Everyone the member liked, newest first. Written to the audit log. */
@@ -286,6 +291,7 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     pages: () => wrap(async () => platform.publicPages(await site())),
     page: (slug) => wrap(async () => platform.publicPage(await site(), slug)),
     startVerification: (ch, t) => wrap(async () => platform.startVerification(await site(), ch, t)),
+    codeStatus: (id) => wrap(async () => platform.codeStatus(await site(), id)),
     verify: (id, code, o) => wrap(async () => platform.verifyCode(await site(), id, code, { platform: clientPlatform, remember: o?.remember, source: o?.source })),
     signInWithPassword: (email, pw, o) => wrap(async () => platform.signInWithPassword(await site(), email, pw, { platform: clientPlatform, remember: o?.remember })),
     passkeyOptions: () => wrap(async () => platform.passkeySignInStart(await site())),
@@ -431,6 +437,7 @@ export function createLocalAdminApi(platform: Platform): AdminApi {
     startCampaign: (s, id) => wrap(async () => platform.adminCampaignStart(await admin(), s, id)),
     pauseCampaign: (s, id) => wrap(async () => platform.adminCampaignPause(await admin(), s, id)),
     setMemberStatus: (s, m, st, o) => wrap(async () => platform.adminSetMemberStatus(await admin(), s, m, st, o)),
+    codeSends: (s, address) => wrap(async () => platform.adminCodeSends(await admin(), s, address)),
     memberContact: (s, m) => wrap(async () => platform.adminMemberContact(await admin(), s, m)),
     memberConversations: (s, m) => wrap(async () => platform.adminMemberConversations(await admin(), s, m)),
     memberLikes: (s, m) => wrap(async () => platform.adminMemberLikes(await admin(), s, m)),

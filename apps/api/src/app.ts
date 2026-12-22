@@ -81,6 +81,9 @@ export class PublicController extends SiteScoped {
     if (b.provider !== 'apple' && b.provider !== 'google') throw new RuleError('bad_provider', 'Unknown sign-in option.');
     return this.p.signInWithProvider(await this.site(r), b.provider, String(b.idToken ?? ''), signInMeta(r, b));
   }
+  @Get('auth/code-status/:id') async codeStatus(@Req() r: Request, @Param('id') id: string) {
+    return this.p.codeStatus(await this.site(r), id);
+  }
   @Post('auth/verify') async verify(@Req() r: Request, @Body() b: { challengeId: string; code: string; remember?: boolean; source?: unknown }) {
     return this.p.verifyCode(await this.site(r), String(b.challengeId), String(b.code), signInMeta(r, b));
   }
@@ -470,6 +473,9 @@ export class AdminController {
   @Patch('sites/:site/members/:id') async memberStatus(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string, @Body() b: { status: MemberStatus; reason?: SuspendReason; notifyContacts?: boolean }) {
     const reason = b.reason === 'scam' || b.reason === 'safety' || b.reason === 'other' ? b.reason : undefined;
     return this.p.adminSetMemberStatus(await this.admin(a), s, id, b.status, { reason, notifyContacts: b.notifyContacts === true });
+  }
+  @Post('sites/:site/code-sends') async codeSends(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: { address?: unknown }) {
+    return this.p.adminCodeSends(await this.admin(a), s, typeof b?.address === 'string' ? b.address.slice(0, 254) : undefined);
   }
   @Get('sites/:site/members/:id/contact') async memberContact(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {
     return this.p.adminMemberContact(await this.admin(a), s, id);

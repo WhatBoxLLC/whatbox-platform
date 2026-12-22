@@ -4,7 +4,7 @@ import { after, before, describe, it } from 'node:test';
 import QRCode from 'qrcode';
 import sharp from 'sharp';
 import { contactIn, ratingFor } from '../src/check';
-import { GAWKER_PROMPT, parseGawkerLook, parseProLook, PRO_PROMPT } from '../src/engines';
+import { GAWKER_PROMPT, parseGawkerLook, parseProLook, parseStatureLook, PRO_PROMPT } from '../src/engines';
 import { createHandler } from '../src/server';
 import { hashKey, MemoryStore } from '../src/store';
 import type { Engines } from '../src/types';
@@ -32,6 +32,12 @@ const engines: Engines = {
     if (dominant.r > 200 && dominant.g > 200 && dominant.b < 60) throw new Error('content_filter');
     return dominant.g > 200 && dominant.r < 60 ? { score: 0.9, cues: ['studio lighting', 'backdrop'] } : { score: 0.1, cues: ['phone selfie'] };
   },
+  // blue = a full-body photo of an average-height person; anything else can't tell; yellow = the model refusing
+  async statureLook(jpeg) {
+    const { dominant } = await sharp(jpeg).stats();
+    if (dominant.r > 200 && dominant.g > 200 && dominant.b < 60) throw new Error('content_filter');
+    return dominant.b > 200 && dominant.r < 60 ? { view: 'full', score: 0.05, cues: ['long legs for torso'] } : { view: 'face', score: 0.5, cues: [] };
+  },
 };
 
 const solid = (r: number, g: number, b: number) => sharp({ create: { width: 200, height: 200, channels: 3, background: { r, g, b } } }).jpeg().toBuffer();
@@ -43,6 +49,14 @@ describe('rules', () => {
     assert.equal(ratingFor(4), 'explicit');
     assert.equal(ratingFor(6), 'explicit');
   });
+  it('reads the stature answer defensively', () => {
+    assert.deepEqual(parseStatureLook('{"view":"full","score":0.123,"cues":["short arms"," "]}'), { view: 'full', score: 0.12, cues: ['short arms'] });
+    assert.equal(parseStatureLook('{"view":"sideways","score":0.2}'), null);
+    assert.equal(parseStatureLook('{"view":"face"}'), null);
+    assert.equal(parseStatureLook('not json'), null);
+    assert.equal(parseStatureLook('{"view":"upper","score":7}')?.score, 1);
+  });
+
   it('reads the professional-photo answer defensively', () => {
     assert.deepEqual(parseProLook('{"score":0.87,"cues":["studio lighting","retouched skin"]}'), { score: 0.87, cues: ['studio lighting', 'retouched skin'] });
     assert.equal(parseProLook('{"score":7}')!.score, 1);
@@ -153,6 +167,16 @@ describe('HTTP API', () => {
       assert.equal(k.profanity.found, false);
       assert.equal(k.socialApp.found, false);
     } finally { text = ''; }
+  });
+
+  it('looks for short stature only when asked', async () => {
+    type R = { stature: { checked: boolean; view: string; score: number; cues: string[] } };
+    let j = await (await check(appKey, await solid(0, 0, 255))).json() as R;
+    assert.equal(j.stature.checked, false); // not asked: other callers see no change
+    j = await (await check(appKey, await solid(0, 0, 255), '?checks=stature')).json() as R;
+    assert.deepEqual(j.stature, { checked: true, view: 'full', score: 0.05, cues: ['long legs for torso'] });
+    j = await (await check(appKey, await solid(255, 255, 0), '?checks=adult,stature')).json() as R;
+    assert.equal(j.stature.checked, false); // the model declined: the rest still answers
   });
 
   it('scores professional-looking photos only when asked', async () => {

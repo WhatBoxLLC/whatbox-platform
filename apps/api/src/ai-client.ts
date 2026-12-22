@@ -1,6 +1,6 @@
 // Talks to WhatBox AI (apps/ai), the shared photo check service. Each photo is sent once, in the
 // request body, with this site's id as the "account" so usage is counted per site. Nothing is stored there.
-import { type AiAdmin, type AiCallerPatch, type PhotoChecker, type PhotoRating, RuleError, type Site, type TextChecker } from '@whatbox/core';
+import { type AiAdmin, type AiCallerPatch, type PhotoChecker, type PhotoCheckKind, type StatureLook, type PhotoRating, RuleError, type Site, type TextChecker } from '@whatbox/core';
 import { config } from './config';
 
 const TIMEOUT_MS = 20_000;
@@ -21,16 +21,18 @@ async function call<T>(path: string, key: string, init: RequestInit = {}): Promi
 }
 
 export class HttpPhotoChecker implements PhotoChecker {
-  async check(site: Site, data: Uint8Array, only?: ('adult' | 'contact' | 'pro')[]) {
+  async check(site: Site, data: Uint8Array, only?: PhotoCheckKind[]) {
     // pro: the professional-photo score, a fake-profile hint (skipped by WhatBox AI when not set up)
-    const r = await call<{ rating: PhotoRating; contact: { kinds: string[] }; sexualText?: { found: boolean; labels: string[] }; profanity?: { found: boolean; labels: string[] }; socialApp?: { found: boolean; apps: string[]; cues: string[] }; pro?: { checked: boolean; score: number; cues: string[] } }>(
+    const r = await call<{ rating: PhotoRating; contact: { kinds: string[] }; sexualText?: { found: boolean; labels: string[] }; profanity?: { found: boolean; labels: string[] }; socialApp?: { found: boolean; apps: string[]; cues: string[] }; pro?: { checked: boolean; score: number; cues: string[] }; stature?: { checked: boolean } & StatureLook }>(
       `/v1/photos/check?account=${encodeURIComponent(site.id)}&checks=${(only?.length ? only : ['adult', 'contact', 'pro']).join(',')}`, config.aiApiKey, {
         method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: data as BodyInit,
       });
     return { rating: r.rating ?? 'safe', contactKinds: r.contact?.kinds ?? [], ...(r.sexualText?.found ? { sexualText: r.sexualText.labels ?? [] } : {}),
       ...(r.profanity?.found ? { profanity: r.profanity.labels ?? [] } : {}),
       ...(r.socialApp?.found ? { socialApp: [...(r.socialApp.apps ?? []), ...((r.socialApp.cues ?? []).includes('hashtag') ? ['hashtag'] : [])] } : {}),
-      ...(r.pro?.checked ? { pro: { score: r.pro.score, cues: r.pro.cues } } : {}) };
+      ...(r.pro?.checked ? { pro: { score: r.pro.score, cues: r.pro.cues } } : {}),
+      // stature: does the person look like a little person (DateALittle), skipped by WhatBox AI when not set up
+      ...(r.stature?.checked ? { stature: { view: r.stature.view, score: r.stature.score, cues: r.stature.cues ?? [] } } : {}) };
   }
 }
 

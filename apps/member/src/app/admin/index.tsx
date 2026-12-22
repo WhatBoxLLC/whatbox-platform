@@ -5,7 +5,7 @@ import {
   type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_DEFAULT_RADIUS_MILES, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminFeedbackRow, FEEDBACK_TOPIC_LABEL, type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
   type MemberWatch, type WatchReason, WATCH_REASONS, type ModerationCounts, type ModerationType, MODERATION_TYPES,
-  type ProfileFieldDef, type RiskFlag, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse, languageName, type Translation,
+  type ProfileFieldDef, type RiskFlag, STATURE_PHOTO, type StatureLook, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse, languageName, type Translation,
 } from '@whatbox/core';
 import { router } from 'expo-router';
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -647,6 +647,12 @@ function ChatReview({ item: i, api, siteId, onProfile, onDecide, onSuspend, onRe
 type Bucket = 'high' | 'medium' | 'low';
 type ModType = ModerationType | ''; // '' = all types
 const MOD_TYPE_KEY = 'whatbox.admin.moderationType';
+/** DateALittle: WhatBox AI's little-person look for one photo, in a few words for the admin profile. */
+function statureNote(l: StatureLook): string {
+  if (l.score >= STATURE_PHOTO.SHOWS) return 'AI: looks like a little person';
+  if ((l.view === 'upper' || l.view === 'full') && l.score <= STATURE_PHOTO.NOT_SHOWN) return `AI: average-height look${l.cues[0] ? ` (${l.cues[0]})` : ''}`;
+  return "AI: can't tell stature";
+}
 const MOD_TYPE_LABEL: Record<ModerationType, string> = { photos: 'Photos', profiles: 'Profiles', messages: 'Messages', chat: 'Chat', other: 'Other' };
 const BUCKET_LABEL: Record<Bucket, string> = { high: 'High', medium: 'Medium', low: 'Low' };
 const BUCKET_HELP: Record<Bucket, string> = {
@@ -1256,7 +1262,7 @@ function MemberProfilePanel({ api, siteId, memberId, onClose, startSuspend, onCh
   }, [reload, startSuspend]);
   const p = data?.profile;
   const photoRemoved = (msg: string) => { setDone(msg); reload(); onChanged?.(); };
-  const photoStatus = (ph: PhotoView) => `${ph.kind}${ph.rating !== 'safe' ? ` · ${RATING_LABEL[ph.rating].toLowerCase()}` : ''}${ph.status !== 'approved' ? ` · ${ph.status}` : ''}`;
+  const photoStatus = (ph: PhotoView) => `${ph.kind}${ph.rating !== 'safe' ? ` · ${RATING_LABEL[ph.rating].toLowerCase()}` : ''}${ph.status !== 'approved' ? ` · ${ph.status}` : ''}${ph.aiStature ? ` · ${statureNote(ph.aiStature)}` : ''}`;
   return (
     <Modal visible={!!memberId} transparent animationType="fade" onRequestClose={onClose}>
       <View style={{ flex: 1, backgroundColor: 'rgba(10,14,13,0.55)', alignItems: 'center', justifyContent: 'center', padding: wide ? 32 : 0 }}>

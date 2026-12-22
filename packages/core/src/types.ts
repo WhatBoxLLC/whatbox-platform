@@ -1,6 +1,7 @@
 // Domain types shared by the API, the member app and the public site.
 // Control-plane records (sites, admins) live in the shared control database.
 // Everything under "Per-site records" lives in that site's own database.
+import type { StatureLook } from './stature-photo';
 import type { SignupSource, SignupSourceView } from './signup-source';
 import type { OutreachBurst, PhotoLook } from './fake-profile';
 import type { MemberNetwork, RiskFlag, Suspension } from './network-risk';
@@ -537,6 +538,8 @@ export interface Photo {
   aiFlags?: string[]; // e.g. "phone number in photo"; the photo stays hidden until a moderator approves it
   /** WhatBox AI: how professional the photo looks (0 to 1) and what it saw. A fake-profile hint, admins only. */
   aiPro?: { score: number; cues: string[] };
+  /** WhatBox AI, DateALittle main/public photos only: does the person look like a little person (stature-photo.ts)? Admins only. */
+  aiStature?: StatureLook;
   /** Picture fingerprint (64-bit difference hash, hex) to spot the same photo on two accounts of this site. */
   fingerprint?: string;
   /** A tiny, heavily blurred copy (JPEG data URI, ~1 KB): what a viewer sees of a blurred private photo until they
@@ -982,6 +985,8 @@ export interface PhotoView {
   placeholder?: 'locked' | 'app_safe' | 'filtered';
   /** A suggestive or nude private photo shown blurred: url is only a tiny blurred copy. Tap → revealPhoto. */
   blurred?: boolean;
+  /** Admin profile on DateALittle only: WhatBox AI's little-person look for this photo. */
+  aiStature?: StatureLook;
 }
 
 export interface MemberCard {

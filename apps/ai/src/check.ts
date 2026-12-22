@@ -34,7 +34,7 @@ async function decodeQr(img: sharp.Sharp): Promise<string[]> {
   return hit?.data ? [hit.data] : [];
 }
 
-export async function checkPhoto(input: Buffer, engines: Engines, want: { adult: boolean; contact: boolean; pro?: boolean }): Promise<CheckResult> {
+export async function checkPhoto(input: Buffer, engines: Engines, want: { adult: boolean; contact: boolean; pro?: boolean; stature?: boolean }): Promise<CheckResult> {
   const started = Date.now();
   if (!input.byteLength) throw new CheckError('no_image', 'Send the photo as the request body.');
   if (input.byteLength > MAX_BYTES) throw new CheckError('too_big', 'Photos can be up to 10 MB.', 413);
@@ -50,13 +50,14 @@ export async function checkPhoto(input: Buffer, engines: Engines, want: { adult:
     .resize({ width: ENGINE_EDGE, height: ENGINE_EDGE, fit: 'inside', withoutEnlargement: true })
     .flatten({ background: '#ffffff' }).jpeg({ quality: 85 }).toBuffer();
 
-  const [severity, text, qr, pro] = await Promise.all([
+  const [severity, text, qr, pro, stature] = await Promise.all([
     want.adult ? engines.adultSeverity(jpeg) : Promise.resolve(0),
     want.contact ? engines.readText(jpeg) : Promise.resolve(''),
     want.contact ? decodeQr(base) : Promise.resolve([] as string[]),
     // optional and best effort: the model can refuse (its own content filter) or time out, and the
     // adult and contact answers still go back
     want.pro ? engines.proLook(jpeg).catch(() => null) : Promise.resolve(null),
+    want.stature ? engines.statureLook(jpeg).catch(() => null) : Promise.resolve(null),
   ]);
 
   const matches = want.contact ? [...contactIn(text), ...qr.map((q) => ({ kind: 'qr' as const, text: q.slice(0, 200) }))] : [];
@@ -77,6 +78,7 @@ export async function checkPhoto(input: Buffer, engines: Engines, want: { adult:
     profanity: { checked: want.contact, found: bad.length > 0, labels: bad },
     socialApp: { checked: want.contact, found: social.apps.length > 0 || social.cues.includes('hashtag'), apps: social.apps, cues: social.cues },
     pro: pro ? { checked: true, score: pro.score, cues: pro.cues } : { checked: false, score: 0, cues: [] },
+    stature: stature ? { checked: true, ...stature } : { checked: false, view: 'none', score: 0, cues: [] },
     ms: Date.now() - started,
   };
 }

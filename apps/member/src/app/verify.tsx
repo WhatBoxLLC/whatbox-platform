@@ -27,6 +27,22 @@ export default function Verify() {
     return () => clearInterval(id);
   }, []);
 
+  // If the email can't be delivered (a typo, a full mailbox), say so instead of leaving them waiting.
+  const [undelivered, setUndelivered] = useState<string | null>(null);
+  useEffect(() => {
+    if (!challenge) return;
+    let stop = false, timer: ReturnType<typeof setTimeout>, n = 0;
+    const check = async () => {
+      const s = await api.codeStatus(challenge).catch(() => null);
+      if (stop) return;
+      if (s?.problem) { setUndelivered(s.problem); return; }
+      if (s?.state === 'delivered' || ++n >= 20) return;
+      timer = setTimeout(check, n < 8 ? 5000 : 20000);
+    };
+    timer = setTimeout(check, 4000);
+    return () => { stop = true; clearTimeout(timer); };
+  }, [api, challenge]);
+
   async function submit(value = code) {
     if (value.length !== 6) { setError('Enter all 6 digits.'); return; }
     setBusy(true); setError(null);
@@ -55,6 +71,12 @@ export default function Verify() {
       {devCode ? (
         <View style={{ marginTop: 18 }}>
           <Notice tone="warn" title="Prototype: nothing was really sent">{`Your code is ${devCode}. In the real build it arrives by ${params.channel === 'phone' ? 'text message' : 'email'} through Azure Communication Services.`}</Notice>
+        </View>
+      ) : null}
+      {undelivered ? (
+        <View style={{ marginTop: 18, gap: 10 }} accessibilityLiveRegion="polite">
+          <Notice tone="warn" title="We couldn't deliver your code">{undelivered}</Notice>
+          <Btn kind="secondary" label="Change my email address" style={{ alignSelf: 'flex-start' }} onPress={() => router.back()} />
         </View>
       ) : null}
       <Pressable onPress={() => input.current?.focus()} style={{ marginTop: 24 }} accessibilityLabel="Verification code">
@@ -88,6 +110,9 @@ export default function Verify() {
           Didn't get it?{' '}
           {wait > 0 ? <Txt size={15} sub>Resend in 0:{String(wait).padStart(2, '0')}</Txt> : null}
         </Txt>
+        {wait === 0 && !undelivered && params.channel !== 'phone' ? (
+          <Txt sub size={15}>Check your spam or junk folder, and that the address above is spelled right.</Txt>
+        ) : null}
         {wait === 0 ? (
           <Btn kind="ghost" size="sm" label="Resend code" style={{ alignSelf: 'flex-start', paddingHorizontal: 0 }} onPress={() => router.back()} />
         ) : null}

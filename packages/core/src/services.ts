@@ -1,5 +1,6 @@
 // The platform's use cases. Both the HTTP API and the in-browser preview call these,
 // so the rules a member hits are the same everywhere.
+import { cleanDeliveryDetail, codeOutcome, codeProblemForMember, codeSendReason, type AdminCodeSend, type CodeSend, type CodeStatus } from './code-delivery';
 import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, placeLabel, unitsForCountry } from './geo';
@@ -389,24 +390,62 @@ export class Platform {
     const repo = await this.repo(site);
     const crypto = this.crypto(site);
     // Codes cost money (SMS especially) and invite pumping fraud, so cap them per address and per network.
-    await this.limit(`code:${site.id}:${await crypto.lookupHash(target)}`, 3600, 5, 'Too many codes sent to this address. Try again in an hour.');
-    if (meta.ip) await this.limit(`code-ip:${meta.ip}`, 3600, channel === 'phone' ? 10 : 30, 'Too many sign-in attempts from this network. Try again later.');
+    const targetHash = await crypto.lookupHash(target);
+    const track = { channel, targetHash, maskedEnc: await crypto.encrypt(maskTarget(channel, target)) };
+    try {
+      await this.limit(`code:${site.id}:${targetHash}`, 3600, 5, 'Too many codes sent to this address. Try again in an hour.');
+    } catch (e) { await this.noteBlockedCode(repo, track, 'too_many'); throw e; }
+    if (meta.ip) {
+      try {
+        await this.limit(`code-ip:${meta.ip}`, 3600, channel === 'phone' ? 10 : 30, 'Too many sign-in attempts from this network. Try again later.');
+      } catch (e) {
+        // A script trying address after address from one network must not fill the table.
+        if ((await this.deps.control.hit(`code-ip-log:${meta.ip}`, 3600, this.iso())) <= 20) await this.noteBlockedCode(repo, track, 'too_many_network');
+        throw e;
+      }
+    }
     const code = randomCode();
     const id = randomId('vc_');
     await repo.saveChallenge({
       id, channel,
-      targetHash: await crypto.lookupHash(target),
+      targetHash,
       targetEnc: await crypto.encrypt(target),
       codeHash: await crypto.lookupHash('code:' + id + ':' + code),
       expiresAt: new Date(this.now().getTime() + CODE_TTL_MS).toISOString(),
       attempts: 0,
       consumed: false,
     });
-    await this.deps.notifier.sendCode({ site, channel, target, code });
-    if (channel === 'email') await this.deps.control.logMail({ siteId: site.id, kind: 'code', at: this.iso() }).catch(() => {});
+    await this.trackCode(() => repo.saveCodeSend({ id, ...track, at: this.iso(), status: 'sending' }));
+    let messageId: string | undefined;
+    try {
+      messageId = (await this.deps.notifier.sendCode({ site, channel, target, code }))?.messageId || undefined;
+    } catch (e) {
+      await this.trackCode(() => repo.updateCodeSend(id, { status: 'failed', problem: 'not_sent', detail: cleanDeliveryDetail((e as Error).message) }));
+      throw e;
+    }
+    await this.trackCode(() => repo.updateCodeSend(id, { status: 'accepted', messageId }));
+    if (channel === 'email') await this.deps.control.logMail({ siteId: site.id, kind: 'code', at: this.iso(), messageId }).catch(() => {});
     await this.deps.control.recordUsage(site.id, channel === 'phone' ? 'sms' : 'email', 1, this.iso()).catch(() => {});
     this.changed();
     return { challengeId: id, sentTo: maskTarget(channel, target), devCode: this.deps.exposeDevCodes ? code : undefined };
+  }
+
+  /** Keeping track of codes must never stop one from being sent or used. */
+  private async trackCode(fn: () => Promise<void>) {
+    try { await fn(); } catch (e) { console.error('[code] tracking failed', (e as Error).message); }
+  }
+
+  /** One row per address and hour, however often they press the button. */
+  private async noteBlockedCode(repo: SiteRepo, track: Pick<CodeSend, 'channel' | 'targetHash' | 'maskedEnc'>, problem: 'too_many' | 'too_many_network') {
+    const hour = Math.floor(this.now().getTime() / 3_600_000);
+    await this.trackCode(() => repo.saveCodeSend({ id: `blk_${track.targetHash.slice(0, 32)}_${hour}`, ...track, at: this.iso(), status: 'blocked', problem }));
+  }
+
+  /** For the "Enter your code" screen: whether that code is known not to arrive. Only whoever asked for it has the id. */
+  async codeStatus(site: Site, challengeId: string): Promise<CodeStatus> {
+    const c = challengeId.startsWith('vc_') ? await (await this.repo(site)).getCodeSend(challengeId) : null;
+    if (c?.status === 'failed') return { state: 'failed', problem: codeProblemForMember(c.problem) };
+    return { state: c?.status === 'delivered' ? 'delivered' : 'sent' };
   }
 
   async verifyCode(site: Site, challengeId: string, code: string, meta: SignInMeta = {}) {
@@ -447,6 +486,7 @@ export class Platform {
     }
     c.consumed = true;
     await repo.saveChallenge(c);
+    await this.trackCode(() => repo.updateCodeSend(c.id, { usedAt: this.iso() }));
     return c;
   }
 
@@ -4475,6 +4515,26 @@ export class Platform {
     return out;
   }
 
+  /**
+   * "My code never arrived": the last 30 days of codes for one address, or (with no address) the latest that
+   * failed on this site. Platform Admin only, because it tells whether an address has ever tried to join.
+   * Each look is in the audit log, without the address.
+   */
+  async adminCodeSends(admin: AdminUser, siteId: string, address?: string): Promise<AdminCodeSend[]> {
+    if (admin.role !== 'platform') throw new RuleError('forbidden', 'Only a WhatBox Platform Admin can look up sign-in codes.', 403);
+    const site = await this.adminSite(admin, siteId);
+    const repo = await this.repo(site);
+    const crypto = this.crypto(site);
+    const typed = (address ?? '').trim();
+    const targetHash = typed ? await crypto.lookupHash(normalizeTarget(typed.includes('@') ? 'email' : 'phone', typed)) : undefined;
+    const rows = await repo.listCodeSends(targetHash ? { targetHash, limit: 50 } : { failedOnly: true, limit: 50 });
+    await this.audit(admin, 'codes.view', site.id, undefined, targetHash ? 'one address' : 'latest failures');
+    return Promise.all(rows.map(async (c) => ({
+      id: c.id, channel: c.channel, at: c.at, status: c.status, used: !!c.usedAt, reason: codeSendReason(c),
+      sentTo: await crypto.decrypt(c.maskedEnc), ...(c.detail && c.status === 'failed' ? { detail: c.detail } : {}),
+    })));
+  }
+
   /** The site's Feedback inbox, newest first. Owners reach only their own sites (adminSite). */
   async adminFeedbackList(admin: AdminUser, siteId: string, status: 'waiting' | 'answered' | 'closed' | 'all' = 'waiting'): Promise<AdminFeedbackRow[]> {
     const site = await this.adminSite(admin, siteId);
@@ -5697,10 +5757,17 @@ export class Platform {
   async handleMailDelivery(ev: { messageId: string; status: string; detail?: string }) {
     if (!ev.messageId) return { handled: false };
     const rec = await this.deps.control.findMailMessage(ev.messageId);
-    if (!rec || rec.kind !== 'campaign') return { handled: false };
+    if (!rec || (rec.kind !== 'campaign' && rec.kind !== 'code')) return { handled: false };
     const site = await this.deps.control.getSite(rec.siteId);
     if (!site) return { handled: false };
     const repo = await this.repo(site);
+    if (rec.kind === 'code') {
+      const c = await repo.findCodeSend(ev.messageId);
+      const outcome = codeOutcome(ev.status, ev.detail);
+      if (!c || !outcome) return { handled: false };
+      await repo.updateCodeSend(c.id, { ...outcome, detail: cleanDeliveryDetail(ev.detail), reportedAt: this.iso() });
+      return { handled: true };
+    }
     const row = await repo.findMailSend(ev.messageId);
     if (!row) return { handled: false };
     const detail = ev.detail?.slice(0, 200);

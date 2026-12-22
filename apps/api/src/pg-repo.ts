@@ -3,12 +3,12 @@
 import type { PlaceCountRaw } from '@whatbox/core';
 import type { Feedback } from '@whatbox/core';
 import type { CachedTranslation, OwnerAccount, AiLesson, SharedPattern,
-  Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus, ListMembersOpts,
+  CodeSend, CodeSendPatch, Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus, ListMembersOpts,
   AdminChallenge, AdminSession, AdminUser, Block, MemberCredential, EventRsvp, SiteEvent, NewsPost, Group, GroupMembership, GroupPost, ContactOptIn, ContentPage, ControlRepo, Favorite, Like, Pass, Member, MemberQuery, MemberSession,
   Message, ModerationItem, Photo, PhotoReveal, PrivateAccess, PushToken, Report, ReviewStatus, Site, SiteKpiRaw, KpiDetailRaw, KpiMetric, SiteRepo, Subscription, TrafficHit, UsageKind, AuditEntry, VerificationChallenge, View,
 } from '@whatbox/core';
 import type { Pool } from 'pg';
-import { addDays, NETWORK_KEEP_DAYS, REPORT_TIME_ZONE, reportDayStart, sameFingerprint } from '@whatbox/core';
+import { addDays, CODE_SENDS_KEEP_DAYS, NETWORK_KEEP_DAYS, REPORT_TIME_ZONE, reportDayStart, sameFingerprint } from '@whatbox/core';
 
 const docs = <T>(rows: { doc: T }[]) => rows.map((r) => r.doc);
 const sessionRow = (r: any): MemberSession => ({ ...(r.doc ?? {}), token: r.token, memberId: r.member_id, expiresAt: new Date(r.expires_at).toISOString() });
@@ -360,6 +360,7 @@ export class PgSiteRepo implements SiteRepo {
     await this.db.query("DELETE FROM traffic_salts WHERE day < ($1::timestamptz AT TIME ZONE 'UTC')::date - 2", [now]);
     await this.db.query("DELETE FROM traffic_visitors WHERE day < ($1::timestamptz AT TIME ZONE 'UTC')::date - 2", [now]);
     await this.db.query('DELETE FROM challenges WHERE expires_at < $1', [now]);
+    await this.db.query('DELETE FROM code_sends WHERE at < $1::timestamptz - make_interval(days => $2)', [now, CODE_SENDS_KEEP_DAYS]);
     await this.db.query("DELETE FROM subscriptions WHERE status='pending' AND created_at < $1::timestamptz - interval '2 days'", [now]);
     await this.db.query("DELETE FROM webhook_events WHERE at < $1::timestamptz - interval '90 days'", [now]);
     await this.db.query("DELETE FROM translations WHERE at < $1::timestamptz - interval '180 days'", [now]);
@@ -582,6 +583,24 @@ export class PgSiteRepo implements SiteRepo {
     await this.db.query('INSERT INTO challenges VALUES ($1,$2,$3) ON CONFLICT (id) DO UPDATE SET doc=$3', [c.id, c.expiresAt, c]);
   }
   async getChallenge(id: string) { return (await this.db.query('SELECT doc FROM challenges WHERE id=$1', [id])).rows[0]?.doc ?? null; }
+  async saveCodeSend(c: CodeSend) {
+    await this.db.query(
+      'INSERT INTO code_sends (id, target_hash, at, doc) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO UPDATE SET at=$3, doc=$4',
+      [c.id, c.targetHash, c.at, c],
+    );
+  }
+  // Merged in the database, so a delivery report and a sign-in at the same moment can't undo each other.
+  async updateCodeSend(id: string, patch: CodeSendPatch) {
+    await this.db.query('UPDATE code_sends SET doc = doc || $2::jsonb WHERE id=$1', [id, JSON.stringify(patch)]);
+  }
+  async getCodeSend(id: string) { return (await this.db.query('SELECT doc FROM code_sends WHERE id=$1', [id])).rows[0]?.doc ?? null; }
+  async findCodeSend(messageId: string) { return (await this.db.query("SELECT doc FROM code_sends WHERE doc->>'messageId'=$1 LIMIT 1", [messageId])).rows[0]?.doc ?? null; }
+  async listCodeSends(o: { targetHash?: string; failedOnly?: boolean; limit: number }) {
+    return docs<CodeSend>((await this.db.query(
+      "SELECT doc FROM code_sends WHERE ($1::text IS NULL OR target_hash=$1) AND (NOT $2::boolean OR doc->>'status'='failed') ORDER BY at DESC LIMIT $3",
+      [o.targetHash ?? null, !!o.failedOnly, o.limit],
+    )).rows);
+  }
   async saveSession(s: MemberSession) {
     const { token, memberId, expiresAt, ...doc } = s;
     await this.db.query(

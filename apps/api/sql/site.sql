@@ -369,3 +369,15 @@ CREATE TABLE IF NOT EXISTS feedback (
 );
 CREATE INDEX IF NOT EXISTS feedback_member_idx ON feedback (member_id);
 CREATE INDEX IF NOT EXISTS feedback_updated_idx ON feedback (updated_at);
+
+-- What happened to each sign-in code: sent, delivered, or why not (code-delivery.ts). The address is only the
+-- site's lookup hash and an encrypted masked copy; the code is never here. Cleanup keeps 30 days.
+CREATE TABLE IF NOT EXISTS code_sends (
+  id           text PRIMARY KEY,
+  target_hash  text NOT NULL,
+  at           timestamptz NOT NULL,
+  doc          jsonb NOT NULL
+);
+CREATE INDEX IF NOT EXISTS code_sends_target_idx ON code_sends (target_hash, at);
+CREATE INDEX IF NOT EXISTS code_sends_at_idx ON code_sends (at);
+CREATE INDEX IF NOT EXISTS code_sends_msg_idx ON code_sends ((doc->>'messageId')) WHERE doc->>'messageId' IS NOT NULL;

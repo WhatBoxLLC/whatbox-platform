@@ -95,6 +95,7 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     pages: () => req('GET', '/v1/site/pages'),
     page: (slug) => req('GET', '/v1/site/pages/' + encodeURIComponent(slug)),
     startVerification: (channel, target) => req('POST', '/v1/auth/start', { channel, target }),
+    codeStatus: (challengeId) => req('GET', '/v1/auth/code-status/' + encodeURIComponent(challengeId)),
     verify: (challengeId, code, o) => req('POST', '/v1/auth/verify', { challengeId, code, remember: o?.remember, ...(o?.source ? { source: o.source } : {}) }),
     signInWithPassword: (email, password, o) => req('POST', '/v1/auth/password', { email, password, remember: o?.remember }),
     passkeyOptions: () => req('POST', '/v1/auth/passkey/options', {}),
@@ -241,6 +242,7 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     pauseCampaign: (id, c) => req('POST', s(id) + '/campaigns/' + encodeURIComponent(c) + '/pause', {}),
     memberProfile: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m)),
     setMemberStatus: (id, m, status, o) => req('PATCH', s(id) + '/members/' + m, { status, ...o }),
+    codeSends: (id, address) => req('POST', s(id) + '/code-sends', { address }), // POST: keeps the address out of URLs and logs
     memberContact: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/contact'),
     memberConversations: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/conversations'),
     memberLikes: (id, m) => req('GET', s(id) + '/members/' + encodeURIComponent(m) + '/likes'),

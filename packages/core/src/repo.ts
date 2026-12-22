@@ -1,5 +1,6 @@
 // Storage interfaces. The API implements these on PostgreSQL (one database per site plus
 // a control database); the clickable preview implements them in memory.
+import type { CodeSend, CodeSendPatch } from './code-delivery';
 import type { StatureLook } from './stature-photo';
 import type { PlaceCountRaw } from './member-places';
 import type { Feedback } from './feedback';
@@ -241,6 +242,12 @@ export interface SiteRepo {
   // auth
   saveChallenge(c: VerificationChallenge): Promise<void>;
   getChallenge(id: string): Promise<VerificationChallenge | null>;
+  // What happened to each code (code-delivery.ts). Cleanup keeps 30 days.
+  saveCodeSend(c: CodeSend): Promise<void>; // insert, or replace the row with the same id
+  updateCodeSend(id: string, patch: CodeSendPatch): Promise<void>; // changes only the given fields
+  getCodeSend(id: string): Promise<CodeSend | null>;
+  findCodeSend(messageId: string): Promise<CodeSend | null>;
+  listCodeSends(o: { targetHash?: string; failedOnly?: boolean; limit: number }): Promise<CodeSend[]>; // newest first
   saveSession(s: MemberSession): Promise<void>; // insert or update (sliding expiry)
   getSession(token: string): Promise<MemberSession | null>;
   deleteSession(token: string): Promise<void>;
@@ -293,7 +300,7 @@ export interface SiteRepo {
 
 export interface Notifier {
   // Sends a verification code. Dev/preview implementations just record it.
-  sendCode(args: { site: Site; channel: 'email' | 'phone'; target: string; code: string }): Promise<void>;
+  sendCode(args: { site: Site; channel: 'email' | 'phone'; target: string; code: string }): Promise<{ messageId?: string } | void>;
   /** Whether text-message codes can go out for this site (an SMS number is set). Missing means yes (dev and preview). */
   canText?(site: Site): boolean;
   sendAdminCode?(args: { email: string; code: string }): Promise<void>;

@@ -1,7 +1,7 @@
 // Owner Admin: one login, a site switcher, and per-site moderation, members, fields, pages and settings.
 // Platform admins (WhatBox) see every site and can change a site's mode; owners see only their sites.
 import {
-  ApiError, RATING_LABEL, cookieNoticeOf, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminMemberRow, type ContactMatch, describeContactMatches, findContactInfo, isoToZoned, zonedToIso,
+  ApiError, RATING_LABEL, cookieNoticeOf, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminCodeSend, AdminMemberRow, type ContactMatch, describeContactMatches, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_DEFAULT_RADIUS_MILES, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
   type AdminFeedbackRow, FEEDBACK_TOPIC_LABEL, type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
   type MemberWatch, type WatchReason, WATCH_REASONS, type ModerationCounts, type ModerationType, MODERATION_TYPES,
@@ -277,7 +277,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
               {tab === 'moderation' ? <Moderation api={api} siteId={siteId} niche={!!site.settings.niche} onChange={reloadStats} /> : null}
               {tab === 'feedback' ? <FeedbackInbox api={api} siteId={siteId} siteName={site.name} onChange={reloadStats} /> : null}
               {tab === 'teach' ? <TeachTab api={api} siteId={siteId} /> : null}
-              {tab === 'members' ? <Members api={api} siteId={siteId} /> : null}
+              {tab === 'members' ? <Members api={api} siteId={siteId} isPlatform={isPlatform} /> : null}
               {tab === 'email' ? <EmailMembers api={api} site={site} go={pickTab} /> : null}
               {tab === 'news' ? <News api={api} site={site} /> : null}
               {tab === 'fields' ? <Fields api={api} site={site} onSite={setSite} /> : null}
@@ -1052,7 +1052,58 @@ function FeedbackThread({ api, siteId, id, onBack, onProfile }: { api: AdminApi;
   );
 }
 
-function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
+/** Platform Admin only: "my code never arrived". One address's codes with what happened to each, or the latest failures. */
+function CodeLookup({ api, siteId }: { api: AdminApi; siteId: string }) {
+  const t = useTheme();
+  const [open, setOpen] = useState(false);
+  const [address, setAddress] = useState('');
+  const [rows, setRows] = useState<{ of: string; list: AdminCodeSend[] } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { setRows(null); setError(null); setAddress(''); }, [siteId]);
+  const look = async (of: string) => {
+    setBusy(true); setError(null);
+    try { setRows({ of, list: await api.codeSends(siteId, of || undefined) }); }
+    catch (e) { setRows(null); setError(e instanceof ApiError ? e.message : 'Could not load the codes.'); }
+    finally { setBusy(false); }
+  };
+  if (!open) return <Btn size="sm" kind="soft" icon="search" label="Someone didn't get their code?" style={{ alignSelf: 'flex-start' }} onPress={() => setOpen(true)} />;
+  const badge = (c: AdminCodeSend) => c.used ? 'Used' : c.status === 'delivered' ? 'Delivered' : c.status === 'failed' ? 'Not delivered' : c.status === 'blocked' ? 'Not sent' : 'Sent';
+  return (
+    <Card>
+      <View style={{ gap: 12 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Txt bold size={17}>Sign-in codes</Txt>
+          <Btn size="sm" kind="ghost" label="Close" onPress={() => setOpen(false)} />
+        </View>
+        <Txt sub size={14}>Enter the email address they're using to see every code from the last 30 days and why it did or didn't arrive. It works for people who never finished signing up.</Txt>
+        <Field label="Their email address" value={address} onChangeText={setAddress} autoCapitalize="none" keyboardType="email-address" onSubmitEditing={() => { if (address.trim()) look(address.trim()); }} />
+        <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
+          <Btn size="sm" label="Look up" busy={busy} disabled={!address.trim()} onPress={() => look(address.trim())} />
+          <Btn size="sm" kind="soft" label="Show latest failures" disabled={busy} onPress={() => look('')} />
+        </View>
+        <ErrorText error={error} />
+        {rows && !rows.list.length ? (
+          <Notice tone="info">{rows.of ? `No codes were asked for with ${rows.of} on this site in the last 30 days. They may be typing a different address.` : 'No failed codes in the last 30 days.'}</Notice>
+        ) : null}
+        {rows?.list.map((c, i) => (
+          <View key={c.id} style={{ gap: 4, paddingTop: 12, borderTopWidth: i ? 1 : 0, borderColor: t.line }}>
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Badge label={badge(c)} tone={c.status === 'failed' || c.status === 'blocked' ? 'alert' : c.used ? 'accent' : 'dark'} />
+              <Txt bold size={15}>{c.sentTo}</Txt>
+              <Txt sub size={13}>{new Date(c.at).toLocaleString()}</Txt>
+            </View>
+            <Txt size={14}>{c.reason}</Txt>
+            {c.detail ? <Txt sub size={12}>{`Mail server: ${c.detail}`}</Txt> : null}
+          </View>
+        ))}
+        <Txt sub size={12}>Only WhatBox Platform Admins can see this. Each look is recorded in the audit log, without the address.</Txt>
+      </View>
+    </Card>
+  );
+}
+
+function Members({ api, siteId, isPlatform }: { api: AdminApi; siteId: string; isPlatform: boolean }) {
   const t = useTheme();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -1068,6 +1119,7 @@ function Members({ api, siteId }: { api: AdminApi; siteId: string }) {
   return (
     <View style={{ gap: 14 }}>
       {data?.comeback ? <ComebackCard c={data.comeback} onShow={() => { setStatus('notback'); setPage(1); }} /> : null}
+      {isPlatform ? <CodeLookup api={api} siteId={siteId} /> : null}
       <Field label="Search by name or city" value={search} onChangeText={(v) => { setSearch(v); setPage(1); }} />
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
         {filters.map(([k, label]) => <Chip key={label} label={label} selected={status === k} onPress={() => { setStatus(k); setPage(1); }} />)}

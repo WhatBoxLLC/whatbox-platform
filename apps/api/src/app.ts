@@ -84,8 +84,8 @@ export class PublicController extends SiteScoped {
   @Get('auth/code-status/:id') async codeStatus(@Req() r: Request, @Param('id') id: string) {
     return this.p.codeStatus(await this.site(r), id);
   }
-  @Post('auth/verify') async verify(@Req() r: Request, @Body() b: { challengeId: string; code: string; remember?: boolean; source?: unknown }) {
-    return this.p.verifyCode(await this.site(r), String(b.challengeId), String(b.code), signInMeta(r, b));
+  @Post('auth/verify') async verify(@Req() r: Request, @Body() b: { challengeId: string; code: string; remember?: boolean; source?: unknown; password?: string }) {
+    return this.p.verifyCode(await this.site(r), String(b.challengeId), String(b.code), { ...signInMeta(r, b), password: b.password ? String(b.password).slice(0, 200) : undefined });
   }
   @Post('auth/password') async password(@Req() r: Request, @Body() b: { email?: string; password?: string; remember?: boolean }) {
     return this.p.signInWithPassword(await this.site(r), String(b.email ?? ''), String(b.password ?? '').slice(0, 200), signInMeta(r, b));

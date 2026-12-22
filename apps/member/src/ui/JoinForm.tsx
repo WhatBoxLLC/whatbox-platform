@@ -1,10 +1,12 @@
-import { ApiError } from '@whatbox/core';
+import { ApiError, passwordProblem } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 import { passkeysSupported, signPasskey } from '../lib/passkey';
 import { useSession } from '../lib/session';
 import { afterSignIn } from '../lib/after-sign-in';
+import { setPendingPassword } from '../lib/pending-password';
+import { PasswordField } from './PasswordField';
 import { SocialSignIn } from './SocialSignIn';
 import { Btn, Check, ErrorText, Field, H, Icon, Segmented, Txt, useTheme } from './kit';
 
@@ -16,6 +18,7 @@ export function JoinForm({ title = 'Join free', signIn = false }: { title?: stri
   const [agree, setAgree] = useState(signIn);
   const [usePassword, setUsePassword] = useState(false);
   const [password, setPassword] = useState('');
+  const [pwError, setPwError] = useState<string | null>(null);
   // The apps are always on the member's own phone. On the web, a shared computer can opt out.
   const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState<null | 'code' | 'password' | 'passkey'>(null);
@@ -24,6 +27,8 @@ export function JoinForm({ title = 'Join free', signIn = false }: { title?: stri
   const web = Platform.OS === 'web';
   // Text-message codes show up only once the site has an SMS number.
   const phoneOk = !!site.signIn?.phone;
+  // New members choose their password here. It's saved once the emailed code is entered.
+  const newPassword = !signIn && channel === 'email';
 
   async function run(kind: 'code' | 'password' | 'passkey', fn: () => Promise<void>) {
     setError(null); setBusy(kind);
@@ -33,9 +38,15 @@ export function JoinForm({ title = 'Join free', signIn = false }: { title?: stri
   }
 
   const send = () => {
+    setPwError(null); setError(null);
+    if (newPassword) {
+      const problem = password ? passwordProblem(password, { email: target.trim(), siteName: site.name }) : 'Choose a password.';
+      if (problem) { setPwError(problem); return; }
+    }
     if (!agree) { setError('Please confirm you are 18 or older and agree to the terms.'); return; }
     return run('code', async () => {
       const r = await api.startVerification(channel, target);
+      setPendingPassword(r.challengeId, newPassword ? password : null);
       router.push({ pathname: '/verify', params: { challengeId: r.challengeId, sentTo: r.sentTo, channel, devCode: r.devCode ?? '', remember: remember ? '1' : '0', signIn: signIn ? '1' : '0' } });
     });
   };
@@ -60,7 +71,7 @@ export function JoinForm({ title = 'Join free', signIn = false }: { title?: stri
     <View style={{ gap: 18 }}>
       <View style={{ gap: 4 }}>
         <H size={26} level={2}>{title}</H>
-        <Txt sub size={15}>{pw ? 'Sign in with the password you set in Settings.' : 'We send a 6-digit code to confirm it is really you.'}</Txt>
+        <Txt sub size={15}>{pw ? 'Sign in with your email and password.' : newPassword ? 'Choose a password, then enter the 6-digit code we email you.' : 'We send a 6-digit code to confirm it is really you.'}</Txt>
       </View>
       {passkeys ? (
         <View style={{ gap: 10 }}>
@@ -70,10 +81,13 @@ export function JoinForm({ title = 'Join free', signIn = false }: { title?: stri
       ) : null}
       {!pw && phoneOk ? <Segmented options={[{ value: 'email', label: 'Email' }, { value: 'phone', label: 'Phone' }]} value={channel} onChange={(v) => { setChannel(v); setError(null); }} /> : null}
       {channel === 'email' ? (
-        <Field label="Email address" value={target} onChangeText={setTarget} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" autoComplete={pw ? 'username' : 'email'} textContentType={pw ? 'username' : 'emailAddress'} onSubmitEditing={pw ? undefined : send} />
+        <Field label="Email address" value={target} onChangeText={setTarget} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" autoComplete={pw ? 'username' : 'email'} textContentType={pw ? 'username' : 'emailAddress'} onSubmitEditing={pw || newPassword ? undefined : send} />
       ) : (
         <Field label="Mobile number" value={target} onChangeText={setTarget} placeholder="(555) 555-0123" keyboardType="phone-pad" autoComplete="tel" onSubmitEditing={send} />
       )}
+      {newPassword ? (
+        <PasswordField label="Choose a password" value={password} onChange={(v) => { setPassword(v); setPwError(null); }} error={pwError} email={target.trim()} siteName={site.name} onSubmit={send} />
+      ) : null}
       {pw ? (
         <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" autoComplete="current-password" textContentType="password" onSubmitEditing={withPassword} />
       ) : null}

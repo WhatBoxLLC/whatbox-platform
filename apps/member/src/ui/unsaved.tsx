@@ -1,9 +1,9 @@
-// Unsaved-changes tracking for admin forms: a Save button that is only enabled when something
+// Unsaved-changes tracking for admin and member forms: a Save button that is only enabled when something
 // changed, an "Unsaved changes" / "Saved" label next to it, and a warning before leaving the page
 // (closing the tab, switching tabs or sites, signing out) while any form still has unsaved edits.
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Platform, View } from 'react-native';
-import { Btn, Txt, useTheme } from './kit';
+import { Btn, Icon, Txt, useTheme } from './kit';
 
 const dirtyForms = new Set<string>();
 const LEAVE_TEXT = 'You have unsaved changes. Leave without saving them?';
@@ -78,7 +78,12 @@ export function SaveState({ dirty, saved }: { dirty: boolean; saved?: boolean })
       </View>
     );
   }
-  return saved ? <View accessibilityLiveRegion="polite"><Txt sub size={13}>Saved</Txt></View> : null;
+  return saved ? (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }} accessibilityLiveRegion="polite">
+      <Icon name="check" size={18} color={t.accent} stroke={2.4} />
+      <Txt bold size={14} color={t.accent}>Saved</Txt>
+    </View>
+  ) : null;
 }
 
 /**

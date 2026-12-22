@@ -43,7 +43,7 @@ export default function Onboarding() {
   const [about, setAbout] = useState(me?.member.about ?? '');
   const [showIncome, setShowIncome] = useState(!!me?.member.showIncome);
   // Couple sites only
-  const [kind, setKind] = useState<'single' | 'couple'>(me?.member.kind ?? 'couple');
+  const [kind, setKind] = useState<'single' | 'couple'>(me?.member.kind ?? 'single');
   const [partner, setPartner] = useState<PartnerDraft>(partnerDraft(me?.member.partner));
   const [seekingCouples, setSeekingCouples] = useState<CoupleMix[]>(me?.member.seekingCouples ?? []);
   const [busy, setBusy] = useState(false);
@@ -62,6 +62,11 @@ export default function Onboarding() {
     catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); }
     finally { setBusy(false); }
   }
+
+  // Required questions left blank. Without this, sign-up looked finished but started over at step 2.
+  const blank = (v: unknown) => v === undefined || v === '' || (Array.isArray(v) && !v.length);
+  const isCouple = !!site.couples && kind === 'couple';
+  const unanswered = site.fields.filter((f) => f.required && (blank(fields[f.key]) || (isCouple && f.perPerson && blank(partner.fields[f.key])))).map((f) => f.label);
 
   const label = (v: Gender) => GENDERS.find((g) => g.value === v)!.label;
 
@@ -118,12 +123,12 @@ export default function Onboarding() {
           <View style={{ gap: 8 }}>
             <Eyebrow>Step 3 of 4</Eyebrow>
             <H size={32}>{site.couples && kind === 'couple' ? 'About you two' : 'About you'}</H>
-            <Txt sub>About me is required. The rest is up to you, and you can change it all later.</Txt>
+            <Txt sub>{site.fields.some((f) => f.required) ? 'About me and the questions marked required need an answer.' : 'About me is required.'} The rest is up to you, and you can change it all later.</Txt>
           </View>
           {site.couples ? <CoupleFields fields={site.fields} value={fields} onChange={setFields} kind={kind} partner={partner} onPartner={setPartner} after={{ [INCOME_KEY]: incomeToggle }} /> : <FieldsEditor fields={site.fields} value={fields} onChange={setFields} after={{ [INCOME_KEY]: incomeToggle }} />}
           <AboutField label={site.couples && kind === 'couple' ? 'About us' : 'About me'} value={about} onChange={setAbout} note="Phone numbers, emails and links are not allowed here." />
           <ErrorText error={error} />
-          <Btn label="Continue" size="lg" busy={busy} onPress={() => aboutShort(about) ? setError(ABOUT_SHORT_ERROR) : save(4, { fields, about, showIncome, ...(site.couples && kind === 'couple' ? { partner: partnerPatch(partner) } : {}) })} />
+          <Btn label="Continue" size="lg" busy={busy} onPress={() => unanswered.length ? setError(`Still needed: ${unanswered.join(', ')}.`) : aboutShort(about) ? setError(ABOUT_SHORT_ERROR) : save(4, { fields, about, showIncome, ...(site.couples && kind === 'couple' ? { partner: partnerPatch(partner) } : {}) })} />
         </View>
       ) : null}
 

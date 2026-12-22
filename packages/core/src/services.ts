@@ -229,7 +229,7 @@ export function aiPhotoCheckOn(site: Site): boolean {
 }
 
 /** Where a sign-in comes from: for the device list, "stay signed in" and the network check. */
-export interface SignInMeta { ip?: string; userAgent?: string; platform?: ClientPlatform; remember?: boolean; /** Kept on new accounts only (signup-source.ts). */ source?: unknown }
+export interface SignInMeta { ip?: string; userAgent?: string; platform?: ClientPlatform; remember?: boolean; /** Kept on new accounts only (signup-source.ts). */ source?: unknown; /** Chosen on the Join form; verifyCode sets it once the code is right. */ password?: string }
 
 function maskTarget(channel: 'email' | 'phone', target: string): string {
   if (channel === 'email') {
@@ -450,6 +450,12 @@ export class Platform {
 
   async verifyCode(site: Site, challengeId: string, code: string, meta: SignInMeta = {}) {
     const repo = await this.repo(site);
+    // Checked before the code is used up, so a refused password doesn't cost them the code.
+    if (meta.password) {
+      const pending = await repo.getChallenge(challengeId);
+      const email = pending?.channel === 'email' ? await this.crypto(site).decrypt(pending.targetEnc) : undefined;
+      checkPasswordStrength(meta.password, { email, siteName: site.name });
+    }
     const c = await this.consumeChallenge(site, challengeId, code);
     let member = await repo.findMemberByHash(c.channel, c.targetHash);
     const isNew = !member;
@@ -467,7 +473,21 @@ export class Platform {
     }
     if (member.status !== 'suspended') await this.noteNetwork(site, repo, member, meta.ip);
     await this.clearPasswordLock(repo, member.id); // they proved they own the email, so let them try their password again
-    return this.startSession(site, member, isNew, { ...meta, method: 'code' });
+    const session = await this.startSession(site, member, isNew, { ...meta, method: 'code' });
+    if (!meta.password || c.channel !== 'email') return session;
+    return { ...session, password: await this.setSignupPassword(site, repo, member, isNew, meta.password) };
+  }
+
+  /** The password typed on the Join form. An account that already has one keeps it: joining again must not
+   *  quietly replace a password (Settings does that, and signs the other devices out). */
+  private async setSignupPassword(site: Site, repo: SiteRepo, member: Member, isNew: boolean, password: string): Promise<'set' | 'kept'> {
+    const id = 'pw_' + member.id;
+    if (await repo.getCredential(id)) return 'kept';
+    await repo.saveCredential({ id, memberId: member.id, kind: 'password', createdAt: this.iso(), hash: await this.hasher().hash(password), fails: 0 });
+    // Someone who just joined knows they picked a password; an older account gets the usual security email.
+    if (!isNew) await this.securityNotice({ site, repo, me: member }, 'password_set');
+    this.changed();
+    return 'set';
   }
 
   private async consumeChallenge(site: Site, challengeId: string, code: string) {
@@ -883,7 +903,7 @@ export class Platform {
     return null;
   }
 
-  private async securityNotice(ctx: MemberCtx, change: SecurityChange) {
+  private async securityNotice(ctx: Pick<MemberCtx, 'site' | 'repo' | 'me'>, change: SecurityChange) {
     if (!ctx.me.emailEnc || ctx.me.emailBouncedAt || !this.deps.notifier.sendSecurityNotice) return;
     try {
       const email = await this.crypto(ctx.site).decrypt(ctx.me.emailEnc);

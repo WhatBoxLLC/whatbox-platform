@@ -1,12 +1,13 @@
 // Settings > Sign-in and security: an optional password, passkeys (Face ID, fingerprint) on the web,
 // and the devices that are signed in. The emailed code always works as well.
-import { ApiError, PASSWORD_MIN, type SecurityInfo } from '@whatbox/core';
+import { ApiError, passwordProblem, type SecurityInfo } from '@whatbox/core';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { createPasskey, passkeyDeviceName, passkeysSupported } from '../lib/passkey';
 import { useSession } from '../lib/session';
 import { Btn, Card, ErrorText, Field, H, Icon, Notice, relTime, Txt, useTheme } from './kit';
+import { PasswordField } from './PasswordField';
 
 const METHOD: Record<string, string> = { code: 'emailed code', password: 'password', passkey: 'passkey', apple: 'Apple', google: 'Google' };
 const message = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : 'Something went wrong. Try again.');
@@ -15,25 +16,27 @@ const message = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e
 export function useSecurity() {
   const { api } = useSession();
   const [sec, setSec] = useState<SecurityInfo | null>(null);
-  const [confirming, setConfirming] = useState<null | (() => Promise<void>)>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<null | { key: string; again: () => Promise<void> }>(null);
+  const [failed, setFailed] = useState<{ key: string; text: string } | null>(null); // which action, so the message shows next to it
   const [busy, setBusy] = useState<string | null>(null);
-  const reload = useCallback(() => api.security().then(setSec).catch((e) => setError(message(e))), [api]);
+  const reload = useCallback(() => api.security().then(setSec).catch((e) => setFailed({ key: 'load', text: message(e) })), [api]);
   useEffect(() => { reload(); }, [reload]);
 
-  async function run(key: string, fn: () => Promise<SecurityInfo | null | void>): Promise<boolean> {
-    setBusy(key); setError(null);
+  /** `onDone` also runs when the change goes through after confirming it's them. */
+  async function run(key: string, fn: () => Promise<SecurityInfo | null | void>, onDone?: () => void): Promise<boolean> {
+    setBusy(key); setFailed(null); setConfirming(null);
     try {
       const r = await fn();
       if (r) setSec(r);
+      onDone?.();
       return true;
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'reauth_needed') setConfirming(() => async () => { await run(key, fn); });
-      else setError(message(e));
+      if (e instanceof ApiError && e.code === 'reauth_needed') setConfirming({ key, again: async () => { await run(key, fn, onDone); } });
+      else setFailed({ key, text: message(e) });
       return false;
     } finally { setBusy(null); }
   }
-  return { sec, reload, run, busy, error, setError, confirming, setConfirming };
+  return { sec, reload, run, busy, failed, confirming, setConfirming };
 }
 
 /** "Confirm it's you": a code to their email, or their current password. Then the change it was for runs again. */
@@ -81,24 +84,22 @@ export function ConfirmIdentity({ hasPassword, onDone, onCancel }: { hasPassword
   );
 }
 
-export function PasswordForm({ hasPassword, busy, onSave, onCancel }: { hasPassword: boolean; busy: boolean; onSave: (pw: string) => Promise<boolean>; onCancel?: () => void }) {
+/** `onSave` shows its own success; a refusal comes back through `error` and shows under the box. */
+export function PasswordForm({ hasPassword, busy, error, onSave, onCancel }: { hasPassword: boolean; busy: boolean; error?: string | null; onSave: (pw: string) => void; onCancel?: () => void }) {
+  const { site } = useSession();
   const [pw, setPw] = useState('');
   const [again, setAgain] = useState('');
-  const [show, setShow] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [tried, setTried] = useState(false); // pressed Save with these exact values
+  const problem = passwordProblem(pw, { siteName: site.name });
+  const mismatch = tried && !problem && pw !== again ? (again ? "These two don't match." : 'Type the same password again.') : null;
+  const edit = (set: (v: string) => void) => (v: string) => { set(v); setTried(false); };
+  const save = () => { setTried(true); if (!problem && pw === again) onSave(pw); };
   return (
-    <View style={{ gap: 10 }}>
-      <Field label={hasPassword ? 'New password' : 'Password'} value={pw} onChangeText={setPw} secureTextEntry={!show} autoCapitalize="none" autoComplete="new-password" textContentType="newPassword"
-        hint={`At least ${PASSWORD_MIN} characters. A short phrase like "blue kettle sings" is strong and easy to remember.`} />
-      <Field label="Type it again" value={again} onChangeText={setAgain} secureTextEntry={!show} autoCapitalize="none" autoComplete="new-password" textContentType="newPassword" />
-      <ErrorText error={error} />
+    <View style={{ gap: 12 }}>
+      <PasswordField label={hasPassword ? 'New password' : 'Password'} value={pw} onChange={edit(setPw)} siteName={site.name} error={tried ? problem ?? (mismatch ? null : error) : null} />
+      <Field label="Type it again" value={again} onChangeText={edit(setAgain)} secureTextEntry autoCapitalize="none" autoComplete="new-password" textContentType="newPassword" error={mismatch} onSubmitEditing={save} />
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-        <Btn size="sm" label={hasPassword ? 'Change password' : 'Save password'} busy={busy} onPress={async () => {
-          setError(null);
-          if (pw !== again) { setError("Those two don't match."); return; }
-          if (await onSave(pw)) { setPw(''); setAgain(''); }
-        }} />
-        <Btn size="sm" kind="ghost" icon={show ? 'eyeOff' : 'eye'} label={show ? 'Hide' : 'Show'} onPress={() => setShow(!show)} />
+        <Btn size="sm" label={hasPassword ? 'Change password' : 'Save password'} busy={busy} disabled={!pw} onPress={save} />
         {onCancel ? <Btn size="sm" kind="ghost" label="Cancel" onPress={onCancel} /> : null}
       </View>
     </View>
@@ -119,22 +120,22 @@ export function SecurityCard() {
   const [editPw, setEditPw] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const sec = s.sec;
-  if (!sec) return <Card><H size={18} level={2}>Sign-in and security</H><ErrorText error={s.error} /></Card>;
+  if (!sec) return <Card><H size={18} level={2}>Sign-in and security</H><ErrorText error={s.failed?.text} /></Card>;
   const canPasskey = sec.passkeysAvailable && passkeysSupported();
   const others = sec.devices.filter((d) => !d.current);
   const row = { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 12, paddingVertical: 10, borderTopWidth: 1, borderColor: t.line, flexWrap: 'wrap' as const };
 
+  const confirm = s.confirming ? (
+    <ConfirmIdentity hasPassword={sec.hasPassword} onCancel={() => s.setConfirming(null)} onDone={s.confirming.again} />
+  ) : null;
   return (
     <Card style={{ gap: 14 }}>
       <View style={{ gap: 4 }}>
         <H size={18} level={2}>Sign-in and security</H>
         <Txt sub size={14}>You stay signed in on your own devices for 90 days after you last use them. A code to your email always works too.</Txt>
       </View>
-      {s.confirming ? (
-        <ConfirmIdentity hasPassword={sec.hasPassword} onCancel={() => s.setConfirming(null)} onDone={async () => { const again = s.confirming!; s.setConfirming(null); await again(); }} />
-      ) : null}
-      {note ? <Notice tone="success" icon="check">{note}</Notice> : null}
-      <ErrorText error={s.error} />
+      {s.confirming?.key !== 'pw' ? confirm : null}
+      {s.failed?.key !== 'pw' ? <ErrorText error={s.failed?.text} /> : null}
 
       <View style={{ gap: 8 }}>
         <Txt bold>Face ID or fingerprint</Txt>
@@ -166,22 +167,21 @@ export function SecurityCard() {
       <View style={{ gap: 8, borderTopWidth: 1, borderColor: t.line, paddingTop: 14 }}>
         <Txt bold>Password</Txt>
         <Txt sub size={14}>{sec.hasPassword ? `You can sign in with your email and password${sec.passwordSetAt ? ` (set ${relTime(sec.passwordSetAt)})` : ''}.` : 'Optional. Sign in with your email and a password instead of waiting for a code.'}</Txt>
+        {note ? <Notice tone="success" icon="check">{note}</Notice> : null}
         {editPw || !sec.hasPassword ? (
           editPw ? (
-            <PasswordForm hasPassword={sec.hasPassword} busy={s.busy === 'pw'} onCancel={() => setEditPw(false)} onSave={async (pw) => {
-              setNote(null);
+            <PasswordForm hasPassword={sec.hasPassword} busy={s.busy === 'pw'} error={s.failed?.key === 'pw' ? s.failed.text : null} onCancel={() => { setEditPw(false); s.setConfirming(null); }} onSave={(pw) => {
               const had = sec.hasPassword;
-              const ok = await s.run('pw', () => api.setPassword(pw));
-              if (ok) { setEditPw(false); setNote(had ? 'Password changed. Your other devices were signed out.' : 'Password saved.'); }
-              return ok;
+              s.run('pw', () => api.setPassword(pw), () => { setEditPw(false); setNote(had ? 'Password changed. Your other devices were signed out.' : 'Password saved. You can sign in with it from now on.'); });
             }} />
-          ) : <Btn size="sm" kind="secondary" icon="lock" label="Add a password" style={{ alignSelf: 'flex-start' }} onPress={() => setEditPw(true)} />
+          ) : <Btn size="sm" kind="secondary" icon="lock" label="Add a password" style={{ alignSelf: 'flex-start' }} onPress={() => { setNote(null); setEditPw(true); }} />
         ) : (
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-            <Btn size="sm" kind="secondary" label="Change password" onPress={() => setEditPw(true)} />
-            <Btn size="sm" kind="ghost" label="Remove password" busy={s.busy === 'rmpw'} onPress={() => s.run('rmpw', () => api.removePassword())} />
+            <Btn size="sm" kind="secondary" label="Change password" onPress={() => { setNote(null); setEditPw(true); }} />
+            <Btn size="sm" kind="ghost" label="Remove password" busy={s.busy === 'rmpw'} onPress={() => { setNote(null); s.run('rmpw', () => api.removePassword(), () => setNote('Password removed.')); }} />
           </View>
         )}
+        {s.confirming?.key === 'pw' ? confirm : null}
       </View>
 
       <View style={{ gap: 4, borderTopWidth: 1, borderColor: t.line, paddingTop: 14 }}>

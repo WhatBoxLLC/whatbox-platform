@@ -43,7 +43,10 @@ Members sign in with a 6-digit code by email or text, which always works. On top
   apps always; the web unless they untick "Keep me signed in", which ends it after 12 hours or when the
   tab closes). Admins: 30 days after last use. Settings lists each device, with "sign out" per device,
   "sign out all other devices" and "sign out everywhere".
-- **Optional password**, hashed with argon2id. 5 wrong tries lock it for 15 minutes (doubling each
+- **Password**, hashed with argon2id (10+ characters). New members choose one on the Join form with their email;
+  it's saved once their code is right (`password` on `/v1/auth/verify`). The server doesn't require it: older app
+  builds don't send one, and Apple/Google sign-ups and older accounts can add one in Settings. Joining with an
+  email that already has a password signs them in and leaves that password alone. 5 wrong tries lock it for 15 minutes (doubling each
   round, at most a day); an emailed code still works and clears the lock.
 - **Passkeys** (Face ID, fingerprint, Windows Hello) on the web, verified with `@simplewebauthn/server`.
   A site's passkeys belong to its own domain (afterh.com) and work on app.afterh.com. Local dev: set

@@ -205,3 +205,52 @@ test('helpers: lock times, device names, strength', () => {
   assert.doesNotThrow(() => checkPasswordStrength('correct horse battery'));
   assert.throws(() => checkPasswordStrength('aaaaaaaaaaaa'), /too common/);
 });
+
+async function joinApi() {
+  const mp = await createMemoryPlatform({ clock: clockAt(), passwords: new Pbkdf2Hasher(1000) });
+  return { mp, api: createLocalMemberApi(mp.platform, 'afterh', 'web') };
+}
+
+test('a password chosen on the Join form works as soon as the code is entered', async () => {
+  const { api } = await joinApi();
+  const s = await api.startVerification('email', 'newcomer@example.com');
+  const r = await api.verify(s.challengeId, s.devCode!, { password: 'blue kettle sings' });
+  assert.equal(r.isNew, true);
+  assert.equal(r.password, 'set');
+  api.setToken(r.token);
+  assert.equal((await api.security()).hasPassword, true);
+  assert.ok((await api.signInWithPassword('newcomer@example.com', 'blue kettle sings')).token);
+});
+
+test('a refused password on the Join form does not use up the code, and joining without one still works (older apps)', async () => {
+  const { api } = await joinApi();
+  const s = await api.startVerification('email', 'newcomer@example.com');
+  await assert.rejects(api.verify(s.challengeId, s.devCode!, { password: 'short' }), /at least 10 characters/);
+  await assert.rejects(api.verify(s.challengeId, s.devCode!, { password: 'newcomer-2026' }), /email address/);
+  const r = await api.verify(s.challengeId, s.devCode!);
+  assert.equal(r.password, undefined);
+  api.setToken(r.token);
+  assert.equal((await api.security()).hasPassword, false);
+});
+
+test('a wrong code never sets the password', async () => {
+  const { api } = await joinApi();
+  const s = await api.startVerification('email', 'newcomer@example.com');
+  const wrong = s.devCode === '000000' ? '111111' : '000000';
+  await assert.rejects(api.verify(s.challengeId, wrong, { password: 'blue kettle sings' }), /match/);
+  await assert.rejects(api.signInWithPassword('newcomer@example.com', 'blue kettle sings'), /match/);
+});
+
+test('joining again keeps a password the account already has, and adds one to an account without', async () => {
+  const { api } = await setup();
+  const join = async (password: string) => {
+    const s = await api.startVerification('email', DEMO_MEMBER_EMAIL);
+    return api.verify(s.challengeId, s.devCode!, { password });
+  };
+  const first = await join('blue kettle sings');
+  assert.equal(first.isNew, false);
+  assert.equal(first.password, 'set');
+  assert.equal((await join('green teapot hums')).password, 'kept');
+  assert.ok((await api.signInWithPassword(DEMO_MEMBER_EMAIL, 'blue kettle sings')).token);
+  await assert.rejects(api.signInWithPassword(DEMO_MEMBER_EMAIL, 'green teapot hums'), /match/);
+});

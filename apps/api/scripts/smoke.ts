@@ -27,6 +27,17 @@ const base = process.env.API_URL ?? 'http://localhost:4000';
   assert.ok(sec.devices.every((d) => d.current));
   await assert.rejects(pwApi.me(), /sign in/i);
   assert.equal((await api.removePassword()).hasPassword, false);
+  // Joining with a password (web), and without one (app builds from before the Join form asked for it)
+  for (const [platform, password] of [['web', 'smoke join kettle song'], ['ios', undefined]] as const) {
+    const joinApi = createHttpMemberApi(base, 'afterh', platform);
+    const email = `join-${platform}-${Date.now()}@example.com`;
+    const j = await joinApi.startVerification('email', email);
+    const joined = await joinApi.verify(j.challengeId, j.devCode!, { password });
+    assert.equal(joined.password, password ? 'set' : undefined);
+    joinApi.setToken(joined.token);
+    assert.equal((await joinApi.security()).hasPassword, !!password);
+    if (password) assert.ok((await joinApi.signInWithPassword(email, password)).token);
+  }
   assert.equal(site.signIn?.passkeys, true);
   assert.ok((await api.passkeyOptions()).ticket);
 

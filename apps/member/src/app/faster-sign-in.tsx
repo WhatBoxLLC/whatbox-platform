@@ -39,10 +39,10 @@ export default function FasterSignIn() {
             <Btn label="Continue" size="lg" onPress={go} />
           </>
         ) : mode === 'password' ? (
-          <PasswordForm hasPassword={false} busy={busy === 'pw'} onCancel={() => setMode('pick')} onSave={async (pw) => {
+          <PasswordForm hasPassword={false} busy={busy === 'pw'} onCancel={() => { setError(null); setMode('pick'); }} error={error} onSave={async (pw) => {
             setBusy('pw'); setError(null);
-            try { await api.setPassword(pw); setDone('Password saved. Next time choose "Use my password instead".'); return true; }
-            catch (e) { fail(e); return false; } finally { setBusy(null); }
+            try { await api.setPassword(pw); setDone('Password saved. Next time choose "Use my password instead".'); }
+            catch (e) { fail(e); } finally { setBusy(null); }
           }} />
         ) : (
           <>
@@ -58,7 +58,7 @@ export default function FasterSignIn() {
             <Txt sub size={13}>You can change this any time in Settings. The emailed code always works too.</Txt>
           </>
         )}
-        <ErrorText error={error} />
+        {mode === 'password' ? null : <ErrorText error={error} />}
       </View>
     </AuthFrame>
   );

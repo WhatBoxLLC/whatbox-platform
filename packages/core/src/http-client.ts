@@ -96,7 +96,7 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     page: (slug) => req('GET', '/v1/site/pages/' + encodeURIComponent(slug)),
     startVerification: (channel, target) => req('POST', '/v1/auth/start', { channel, target }),
     codeStatus: (challengeId) => req('GET', '/v1/auth/code-status/' + encodeURIComponent(challengeId)),
-    verify: (challengeId, code, o) => req('POST', '/v1/auth/verify', { challengeId, code, remember: o?.remember, ...(o?.source ? { source: o.source } : {}) }),
+    verify: (challengeId, code, o) => req('POST', '/v1/auth/verify', { challengeId, code, remember: o?.remember, ...(o?.source ? { source: o.source } : {}), ...(o?.password ? { password: o.password } : {}) }),
     signInWithPassword: (email, password, o) => req('POST', '/v1/auth/password', { email, password, remember: o?.remember }),
     passkeyOptions: () => req('POST', '/v1/auth/passkey/options', {}),
     signInWithPasskey: (ticket, response, o) => req('POST', '/v1/auth/passkey', { ticket, response, remember: o?.remember }),

@@ -15,9 +15,9 @@ export const partnerPatch = (d: PartnerDraft) => ({
 
 const glabel = (v: Gender) => GENDERS.find((g) => g.value === v)!.label;
 
-/** "A couple" or "Just me". */
+/** "Just me" (the default) or "A couple". */
 export function KindPicker({ kind, onKind }: { kind: 'single' | 'couple'; onKind: (k: 'single' | 'couple') => void }) {
-  return <ChipPicker label="This profile is for" options={['A couple', 'Just me']} value={kind === 'couple' ? 'A couple' : 'Just me'} onChange={(v: string) => onKind(v === 'A couple' ? 'couple' : 'single')} />;
+  return <ChipPicker label="This profile is for" options={['Just me', 'A couple']} value={kind === 'couple' ? 'A couple' : 'Just me'} onChange={(v: string) => onKind(v === 'A couple' ? 'couple' : 'single')} />;
 }
 
 /** The second person on a couple profile: name, birth year and gender. */

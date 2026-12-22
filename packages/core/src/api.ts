@@ -37,7 +37,8 @@ export interface MemberApi {
   startVerification(channel: 'email' | 'phone', target: string): Promise<{ challengeId: string; sentTo: string; devCode?: string }>;
   /** While waiting for a code: whether it is known not to arrive (a typo, a full mailbox…). */
   codeStatus(challengeId: string): Promise<CodeStatus>;
-  verify(challengeId: string, code: string, opts?: SignInOptions): Promise<{ token: string; isNew: boolean; restored?: boolean }>;
+  /** `password` (from the Join form) is set once the code is right; 'kept' means the account already had one, which is unchanged. */
+  verify(challengeId: string, code: string, opts?: SignInOptions & { password?: string }): Promise<{ token: string; isNew: boolean; restored?: boolean; password?: 'set' | 'kept' }>;
   /** Optional password, for members who set one in Settings. */
   signInWithPassword(email: string, password: string, opts?: SignInOptions): Promise<{ token: string; isNew: boolean; restored?: boolean }>;
   /** Passkey (Face ID, fingerprint, device PIN): get a challenge, let the browser sign it, then send it back. */
@@ -292,7 +293,7 @@ export function createLocalMemberApi(platform: Platform, siteKey: string, client
     page: (slug) => wrap(async () => platform.publicPage(await site(), slug)),
     startVerification: (ch, t) => wrap(async () => platform.startVerification(await site(), ch, t)),
     codeStatus: (id) => wrap(async () => platform.codeStatus(await site(), id)),
-    verify: (id, code, o) => wrap(async () => platform.verifyCode(await site(), id, code, { platform: clientPlatform, remember: o?.remember, source: o?.source })),
+    verify: (id, code, o) => wrap(async () => platform.verifyCode(await site(), id, code, { platform: clientPlatform, remember: o?.remember, source: o?.source, password: o?.password })),
     signInWithPassword: (email, pw, o) => wrap(async () => platform.signInWithPassword(await site(), email, pw, { platform: clientPlatform, remember: o?.remember })),
     passkeyOptions: () => wrap(async () => platform.passkeySignInStart(await site())),
     signInWithPasskey: (ticket, r, o) => wrap(async () => platform.signInWithPasskey(await site(), ticket, r, { platform: clientPlatform, remember: o?.remember })),

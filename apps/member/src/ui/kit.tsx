@@ -115,7 +115,7 @@ export function LinkText({ href, children, size = 15 }: { href: Href; children: 
   );
 }
 
-export function Field({ label, hint, error, style, ...rest }: TextInputProps & { label: string; hint?: string; error?: string | null; style?: StyleProp<TextStyle> }) {
+export function Field({ label, hint, error, style, onFocus, onBlur, ...rest }: TextInputProps & { label: string; hint?: string; error?: string | null; style?: StyleProp<TextStyle> }) {
   const t = useTheme();
   const [focus, setFocus] = useState(false);
   return (
@@ -124,8 +124,8 @@ export function Field({ label, hint, error, style, ...rest }: TextInputProps & {
       <TextInput
         accessibilityLabel={label}
         placeholderTextColor="#8C948F"
-        onFocus={() => setFocus(true)}
-        onBlur={() => setFocus(false)}
+        onFocus={(e) => { setFocus(true); onFocus?.(e); }}
+        onBlur={(e) => { setFocus(false); onBlur?.(e); }}
         style={[{
           fontFamily: fonts(t).body, fontSize: 16, color: t.ink, backgroundColor: t.surface, minHeight: 48,
           paddingHorizontal: 14, paddingVertical: 12, borderRadius: 10, borderWidth: 1.5, borderColor: error ? t.alert : focus ? t.accent : '#CFC7BB',

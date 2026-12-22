@@ -16,6 +16,7 @@ import { memberLanguages, TIERS, type Tier, type TierPerms, type Units } from '@
 import { LanguagePicker } from '../../ui/LanguagePicker';
 import { PhotoManager } from '../../ui/PhotoManager';
 import { SecurityCard } from '../../ui/SecurityCard';
+import { SaveBar } from '../../ui/unsaved';
 import { IdCheckCard } from '../../ui/IdCheck';
 import * as WebBrowser from 'expo-web-browser';
 
@@ -116,9 +117,23 @@ function ProfileTab() {
   const [kind, setKind] = useState<'single' | 'couple'>(m.kind ?? 'single');
   const [partner, setPartner] = useState<PartnerDraft>(partnerDraft(m.partner));
   const [seekingCouples, setSeekingCouples] = useState<CoupleMix[]>(m.seekingCouples ?? []);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Everything this form edits. The Save button is on only while it differs from what was last saved.
+  const values = JSON.stringify([name, about, loc?.input ?? null, seeking, ageMin, ageMax, miles, strict, hidden, showEvents, showIncome, fields, kind, partner, seekingCouples]);
+  const [savedValues, setSavedValues] = useState(values);
+  const dirty = values !== savedValues;
+
+  async function save(): Promise<boolean> {
+    setError(null);
+    if (aboutShort(about)) { setError(ABOUT_SHORT_ERROR); return false; }
+    try {
+      setMe(await api.updateMe({ displayName: name, about, ...(loc ? { location: loc.input } : {}), seeking, ageMin: Number(ageMin) || m.ageMin, ageMax: Number(ageMax) || m.ageMax, maxMiles: miles, strict, hiddenPrefs: hidden, showEvents, showIncome, fields,
+        ...(site.couples ? { kind, seekingCouples, ...(kind === 'couple' ? { partner: partnerPatch(partner) } : {}) } : {}) }));
+      setSavedValues(values);
+      return true;
+    } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); return false; }
+  }
+
   return (
     <Card style={{ gap: 20 }}>
       {m.profileComplete && m.displayName ? (
@@ -163,20 +178,9 @@ function ProfileTab() {
       </PrefGroup>
       <H size={18} level={2}>About you on {site.name}</H>
       {site.couples ? <CoupleFields fields={site.fields} value={fields} onChange={setFields} kind={kind} partner={partner} onPartner={setPartner} after={{ [INCOME_KEY]: incomeToggle }} /> : <FieldsEditor fields={site.fields} value={fields} onChange={setFields} after={{ [INCOME_KEY]: incomeToggle }} />}
-      {msg ? <Notice tone="success" icon="check">{msg}</Notice> : null}
       <ErrorText error={error} />
-      <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-      <Btn label="Save changes" busy={busy} onPress={async () => {
-        if (aboutShort(about)) { setError(ABOUT_SHORT_ERROR); return; }
-        setBusy(true); setError(null); setMsg(null);
-        try {
-          setMe(await api.updateMe({ displayName: name, about, ...(loc ? { location: loc.input } : {}), seeking, ageMin: Number(ageMin) || m.ageMin, ageMax: Number(ageMax) || m.ageMax, maxMiles: miles, strict, hiddenPrefs: hidden, showEvents, showIncome, fields,
-            ...(site.couples ? { kind, seekingCouples, ...(kind === 'couple' ? { partner: partnerPatch(partner) } : {}) } : {}) }));
-          setMsg('Saved.');
-        } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not save.'); } finally { setBusy(false); }
-      }} />
-      <Btn label="View as others see me" icon="eye" kind="secondary" disabled={!m.profileComplete} onPress={() => router.push('/member/me')} />
-      </View>
+      <SaveBar label="Save changes" size="md" dirty={dirty} values={values} onSave={save}
+        extra={<Btn label="View as others see me" icon="eye" kind="secondary" disabled={!m.profileComplete} onPress={() => router.push('/member/me')} />} />
       <Txt sub size={13}>Save first: the preview shows your saved profile.</Txt>
     </Card>
   );

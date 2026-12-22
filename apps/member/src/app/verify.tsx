@@ -1,9 +1,10 @@
-import { ApiError } from '@whatbox/core';
+import { ApiError, type MyProfile } from '@whatbox/core';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
 import { afterCodeSignIn } from '../lib/after-sign-in';
 import { clearSignupSource, signupSource } from '../lib/signup-source';
+import { pendingPassword, setPendingPassword } from '../lib/pending-password';
 import { useSession } from '../lib/session';
 import { AuthFrame } from '../ui/AuthFrame';
 import { Btn, ErrorText, Eyebrow, fonts, H, Notice, Txt, useTheme } from '../ui/kit';
@@ -21,6 +22,7 @@ export default function Verify() {
   const [devCode, setDevCode] = useState(params.devCode);
   const [wait, setWait] = useState(45);
   const input = useRef<any>(null);
+  const [kept, setKept] = useState<{ me: MyProfile | null } | null>(null); // joined with an email that already has a password
 
   useEffect(() => {
     const id = setInterval(() => setWait((w) => (w > 0 ? w - 1 : 0)), 1000);
@@ -47,9 +49,11 @@ export default function Verify() {
     if (value.length !== 6) { setError('Enter all 6 digits.'); return; }
     setBusy(true); setError(null);
     try {
-      const r = await api.verify(challenge!, value, { remember, source: signupSource() });
+      const r = await api.verify(challenge!, value, { remember, source: signupSource(), password: signingIn ? undefined : pendingPassword(challenge!) });
       clearSignupSource();
+      setPendingPassword(challenge!, null);
       const me = await signIn(r.token, remember);
+      if (r.password === 'kept') { setKept({ me }); return; }
       await afterCodeSignIn(api, me);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Something went wrong.');
@@ -59,6 +63,18 @@ export default function Verify() {
 
   if (!params.challengeId) {
     return <AuthFrame><Txt>Start from the join page.</Txt></AuthFrame>;
+  }
+
+  if (kept) {
+    return (
+      <AuthFrame back={false}>
+        <View style={{ gap: 20 }}>
+          <H size={30}>Welcome back</H>
+          <Notice tone="info" icon="lock" title="Your password hasn't changed">You already have an account with this email, so we signed you in to it. It still uses the password you set before. You can change it in Settings.</Notice>
+          <Btn label="Continue" size="lg" onPress={() => afterCodeSignIn(api, kept.me)} />
+        </View>
+      </AuthFrame>
+    );
   }
 
   return (

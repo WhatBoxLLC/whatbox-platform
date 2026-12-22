@@ -56,6 +56,12 @@ export function checkPasswordStrength(password: string, ctx: { email?: string; s
   }
 }
 
+/** What's wrong with a new password, in words for the member, or null when it's fine. */
+export function passwordProblem(password: string, ctx: { email?: string; siteName?: string } = {}): string | null {
+  try { checkPasswordStrength(password, ctx); return null; }
+  catch (e) { return (e as Error).message; }
+}
+
 const te = new TextEncoder();
 function b64(bytes: Uint8Array) { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); }
 function unb64(s: string) { const bin = atob(s); const o = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) o[i] = bin.charCodeAt(i); return o; }

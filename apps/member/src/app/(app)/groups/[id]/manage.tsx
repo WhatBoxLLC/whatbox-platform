@@ -115,7 +115,7 @@ function Announce({ id, onDone }: { id: string; onDone: (g: GroupView) => void }
       <Field label="Announcement" value={body} onChangeText={(v) => { setBody(v); setSent(false); }} multiline maxLength={2000} style={{ minHeight: 120 }} />
       <ErrorText error={error} />
       {sent ? <Notice tone="success" icon="check">Posted.</Notice> : null}
-      <Btn label="Post announcement" busy={busy} onPress={async () => {
+      <Btn label="Post announcement" busy={busy} disabled={!body.trim()} onPress={async () => {
         setBusy(true); setError(null);
         try { onDone(await api.postGroupAnnouncement(id, body)); setBody(''); setSent(true); } catch (x) { setError(x instanceof ApiError ? x.message : 'Could not post.'); } finally { setBusy(false); }
       }} />
@@ -291,6 +291,7 @@ function PageForm({ g, organizer, onDone }: { g: GroupView; organizer: boolean; 
   const init = { name: g.name, summary: g.summary, description: g.description, meets: g.meets ?? '', website: g.website ?? '', questions: g.questions.join('\n'), color: g.color ?? '' };
   const [f, setF] = useState(init);
   const [orig, setOrig] = useState(JSON.stringify(init));
+  const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dirty = JSON.stringify(f) !== orig;
@@ -336,10 +337,10 @@ function PageForm({ g, organizer, onDone }: { g: GroupView; organizer: boolean; 
               : { summary: f.summary, description: f.description, meets: f.meets });
             onDone(v);
             const next = { name: v.name, summary: v.summary, description: v.description, meets: v.meets ?? '', website: v.website ?? '', questions: v.questions.join('\n'), color: v.color ?? '' };
-            setF(next); setOrig(JSON.stringify(next));
+            setF(next); setOrig(JSON.stringify(next)); setSaved(true);
           } catch (x) { setError(x instanceof ApiError ? x.message : 'Could not save.'); } finally { setBusy(false); }
         }} />
-        <SaveState dirty={dirty} />
+        <SaveState dirty={dirty} saved={saved} />
       </View>
     </Card>
   );

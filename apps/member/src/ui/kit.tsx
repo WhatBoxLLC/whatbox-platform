@@ -6,6 +6,7 @@ import {
   ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, TextInput, View,
   useWindowDimensions, type ImageStyle, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { useSession } from '../lib/session';
 import { brandFileUrl } from '../lib/backend';
@@ -19,8 +20,22 @@ export function useTheme(): SiteTheme {
   return override ?? session.site.theme;
 }
 
+const NO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/**
+ * Space the phone keeps for itself on each edge, in the apps (0 on the web, where the browser handles it).
+ * Never assume left equals right: a folded iPhone Duo puts its clock and battery down the right side
+ * (right 84, top 0), and they can move to another edge when the phone is opened or turned.
+ */
+export function useAppInsets() {
+  const insets = useSafeAreaInsets();
+  return Platform.OS === 'web' ? NO_INSETS : insets;
+}
+
+/** Is there room for a wide layout? Counts only the width the app can use, not the phone's side strip. */
 export function useWide(min = 900) {
-  return useWindowDimensions().width >= min;
+  const { left, right } = useAppInsets();
+  return useWindowDimensions().width - left - right >= min;
 }
 
 const web = Platform.OS === 'web';

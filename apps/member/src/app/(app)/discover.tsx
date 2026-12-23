@@ -2,12 +2,12 @@
 // Phones swipe; the web uses the X and heart buttons or the arrow keys.
 import { agesLabel, type DiscoverCard, type MemberHome } from '@whatbox/core';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Animated, PanResponder, Platform, Pressable, ScrollView, View } from 'react-native';
 import { awayLabel } from '../../lib/distance';
 import { useSession } from '../../lib/session';
 import { MyStatsCard, NewsList, ProfileCard } from '../../ui/HomeExtras';
-import { Badge, Btn, Card, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide, type IconName } from '../../ui/kit';
+import { Badge, Btn, Card, H, Icon, Loading, Notice, PhotoTile, Txt, usePageHeight, useTheme, useWide, type IconName } from '../../ui/kit';
 import { IdBadge } from '../../ui/IdCheck';
 import { HiddenCard, useHiddenFromDating } from '../../ui/HiddenNotice';
 import { Translatable } from '../../ui/Translatable';
@@ -33,9 +33,16 @@ export default function Discover() {
   const [toast, setToast] = useState<{ text: string; tone: 'success' | 'info' | 'warn' } | null>(null);
   const pos = useRef(new Animated.ValueXY()).current;
   const busy = useRef(false);
+  const answered = useRef(new Set<string>()).current; // passed or liked here, even if the server hasn't heard yet
+  const [dragging, setDragging] = useState(false);
 
   const [home, setHome] = useState<MemberHome | null>(null);
   const side = useWide(1000); // news and numbers beside the stack; on phones they go above and below it
+  // Short phones (a folded iPhone Duo, iPhone SE): size the card so the photo, name and both buttons show without
+  // scrolling, and move the numbers below them.
+  const room = usePageHeight();
+  const short = Platform.OS !== 'web' && room < 660;
+  const cardHeight = side ? 600 : short ? Math.max(420, Math.min(580, room - 166)) : 580;
 
   // Hidden from Dating (their own switch): no stack, but news and numbers still show.
   const offDating = useHiddenFromDating();
@@ -57,38 +64,44 @@ export default function Discover() {
   const priority = ms.tiers[me?.member.tier ?? 'free'].priorityLikes;
 
   const next = useCallback(() => {
-    pos.setValue({ x: 0, y: 0 });
     setPhoto(0);
     setDeck((d) => {
       const rest = d ? d.slice(1) : d;
       if (rest && rest.length < 3) api.discover().then((more) => setDeck((cur) => {
         const have = new Set((cur ?? []).map((c) => c.id));
-        return [...(cur ?? []), ...more.filter((m) => !have.has(m.id))];
+        return [...(cur ?? []), ...more.filter((m) => !have.has(m.id) && !answered.has(m.id))];
       }));
       return rest;
     });
-  }, [api, pos]);
+  }, [answered, api]);
+  // The next card starts in the middle, once it has replaced the one that left.
+  useLayoutEffect(() => { pos.setValue({ x: 0, y: 0 }); }, [pos, top?.id]);
+  const settle = useCallback(() => { Animated.spring(pos, { toValue: { x: 0, y: 0 }, useNativeDriver: false }).start(); }, [pos]);
 
   const act = useCallback(async (what: 'pass' | 'like') => {
     if (!top || busy.current) return;
     busy.current = true;
+    answered.add(top.id);
+    // The card always leaves and the next one comes up, however slow the connection is.
+    Animated.timing(pos, { toValue: { x: what === 'pass' ? -520 : 520, y: 0 }, duration: 220, useNativeDriver: false }).start();
+    setTimeout(() => { next(); busy.current = false; }, 230);
     try {
-      const dir = what === 'pass' ? -1 : 1;
-      Animated.timing(pos, { toValue: { x: dir * 520, y: 0 }, duration: 220, useNativeDriver: Platform.OS !== 'web' }).start();
-      if (what === 'pass') await api.pass(top.id);
+      if (what === 'pass') { await api.pass(top.id); setToast(null); }
       else {
         const r = await api.like(top.id, true);
         setToast(r.mutual ? { text: `It's mutual. You and ${top.displayName} like each other.`, tone: 'success' }
           : r.vip ? { text: `Liked. As a ${ms.tiers.vip.label} member you're at the top of ${top.displayName}'s list.`, tone: 'success' } : null);
       }
-      setTimeout(next, 200);
     } catch (e: any) {
-      pos.setValue({ x: 0, y: 0 });
+      // It didn't go through: bring them back to the front so nobody is lost.
+      answered.delete(top.id);
+      setTimeout(() => {
+        setPhoto(0);
+        setDeck((d) => (d ? [top, ...d.filter((c) => c.id !== top.id)] : d));
+      }, 240);
       setToast({ text: e?.message ?? 'Something went wrong.', tone: 'warn' });
-    } finally {
-      setTimeout(() => { busy.current = false; }, 240);
     }
-  }, [api, ms, next, pos, top]);
+  }, [answered, api, ms, next, pos, settle, top]);
 
   // Arrow keys on the web
   useEffect(() => {
@@ -103,17 +116,25 @@ export default function Discover() {
     return () => window.removeEventListener('keydown', onKey);
   }, [act]);
 
+  // The card sits inside a page that scrolls. On iPhones the page takes a swipe over as soon as it drifts up or down
+  // a little, and the card was then left hanging where it was. So: hold on to the swipe, keep the page still while
+  // it lasts, and if the phone cancels it anyway, finish or put the card back.
   const pan = useRef(PanResponder.create({
     onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 8 && Math.abs(g.dx) > Math.abs(g.dy),
-    onPanResponderMove: (_, g) => pos.setValue({ x: g.dx, y: g.dy * 0.2 }),
-    onPanResponderRelease: (_, g) => {
-      if (g.dx > SWIPE_AT) actRef.current('like');
-      else if (g.dx < -SWIPE_AT) actRef.current('pass');
-      else Animated.spring(pos, { toValue: { x: 0, y: 0 }, useNativeDriver: Platform.OS !== 'web' }).start();
-    },
+    onPanResponderGrant: () => setDragging(true),
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderMove: (_, g) => { if (!busy.current) pos.setValue({ x: g.dx, y: g.dy * 0.2 }); },
+    onPanResponderRelease: (_, g) => endSwipe.current(g.dx),
+    onPanResponderTerminate: (_, g) => endSwipe.current(g.dx),
   })).current;
-  const actRef = useRef(act);
-  actRef.current = act;
+  const endSwipe = useRef((_dx: number) => {});
+  endSwipe.current = (dx) => {
+    setDragging(false);
+    if (busy.current) return; // the last card is still leaving
+    if (dx > SWIPE_AT) act('like');
+    else if (dx < -SWIPE_AT) act('pass');
+    else settle();
+  };
 
   const rotate = pos.x.interpolate({ inputRange: [-300, 0, 300], outputRange: ['-10deg', '0deg', '10deg'] });
   const likeOpacity = pos.x.interpolate({ inputRange: [0, SWIPE_AT], outputRange: [0, 1], extrapolate: 'clamp' });
@@ -122,23 +143,23 @@ export default function Discover() {
   const photos = top ? [top.mainPhoto, ...top.publicPhotos].filter(Boolean) : [];
 
   return (
-    <ScrollView ref={scroller as any} contentContainerStyle={{ paddingBottom: 40 }} scrollEventThrottle={100}
+    <ScrollView ref={scroller as any} contentContainerStyle={{ paddingBottom: 40 }} scrollEventThrottle={100} scrollEnabled={!dragging}
       // Put the scroll spot back once the page is tall enough to reach it.
       onContentSizeChange={(_, h) => {
         if (restoreY.current > 0 && h > restoreY.current) { const y = restoreY.current; restoreY.current = 0; scroller.current?.scrollTo({ y, animated: false }); }
       }}
       onScroll={(e) => { scrollY.current = e.nativeEvent.contentOffset.y; }}>
       <View style={side ? { flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-start', gap: 28, paddingHorizontal: 20, maxWidth: 1200, width: '100%', alignSelf: 'center' } : undefined}>
-      <View style={{ maxWidth: 520, width: '100%', alignSelf: side ? 'flex-start' : 'center', paddingHorizontal: side ? 0 : 20, paddingTop: 24, gap: 14, ...(side ? { flexShrink: 1 } : {}) }}>
+      <View style={{ maxWidth: 520, width: '100%', alignSelf: side ? 'flex-start' : 'center', paddingHorizontal: side ? 0 : 20, paddingTop: short ? 16 : 24, gap: short ? 10 : 14, ...(side ? { flexShrink: 1 } : {}) }}>
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 }}>
           <View style={{ flexShrink: 1 }}>
             <H size={30}>Discover</H>
-            <Txt sub size={14}>Active, new and good-fit people, all in one stack.</Txt>
+            {!short ? <Txt sub size={14}>Active, new and good-fit people, all in one stack.</Txt> : null}
           </View>
           {priority ? <Badge label={`★ ${ms.tiers.vip.label}: your likes go first`} tone="alert" /> : null}
         </View>
 
-        {!side && home ? <MyStatsCard stats={home.stats} profile={me?.completion} compact /> : null}
+        {!side && !short && home ? <MyStatsCard stats={home.stats} profile={me?.completion} compact /> : null}
         {toast ? <Notice tone={toast.tone} icon={toast.tone === 'success' ? 'heart' : 'shield'}>{toast.text}</Notice> : null}
         {ms.paywallEnabled && !priority ? (
           <Notice tone="info" icon="star">{`${ms.tiers.vip.label} members' likes go to the top of the list, and anyone can read and answer their messages.`}</Notice>
@@ -153,13 +174,13 @@ export default function Discover() {
           </Card>
         ) : (
           <>
-            <View style={{ height: side ? 600 : 580 }}>
+            <View style={{ height: cardHeight }}>
               {deck[1] ? (
                 <View style={{ position: 'absolute', inset: 0, transform: [{ scale: 0.96 }, { translateY: 10 }], opacity: 0.7 } as any}>
                   <PhotoTile photo={deck[1].mainPhoto} radius={24} style={{ flex: 1 }} />
                 </View>
               ) : null}
-              <Animated.View {...pan.panHandlers} style={{ position: 'absolute', inset: 0, transform: [{ translateX: pos.x }, { translateY: pos.y }, { rotate }], borderRadius: 24, overflow: 'hidden', backgroundColor: t.surface, shadowColor: '#1E2629', shadowOpacity: 0.16, shadowRadius: 24, shadowOffset: { width: 0, height: 10 } } as any}>
+              <Animated.View {...pan.panHandlers} style={{ ...(Platform.OS === 'web' ? { touchAction: 'pan-y' } : null), position: 'absolute', inset: 0, transform: [{ translateX: pos.x }, { translateY: pos.y }, { rotate }], borderRadius: 24, overflow: 'hidden', backgroundColor: t.surface, shadowColor: '#1E2629', shadowOpacity: 0.16, shadowRadius: 24, shadowOffset: { width: 0, height: 10 } } as any}>
                 <Pressable style={{ flex: 1 }} accessibilityLabel={`Next photo of ${top.displayName}`} onPress={() => setPhoto((i) => (photos.length ? (i + 1) % photos.length : 0))}>
                   <PhotoTile photo={photos[photo]} radius={0} style={{ flex: 1 }} silhouette="70%" fit="contain">
                     {photos.length > 1 ? (
@@ -192,9 +213,9 @@ export default function Discover() {
                 </Pressable>
                 {/* Outside the tap-to-open area so "See translation" never opens the profile. */}
                 <Translatable key={top.id} text={top.summary} lang={top.aboutLang} load={() => api.translate({ memberId: top.id, field: 'about' })}>
-                  {(shown) => <Txt size={15} numberOfLines={3}>{shown}</Txt>}
+                  {(shown) => <Txt size={15} numberOfLines={short ? 2 : 3}>{shown}</Txt>}
                 </Translatable>
-                {top.interests.length ? (
+                {top.interests.length && !short ? (
                   <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
                     {top.interests.map((i) => <View key={i} style={{ backgroundColor: t.accentSoft, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3 }}><Txt size={13} color={t.accent}>{i}</Txt></View>)}
                   </View>
@@ -211,6 +232,7 @@ export default function Discover() {
             {Platform.OS === 'web' ? <Txt sub center size={13}>Keyboard: ← pass · → like. Tap the photo for more.</Txt> : <Txt sub center size={13}>Swipe right to like, left to pass. Tap the photo for more.</Txt>}
           </>
         )}
+        {short && home ? <View style={{ marginTop: 10 }}><MyStatsCard stats={home.stats} profile={me?.completion} compact /></View> : null}
         {!side && home ? <View style={{ marginTop: 10 }}><NewsList items={home.news} more={home.moreNews} /></View> : null}
       </View>
       {side ? (

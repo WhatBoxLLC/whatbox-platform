@@ -32,6 +32,28 @@ export function useAppInsets() {
   return Platform.OS === 'web' ? NO_INSETS : insets;
 }
 
+/**
+ * Which edge the menu goes on when the phone keeps its clock and battery down one side: iPhone Duo folded, or
+ * open and held sideways. Apple puts tab bars there, under the clock, so pages keep their height. null = no side
+ * strip, or too short a screen to fit the menu under the clock: use the normal menu.
+ */
+export function useSideMenu(): 'left' | 'right' | null {
+  const { left, right, bottom } = useAppInsets();
+  const { height } = useWindowDimensions();
+  if (height - bottom < 580) return null;
+  if (right >= 70 && left < 20) return 'right';
+  if (left >= 70 && right < 20) return 'left';
+  return null;
+}
+
+/** Height a page has between the clock and the phone menu, in the apps. */
+export function usePageHeight() {
+  const { top, bottom } = useAppInsets();
+  const { height } = useWindowDimensions();
+  const side = useSideMenu();
+  return height - top - (side ? bottom : Math.max(bottom, 10) + 57);
+}
+
 /** Is there room for a wide layout? Counts only the width the app can use, not the phone's side strip. */
 export function useWide(min = 900) {
   const { left, right } = useAppInsets();
@@ -430,14 +452,15 @@ export function ErrorText({ error }: { error: string | null | undefined }) {
 
 export function Segmented<T extends string>({ options, value, onChange }: { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void }) {
   const t = useTheme();
+  const tight = !useWide(480); // phones: four tabs fit on one row
   return (
-    <View role="tablist" style={{ flexDirection: 'row', flexWrap: 'wrap', backgroundColor: '#EAE4DB', padding: 5, borderRadius: 26, gap: 6 }}>
+    <View role="tablist" style={{ flexDirection: 'row', flexWrap: 'wrap', backgroundColor: '#EAE4DB', padding: 5, borderRadius: 26, gap: tight ? 2 : 6 }}>
       {options.map((o) => {
         const on = o.value === value;
         return (
           <Pressable key={o.value} role="tab" aria-selected={on} onPress={() => onChange(o.value)}
-            style={{ flexGrow: 1, flexShrink: 0, flexBasis: 'auto', minHeight: 42, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, backgroundColor: on ? '#FFFFFF' : 'transparent', ...(on ? { shadowColor: '#1E2629', shadowOpacity: 0.15, shadowRadius: 3, shadowOffset: { width: 0, height: 1 } } : {}) }}>
-            <Text numberOfLines={1} style={{ fontFamily: fonts(t).body, fontWeight: on ? '700' : '600', fontSize: 15, color: on ? t.ink : t.sub }}>{o.label}</Text>
+            style={{ flexGrow: 1, flexShrink: 0, flexBasis: 'auto', minHeight: 42, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: tight ? 9 : 14, backgroundColor: on ? '#FFFFFF' : 'transparent', ...(on ? { shadowColor: '#1E2629', shadowOpacity: 0.15, shadowRadius: 3, shadowOffset: { width: 0, height: 1 } } : {}) }}>
+            <Text numberOfLines={1} style={{ fontFamily: fonts(t).body, fontWeight: on ? '700' : '600', fontSize: tight ? 14 : 15, color: on ? t.ink : t.sub }}>{o.label}</Text>
           </Pressable>
         );
       })}

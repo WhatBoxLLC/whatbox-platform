@@ -1,13 +1,14 @@
-// Signed-in chrome: top nav on wide screens (like the mockup's web header), bottom tabs on phones.
+// Signed-in chrome: top nav on wide screens (like the mockup's web header), bottom tabs on phones, and tabs down
+// the side under the clock on iPhone Duo (see useSideMenu).
 // Groups is its own menu item (it used to be a tab inside Events, and members missed it). It shows only
 // on sites with groups on, and not for a member whose "Hide from Groups" switch is on.
 import { Link, Redirect, Slot, usePathname, type Href } from 'expo-router';
 import { useEffect } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, Text, View, type ViewStyle } from 'react-native';
 import { setReturnTo } from '../../lib/after-sign-in';
 import { useSession } from '../../lib/session';
 import { useHiddenFromGroups } from '../../ui/HiddenNotice';
-import { Avatar, fonts, Icon, Logo, useAppInsets, useTheme, useWide, type IconName } from '../../ui/kit';
+import { Avatar, fonts, Icon, Logo, useAppInsets, useSideMenu, useTheme, useWide, type IconName } from '../../ui/kit';
 
 const TABS: { href: Href; match: string; label: string; icon: IconName }[] = [
   { href: '/discover', match: '/discover', label: 'Discover', icon: 'star' },
@@ -25,10 +26,13 @@ const isOn = (path: string, match: string) => path === match || path.startsWith(
 export default function AppLayout() {
   const { signedIn, me, unread, refreshUnread, site } = useSession();
   const t = useTheme();
-  const wide = useWide(760);
+  const side = useSideMenu();
+  const wide = useWide(760) && !side;
   const roomy = useWide(960); // below this (an open iPhone Duo, small tablets) the top menu is packed tighter so nothing overlaps
   const path = usePathname();
   const insets = useAppInsets();
+  // Without a menu at the bottom, pages scroll on under the home bar, but a message box has to sit above it.
+  const writing = /^\/messages\/.|^\/groups\/[^/]+\/chat/.test(path);
   const hiddenFromGroups = useHiddenFromGroups();
   useEffect(() => { refreshUnread(); }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -41,9 +45,10 @@ export default function AppLayout() {
   // Seven items on a phone: a touch smaller so "Messages" and "Discover" still fit on narrow screens.
   const phoneLabel = tabs.length > 6 ? 11 : 12;
 
+  // One line always: the phone's own font is wider than the website's, and large-text settings make it wider still.
   const tabLabel = (label: string, on: boolean, size: number) => (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-      <Text style={{ fontFamily: fonts(t).body, fontWeight: on ? '700' : '600', fontSize: size, color: on ? t.accent : wide ? '#2E3A37' : '#5B6663' }}>{label}</Text>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '100%' }}>
+      <Text maxFontSizeMultiplier={1.2} {...(Platform.OS === 'web' ? null : { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.75 })} style={{ fontFamily: fonts(t).body, fontWeight: on ? '700' : '600', fontSize: size, color: on ? t.accent : wide ? '#2E3A37' : '#5B6663' }}>{label}</Text>
     </View>
   );
   const unreadBadge = unread > 0 ? (
@@ -52,8 +57,32 @@ export default function AppLayout() {
     </View>
   ) : null;
 
+  const phoneTabs = (style: ViewStyle) => tabs.map((tab) => {
+    const on = isOn(path, tab.match);
+    return (
+      <Link key={tab.label} href={tab.href} asChild>
+        <Pressable aria-current={on ? 'page' : undefined} style={{ alignItems: 'center', gap: 3, minHeight: 48, justifyContent: 'center', ...style }}>
+          <View>
+            <Icon name={tab.icon} size={24} color={on ? t.accent : '#5B6663'} />
+            {tab.label === 'Messages' && unread > 0 ? <View style={{ position: 'absolute', top: -4, right: -10 }}>{unreadBadge}</View> : null}
+            {tab.label === 'Me' && me.feedbackReplies ? <View style={{ position: 'absolute', top: -2, right: -4, width: 10, height: 10, borderRadius: 5, backgroundColor: t.alert }} accessibilityLabel="New reply from the team" /> : null}
+          </View>
+          {tabLabel(tab.label, on, phoneLabel)}
+        </Pressable>
+      </Link>
+    );
+  });
+  const sideMenu = side ? (
+    // Held to the bottom, so it stays clear of the clock and battery at the top of the strip.
+    <View role="navigation" style={{ width: insets[side], backgroundColor: t.surface, borderColor: t.line, borderLeftWidth: side === 'right' ? 1 : 0, borderRightWidth: side === 'left' ? 1 : 0, justifyContent: 'flex-end', paddingBottom: Math.max(insets.bottom, 10), paddingHorizontal: 4, gap: 4 }}>
+      {phoneTabs({ minHeight: 50 })}
+    </View>
+  ) : null;
+
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, flexDirection: 'row' }}>
+      {side === 'left' ? sideMenu : null}
+      <View style={{ flex: 1, minWidth: 0 }}>
       {wide ? (
         <View style={{ backgroundColor: t.surface, borderBottomWidth: 1, borderColor: t.line, paddingLeft: insets.left, paddingRight: insets.right }}>
           <View style={{ maxWidth: 1200, width: '100%', alignSelf: 'center', paddingHorizontal: 20, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: roomy ? 24 : 12 }}>
@@ -86,28 +115,16 @@ export default function AppLayout() {
           </View>
         </View>
       ) : null}
-      <View style={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right, paddingBottom: wide ? insets.bottom : 0 }}>
+      <View style={{ flex: 1, paddingLeft: side === 'left' ? 0 : insets.left, paddingRight: side === 'right' ? 0 : insets.right, paddingBottom: (wide || side) && writing ? insets.bottom : 0 }}>
         <Slot />
       </View>
-      {!wide ? (
+      {!wide && !side ? (
         <View role="navigation" style={{ flexDirection: 'row', backgroundColor: t.surface, borderTopWidth: 1, borderColor: t.line, paddingBottom: Math.max(insets.bottom, 10), paddingTop: 8, paddingLeft: insets.left, paddingRight: insets.right }}>
-          {tabs.map((tab) => {
-            const on = isOn(path, tab.match);
-            return (
-              <Link key={tab.label} href={tab.href} asChild>
-                <Pressable aria-current={on ? 'page' : undefined} style={{ flex: 1, alignItems: 'center', gap: 3, minHeight: 48, justifyContent: 'center' }}>
-                  <View>
-                    <Icon name={tab.icon} size={24} color={on ? t.accent : '#5B6663'} />
-                    {tab.label === 'Messages' && unread > 0 ? <View style={{ position: 'absolute', top: -4, right: -10 }}>{unreadBadge}</View> : null}
-                    {tab.label === 'Me' && me.feedbackReplies ? <View style={{ position: 'absolute', top: -2, right: -4, width: 10, height: 10, borderRadius: 5, backgroundColor: t.alert }} accessibilityLabel="New reply from the team" /> : null}
-                  </View>
-                  {tabLabel(tab.label, on, phoneLabel)}
-                </Pressable>
-              </Link>
-            );
-          })}
+          {phoneTabs({ flex: 1 })}
         </View>
       ) : null}
+      </View>
+      {side === 'right' ? sideMenu : null}
     </View>
   );
 }

@@ -36,15 +36,17 @@ export default function Messages() {
                     </View>
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
-                          <Txt bold size={17}>{c.other.displayName}, {agesLabel(c.other)}</Txt>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0 }}>
+                          <Txt bold size={17} numberOfLines={1} style={{ flexShrink: 1 }}>{c.other.displayName}, {agesLabel(c.other)}</Txt>
                           {c.fromVip ? <Badge label="★ VIP" tone="alert" /> : null}
                         </View>
-                        <Txt sub size={13}>{relTime(c.last.at)}</Txt>
+                        <Txt sub size={13} numberOfLines={1} style={{ flexShrink: 0 }}>{relTime(c.last.at)}</Txt>
                       </View>
-                      <Txt sub={!c.unread} bold={!!c.unread} size={15} numberOfLines={1}>{c.last.sealed ? '🔒 ' : c.last.fromMe ? 'You: ' : ''}{c.last.body}</Txt>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Txt sub={!c.unread} bold={!!c.unread} size={15} numberOfLines={1} style={{ flex: 1 }}>{c.last.sealed ? '🔒 ' : c.last.fromMe ? 'You: ' : ''}{c.last.body}</Txt>
+                        {c.unread ? <View style={{ backgroundColor: t.alert, borderRadius: 999, minWidth: 22, height: 22, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}><Txt bold size={12} color="#FFFFFF">{c.unread}</Txt></View> : null}
+                      </View>
                     </View>
-                    {c.unread ? <View style={{ backgroundColor: t.alert, borderRadius: 999, minWidth: 22, height: 22, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}><Txt bold size={12} color="#FFFFFF">{c.unread}</Txt></View> : null}
                   </Pressable>
                   <Pressable onPress={() => setDeleting(deleting === c.other.id ? null : c.other.id)} accessibilityRole="button" accessibilityLabel={`Delete conversation with ${c.other.displayName}`}
                     style={{ width: 48, alignItems: 'center', justifyContent: 'center' }}>

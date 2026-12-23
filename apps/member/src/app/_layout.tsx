@@ -46,6 +46,9 @@ function Shell() {
       <UpdateBanner />
       <Stack screenOptions={({ route }) => ({
         headerShown: false,
+        // Signed in, the join screen can still be underneath. iPhones go back on a swipe anywhere on the page, which
+        // would fight swiping right to like someone.
+        gestureEnabled: route.name !== '(app)',
         // (app)/_layout.tsx handles its own sides, so its menu bars still reach the edge of the screen.
         contentStyle: { backgroundColor: site.theme.ground, ...(route.name === '(app)' ? null : { paddingLeft: left, paddingRight: right }) },
       })} />

@@ -376,7 +376,7 @@ const rangeLabel = (p: { from: string; to: string }) => (p.from === p.to ? dayLa
 const timeLabel = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: REPORT_TIME_ZONE });
 const dateLabel = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: REPORT_TIME_ZONE });
 
-function Sheet({ title, sub, onClose, children, nav, hidden }: { title: string; sub?: string; onClose: () => void; children: ReactNode; nav?: ReactNode; hidden?: boolean }) {
+export function Sheet({ title, sub, onClose, children, nav, hidden }: { title: string; sub?: string; onClose: () => void; children: ReactNode; nav?: ReactNode; hidden?: boolean }) {
   const t = useTheme();
   const wide = useWide();
   return (
@@ -713,7 +713,7 @@ function WaitingBySite({ sites, onClose, onModeration }: { sites: SiteDashboard[
 // ---- Total members by place: countries, then states / provinces / regions, then the members there.
 // Counts and lists come from each site's own database; on All sites they are added up for the counts only,
 // and the member lists stay one section per site.
-type PlaceSite = { siteId: string; name: string };
+export type PlaceSite = { siteId: string; name: string };
 type PlaceRegionRow = { key: string; name: string; n: number; bySite: Record<string, number> };
 type PlaceCountryRow = { code: string; name: string; n: number; bySite: Record<string, number>; regions: PlaceRegionRow[] };
 type PlaceStep = { country: string } | { country: string; region?: string; list: true };
@@ -738,7 +738,7 @@ function mergePlaces(per: { siteId: string; places: MemberPlaces }[]): PlaceCoun
 
 const regionWord = (code: string) => (code === 'US' ? 'state' : code === 'CA' ? 'province' : 'region');
 
-function MembersByPlace({ api, sites, total, hidden, onClose, onOpenMember }: {
+export function MembersByPlace({ api, sites, total, hidden, onClose, onOpenMember }: {
   api: AdminApi; sites: PlaceSite[]; total: number; hidden?: boolean; onClose: () => void;
   onOpenMember?: (siteId: string, memberId: string) => void;
 }) {
@@ -816,21 +816,36 @@ function PlaceMembers({ api, sites, country, region, many, onOpenMember }: {
   return <>{sites.map((s) => <PlaceSiteMembers key={s.siteId} api={api} site={s} country={country} region={region} heading={many} onOpenMember={onOpenMember} />)}</>;
 }
 
+type MemberPage = { total: number; page: number; people: MemberPlaceList['people'] };
+
 function PlaceSiteMembers({ api, site, country, region, heading, onOpenMember }: {
   api: AdminApi; site: PlaceSite; country: string; region?: string; heading: boolean; onOpenMember?: (siteId: string, memberId: string) => void;
 }) {
+  return <SiteMemberList site={site} heading={heading} listKey={`${country}|${region ?? '*'}`} fetchPage={(page) => api.memberPlaceList(site.siteId, country, region, page)} onOpenMember={onOpenMember} />;
+}
+
+/** One site's members in a drill-down, 50 at a time, each with View profile. listKey changes when the list is a different one. */
+export function SiteMemberList({ site, heading, listKey, fetchPage, empty = 'No members there now.', onOpenMember }: {
+  site: PlaceSite; heading: boolean; listKey: string; fetchPage: (page: number) => Promise<MemberPage>; empty?: string;
+  onOpenMember?: (siteId: string, memberId: string) => void;
+}) {
   const t = useTheme();
-  const [pages, setPages] = useState<MemberPlaceList[]>([]);
+  const [pages, setPages] = useState<MemberPage[]>([]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const load = (page: number) => {
+  const load = (page: number, live: () => boolean = () => true) => {
     setBusy(true); setError(null);
-    return api.memberPlaceList(site.siteId, country, region, page).then(
-      (r) => { setPages((p) => (page === 1 ? [r] : [...p, r])); setBusy(false); },
-      (e) => { setError(e instanceof ApiError ? e.message : 'Could not load the members.'); setBusy(false); },
+    return fetchPage(page).then(
+      (r) => { if (live()) { setPages((p) => (page === 1 ? [r] : [...p, r])); setBusy(false); } },
+      (e) => { if (live()) { setError(e instanceof ApiError ? e.message : 'Could not load the members.'); setBusy(false); } },
     );
   };
-  useEffect(() => { setPages([]); void load(1); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [api, site.siteId, country, region]);
+  useEffect(() => {
+    let live = true;
+    setPages([]); void load(1, () => live);
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [site.siteId, listKey]);
   const people = pages.flatMap((p) => p.people);
   const last = pages[pages.length - 1];
   const more = last ? last.total - people.length : 0;
@@ -844,7 +859,7 @@ function PlaceSiteMembers({ api, site, country, region, heading, onOpenMember }:
       ) : null}
       {error ? <ErrorText error={error} /> : null}
       {!pages.length && busy ? <Loading /> : null}
-      {last && !people.length ? <Card pad={16}><Txt sub size={14}>No members there now.</Txt></Card> : null}
+      {last && !people.length ? <Card pad={16}><Txt sub size={14}>{empty}</Txt></Card> : null}
       {people.length ? (
         <Card pad={0} style={{ overflow: 'hidden' }}>
           {people.map((p, i) => (

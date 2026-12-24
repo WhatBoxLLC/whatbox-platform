@@ -228,6 +228,9 @@ export function createHttpAdminApi(baseUrl: string): AdminApi {
     dashboard: (id, days) => req('GET', s(id) + '/dashboard?days=' + days),
     dashboardAll: (days) => req('GET', '/v1/admin/dashboard?days=' + days),
     dashboardDetail: (id, metric, from, to) => req('GET', s(id) + '/dashboard/detail?metric=' + metric + '&from=' + from + (to ? '&to=' + to : '')),
+    demographics: (id, who) => req('GET', s(id) + '/demographics?who=' + who),
+    demographicList: (id, who, group, bar, page) => req('GET', s(id) + '/demographics/list?who=' + who + '&group=' + encodeURIComponent(group)
+      + '&bar=' + encodeURIComponent(bar) + (page ? '&page=' + page : '')),
     memberPlaces: (id) => req('GET', s(id) + '/member-places'),
     memberPlaceList: (id, country, region, page) => req('GET', s(id) + '/member-places/list?country=' + encodeURIComponent(country)
       + (region !== undefined ? '&region=' + encodeURIComponent(region) : '') + (page ? '&page=' + page : '')),

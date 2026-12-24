@@ -4,6 +4,7 @@ import { cleanDeliveryDetail, codeOutcome, codeProblemForMember, codeSendReason,
 import { LocalEventHub } from './events';
 import { DevKeyProvider, hmacHex, type KeyProvider, randomCode, randomId, SiteCrypto } from './crypto';
 import { builtinGeo, countryName, placeLabel, unitsForCountry } from './geo';
+import { countDemographics, demographicMembers, DEMOGRAPHICS_WHO, type DemographicList, type Demographics, type DemographicsWho } from './demographics';
 import { groupPlaces, type MemberPlaceList, type MemberPlaces, NO_REGION, placeListLabel, rawValuesFor } from './member-places';
 import { moderationLevel, MODERATION_LEVELS, MODERATION_TYPES, MODERATION_TYPE_KINDS, moderationType, type ModerationLevel, type ModerationCounts } from './moderation-level';
 import { HEIGHT_MAX_CM, HEIGHT_MIN_CM } from './height-check';
@@ -3666,6 +3667,32 @@ export class Platform {
     const { total, rows } = await repo.listMembersInPlace({ countries: raw.countries, regions: raw.regions }, PER, (p - 1) * PER);
     const people = await this.adminPeopleRows(site, repo, rows.map((m) => ({ m, at: m.lastActiveAt, n: 1 })));
     return { country: code, ...(regionKey !== undefined ? { region: regionKey } : {}), label, total, page: p, perPage: PER, people };
+  }
+
+  private async demographicRows(site: Site, who: DemographicsWho) {
+    if (!DEMOGRAPHICS_WHO.includes(who)) throw new RuleError('bad_who', 'Pick which members to count.');
+    const since = new Date(this.now().getTime() - 30 * 86_400_000).toISOString();
+    return (await this.repo(site)).demographicRows(who, since, site.fields.filter((f) => f.type === 'text').map((f) => f.key));
+  }
+
+  /** Who a site's members are: gender, age groups, and every pick-from-a-list profile question (demographics.ts). */
+  async adminDemographics(admin: AdminUser, siteId: string, who: DemographicsWho = 'current'): Promise<Demographics> {
+    const site = await this.adminSite(admin, siteId);
+    return countDemographics(site, await this.demographicRows(site, who), who, this.now());
+  }
+
+  /** The members behind one bar of one graph ('' = not answered), last active first, 50 a page. */
+  async adminDemographicList(admin: AdminUser, siteId: string, who: DemographicsWho, group: string, bar: string, page = 1): Promise<DemographicList> {
+    const site = await this.adminSite(admin, siteId);
+    const found = demographicMembers(site, await this.demographicRows(site, who), group, bar, this.now());
+    if (!found) throw new RuleError('bad_group', 'That graph is not on this site any more.', 404);
+    const PER = 50;
+    const p = Math.max(1, Math.floor(Number(page) || 1));
+    const ids = found.ids.slice((p - 1) * PER, p * PER);
+    const repo = await this.repo(site);
+    const members = new Map((await repo.getMembers(ids)).map((m) => [m.id, m]));
+    const people = await this.adminPeopleRows(site, repo, ids.flatMap((id) => { const m = members.get(id); return m ? [{ m, at: m.lastActiveAt, n: 1 }] : []; }));
+    return { label: found.label, total: found.ids.length, page: p, perPage: PER, people };
   }
 
   private dashboardDays(days?: number) {

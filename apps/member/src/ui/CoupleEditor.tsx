@@ -10,7 +10,8 @@ export interface PartnerDraft { name: string; gender?: Gender; year: string; fie
 export const partnerDraft = (p?: Partner): PartnerDraft => ({ name: p?.name ?? '', gender: p?.gender, year: p ? String(p.birthYear) : '', fields: { ...p?.fields } });
 export const partnerPatch = (d: PartnerDraft) => ({
   name: d.name, gender: d.gender, birthYear: Number(d.year),
-  fields: Object.fromEntries(Object.entries(d.fields).filter(([, v]) => v !== undefined && v !== '')),
+  // a cleared answer goes along as undefined, so it's removed from the profile
+  fields: Object.fromEntries(Object.entries(d.fields).map(([k, v]) => [k, v === '' ? undefined : v])) as Member['fields'],
 });
 
 const glabel = (v: Gender) => GENDERS.find((g) => g.value === v)!.label;
@@ -45,7 +46,7 @@ export function CoupleBasics({ kind, onKind, partner, onPartner, yearLocked }: {
   return (
     <View style={{ gap: 16 }}>
       <KindPicker kind={kind} onKind={onKind} />
-      {kind === 'couple' ? <PartnerBasics partner={partner} onPartner={onPartner} /> : null}
+      {kind === 'couple' ? <PartnerBasics partner={partner} onPartner={onPartner} yearLocked={yearLocked} /> : null}
     </View>
   );
 }

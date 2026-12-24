@@ -49,6 +49,7 @@
 //     profile"; nothing is changed or suspended. Reports counts and display names.
 //     npm run import -w @whatbox/api -- contact-text --site hfriends [--dry-run]
 //   profile-gaps  (Dec 2026): counts only. Members who'd be stopped on the "Quick update" screen at sign-in, by reason.
+//     "outdated" counts members with a stored name or answer that is no longer accepted, by question.
 //     npm run import -w @whatbox/api -- profile-gaps --site afterh
 //   member-dates  (Dec 2026): imported members' join dates should be when they joined the OLD site, so they never
 //     count or show as new sign-ups. Reports how the dates look (counts and years only); without --dry-run it gives

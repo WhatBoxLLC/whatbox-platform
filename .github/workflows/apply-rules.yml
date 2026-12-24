@@ -39,6 +39,7 @@ name: Apply moderation rules
 #   "contact info in profile"; nothing is changed or suspended. Reports counts and display names.
 # Task profile-gaps (Dec 2026): counts only, changes nothing in either mode. Members who'd be stopped on the "Quick update"
 #   screen at their next sign-in (About me under 25 characters, missing gender/birth year/location, required questions), by reason.
+#   "outdated": members with a stored name or answer that is no longer accepted (it used to refuse every profile save), by question.
 # dry-run changes nothing and reports what would happen (counts only). Uses the import job's container.
 on:
   workflow_dispatch:

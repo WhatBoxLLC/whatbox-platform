@@ -1,5 +1,6 @@
 // HTTP implementation of the client contract, talking to apps/api.
 import { ApiError, type AdminApi, type MemberApi } from './api';
+import type { ProfilePatch } from './services';
 import type { ClientPlatform, MemberEvent } from './types';
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
@@ -77,6 +78,16 @@ function streamEvents(url: string, headers: () => Record<string, string>, onEven
   return () => { stopped = true; if (timer) clearTimeout(timer); xhr?.abort(); };
 }
 
+// JSON drops undefined, so an answer the member cleared (height, a number) would silently stay. null says "cleared".
+const clearedAsNull = (fields: object) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v === undefined ? null : v]));
+function withCleared(patch: ProfilePatch) {
+  return {
+    ...patch,
+    ...(patch.fields ? { fields: clearedAsNull(patch.fields) } : {}),
+    ...(patch.partner?.fields ? { partner: { ...patch.partner, fields: clearedAsNull(patch.partner.fields) } } : {}),
+  };
+}
+
 const qs = (o: Record<string, unknown>) =>
   '?' + new URLSearchParams({ q: JSON.stringify(o) }).toString();
 
@@ -115,7 +126,7 @@ export function createHttpMemberApi(baseUrl: string, siteKey: string, platform: 
     unsubscribe: (memberId, sig) => req('POST', '/v1/unsubscribe', { m: memberId, t: sig }),
     signOut: async () => { await req('POST', '/v1/auth/sign-out'); token = null; },
     me: () => req('GET', '/v1/me'),
-    updateMe: (patch) => req('PATCH', '/v1/me', patch),
+    updateMe: (patch) => req('PATCH', '/v1/me', withCleared(patch)),
     geoCountries: () => req('GET', '/v1/geo/countries'),
     geoSearch: (country, q) => req('GET', `/v1/geo/search?${new URLSearchParams({ ...(country ? { country } : {}), q })}`),
     geoNear: (lat, lng) => req('GET', `/v1/geo/near?lat=${lat}&lng=${lng}`),

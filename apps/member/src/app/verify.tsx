@@ -38,7 +38,7 @@ export default function Verify() {
       const s = await api.codeStatus(challenge).catch(() => null);
       if (stop) return;
       if (s?.problem) { setUndelivered(s.problem); return; }
-      if (s?.state === 'delivered' || ++n >= 20) return;
+      if (s?.state === 'delivered' || ++n >= 40) return; // about 11 minutes: some mail servers take 5 or more to refuse
       timer = setTimeout(check, n < 8 ? 5000 : 20000);
     };
     timer = setTimeout(check, 4000);

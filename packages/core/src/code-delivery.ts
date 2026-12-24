@@ -65,9 +65,10 @@ const ADMIN: Record<CodeProblem, string> = {
   too_many: 'Not sent: more than 5 codes in an hour for this address. They can try again an hour later.',
   too_many_network: 'Not sent: too many codes asked for from their network in an hour. They can try again later.',
 };
-export function codeSendReason(c: Pick<CodeSend, 'status' | 'problem' | 'usedAt'>): string {
+export function codeSendReason(c: Pick<CodeSend, 'status' | 'problem' | 'usedAt' | 'messageId'>): string {
   if (c.usedAt) return 'Arrived. They entered this code.';
   if (c.status === 'delivered') return "Their mail server took it, but the code wasn't used. If they can't see it, it's in spam, junk or another folder.";
+  if (c.status === 'accepted' && !c.messageId) return "Sent, but whether it arrived wasn't recorded.";
   if (c.status === 'accepted') return 'Sent. No answer from their mail server yet.';
   if (c.status === 'sending') return 'Being sent.';
   return ADMIN[c.problem ?? 'refused'];

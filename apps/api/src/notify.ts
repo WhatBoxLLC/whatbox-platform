@@ -151,16 +151,24 @@ export class AcsNotifier implements Notifier, MailSender {
     try {
       const poller = await this.email.beginSend(message);
       await poller.poll();
-      const st = poller.getOperationState() as { status?: string; result?: { id?: string; status?: string } };
-      console.log(`[notify] ${label} from ${from.replace(/^.*@/, '@')} accepted id=${st.result?.id ?? '?'} status=${st.result?.status ?? st.status ?? '?'}`);
-      // The operation id is the messageId in Azure's delivery report.
-      return st.result?.id ?? (poller as unknown as { getOperationId?: () => string }).getOperationId?.() ?? '';
+      const st = poller.getOperationState() as { status?: string; result?: { id?: string; status?: string }; config?: { operationLocation?: string } };
+      // The operation id is the messageId in Azure's delivery report. `result` is only there once Azure has finished,
+      // which is nearly always later than this, so read the id from the operation's address.
+      const id = st.result?.id ?? operationId(st.config?.operationLocation);
+      console.log(`[notify] ${label} from ${from.replace(/^.*@/, '@')} accepted id=${id || '?'} status=${st.result?.status ?? st.status ?? '?'}`);
+      if (!id) console.error(`[notify] ${label} no message id from Azure, so its delivery report can't be matched`);
+      return id;
     } catch (e) {
       const err = e as { statusCode?: number; code?: string; message?: string };
       console.error(`[notify] ${label} from ${from.replace(/^.*@/, '@')} FAILED ${err.statusCode ?? ''} ${err.code ?? ''} ${err.message ?? e}`);
       throw e;
     }
   }
+}
+
+/** …/emails/operations/<id>?api-version=… -> <id> */
+export function operationId(location: string | undefined): string {
+  return /\/emails\/operations\/([^/?#]+)/i.exec(location ?? '')?.[1] ?? '';
 }
 
 function mask(email: string) {
@@ -179,16 +187,17 @@ export function createNotifier(): Notifier & Partial<MailSender> {
   return consoleNotifier;
 }
 
+export interface DeliveryReport { messageId: string; status: string; detail?: string; /** the part after the @, for the log */ domain?: string }
 /** Azure Event Grid's delivery report for one email, in the shape the platform takes. */
-export function parseDeliveryEvents(body: unknown): { validationCode?: string; reports: { messageId: string; status: string; detail?: string }[] } {
+export function parseDeliveryEvents(body: unknown): { validationCode?: string; reports: DeliveryReport[] } {
   const list = Array.isArray(body) ? body : [body];
-  const reports: { messageId: string; status: string; detail?: string }[] = [];
+  const reports: DeliveryReport[] = [];
   let validationCode: string | undefined;
   for (const e of list as { eventType?: string; type?: string; data?: any }[]) {
     const type = e?.eventType ?? e?.type;
     if (type === 'Microsoft.EventGrid.SubscriptionValidationEvent' && typeof e.data?.validationCode === 'string') validationCode = e.data.validationCode;
     if (type === 'Microsoft.Communication.EmailDeliveryReportReceived' && typeof e.data?.messageId === 'string' && typeof e.data?.status === 'string') {
-      reports.push({ messageId: e.data.messageId, status: e.data.status, detail: e.data.deliveryStatusDetails?.statusMessage });
+      reports.push({ messageId: e.data.messageId, status: e.data.status, detail: e.data.deliveryStatusDetails?.statusMessage, domain: typeof e.data.recipient === 'string' ? e.data.recipient.split('@')[1]?.toLowerCase() : undefined });
     }
   }
   return { validationCode, reports };

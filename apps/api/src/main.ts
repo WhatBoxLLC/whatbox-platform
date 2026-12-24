@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { cleanDeliveryDetail } from '@whatbox/core';
 import { NestFactory } from '@nestjs/core';
 import { json, text, type NextFunction, type Request as ExpressRequest, type Response as ExpressResponse } from 'express';
 import { buildModule, ErrorFilter } from './app';
@@ -89,7 +90,11 @@ async function main() {
     const { validationCode, reports } = parseDeliveryEvents(req.body);
     if (validationCode) { res.json({ validationResponse: validationCode }); return; }
     try {
-      for (const r of reports) await platform.handleMailDelivery(r);
+      for (const r of reports) {
+        const { handled } = await platform.handleMailDelivery(r);
+        // Why an email didn't arrive, in the API log too: mail domain and the server's words, never the address.
+        if (r.status.toLowerCase() !== 'delivered') console.log(`[mail] ${r.status} @${r.domain ?? '?'} id=${r.messageId}${handled ? '' : ' (not matched)'}: ${cleanDeliveryDetail(r.detail) ?? 'no reason given'}`);
+      }
       res.status(200).json({ ok: true });
     } catch (e) {
       console.error('[mail] delivery report failed', (e as Error).message);

@@ -176,6 +176,9 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
   const [site, setSite] = useState<Site | null>(null);
   const [stats, setStats] = useState<SiteStats | null>(null);
   const reloadStats = useCallback(() => { if (siteId) api.stats(siteId).then(setStats); }, [api, siteId]);
+  // Counts in the menu (Moderation, Feedback) are refreshed on every tab change too, so work done in one tab
+  // (or by another admin) never leaves a stale number behind.
+  useEffect(() => { reloadStats(); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!siteId) return;
     setSite(null); setStats(null);
@@ -972,7 +975,7 @@ function FeedbackInbox({ api, siteId, siteName, onChange }: { api: AdminApi; sit
       </View>
       <ErrorText error={error} />
       {openId ? (
-        <FeedbackThread api={api} siteId={siteId} id={openId} onBack={() => { setOpenId(null); load(); onChange(); }} onProfile={setProfileId} />
+        <FeedbackThread api={api} siteId={siteId} id={openId} onBack={() => { setOpenId(null); load(); onChange(); }} onChange={onChange} onProfile={setProfileId} />
       ) : !rows ? <Loading /> : !rows.length ? (
         <Notice tone="info" icon="chat">{status === 'waiting' ? 'Nothing waiting. New feedback from members shows up here.' : 'No feedback here.'}</Notice>
       ) : (
@@ -1001,7 +1004,7 @@ function FeedbackInbox({ api, siteId, siteName, onChange }: { api: AdminApi; sit
   );
 }
 
-function FeedbackThread({ api, siteId, id, onBack, onProfile }: { api: AdminApi; siteId: string; id: string; onBack: () => void; onProfile: (memberId: string) => void }) {
+function FeedbackThread({ api, siteId, id, onBack, onChange, onProfile }: { api: AdminApi; siteId: string; id: string; onBack: () => void; onChange: () => void; onProfile: (memberId: string) => void }) {
   const t = useTheme();
   const [f, setF] = useState<AdminFeedbackRow | null>(null);
   const [reply, setReply] = useState('');
@@ -1015,13 +1018,14 @@ function FeedbackThread({ api, siteId, id, onBack, onProfile }: { api: AdminApi;
     try {
       const r = await api.replyFeedback(siteId, id, { body: reply, email, close });
       setF(r); setReply('');
+      onChange(); // the sidebar's Feedback count drops as soon as it's answered, not only after going back to the list
       setDone(`Reply sent${r.emailed ? ' and emailed' : email ? '. It could not be emailed (no working email on file), so they will see it on the site' : ''}.${close ? ' Closed.' : ''}`);
     } catch (e) { setError(e instanceof ApiError ? e.message : 'Could not send the reply.'); }
     finally { setBusy(null); }
   };
   const setStatus = async (s: 'open' | 'closed') => {
     setBusy(s); setError(null);
-    try { await api.setFeedbackStatus(siteId, id, s); setF(await api.feedbackItem(siteId, id)); setDone(s === 'closed' ? 'Closed.' : 'Opened again.'); }
+    try { await api.setFeedbackStatus(siteId, id, s); setF(await api.feedbackItem(siteId, id)); onChange(); setDone(s === 'closed' ? 'Closed.' : 'Opened again.'); }
     catch (e) { setError(e instanceof ApiError ? e.message : 'Could not change it.'); }
     finally { setBusy(null); }
   };

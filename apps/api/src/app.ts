@@ -7,7 +7,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { fingerprint, makeLogo, normalizeImage } from './photos';
 import { brandAsset } from './brand';
 import { safeReturnUrl } from './payments';
-import { type ActivityKind, type BrandKind, BRAND_KINDS, type GroupPagePatch, type Campaign, type MemberStatus, type AdminMemberFilter, type ClientPlatform, type ContentPage, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type NewsPost, type Tier, type Group, type GroupRole, type TeachInput, type LessonPatch, type LessonPattern, type TranslateRef, type WatchReason } from '@whatbox/core';
+import { type ActivityKind, type BrandKind, BRAND_KINDS, type GroupPagePatch, type Campaign, type MemberStatus, type AdminMemberFilter, type ClientPlatform, type ContentPage, type DemographicsWho, type KpiMetric, type ModerationDecision, type PhotoKind, type SuspendReason, type PhotoRating, type Platform, type ProfileFieldDef, RuleError, type SearchFilters, type SiteEvent, type NewsPost, type Tier, type Group, type GroupRole, type TeachInput, type LessonPatch, type LessonPattern, type TranslateRef, type WatchReason } from '@whatbox/core';
 import type { Request, Response } from 'express';
 
 export const PLATFORM = 'PLATFORM';
@@ -407,6 +407,14 @@ export class AdminController {
   @Get('sites/:site/member-places/list') async memberPlaceList(@Headers('authorization') a: string, @Param('site') s: string,
     @Query('country') c: string, @Query('region') r?: string, @Query('page') page?: string) {
     return this.p.adminMemberPlaceList(await this.admin(a), s, String(c ?? ''), typeof r === 'string' ? r : undefined, Number(page) || 1);
+  }
+  @Get('sites/:site/demographics') async demographics(@Headers('authorization') a: string, @Param('site') s: string, @Query('who') who = 'current') {
+    return this.p.adminDemographics(await this.admin(a), s, who as DemographicsWho);
+  }
+  // bar= (empty) = members who haven't answered.
+  @Get('sites/:site/demographics/list') async demographicList(@Headers('authorization') a: string, @Param('site') s: string,
+    @Query('group') g: string, @Query('who') who = 'current', @Query('bar') bar?: string, @Query('page') page?: string) {
+    return this.p.adminDemographicList(await this.admin(a), s, who as DemographicsWho, String(g ?? ''), String(bar ?? ''), Number(page) || 1);
   }
   @Get('dashboard') async dashboardAll(@Headers('authorization') a: string, @Query('days') d?: string) { return this.p.adminDashboardAll(await this.admin(a), Number(d)); }
   @Get('sites/:site/moderation') async mod(@Headers('authorization') a: string, @Param('site') s: string, @Query('status') st = 'pending', @Query('kind') kind?: string, @Query('confidence') confidence?: string, @Query('level') level?: string, @Query('type') type?: string) {

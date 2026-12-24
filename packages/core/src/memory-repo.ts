@@ -3,6 +3,7 @@
 // the one-database-per-site layout of production.
 import { CODE_SENDS_KEEP_DAYS, type CodeSend, type CodeSendPatch } from './code-delivery';
 import type { PlaceCountRaw } from './member-places';
+import type { DemographicRow, DemographicsWho } from './demographics';
 import type { Feedback } from './feedback';
 import { sameFingerprint } from './fake-profile';
 import type { AiLesson, SharedPattern } from './teach';
@@ -677,6 +678,17 @@ export class MemorySiteRepo implements SiteRepo {
     const rows = this.d.members.filter((x) => x.status !== 'deleted' && place.countries.includes(x.country ?? '') && (!place.regions || place.regions.includes(x.region ?? '')))
       .sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt) || a.id.localeCompare(b.id));
     return { total: rows.length, rows: clone(rows.slice(offset, offset + limit)) };
+  }
+
+  async demographicRows(who: DemographicsWho, activeSince: string, skipFields: string[]): Promise<DemographicRow[]> {
+    return this.d.members
+      .filter((x) => x.status !== 'deleted' && (who === 'all' || x.status === 'active') && (who !== 'active30' || x.lastActiveAt >= activeSince))
+      .sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt) || a.id.localeCompare(b.id))
+      .map((x) => clone({
+        id: x.id, gender: x.gender, birthYear: x.birthYear, seeking: x.seeking, seekingCouples: x.seekingCouples, kind: x.kind, partner: x.partner,
+        fields: Object.fromEntries(Object.entries(x.fields).filter(([k]) => !skipFields.includes(k))),
+        profileComplete: x.profileComplete, displayName: x.displayName, imported: x.imported,
+      }));
   }
 
   async stats(nowIso: string) {

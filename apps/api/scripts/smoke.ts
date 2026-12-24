@@ -177,6 +177,15 @@ const base = process.env.API_URL ?? 'http://localhost:4000';
   await admin.updateSite('site_afterh', { settings: { membership: { paywallEnabled: false } } });
   const stats = await admin.stats('site_afterh');
   assert.ok(stats.members > 40);
+  // Demographics graphs: counted in the site's own database, and each bar's list matches its number
+  for (const who of ['current', 'active30', 'all'] as const) {
+    const demo = await admin.demographics('site_afterh', who);
+    assert.ok(demo.total > 0);
+    for (const g of demo.groups) {
+      const bar = g.bars.find((b) => b.n);
+      if (bar) assert.equal((await admin.demographicList('site_afterh', who, g.key, bar.key)).total, bar.n, `${who} ${g.key} ${bar.key}`);
+    }
+  }
   // Account deletion, on a throwaway member
   const temp = createHttpMemberApi(base, 'afterh', 'web');
   const ts = await temp.startVerification('email', `delete.me.${Date.now()}@example.com`);

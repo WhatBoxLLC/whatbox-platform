@@ -19,6 +19,7 @@ import { AuditList } from '../../ui/AuditList';
 import { PhotoViewer } from '../../ui/PhotoViewer';
 import { TeachAiForm, TeachAiPage, type TeachTarget } from '../../ui/TeachAi';
 import { NewsList } from '../../ui/HomeExtras';
+import { DemographicsView } from '../../ui/Demographics';
 import { NetworkDashboardView, SiteDashboardView, SourceLine, type OpenConversation } from '../../ui/Dashboard';
 import { confirmDiscard, confirmLeave, SaveBar, SaveState, UnsavedScope, useUnsavedGuard } from '../../ui/unsaved';
 import { Translatable } from '../../ui/Translatable';
@@ -37,9 +38,10 @@ const ADMIN_THEME: SiteTheme = {
   accentSoft: '#E3ECEA', second: '#D98A5F', alert: '#9A4A2E', headingFont: 'Bricolage Grotesque', bodyFont: 'Figtree', radius: 10,
 };
 const TOKEN_KEY = 'whatbox.admin.token';
-type Tab = 'overview' | 'moderation' | 'feedback' | 'teach' | 'members' | 'email' | 'news' | 'fields' | 'events' | 'groups' | 'pages' | 'settings';
+type Tab = 'overview' | 'demographics' | 'moderation' | 'feedback' | 'teach' | 'members' | 'email' | 'news' | 'fields' | 'events' | 'groups' | 'pages' | 'settings';
 const TABS: { key: Tab; label: string; icon: IconName }[] = [
   { key: 'overview', label: 'Dashboard', icon: 'grid' },
+  { key: 'demographics', label: 'Demographics', icon: 'chart' },
   { key: 'moderation', label: 'Moderation', icon: 'shield' },
   { key: 'feedback', label: 'Feedback', icon: 'chat' },
   { key: 'teach', label: 'Teach WhatBox AI', icon: 'flag' },
@@ -161,9 +163,9 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
   const isPlatform = me.admin.role === 'platform';
   const [platformView, setPlatformView] = useState(isPlatform);
   // Platform admins only: All sites and owners, or the shared WhatBox AI photo service.
-  const [platformPage, setPlatformPage] = useState<'all' | 'ai'>('all');
+  const [platformPage, setPlatformPage] = useState<'all' | 'demographics' | 'ai'>('all');
   const pickSite = (id: string) => { if (id === siteId && !platformView) return; if (!confirmLeave()) return; setSiteId(id); setPlatformView(false); };
-  const showPlatform = (page: 'all' | 'ai' = 'all') => { if (platformView && platformPage === page) return; if (!confirmLeave()) return; setPlatformPage(page); setPlatformView(true); };
+  const showPlatform = (page: 'all' | 'demographics' | 'ai' = 'all') => { if (platformView && platformPage === page) return; if (!confirmLeave()) return; setPlatformPage(page); setPlatformView(true); };
   const [dashMember, setDashMember] = useState<string | null>(null);
   const [netMember, setNetMember] = useState<{ siteId: string; memberId: string } | null>(null);
   // A conversation opened from the dashboard's Messages sent list. It steps aside while a profile is open on top.
@@ -187,7 +189,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
       <WhatBoxMark />
       {isPlatform ? (
         <View style={{ gap: 2 }}>
-          {([['all', 'All sites and owners', 'grid'], ['ai', 'WhatBox AI', 'image']] as const).map(([page, label, icon]) => {
+          {([['all', 'All sites and owners', 'grid'], ['demographics', 'Demographics, all sites', 'chart'], ['ai', 'WhatBox AI', 'image']] as const).map(([page, label, icon]) => {
             const on = platformView && platformPage === page;
             return (
               <Pressable key={page} onPress={() => showPlatform(page)} aria-current={on ? 'page' : undefined} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, minHeight: 42, borderRadius: 10, backgroundColor: on ? t.accentSoft : 'transparent' }}>
@@ -240,6 +242,7 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
         <View style={{ backgroundColor: t.surface, borderBottomWidth: 1, borderColor: t.line, padding: 12, gap: 10 }}>
           <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
             {isPlatform ? <Chip label="All sites" selected={platformView && platformPage === 'all'} onPress={() => showPlatform('all')} /> : null}
+            {isPlatform ? <Chip label="All sites demographics" selected={platformView && platformPage === 'demographics'} onPress={() => showPlatform('demographics')} /> : null}
             {isPlatform ? <Chip label="WhatBox AI" selected={platformView && platformPage === 'ai'} onPress={() => showPlatform('ai')} /> : null}
             {me.sites.map((s) => <SitePill key={s.id} s={s} on={!platformView && s.id === siteId} onPress={() => pickSite(s.id)} />)}
           </ScrollView>
@@ -252,6 +255,13 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
             <>
               <H size={28}>WhatBox AI</H>
               <WhatBoxAiPanel api={api} siteNames={Object.fromEntries(me.sites.map((s) => [s.id, s.name]))} />
+            </>
+          ) : platformView && platformPage === 'demographics' ? (
+            <>
+              <H size={28}>Demographics, all sites</H>
+              <DemographicsView api={api} sites={me.sites.map((s) => ({ siteId: s.id, name: s.name }))} memberOpen={!!netMember}
+                onOpenMember={(id, member) => setNetMember({ siteId: id, memberId: member })} />
+              {netMember ? <MemberProfilePanel api={api} siteId={netMember.siteId} memberId={netMember.memberId} onClose={() => setNetMember(null)} /> : null}
             </>
           ) : platformView ? (
             <>
@@ -274,6 +284,8 @@ function Dashboard({ api, me, reload, onOut }: { api: AdminApi; me: Awaited<Retu
               {tab === 'overview' ? <><SiteDashboardView api={api} siteId={siteId} onModeration={() => setTab('moderation')} onOpenMember={setDashMember} onOpenConversation={setConvo} memberOpen={!!dashMember || !!convo} />
                 <ConversationPanel api={api} convo={dashMember ? null : convo} onClose={() => setConvo(null)} onOpenMember={(_, member) => setDashMember(member)} />
                 <MemberProfilePanel api={api} siteId={siteId} memberId={dashMember} onClose={() => setDashMember(null)} /><Overview stats={stats} site={site} go={pickTab} /><AuditList api={api} siteId={siteId} refreshKey={site} /></> : null}
+              {tab === 'demographics' ? <><DemographicsView api={api} sites={[{ siteId, name: site.name }]} memberOpen={!!dashMember} onOpenMember={(_, member) => setDashMember(member)} />
+                <MemberProfilePanel api={api} siteId={siteId} memberId={dashMember} onClose={() => setDashMember(null)} /></> : null}
               {tab === 'moderation' ? <Moderation api={api} siteId={siteId} niche={!!site.settings.niche} onChange={reloadStats} /> : null}
               {tab === 'feedback' ? <FeedbackInbox api={api} siteId={siteId} siteName={site.name} onChange={reloadStats} /> : null}
               {tab === 'teach' ? <TeachTab api={api} siteId={siteId} /> : null}

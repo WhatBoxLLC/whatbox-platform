@@ -3,6 +3,7 @@
 import type { CodeSend, CodeSendPatch } from './code-delivery';
 import type { StatureLook } from './stature-photo';
 import type { PlaceCountRaw } from './member-places';
+import type { DemographicRow, DemographicsWho } from './demographics';
 import type { Feedback } from './feedback';
 import type { OutreachNorm } from './fake-profile';
 import type { AiLesson, SharedPattern } from './teach';
@@ -291,6 +292,10 @@ export interface SiteRepo {
   // Members (not deleted) whose stored country is one of `countries` and, when given, region one of `regions`.
   // Last active first.
   listMembersInPlace(place: { countries: string[]; regions?: string[] }, limit: number, offset: number): Promise<{ total: number; rows: Member[] }>;
+
+  // What the Demographics graphs count, for every member in `who` (deleted accounts left out), last active first.
+  // activeSince applies to 'active30'. skipFields: answers not worth reading (free text).
+  demographicRows(who: DemographicsWho, activeSince: string, skipFields: string[]): Promise<DemographicRow[]>;
 
   // admin stats
   stats(nowIso: string): Promise<{

@@ -1,6 +1,6 @@
 // PostgreSQL implementations of the core repositories.
 // PgControlRepo talks to the shared control database; each PgSiteRepo talks to one site's own database.
-import type { PlaceCountRaw } from '@whatbox/core';
+import type { DemographicRow, DemographicsWho, PlaceCountRaw } from '@whatbox/core';
 import type { Feedback } from '@whatbox/core';
 import type { CachedTranslation, OwnerAccount, AiLesson, SharedPattern,
   CodeSend, CodeSendPatch, Campaign, MailKind, MailLogEntry, MailSend, MailSendStatus, MemberStatus, ListMembersOpts,
@@ -754,6 +754,19 @@ export class PgSiteRepo implements SiteRepo {
     if (place.regions) { args.push(place.regions); where += ` AND COALESCE(doc->>'region', '') = ANY($4::text[])`; }
     const rows = (await this.db.query(`SELECT doc, count(*) OVER() AS total FROM members WHERE ${where} ORDER BY last_active_at DESC, id LIMIT $1 OFFSET $2`, args)).rows;
     return { total: Number(rows[0]?.total ?? 0), rows: rows.map((r: any) => r.doc as Member) };
+  }
+
+  async demographicRows(who: DemographicsWho, activeSince: string, skipFields: string[]): Promise<DemographicRow[]> {
+    const args: unknown[] = [skipFields];
+    let where = who === 'all' ? `status <> 'deleted'` : `status = 'active'`;
+    if (who === 'active30') { args.push(activeSince); where += ' AND last_active_at >= $2'; }
+    const rows = (await this.db.query(`SELECT id, gender, birth_year, profile_complete, display_name, doc->'seeking' AS seeking, doc->'seekingCouples' AS seeking_couples,
+      doc->>'kind' AS kind, doc->'partner' AS partner, COALESCE(doc->'fields', '{}'::jsonb) - $1::text[] AS fields, doc->'imported' AS imported
+      FROM members WHERE ${where} ORDER BY last_active_at DESC, id`, args)).rows;
+    return rows.map((r: any) => ({
+      id: r.id, gender: r.gender, birthYear: Number(r.birth_year), profileComplete: r.profile_complete, displayName: r.display_name, seeking: r.seeking ?? [],
+      seekingCouples: r.seeking_couples ?? undefined, kind: r.kind ?? undefined, partner: r.partner ?? undefined, fields: r.fields, imported: r.imported ?? undefined,
+    }));
   }
 
   async stats(nowIso: string) {

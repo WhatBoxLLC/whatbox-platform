@@ -1272,7 +1272,10 @@ export class Platform {
     // Display name and birth year are set once (sign-up, or first sign-in for imported members). After that only an
     // admin can change them, so nobody can reinvent themselves to dodge reports or blocks. Re-sending the same value is fine.
     const locked = m.profileComplete;
-    if (patch.displayName !== undefined) {
+    // My profile sends every answer on each save. Something stored that today's rules wouldn't accept (a long name from
+    // the old site, a choice an admin removed) must not stop the member changing something else, so what they didn't
+    // change is not checked again.
+    if (patch.displayName !== undefined && !(m.displayName && patch.displayName === m.displayName)) {
       const n = checkDisplayName(patch.displayName);
       if (locked && m.displayName && n !== m.displayName) throw new RuleError('name_locked', "Your display name can't be changed once it's set. If it's wrong, the site's team can fix it for you.");
       m.displayName = n;
@@ -1333,13 +1336,12 @@ export class Platform {
     const nicheCheck = patch.about !== undefined || patch.fields !== undefined || patch.gender !== undefined;
     if (patch.fields) {
       for (const [key, raw] of Object.entries(patch.fields)) {
+        if (raw === undefined || raw === null) { delete m.fields[key]; continue; } // a cleared answer
+        if (sameAnswer(raw, m.fields[key])) continue; // not changed, even if the question or choice is gone now
         const def = ctx.site.fields.find((f) => f.key === key);
         if (!def) throw new RuleError('bad_field', `Unknown field ${key}.`);
-        if (raw === undefined || raw === null) { delete m.fields[key]; continue; } // a cleared answer
-        // A field that became multi-select (e.g. "Here for") may come back as the older single answer.
-        const value = normalizeFieldValue(def, raw) as typeof raw;
-        // an unchanged height from the old sites (2' 0" was their lowest choice) doesn't block saving other answers
-        if (!(def.type === 'height' && value === m.fields[key])) validateField(def, value);
+        const value = changedAnswer(def, raw, m.fields[key]);
+        validateField(def, value);
         // Short answers (favorite games, details) can't hold contact details or gamer tags: refused, not queued,
         // so nothing leaks while it waits. About me is longer and goes to the moderation queue instead.
         if (def.type === 'text' && findContactInfo(value as string).length) {
@@ -1388,7 +1390,7 @@ export class Platform {
       if (m.kind !== 'couple') throw new RuleError('bad_kind', 'Only couples have a partner on their profile.');
       const cur: Partial<Partner> = { fields: {}, ...m.partner };
       const p = patch.partner;
-      if (p.name !== undefined) {
+      if (p.name !== undefined && p.name !== cur.name) {
         const n = String(p.name).trim();
         if (n.length > NAME_MAX) throw new RuleError('bad_name', `Keep names under ${NAME_MAX} characters.`);
         if (/\d{3,}|@|#\d|https?:/i.test(n) || findContactInfo(n).length) throw new RuleError('bad_name', 'Names cannot contain contact details.');
@@ -1408,11 +1410,13 @@ export class Platform {
         cur.birthYear = p.birthYear;
       }
       for (const [key, value] of Object.entries(p.fields ?? {})) {
+        if (value === undefined || value === null) { delete cur.fields![key]; continue; } // a cleared answer
+        if (sameAnswer(value, cur.fields?.[key])) continue; // not changed
         const def = ctx.site.fields.find((f) => f.key === key && f.perPerson);
         if (!def) throw new RuleError('bad_field', `Unknown field ${key}.`);
-        if (value === undefined || value === null) { delete cur.fields![key]; continue; } // a cleared answer
-        if (!(def.type === 'height' && value === cur.fields?.[key])) validateField(def, value);
-        cur.fields![key] = value;
+        const next = changedAnswer(def, value, cur.fields?.[key]);
+        validateField(def, next);
+        cur.fields![key] = next;
       }
       if (!cur.gender || !cur.birthYear) throw new RuleError('bad_partner', "Add your partner's gender and birth year.");
       m.partner = cur as Partner;
@@ -4943,10 +4947,11 @@ export class Platform {
    * Who would be stopped on the "Quick update" screen at their next sign-in, and why (counts only, changes nothing).
    * Active members who finished sign-up; those who never did already go to sign-up's steps instead.
    */
-  async profileGapsReport(site: Site): Promise<{ site: string; activeMembers: number; wouldBeStopped: number; byReason: Record<string, number>; stoppedImported: number; stoppedSeenLast90Days: number; signUpNotFinished: number }> {
+  async profileGapsReport(site: Site): Promise<{ site: string; activeMembers: number; wouldBeStopped: number; byReason: Record<string, number>; stoppedImported: number; stoppedSeenLast90Days: number; signUpNotFinished: number; outdated: { members: number; seenLast90Days: number; byReason: Record<string, number> } }> {
     const repo = await this.repo(site);
     const byReason: Record<string, number> = {};
     let active = 0, stopped = 0, imported = 0, recent = 0, unfinished = 0;
+    const outdated = { members: 0, seenLast90Days: 0, byReason: {} as Record<string, number> };
     const since = this.now().getTime() - 90 * 86_400_000;
     for (let offset = 0; ; offset += 500) {
       const { rows } = await repo.listAllMembers(500, offset);
@@ -4954,6 +4959,12 @@ export class Platform {
         if (m.status !== 'active') continue;
         active++;
         if (!m.profileComplete) { unfinished++; continue; }
+        const old = new Set(outdatedAnswers(site, m));
+        if (old.size) {
+          outdated.members++;
+          if (Date.parse(m.lastActiveAt) >= since) outdated.seenLast90Days++;
+          for (const why of old) outdated.byReason[why] = (outdated.byReason[why] ?? 0) + 1;
+        }
         const gaps = requiredGaps(site, m).filter((i) => !i.partner);
         if (!gaps.length) continue;
         stopped++;
@@ -4966,7 +4977,7 @@ export class Platform {
       }
       if (rows.length < 500) break;
     }
-    return { site: site.slug, activeMembers: active, wouldBeStopped: stopped, byReason, stoppedImported: imported, stoppedSeenLast90Days: recent, signUpNotFinished: unfinished };
+    return { site: site.slug, activeMembers: active, wouldBeStopped: stopped, byReason, stoppedImported: imported, stoppedSeenLast90Days: recent, signUpNotFinished: unfinished, outdated };
   }
 
   /**
@@ -6921,6 +6932,42 @@ function mergeMembership(cur: MembershipSettings, patch?: MembershipPatch): Memb
 
 function byUpdated(a: { updatedAt: string } | null, b: { updatedAt: string } | null) {
   return (b?.updatedAt ?? '').localeCompare(a?.updatedAt ?? '');
+}
+
+const sameAnswer = (a: unknown, b: unknown): boolean => b !== undefined && JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * A new answer, in the shape the question expects now (a single answer to what became a pick-several question becomes a
+ * list). Choices the member had picked before an admin removed them aren't on their screen to untick, so they drop out.
+ */
+function changedAnswer<T>(def: ProfileFieldDef, raw: T, stored: unknown): T {
+  const value = normalizeFieldValue(def, raw);
+  if (def.type !== 'multiselect' || !Array.isArray(value)) return value as T;
+  const had = normalizeFieldValue(def, stored);
+  return value.filter((v) => def.options?.includes(v) || !(Array.isArray(had) && had.includes(v))) as T;
+}
+
+/**
+ * Stored things today's rules wouldn't accept, by question. Until Dec 24 2026 any one of these refused every save on
+ * My profile. Labels only, never the answer, so it can go in a report.
+ */
+function outdatedAnswers(site: Site, m: Member): string[] {
+  const out: string[] = [];
+  try { checkDisplayName(m.displayName); } catch { out.push('Display name'); }
+  const check = (fields: Member['fields'], partner: boolean) => {
+    for (const [key, raw] of Object.entries(fields)) {
+      if (raw === undefined || raw === null) continue;
+      const def = site.fields.find((f) => f.key === key && (!partner || f.perPerson));
+      if (!def) { out.push(`${key}: question removed`); continue; }
+      if (def.type === 'height') continue; // an unchanged height was never checked again
+      const value = normalizeFieldValue(def, raw);
+      try { validateField(def, value); } catch { out.push(`${def.label}: answer not accepted now`); continue; }
+      if (def.type === 'text' && findContactInfo(value as string).length) out.push(`${def.label}: contact details`);
+    }
+  };
+  check(m.fields, false);
+  if (isCouple(m)) check(m.partner!.fields, true);
+  return out;
 }
 
 function validateField(def: ProfileFieldDef, value: unknown) {

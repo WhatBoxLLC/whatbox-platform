@@ -35,7 +35,7 @@ import {
   ADMIN_SESSION_IDLE_MS, checkPasswordStrength, deviceLabel, MAX_SESSIONS, MEMBER_SESSION_IDLE_MS, PASSWORD_LOCK_AFTER, passwordLockMs,
   Pbkdf2Hasher, REAUTH_WINDOW_MS, SESSION_TOUCH_MS, SHORT_SESSION_MS, type SecurityInfo,
 } from './signin';
-import { campaignProblems, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
+import { campaignProblems, relaunchAgainCopy, relaunchCopy, renderCampaign, siteAppUrl, type RenderedMail } from './mail';
 import { systemClock } from './repo';
 import { BRAND_KINDS, publicBrand, publicTheme, validHex } from './brand';
 import type { BrandKind, SiteBrand } from './types';
@@ -107,6 +107,7 @@ const REOPEN_KINDS = new Set(['photo', 'message', 'profile']);
 export const AI_GAWKER_MIN = 0.7;
 const BOUNCE_PAUSE_RATE = 0.08; // pause a campaign when more than 8% hard-bounce (Azure may block senders with high bounce rates)
 const BOUNCE_PAUSE_MIN = 40;
+const RELAUNCH_FIRST_BATCH = 50; // the second relaunch email pauses once after this many, to check they're arriving
 // A hard bounce soft-removes the member unless they've used the site lately (then only their email is marked bad).
 const BOUNCE_KEEP_ACTIVE_DAYS = 30;
 // Waiting moderation items of these kinds keep a member out of announcement emails.
@@ -5621,7 +5622,8 @@ export class Platform {
     return out;
   }
 
-  async adminSaveCampaign(admin: AdminUser, siteId: string, input: Partial<Campaign>): Promise<CampaignView> {
+  /** notBack: a new second relaunch email, only to members who haven't been back since the site's first email. */
+  async adminSaveCampaign(admin: AdminUser, siteId: string, input: Partial<Campaign> & { notBack?: boolean }): Promise<CampaignView> {
     const site = await this.adminSite(admin, siteId);
     const repo = await this.repo(site);
     const now = this.iso();
@@ -5629,7 +5631,12 @@ export class Platform {
     if (input.id && !prev) throw new RuleError('not_found', 'Email not found.', 404);
     if (prev && prev.status === 'sending') throw new RuleError('sending', 'Pause sending before you change the email.', 409);
     if (prev && prev.status === 'done') throw new RuleError('done', 'This email has already gone out. Start a new one.', 409);
-    const base = prev ?? { id: randomId('cmp_'), name: 'Relaunch: come back and see the new site', ...relaunchCopy(site), status: 'draft' as const, createdAt: now, updatedAt: now };
+    const notBackSince = !prev && input.notBack ? (await this.comebackWindow(repo)).startedAt : undefined;
+    if (!prev && input.notBack && !notBackSince) throw new RuleError('no_first', 'This site has not sent its first relaunch email yet.', 409);
+    const fresh = { id: randomId('cmp_'), status: 'draft' as const, createdAt: now, updatedAt: now };
+    const base: Campaign = prev ?? (notBackSince
+      ? { ...fresh, name: 'Relaunch again: members who haven\'t been back', ...relaunchAgainCopy(site), notBackSince, firstBatch: RELAUNCH_FIRST_BATCH }
+      : { ...fresh, name: 'Relaunch: come back and see the new site', ...relaunchCopy(site) });
     const str = (v: unknown, max: number, fallback: string) => typeof v === 'string' ? v.slice(0, max) : fallback;
     const c: Campaign = {
       ...base,
@@ -5651,7 +5658,7 @@ export class Platform {
     if (!c) throw new RuleError('not_found', 'Email not found.', 404);
     const links = await this.unsubscribeLinks(site, 'preview');
     const mail = renderCampaign(site, c, { name: 'Alex', signInUrl: siteAppUrl(site), unsubscribeUrl: links.page, oneClickUrl: links.oneClick });
-    const { eligible, held } = await this.mailAudience(repo);
+    const { eligible, held } = await this.mailAudience(repo, c);
     const lim = { ...DEFAULT_MAIL_LIMITS, ...this.deps.mailLimits };
     return { mail, problems: campaignProblems(site, c), eligible: eligible.length, held, perHour: Math.max(0, lim.hourly - lim.reserve) };
   }
@@ -5683,12 +5690,16 @@ export class Platform {
     if (!this.deps.mailer) throw new RuleError('no_mailer', 'Email sending is not set up here.', 400);
     const now = this.now();
     if (c.status === 'draft') {
-      const { eligible } = await this.mailAudience(repo);
+      const { eligible } = await this.mailAudience(repo, c);
       eligible.sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));
       // nextAt keeps the order (the queue is read oldest nextAt first), and every row is due now.
       const rows: MailSend[] = eligible.map((m, i) => ({ campaignId: c.id, memberId: m.id, status: 'waiting', attempts: 0, nextAt: new Date(now.getTime() - eligible.length + i).toISOString() }));
       c.queued = await repo.addMailSends(rows);
       c.startedAt = now.toISOString();
+    }
+    if (c.status === 'paused') {
+      const n = await repo.mailCounts(c.id);
+      c.resumedAt = { out: (n.sent ?? 0) + (n.delivered ?? 0) + (n.bounced ?? 0), bounced: n.bounced ?? 0 };
     }
     c.status = 'sending'; c.pausedReason = undefined; c.updatedAt = now.toISOString();
     await repo.saveCampaign(c);
@@ -5712,7 +5723,7 @@ export class Platform {
   }
 
   /** Who may get an announcement: active, with a working email, not unsubscribed, nothing waiting in moderation. */
-  private async mailAudience(repo: SiteRepo) {
+  private async mailAudience(repo: SiteRepo, c: Campaign) {
     const holds = new Set((await repo.pendingModerationMembers()).filter((x) => MAIL_HOLD_KINDS.has(x.kind)).map((x) => x.memberId));
     const eligible: Member[] = [];
     const held: Record<string, number> = {};
@@ -5720,7 +5731,7 @@ export class Platform {
     for (let off = 0; ; off += 500) {
       const { rows } = await repo.listAllMembers(500, off, undefined, 'active');
       for (const m of rows) {
-        const why = this.mailHoldReason(m, holds);
+        const why = this.mailHoldReason(m, holds, c);
         if (why) bump(why); else eligible.push(m);
       }
       if (rows.length < 500) break;
@@ -5728,12 +5739,13 @@ export class Platform {
     return { eligible, held };
   }
 
-  private mailHoldReason(m: Member, holds: Set<string>): string | null {
+  private mailHoldReason(m: Member, holds: Set<string>, c: Campaign): string | null {
     if (m.status !== 'active') return m.status;
     if (!m.emailEnc) return 'no email';
     if (m.emailBouncedAt) return 'email bounced';
     if (m.marketingOptOutAt) return 'unsubscribed';
     if (holds.has(m.id)) return 'waiting in moderation';
+    if (c.notBackSince && (m.createdAt > c.notBackSince || m.lastActiveAt > c.notBackSince)) return 'on the site since the first email';
     return null;
   }
 
@@ -5766,11 +5778,11 @@ export class Platform {
     for (const { site, repo, c } of work) {
       if (budget <= 0 || throttled) break;
       const holds = new Set((await repo.pendingModerationMembers()).filter((x) => MAIL_HOLD_KINDS.has(x.kind)).map((x) => x.memberId));
-      const rows = await repo.dueMailSends(c.id, this.iso(), Math.min(share, budget));
+      const rows = await repo.dueMailSends(c.id, this.iso(), Math.min(share, budget, await this.firstBatchLeft(repo, c)));
       const crypto = this.crypto(site);
       for (const row of rows) {
         const m = await repo.getMember(row.memberId);
-        const why = m ? this.mailHoldReason(m, holds) : 'account erased';
+        const why = m ? this.mailHoldReason(m, holds, c) : 'account erased';
         if (why || !m) { await repo.saveMailSend({ ...row, status: 'skipped', detail: why ?? 'account erased' }); skipped++; continue; }
         try {
           const links = await this.unsubscribeLinks(site, m.id);
@@ -5794,12 +5806,24 @@ export class Platform {
     return { sent, skipped, budget: start };
   }
 
+  /** How many more may go before the one-time pause that lets an admin check the first batch. */
+  private async firstBatchLeft(repo: SiteRepo, c: Campaign): Promise<number> {
+    if (!c.firstBatch || c.firstBatchDone) return Infinity;
+    const n = await repo.mailCounts(c.id);
+    return Math.max(0, c.firstBatch - (n.sent ?? 0) - (n.delivered ?? 0) - (n.bounced ?? 0) - (n.retry ?? 0) - (n.failed ?? 0));
+  }
+
   /** Marks a campaign done when nothing is left, or pauses it when too many addresses bounce. */
   private async settleCampaign(repo: SiteRepo, c: Campaign) {
     const n = await repo.mailCounts(c.id);
     const out = (n.sent ?? 0) + (n.delivered ?? 0) + (n.bounced ?? 0);
-    if (c.status === 'sending' && out >= BOUNCE_PAUSE_MIN && (n.bounced ?? 0) / out > BOUNCE_PAUSE_RATE) {
+    const newOut = out - (c.resumedAt?.out ?? 0), newBounced = (n.bounced ?? 0) - (c.resumedAt?.bounced ?? 0);
+    if (c.status === 'sending' && newOut >= BOUNCE_PAUSE_MIN && newBounced / newOut > BOUNCE_PAUSE_RATE) {
       await repo.saveCampaign({ ...c, status: 'paused', updatedAt: this.iso(), pausedReason: `Paused automatically: ${n.bounced} of ${out} emails bounced. Many old addresses no longer work, and a high bounce rate can get the sender blocked. Resume to keep going (bounced addresses are skipped from now on).` });
+      return;
+    }
+    if (c.status === 'sending' && (n.waiting ?? 0) && (await this.firstBatchLeft(repo, c)) <= 0) {
+      await repo.saveCampaign({ ...c, status: 'paused', firstBatchDone: true, updatedAt: this.iso(), pausedReason: `The first ${c.firstBatch} emails have gone out. Give them about an hour, check that most say delivered, then resume to send the rest.` });
       return;
     }
     if (c.status === 'sending' && !(n.waiting ?? 0) && !(n.retry ?? 0)) {

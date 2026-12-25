@@ -71,6 +71,26 @@ export function relaunchCopy(site: Site): CampaignCopy {
   };
 }
 
+/** Starting copy for the second relaunch email, to members who haven't been back since the first (many never got it). */
+export function relaunchAgainCopy(site: Site): CampaignCopy {
+  const sensitive = site.settings.mode === 'sensitive';
+  return {
+    // Neutral on sensitive sites, like the first one: nothing says which site this is or what it's about.
+    subject: sensitive ? 'Your account is waiting for you' : `Your ${site.name} profile is waiting for you`,
+    preheader: sensitive ? 'Everything is new, and your profile is still here.' : 'The site is all new, and free for now.',
+    heading: 'Your profile is still here, {name}',
+    body: [
+      `We recently rebuilt ${site.name}, and your profile came with us. If you missed our first email, here's the short version.`,
+      sensitive
+        ? 'The new site is faster, works well on your phone, and is more private than ever. Nothing about you is ever shown outside the site.'
+        : 'The new site is faster and works well on your phone or computer.',
+      'For a limited time, full membership is free for everyone. Come back, add a new photo and update your profile so other members can find you.',
+      SIGN_IN_NOTE,
+    ].join('\n\n'),
+    buttonLabel: 'Sign in and update my profile',
+  };
+}
+
 /** The site's member app, where people sign in. */
 export function siteAppUrl(site: Site) {
   const d = (site.domains.find((x) => !x.endsWith('.localhost')) ?? site.domains[0] ?? '').replace(/^www\./, '');

@@ -203,7 +203,7 @@ export interface AdminApi {
   members(siteId: string, opts: { search?: string; page?: number; status?: AdminMemberFilter }): Promise<{ total: number; page: number; rows: AdminMemberRow[]; comeback?: ImportedComeback; watched?: number }>;
   // Announcement emails (e.g. the relaunch note)
   campaigns(siteId: string): Promise<CampaignView[]>;
-  saveCampaign(siteId: string, c: Partial<Campaign>): Promise<CampaignView>;
+  saveCampaign(siteId: string, c: Partial<Campaign> & { notBack?: boolean }): Promise<CampaignView>;
   campaignPreview(siteId: string, id: string): Promise<{ mail: RenderedMail; problems: string[]; eligible: number; held: Record<string, number>; perHour: number }>;
   testCampaign(siteId: string, id: string): Promise<{ sentTo: string }>;
   startCampaign(siteId: string, id: string): Promise<CampaignView>;

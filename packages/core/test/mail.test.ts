@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
+import { relaunchAgainCopy,
   createLocalAdminApi, createLocalMemberApi, createMemoryPlatform, DEMO_MEMBER_EMAIL, DEMO_PLATFORM_EMAIL, renderCampaign, relaunchCopy,
   type MailSender, type MemorySiteRepo,
 } from '../src/index';
@@ -187,4 +187,45 @@ test('sensitive sites get a neutral subject and preview line', async () => {
   for (const s of [copy.subject, copy.preheader, copy.body]) assert.doesNotMatch(s, /hsv|herpes|std|diagnos|positive/i);
   const mail = renderCampaign(site, copy, { name: 'Sam', signInUrl: 'https://app.afterh.com', unsubscribeUrl: 'https://app.afterh.com/unsubscribe?m=1&t=2' });
   assert.doesNotMatch(mail.html + mail.text, /hsv|herpes/i);
+});
+
+test('second relaunch email: only members not back since the first, pausing once after 50', async () => {
+  const { mp, c, sent, repo, admin } = await setup({ limits: { hourly: 1000, reserve: 0, perMinute: 30 }, extra: 80 });
+  await admin.updateSite('site_hfriends', { settings: { mailingAddress: 'WhatBox LLC, 1 Main St' } });
+  await assert.rejects(admin.saveCampaign('site_hfriends', { notBack: true }), /first relaunch email/);
+  const first = await admin.saveCampaign('site_hfriends', {});
+  await admin.startCampaign('site_hfriends', first.id);
+  for (let i = 0; i < 6; i++) { await mp.platform.mailTick(); c.advance(61_000); }
+  assert.equal((await admin.campaigns('site_hfriends')).find((x) => x.id === first.id)!.status, 'done');
+
+  sent.length = 0;
+  const back = repo.d.members.find((m) => m.id === 'm_extra_3')!;
+  back.lastActiveAt = c.now().toISOString();
+  const second = await admin.saveCampaign('site_hfriends', { notBack: true });
+  const pv = await admin.campaignPreview('site_hfriends', second.id);
+  assert.equal(pv.held['on the site since the first email'], 1);
+  assert.ok(pv.eligible > 60);
+  await admin.startCampaign('site_hfriends', second.id);
+  const get = async () => (await admin.campaigns('site_hfriends')).find((x) => x.id === second.id)!;
+  for (let i = 0; i < 5; i++) { await mp.platform.mailTick(); c.advance(61_000); }
+  assert.equal(sent.length, 50);
+  assert.equal((await get()).status, 'paused');
+  assert.match((await get()).pausedReason!, /first 50/);
+
+  // the first batch bounced a lot; an admin who resumes isn't stopped again by those same bounces
+  for (const s of sent.slice(0, 10)) await mp.platform.handleMailDelivery({ messageId: s.id, status: 'Bounced' });
+  // someone who comes back while it's paused is skipped when their turn comes
+  const waiting = repo.d.mailSends!.find((x) => x.campaignId === second.id && x.status === 'waiting')!;
+  repo.d.members.find((m) => m.id === waiting.memberId)!.lastActiveAt = c.now().toISOString();
+  await admin.startCampaign('site_hfriends', second.id);
+  for (let i = 0; i < 5; i++) { await mp.platform.mailTick(); c.advance(61_000); }
+  assert.equal((await get()).status, 'done');
+  assert.equal(sent.length, pv.eligible - 1);
+  assert.ok(!sent.some((s) => s.to === 'm_extra_3@example.com' || s.to === `${waiting.memberId}@example.com`));
+});
+
+test('the second relaunch email stays neutral on a sensitive site', async () => {
+  const { mp } = await setup();
+  const m = relaunchAgainCopy((await mp.control.getSite('site_afterh'))!);
+  assert.doesNotMatch(m.subject + m.preheader, /AfterH|herpes|HSV|dating/i);
 });

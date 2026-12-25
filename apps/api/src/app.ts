@@ -443,7 +443,7 @@ export class AdminController {
   }
   // Announcement emails. Nothing is sent until an admin presses Start.
   @Get('sites/:site/campaigns') async campaigns(@Headers('authorization') a: string, @Param('site') s: string) { return this.p.adminCampaigns(await this.admin(a), s); }
-  @Put('sites/:site/campaigns') async saveCampaign(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: Partial<Campaign>) {
+  @Put('sites/:site/campaigns') async saveCampaign(@Headers('authorization') a: string, @Param('site') s: string, @Body() b: Partial<Campaign> & { notBack?: boolean }) {
     return this.p.adminSaveCampaign(await this.admin(a), s, b ?? {});
   }
   @Get('sites/:site/campaigns/:id/preview') async previewCampaign(@Headers('authorization') a: string, @Param('site') s: string, @Param('id') id: string) {

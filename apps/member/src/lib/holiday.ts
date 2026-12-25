@@ -15,8 +15,7 @@ export function useHolidayLook(): { holiday: Holiday | null; playing: number; pl
   const found = me ? holidayOn(today, site.holidays ?? [], me.member.country || 'US') : null;
   const day = `${today.getFullYear()}-${today.getMonth() + 1}-${today.getDate()}`;
   const who = `${site.id}:${me?.member.id ?? ''}:${found?.code ?? ''}`;
-  // New Year's runs over two years, so count its first day with the next one.
-  const closedKey = `${who}:${today.getFullYear() + (found?.code === 'new_year' && today.getMonth() === 11 ? 1 : 0)}`;
+  const closedKey = `${who}:${today.getFullYear()}`;
   const [open, setOpen] = useState(false);
   const [playing, setPlaying] = useState(0); // 0: nothing falling; each play gets a new number
   const code = found?.code;

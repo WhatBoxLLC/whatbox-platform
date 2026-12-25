@@ -8,26 +8,27 @@ const all = HOLIDAYS.map((h) => h.code);
 const on = (y: number, m: number, d: number, country = 'US', allowed = all) => holidayOn(new Date(y, m - 1, d, 12), allowed, country)?.code ?? null;
 
 test('each holiday shows on its own days', () => {
-  assert.equal(on(2026, 12, 11), null);
-  assert.equal(on(2026, 12, 12), 'christmas');
+  assert.equal(on(2026, 12, 10), null);
+  assert.equal(on(2026, 12, 11), 'christmas');
   assert.equal(on(2026, 12, 25), 'christmas');
-  assert.equal(on(2026, 12, 26), 'christmas');
-  assert.equal(on(2026, 12, 27), null);
-  assert.equal(on(2026, 12, 31), 'new_year');
+  assert.equal(on(2026, 12, 26), null);
+  assert.equal(on(2026, 12, 31), null);
   assert.equal(on(2027, 1, 1), 'new_year');
   assert.equal(on(2027, 1, 2), null);
+  assert.equal(on(2027, 2, 13), null);
   assert.equal(on(2027, 2, 14), 'valentines');
   assert.equal(on(2027, 3, 17), 'st_patricks');
+  assert.equal(on(2027, 7, 3), null);
   assert.equal(on(2027, 7, 4), 'july_4');
+  assert.equal(on(2027, 10, 30), null);
   assert.equal(on(2027, 10, 31), 'halloween');
 });
 
 test('Thanksgiving is the fourth Thursday of November', () => {
   for (const [y, d] of [[2026, 26], [2027, 25], [2028, 23], [2029, 22], [2030, 28]]) {
     assert.equal(on(y, 11, d), 'thanksgiving', `${y}`);
-    assert.equal(on(y, 11, d - 1), 'thanksgiving');
+    assert.equal(on(y, 11, d - 1), null);
     assert.equal(on(y, 11, d + 1), null);
-    assert.equal(on(y, 11, d - 2), null);
   }
 });
 

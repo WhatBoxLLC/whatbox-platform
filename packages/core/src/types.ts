@@ -1577,6 +1577,13 @@ export interface Campaign {
   finishedAt?: string;
   pausedReason?: string;
   queued?: number; // members it was addressed to when sending started
+  /** Second relaunch email: only members with no activity since this time (when the site's first email started). */
+  notBackSince?: string;
+  /** Pause once after this many emails, so the delivery results can be checked before the rest go. */
+  firstBatch?: number;
+  firstBatchDone?: boolean;
+  /** Counts when an admin last resumed, so a bounce pause looks only at what went out since. */
+  resumedAt?: { out: number; bounced: number };
 }
 /** One member's copy of a campaign. Waiting rows go out a few at a time, within the hourly limit. */
 export type MailSendStatus = 'waiting' | 'sent' | 'delivered' | 'bounced' | 'retry' | 'failed' | 'skipped';

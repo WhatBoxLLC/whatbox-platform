@@ -1845,6 +1845,14 @@ function EmailMembers({ api, site, go }: { api: AdminApi; site: Site; go: (t: Ta
           <Btn label="Start from the relaunch email" style={{ alignSelf: 'flex-start' }} onPress={async () => { await api.saveCampaign(site.id, {}); load(); }} />
         </Card>
       ) : <CampaignEditor key={current.id + current.updatedAt} api={api} site={site} c={current} onChange={load} go={go} />}
+      {(current?.status === 'done' || current?.status === 'paused') && list.some((c) => c.startedAt) && !list.some((c) => c.notBackSince) ? (
+        <Card style={{ gap: 10 }}>
+          <H size={18} level={2}>Email members who haven't been back</H>
+          <Txt sub size={15}>A second relaunch email, only to members who haven't been on the site since the first one went out. It stops after 50 so you can check they're arriving. You can change every word before anything is sent.</Txt>
+          <Btn label="Write the second email" style={{ alignSelf: 'flex-start' }} onPress={async () => { try { await api.saveCampaign(site.id, { notBack: true }); load(); } catch (e) { setError(e instanceof ApiError ? e.message : 'That did not work.'); } }} />
+          {error ? <Notice tone="error">{error}</Notice> : null}
+        </Card>
+      ) : null}
       {list.length > 1 ? (
         <Card style={{ gap: 6 }}>
           <Txt bold>Earlier emails</Txt>
@@ -1953,6 +1961,7 @@ function CampaignEditor({ api, site, c, onChange, go }: { api: AdminApi; site: S
         </View>
         {confirm && pv ? (
           <Notice tone="warn" title={`Send to ${pv.eligible} members?`}>
+            {c.firstBatch && !c.firstBatchDone && pv.eligible > c.firstBatch ? <Txt size={15}>{`Only the first ${c.firstBatch} go out now. Sending then pauses until you resume it.`}</Txt> : null}
             <Txt size={15}>Emails start going out within a minute and can't be called back once sent. You can pause at any time.</Txt>
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
               <Btn size="sm" label="Yes, start sending" busy={busy === 'start'} onPress={() => run('start', async () => { await api.startCampaign(site.id, c.id); setConfirm(false); })} />

@@ -24,7 +24,7 @@ export const HOLIDAYS: Holiday[] = [
   { code: 'christmas', label: 'Christmas', when: 'Dec 11 to 25, worldwide', title: 'Happy Holidays!', text: 'Wishing you a warm and merry season.' },
   { code: 'new_year', label: "New Year's", when: 'Dec 31 and Jan 1, worldwide', title: 'Happy New Year!', text: 'Here’s to new people and good company.' },
   { code: 'valentines', label: "Valentine's Day", when: 'Feb 14, US and Canada', title: 'Happy Valentine’s Day!', text: 'A lovely day to say hello to someone new.', countries: ['US', 'CA'] },
-  { code: 'st_patricks', label: "St. Patrick's Day", when: 'Mar 17, US and Canada', title: 'Happy St. Patrick’s Day!', text: 'May luck be on your side today.', countries: ['US', 'CA'] },
+  { code: 'st_patricks', label: "St. Patrick's Day", when: 'Mar 17, US and Canada', title: 'Happy St. Patrick’s Day!', text: 'Wear green, dance a little, and may the luck find you.', countries: ['US', 'CA'] },
   { code: 'easter', label: 'Easter', when: 'Easter Sunday, US and Canada', title: 'Hoppy Easter!', text: 'Chocolate bunnies count as breakfast today.', countries: ['US', 'CA'] },
   { code: 'memorial_day', label: 'Memorial Day', when: 'Last Monday of May, US only', title: 'Memorial Day', text: 'Today we remember and honor the men and women who gave their lives for our country.', signOff: 'With gratitude,', countries: ['US'] },
   { code: 'canada_day', label: 'Canada Day', when: 'Jul 1, Canada only', title: 'Happy Canada Day!', text: 'Enjoy the day, wherever you’re celebrating.', countries: ['CA'] },

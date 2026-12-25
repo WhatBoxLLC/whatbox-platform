@@ -1446,10 +1446,14 @@ export class Platform {
     }
   }
 
-  async addPhoto(ctx: MemberCtx, input: { kind: PhotoKind; rating?: PhotoRating; url?: string; tone?: [string, string]; file?: { data: Uint8Array; contentType: string }; consent?: boolean; /** picture fingerprint from the API */ fingerprint?: string }) {
+  async addPhoto(ctx: MemberCtx, input: { kind: PhotoKind; rating?: PhotoRating; url?: string; tone?: [string, string]; file?: { data: Uint8Array; contentType: string }; consent?: boolean; /** picture fingerprint from the API */ fingerprint?: string; /** id of the photo this one takes the place of */ replaces?: string }) {
     const marked = input.rating ?? 'safe';
     let rating = marked;
-    const existing = await ctx.repo.listPhotos(ctx.me.id);
+    const all = await ctx.repo.listPhotos(ctx.me.id);
+    // Replacing a public or private photo: its spot counts as free. A new main photo has its own rule below.
+    const old = input.replaces && input.kind !== 'main' ? all.find((p) => p.id === input.replaces) : undefined;
+    if (input.replaces && input.kind !== 'main' && old?.kind !== input.kind) throw new RuleError('not_found', 'Photo not found.', 404);
+    const existing = all.filter((p) => p !== old);
     // Nudity is never public: a photo marked (or found) nude goes to the private photos instead, where the site allows them.
     let kind = input.kind;
     let moved = false;
@@ -1513,7 +1517,7 @@ export class Platform {
     const photo: Photo = {
       id, memberId: ctx.me.id, kind, rating, status: passed ? 'approved' : 'pending',
       ...(blur ? { blur } : {}), ...(moved ? { movedPrivate: this.iso() } : {}),
-      url: blobKey ? undefined : input.url, blobKey, tone: input.tone, sort: Date.now(), createdAt: this.iso(),
+      url: blobKey ? undefined : input.url, blobKey, tone: input.tone, sort: old && !moved ? old.sort : Date.now(), createdAt: this.iso(),
       ...(consent ? { consent } : {}),
       ...(ai ? { aiRating: ai.rating } : {}), ...(aiFlags.length ? { aiFlags } : {}),
       ...(ai?.pro ? { aiPro: ai.pro } : {}),
@@ -1534,6 +1538,9 @@ export class Platform {
       reasons, status: passed ? 'approved' : 'pending', createdAt: this.iso(),
       ...(passed ? { decidedAt: this.iso(), decidedBy: 'WhatBox AI' } : {}),
     });
+    // Only now is the old photo removed, so a refused upload never costs the member a photo. A nude photo that went to
+    // the private photos didn't take the public one's place, so that one stays.
+    if (old && !moved) await this.removePhoto(ctx, old);
     await this.fakeHintsAfterPhotoChange(ctx, photo.fingerprint);
     if (photo.aiStature) await this.statureCheckMember(ctx.site, ctx.repo, ctx.me).catch((e) => console.error('[stature]', ctx.site.id, (e as Error).message));
     this.changed();
@@ -1647,12 +1654,16 @@ export class Platform {
   async deletePhoto(ctx: MemberCtx, id: string) {
     const p = await ctx.repo.getPhoto(id);
     if (!p || p.memberId !== ctx.me.id) throw new RuleError('not_found', 'Photo not found.', 404);
-    await ctx.repo.deletePhoto(id);
-    await this.closePhotoItems(ctx.repo, id);
-    if (p.blobKey) await this.deps.photos?.delete(ctx.site, p.blobKey);
-    await this.fakeHintsAfterPhotoChange(ctx, p.fingerprint);
+    await this.removePhoto(ctx, p);
     this.changed();
     return this.myProfile(ctx);
+  }
+
+  private async removePhoto(ctx: MemberCtx, p: Photo) {
+    await ctx.repo.deletePhoto(p.id);
+    await this.closePhotoItems(ctx.repo, p.id);
+    if (p.blobKey) await this.deps.photos?.delete(ctx.site, p.blobKey);
+    await this.fakeHintsAfterPhotoChange(ctx, p.fingerprint);
   }
 
   // ---------------- Private photo access ----------------

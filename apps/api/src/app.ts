@@ -222,16 +222,16 @@ export class MeController extends SiteScoped {
   @Patch() async update(@Req() r: Request, @Body() b: any) { return this.p.updateProfile(await this.ctx(r), b); }
   @Post('photos') async addPhoto(@Req() r: Request, @Body() b: any) {
     // JSON route: placeholder tones (tests) or data URIs when PHOTO_STORE=inline. Real files use /photos/upload.
-    return this.p.addPhoto(await this.ctx(r), { kind: b.kind, rating: b.rating, url: b.url, tone: b.tone, consent: b.consent === true });
+    return this.p.addPhoto(await this.ctx(r), { kind: b.kind, rating: b.rating, url: b.url, tone: b.tone, consent: b.consent === true, replaces: b.replaces });
   }
   @Post('photos/upload')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
-  async uploadPhoto(@Req() r: Request, @UploadedFile() file: { buffer: Buffer } | undefined, @Body() b: { kind?: string; rating?: string; consent?: string }) {
+  async uploadPhoto(@Req() r: Request, @UploadedFile() file: { buffer: Buffer } | undefined, @Body() b: { kind?: string; rating?: string; consent?: string; replaces?: string }) {
     const ctx = await this.ctx(r);
     if (!file?.buffer?.length) throw new RuleError('no_file', 'Choose a photo to upload.');
     const img = await normalizeImage(file.buffer);
     const fp = await fingerprint(img.data).catch(() => undefined);
-    return this.p.addPhoto(ctx, { kind: b.kind as PhotoKind, rating: b.rating as PhotoRating, file: img, consent: b.consent === 'true', fingerprint: fp });
+    return this.p.addPhoto(ctx, { kind: b.kind as PhotoKind, rating: b.rating as PhotoRating, file: img, consent: b.consent === 'true', fingerprint: fp, replaces: b.replaces });
   }
   @Patch('photos/:id') async updPhoto(@Req() r: Request, @Param('id') id: string, @Body() b: any) {
     return this.p.updatePhoto(await this.ctx(r), id, { kind: b.kind, rating: b.rating, consent: b.consent === true });

@@ -6,8 +6,10 @@ import { Link, Redirect, Slot, usePathname, type Href } from 'expo-router';
 import { useEffect } from 'react';
 import { Platform, Pressable, Text, View, type ViewStyle } from 'react-native';
 import { setReturnTo } from '../../lib/after-sign-in';
+import { HolidayProvider, useHoliday, useHolidayVisit } from '../../lib/holiday';
 import { useSession } from '../../lib/session';
 import { useHiddenFromGroups } from '../../ui/HiddenNotice';
+import { HolidayFall } from '../../ui/Holiday';
 import { Avatar, fonts, Icon, Logo, useAppInsets, useSideMenu, useTheme, useWide, type IconName } from '../../ui/kit';
 
 const TABS: { href: Href; match: string; label: string; icon: IconName }[] = [
@@ -34,6 +36,8 @@ export default function AppLayout() {
   // Without a menu at the bottom, pages scroll on under the home bar, but a message box has to sit above it.
   const writing = /^\/messages\/.|^\/groups\/[^/]+\/chat/.test(path);
   const hiddenFromGroups = useHiddenFromGroups();
+  const holiday = useHoliday();
+  const look = useHolidayVisit(writing); // nothing falls over a conversation
   useEffect(() => { refreshUnread(); }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!signedIn || !me) { setReturnTo(path); return <Redirect href="/join" />; }
@@ -116,7 +120,8 @@ export default function AppLayout() {
         </View>
       ) : null}
       <View style={{ flex: 1, paddingLeft: side === 'left' ? 0 : insets.left, paddingRight: side === 'right' ? 0 : insets.right, paddingBottom: (wide || side) && writing ? insets.bottom : 0 }}>
-        <Slot />
+        <HolidayProvider value={look}><Slot /></HolidayProvider>
+        {holiday && look.playing ? <HolidayFall key={look.playing} code={holiday.code} leprechaun={site.leprechaun} onDone={look.stop} /> : null}
       </View>
       {!wide && !side ? (
         <View role="navigation" style={{ flexDirection: 'row', backgroundColor: t.surface, borderTopWidth: 1, borderColor: t.line, paddingBottom: Math.max(insets.bottom, 10), paddingTop: 8, paddingLeft: insets.left, paddingRight: insets.right }}>

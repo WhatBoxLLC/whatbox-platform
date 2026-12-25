@@ -7,7 +7,7 @@ import { Animated, PanResponder, Platform, Pressable, ScrollView, View } from 'r
 import { awayLabel } from '../../lib/distance';
 import { useHolidayLook } from '../../lib/holiday';
 import { useSession } from '../../lib/session';
-import { HolidayFall, HolidayGreeting, holidayLike, LikeTopper } from '../../ui/Holiday';
+import { HolidayGreeting, useHolidayLike } from '../../ui/Holiday';
 import { MyStatsCard, NewsList, ProfileCard } from '../../ui/HomeExtras';
 import { Badge, Btn, Card, H, Icon, Loading, Notice, PhotoTile, Txt, usePageHeight, useTheme, useWide, type IconName } from '../../ui/kit';
 import { IdBadge } from '../../ui/IdCheck';
@@ -39,8 +39,8 @@ export default function Discover() {
   const [dragging, setDragging] = useState(false);
 
   const look = useHolidayLook();
-  const like = look.holiday ? holidayLike(look.holiday.code) : null; // same button, dressed for the day
-  const greeting = look.holiday ? <HolidayGreeting holiday={look.holiday} siteName={site.name} onPlay={look.play} onClose={look.close} /> : null;
+  const like = useHolidayLike(); // same button, dressed for the day
+  const greeting = look.greeting ? <HolidayGreeting holiday={look.greeting} siteName={site.name} onPlay={look.play} onClose={look.close} /> : null;
   const [home, setHome] = useState<MemberHome | null>(null);
   const side = useWide(1000); // news and numbers beside the stack; on phones they go above and below it
   // Short phones (a folded iPhone Duo, iPhone SE): size the card so the photo, name and both buttons show without
@@ -234,7 +234,7 @@ export default function Discover() {
 
             <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 22, marginTop: 4 }}>
               <RoundBtn icon="x" label={`Pass on ${top.displayName}`} color="#9A4A2E" size={64} onPress={() => act('pass')} />
-              <RoundBtn icon="heart" label={`Like ${top.displayName}`} color={like?.heart ?? '#FFFFFF'} bg={like?.bg ?? t.alert} size={64} onPress={() => act('like')} topper={like && look.holiday ? <LikeTopper code={look.holiday.code} /> : null} />
+              <RoundBtn icon="heart" label={`Like ${top.displayName}`} color={like?.heart ?? '#FFFFFF'} bg={like?.bg ?? t.alert} size={64} onPress={() => act('like')} topper={like?.topper(64)} />
             </View>
             {Platform.OS === 'web' ? <Txt sub center size={13}>Keyboard: ← pass · → like. Tap the photo for more.</Txt> : <Txt sub center size={13}>Swipe right to like, left to pass. Tap the photo for more.</Txt>}
           </>
@@ -250,7 +250,6 @@ export default function Discover() {
       ) : null}
       </View>
     </ScrollView>
-    {look.holiday && look.playing ? <HolidayFall key={look.playing} code={look.holiday.code} leprechaun={site.leprechaun} /> : null}
     </View>
   );
 }

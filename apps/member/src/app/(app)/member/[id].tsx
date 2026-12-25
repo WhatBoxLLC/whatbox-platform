@@ -5,6 +5,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { awayLabel } from '../../../lib/distance';
 import { useSession } from '../../../lib/session';
 import { usDate } from '../../../lib/dates';
+import { useHolidayLike } from '../../../ui/Holiday';
 import { IdBadge } from '../../../ui/IdCheck';
 import { Badge, Btn, Card, Chip, ErrorText, Field, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide } from '../../../ui/kit';
 import { PhotoArrows, PhotoViewer, useArrowKeys, usePhotoGestures, viewablePhotos } from '../../../ui/PhotoViewer';
@@ -14,6 +15,7 @@ export default function ProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { api, me, site } = useSession();
   const t = useTheme();
+  const like = useHolidayLike();
   const wide = useWide(900);
   const [p, setP] = useState<MemberProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -191,7 +193,8 @@ export default function ProfileScreen() {
             ) : <>
             <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
               <Btn flex label="Message" icon="chat" disabled={!p.canMessage} onPress={() => router.push(`/messages/${p.id}`)} style={{ minWidth: 150 }} />
-              <Btn flex label={p.likedByMe ? 'Liked' : 'Like'} icon="heart" kind={p.likedByMe ? 'soft' : 'danger'} onPress={() => act(async () => {
+              <Btn flex label={p.likedByMe ? 'Liked' : 'Like'} icon="heart" kind={p.likedByMe ? 'soft' : 'danger'}
+                dressed={like ? { bg: p.likedByMe ? like.bg : t.surface, fg: p.likedByMe ? like.heart : like.bg, border: like.bg, topper: like.topper } : undefined} onPress={() => act(async () => {
                 const r = await api.like(p.id, !p.likedByMe);
                 setNote(r.mutual ? `You and ${p.displayName} like each other.` : null);
               })} style={{ minWidth: 120 }} />

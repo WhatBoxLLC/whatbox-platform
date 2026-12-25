@@ -5,6 +5,7 @@ import type { Holiday, HolidayCode } from '@whatbox/core';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Animated, Easing, Platform, Pressable, View } from 'react-native';
 import Svg, { Circle, Ellipse, G, Path, Rect } from 'react-native-svg';
+import { useHoliday } from '../lib/holiday';
 import { Icon, Txt } from './kit';
 
 const NATIVE = Platform.OS !== 'web';
@@ -241,14 +242,14 @@ export function HolidayGreeting({ holiday, siteName, onPlay, onClose }: { holida
 // ---------- Falling pieces ----------
 
 /** Fills its parent. Mount it with a new key to play it again; it takes itself away when it's done. */
-export function HolidayFall({ code, leprechaun = false }: { code: HolidayCode; leprechaun?: boolean }) {
+export function HolidayFall({ code, leprechaun = false, onDone }: { code: HolidayCode; leprechaun?: boolean; onDone?: () => void }) {
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   const [done, setDone] = useState(false);
   if (done) return null;
   return (
     <View aria-hidden pointerEvents="none" onLayout={(e) => { const { width: w, height: h } = e.nativeEvent.layout; setBox((b) => b ?? { w, h }); }}
       style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, overflow: 'hidden', zIndex: 20 }}>
-      {box ? <Falling code={code} leprechaun={leprechaun} w={box.w} h={box.h} onDone={() => setDone(true)} /> : null}
+      {box ? <Falling code={code} leprechaun={leprechaun} w={box.w} h={box.h} onDone={() => { setDone(true); onDone?.(); }} /> : null}
     </View>
   );
 }
@@ -350,9 +351,13 @@ function Fireworks({ clock, w, h }: { clock: Animated.Value; w: number; h: numbe
 
 // ---------- Like button ----------
 
-/** Colors for the Like button on a holiday, or null to leave it alone (Memorial Day and Veterans Day stay plain). */
-export function holidayLike(code: HolidayCode): { bg: string; heart: string } | null {
-  return LIKE[code] ?? null;
+export interface HolidayLike { bg: string; heart: string; /** The hat or badge, for a round button (or icon) this many pixels across. */ topper: (size: number) => ReactNode }
+
+/** Today's look for every Like button, or null to leave them alone (Memorial Day and Veterans Day stay plain). */
+export function useHolidayLike(): HolidayLike | null {
+  const code = useHoliday()?.code;
+  const look = code && LIKE[code];
+  return look ? { ...look, topper: (size) => <LikeTopper code={code} size={size} /> } : null;
 }
 
 const LIKE: Partial<Record<HolidayCode, { bg: string; heart: string }>> = {
@@ -369,13 +374,14 @@ const LIKE: Partial<Record<HolidayCode, { bg: string; heart: string }>> = {
 };
 
 /** A small hat, ears or badge on the edge of the round Like button. It never covers the heart or takes the tap. */
-export function LikeTopper({ code }: { code: HolidayCode }) {
+function LikeTopper({ code, size }: { code: HolidayCode; size: number }) {
+  const k = size / 64, b = Math.max(k, 0.6); // drawn for Discover's 64 px button; badges stop shrinking while still readable
   const top = (children: ReactNode) => (
-    <View aria-hidden pointerEvents="none" style={{ position: 'absolute', left: -9, top: -29, width: 80, height: 46 }}>
-      <Svg width={80} height={46} viewBox="0 0 80 46">{children}</Svg>
+    <View aria-hidden pointerEvents="none" style={{ position: 'absolute', left: -9 * k, top: -29 * k, width: 80 * k, height: 46 * k }}>
+      <Svg width={80 * k} height={46 * k} viewBox="0 0 80 46">{children}</Svg>
     </View>
   );
-  const badge = <View aria-hidden pointerEvents="none" style={{ position: 'absolute', right: -9, top: -9 }}><Badged code={code} /></View>;
+  const badge = <View aria-hidden pointerEvents="none" style={{ position: 'absolute', right: -9 * b, top: -9 * b }}><Badged code={code} scale={b} /></View>;
   switch (code) {
     case 'christmas': return top(
       <G>
@@ -404,11 +410,11 @@ export function LikeTopper({ code }: { code: HolidayCode }) {
   }
 }
 
-function Badged({ code }: { code: HolidayCode }) {
+function Badged({ code, scale }: { code: HolidayCode; scale: number }) {
   const piece = { valentines: ['valentines', '#D9365F'], july_4: ['july_4', '#C62F3A'], canada_day: ['canada_day', '#B3202C'] }[code as string] ?? ['thanksgiving', '#C4601D'];
   return (
-    <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E6DFD4', alignItems: 'center', justifyContent: 'center' }}>
-      <Piece code={piece[0] as HolidayCode} color={piece[1]} size={18} />
+    <View style={{ width: 28 * scale, height: 28 * scale, borderRadius: 14 * scale, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E6DFD4', alignItems: 'center', justifyContent: 'center' }}>
+      <Piece code={piece[0] as HolidayCode} color={piece[1]} size={18 * scale} />
     </View>
   );
 }

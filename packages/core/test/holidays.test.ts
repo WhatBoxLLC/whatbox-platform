@@ -51,6 +51,21 @@ test('Christmas and New Year show worldwide; other holidays by country', () => {
   assert.equal(holidayOn(new Date(2027, 6, 4), all), null, 'no country known');
 });
 
+test('Easter, Memorial Day and Veterans Day', () => {
+  for (const [y, m, d] of [[2027, 3, 28], [2028, 4, 16], [2029, 4, 1], [2030, 4, 21]]) {
+    assert.equal(on(y, m, d), 'easter', `${y}`);
+    assert.equal(on(y, m, d, 'CA'), 'easter');
+  }
+  for (const [y, d] of [[2027, 31], [2028, 29], [2029, 28], [2030, 27], [2026, 25]]) {
+    assert.equal(on(y, 5, d), 'memorial_day', `${y}`);
+    assert.equal(on(y, 5, d - 7), null);
+    assert.equal(on(y, 5, d, 'CA'), null);
+  }
+  assert.equal(on(2027, 11, 11), 'veterans_day');
+  assert.equal(on(2027, 11, 11, 'CA'), null);
+  assert.doesNotMatch(HOLIDAYS.find((h) => h.code === 'memorial_day')!.title, /happy/i);
+});
+
 test('settings keep only real holidays', () => {
   assert.deepEqual(validateHolidaySettings({ off: ['halloween', 'nope' as any] }), { enabled: true, off: ['halloween'] });
   assert.deepEqual(validateHolidaySettings({ enabled: false }, { enabled: true, off: ['halloween'] }), { enabled: false, off: ['halloween'] });

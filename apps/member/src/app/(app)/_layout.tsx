@@ -2,6 +2,7 @@
 // the side under the clock on iPhone Duo (see useSideMenu).
 // Groups is its own menu item (it used to be a tab inside Events, and members missed it). It shows only
 // on sites with groups on, and not for a member whose "Hide from Groups" switch is on.
+import { leprechaunFor } from '@whatbox/core';
 import { Link, Redirect, Slot, usePathname, type Href } from 'expo-router';
 import { useEffect } from 'react';
 import { Platform, Pressable, Text, View, type ViewStyle } from 'react-native';
@@ -121,7 +122,7 @@ export default function AppLayout() {
       ) : null}
       <View style={{ flex: 1, paddingLeft: side === 'left' ? 0 : insets.left, paddingRight: side === 'right' ? 0 : insets.right, paddingBottom: (wide || side) && writing ? insets.bottom : 0 }}>
         <HolidayProvider value={look}><Slot /></HolidayProvider>
-        {holiday && look.playing ? <HolidayFall key={look.playing} code={holiday.code} leprechaun={site.leprechaun} onDone={look.stop} /> : null}
+        {holiday && look.playing ? <HolidayFall key={look.playing} code={holiday.code} leprechaun={leprechaunFor(site, me.member.country)} onDone={look.stop} /> : null}
       </View>
       {!wide && !side ? (
         <View role="navigation" style={{ flexDirection: 'row', backgroundColor: t.surface, borderTopWidth: 1, borderColor: t.line, paddingBottom: Math.max(insets.bottom, 10), paddingTop: 8, paddingLeft: insets.left, paddingRight: insets.right }}>

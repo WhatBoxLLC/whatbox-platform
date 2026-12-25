@@ -10,13 +10,16 @@ import { Icon, Txt } from './kit';
 const NATIVE = Platform.OS !== 'web';
 const SHOW_MS = 16_000;
 
-interface Look { bg: string; ink: string; lights: string[]; fall: string[]; pieces: number }
+interface Look { bg: string; ink: string; lights: string[]; fall: string[]; pieces: number; /** A larger greeting with the flag. */ big?: boolean }
 const LOOKS: Record<HolidayCode, Look> = {
   christmas: { bg: '#8E1F2B', ink: '#FFFFFF', lights: ['#FFD25E', '#7ED0A0', '#FFFFFF', '#8EC5F2'], fall: ['#FFFFFF'], pieces: 46 },
   new_year: { bg: '#1F2A4D', ink: '#FFFFFF', lights: ['#FFD25E', '#FFFFFF', '#F2A0C0'], fall: ['#E0B13C', '#D9527E', '#4C8FD6', '#46A57A'], pieces: 46 },
   valentines: { bg: '#A32A4C', ink: '#FFFFFF', lights: ['#FFC2D3', '#FFFFFF', '#FF8FAE'], fall: ['#D9365F', '#F07C9C', '#B3204A'], pieces: 28 },
-  st_patricks: { bg: '#1E6B40', ink: '#FFFFFF', lights: ['#FFD25E', '#BFE8CC', '#FFFFFF'], fall: ['#2F8F5B', '#1E6B40', '#5DB483'], pieces: 28 },
-  july_4: { bg: '#22396E', ink: '#FFFFFF', lights: ['#FF7B7B', '#FFFFFF', '#8EC5F2'], fall: ['#C62F3A', '#2D55A8', '#7FA7E0'], pieces: 32 },
+  st_patricks: { bg: '#1E6B40', ink: '#FFFFFF', lights: ['#FFD25E', '#BFE8CC', '#FFFFFF'], fall: ['#2F8F5B', '#E8B62C', '#1E6B40', '#5DB483'], pieces: 44 },
+  july_4: { bg: '#22396E', ink: '#FFFFFF', lights: ['#FF7B7B', '#FFFFFF', '#8EC5F2'], fall: ['#C62F3A', '#2D55A8', '#7FA7E0'], pieces: 26, big: true },
+  easter: { bg: '#5B3A78', ink: '#FFFFFF', lights: ['#FFD9EC', '#CDEFD9', '#FFF0B3', '#CFE3FF'], fall: ['#F29BC1', '#7CC7A0', '#F2C14E', '#7FA9E6'], pieces: 28 },
+  memorial_day: { bg: '#1B2A4A', ink: '#FFFFFF', lights: [], fall: ['#C62F3A', '#A81E2A'], pieces: 14, big: true },
+  veterans_day: { bg: '#1B2A4A', ink: '#FFFFFF', lights: [], fall: ['#C62F3A', '#2D55A8', '#D9A62E'], pieces: 22, big: true },
   halloween: { bg: '#3A2450', ink: '#FFFFFF', lights: ['#FF9A3D', '#C9A2EE', '#FFD25E'], fall: ['#3A2450', '#5A3B78', '#D9721E'], pieces: 24 },
   thanksgiving: { bg: '#7A3E17', ink: '#FFFFFF', lights: ['#FFD25E', '#F2A65A', '#FFFFFF'], fall: ['#C4601D', '#D99A2B', '#8C3B1B'], pieces: 28 },
   thanksgiving_ca: { bg: '#7A3E17', ink: '#FFFFFF', lights: ['#FFD25E', '#F2A65A', '#FFFFFF'], fall: ['#C4601D', '#D99A2B', '#8C3B1B'], pieces: 28 },
@@ -25,10 +28,11 @@ const LOOKS: Record<HolidayCode, Look> = {
 
 // ---------- Drawings ----------
 
+const STAR = 'm12 2 3 6.6 7.2.8-5.4 4.9 1.5 7.1L12 17.8l-6.3 3.6 1.5-7.1L1.8 9.4 9 8.6Z';
 const LEAF = 'M12 1.5 14.2 6l3.3-1.5-.8 4.7 4.8.3-3.3 3.7 2.3 2.8-5.7.7.5 2.3-2.7-.9V23h-1.2v-4.9L8.7 19l.5-2.3-5.7-.7 2.3-2.8L2.5 9.5l4.8-.3-.8-4.7L9.8 6Z';
 const SHAPES: Partial<Record<HolidayCode, string>> = { // 24 x 24
   valentines: 'M12 21 3.6 12.6A5.3 5.3 0 0 1 12 6.2a5.3 5.3 0 0 1 8.4 6.4Z',
-  july_4: 'm12 2 3 6.6 7.2.8-5.4 4.9 1.5 7.1L12 17.8l-6.3 3.6 1.5-7.1L1.8 9.4 9 8.6Z',
+  july_4: STAR, veterans_day: STAR,
   halloween: 'M12 9.5c.8-1.6 1-2.6 1-3.8l1.3 1.1 1.3-1.1c0 1.7.4 2.6 1.5 2.6 1.6 0 3-.9 5.4-.7-1.8 1.5-2 3.8-2.1 5.6-1.6-1.2-3-.9-3.9.6-1.5-.9-3.2.2-4.5 3.3-1.3-3.1-3-4.2-4.5-3.3-.9-1.5-2.3-1.8-3.9-.6-.1-1.8-.3-4.1-2.1-5.6 2.4-.2 3.8.7 5.4.7 1.1 0 1.5-.9 1.5-2.6l1.3 1.1L11 5.7c0 1.2.2 2.2 1 3.8Z',
   thanksgiving: LEAF, thanksgiving_ca: LEAF, canada_day: LEAF,
 };
@@ -37,6 +41,13 @@ function Piece({ code, color, size }: { code: HolidayCode; color: string; size: 
   // A white flake with a soft blue edge, so snow shows on light pages as well as on photos.
   if (code === 'christmas') return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: '#FFFFFF', borderWidth: Math.max(1, size / 9), borderColor: '#BCD3E6' }} />;
   if (code === 'new_year') return <View style={{ width: size * 0.5, height: size, borderRadius: 2, backgroundColor: color }} />;
+  if (code === 'st_patricks' && color === '#E8B62C') { // a gold coin among the shamrocks
+    return (
+      <Svg width={size * 0.8} height={size * 0.8} viewBox="0 0 24 24">
+        <Circle cx="12" cy="12" r="11" fill="#C98F14" /><Circle cx="12" cy="12" r="9" fill={color} /><Path d={STAR} fill="#FFF0B3" transform="translate(6 6) scale(0.5)" />
+      </Svg>
+    );
+  }
   if (code === 'st_patricks') {
     return (
       <Svg width={size} height={size} viewBox="0 0 24 24">
@@ -45,7 +56,75 @@ function Piece({ code, color, size }: { code: HolidayCode; color: string; size: 
       </Svg>
     );
   }
+  if (code === 'easter') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Path d="M12 1.5c4.5 0 8 7 8 12.5a8 8 0 0 1-16 0C4 8.5 7.5 1.5 12 1.5Z" fill={color} />
+        <Path d="M4.6 11l2.5 2 2.5-2 2.4 2 2.5-2 2.5 2 2.4-2M5.5 17.5h13" stroke="#FFFFFF" strokeWidth={1.6} fill="none" />
+      </Svg>
+    );
+  }
+  // A red poppy, the American sign of remembrance.
+  if (code === 'memorial_day') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Circle cx="12" cy="7" r="5.5" fill={color} /><Circle cx="12" cy="17" r="5.5" fill={color} /><Circle cx="7" cy="12" r="5.5" fill={color} /><Circle cx="17" cy="12" r="5.5" fill={color} />
+        <Circle cx="12" cy="12" r="3" fill="#20140C" />
+      </Svg>
+    );
+  }
   return <Svg width={size} height={size} viewBox="0 0 24 24"><Path d={SHAPES[code]!} fill={color} /></Svg>;
+}
+
+/** The US flag, true to its proportions: 13 stripes, 50 stars. */
+function UsFlag({ width }: { width: number }) {
+  const stripe = 100 / 13;
+  return (
+    <Svg width={width} height={width / 1.9} viewBox="0 0 190 100">
+      {Array.from({ length: 13 }, (_, i) => <Rect key={i} x="0" y={i * stripe} width="190" height={stripe + 0.2} fill={i % 2 ? '#FFFFFF' : '#B22234'} />)}
+      <Rect x="0" y="0" width="76" height={stripe * 7} fill="#3C3B6E" />
+      {Array.from({ length: 9 }, (_, r) => Array.from({ length: r % 2 ? 5 : 6 }, (_, c) => (
+        <Path key={`${r}-${c}`} d={STAR} fill="#FFFFFF" transform={`translate(${6.33 + c * 12.67 + (r % 2 ? 6.33 : 0) - 3.1} ${5.38 * (r + 1) - 3.1}) scale(0.258)`} />
+      )))}
+    </Svg>
+  );
+}
+
+function ChocolateBunny({ size }: { size: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 64 64">
+      <Ellipse cx="24" cy="15" rx="5" ry="13" fill="#7A4524" transform="rotate(-8 24 15)" /><Ellipse cx="40" cy="15" rx="5" ry="13" fill="#7A4524" transform="rotate(8 40 15)" />
+      <Ellipse cx="24" cy="16" rx="2.3" ry="8.5" fill="#A2663C" transform="rotate(-8 24 16)" /><Ellipse cx="40" cy="16" rx="2.3" ry="8.5" fill="#A2663C" transform="rotate(8 40 16)" />
+      <Circle cx="32" cy="38" r="17" fill="#8A5230" /><Ellipse cx="25" cy="29" rx="5" ry="3" fill="#A86C43" />
+      <Circle cx="26" cy="36" r="2.2" fill="#2A170C" /><Circle cx="38" cy="36" r="2.2" fill="#2A170C" />
+      <Path d="M30 41h4l-2 2.5ZM32 43.5c-1 3-4 3-5 1M32 43.5c1 3 4 3 5 1" stroke="#2A170C" strokeWidth={1.3} fill="#E79AB0" strokeLinecap="round" />
+      <Path d="M32 56 20 51v10ZM32 56l12-5v10Z" fill="#F29BC1" /><Circle cx="32" cy="56" r="3" fill="#D9709F" />
+    </Svg>
+  );
+}
+
+function LuckyHat({ size }: { size: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 64 64">
+      <G transform="rotate(-10 32 34)">
+        <Path d="M16 10h32l-3 36H19Z" fill="#35A566" /><Path d="M17.4 33h29.2l-.9 9H18.3Z" fill="#15301F" />
+        <Rect x="25" y="31" width="14" height="13" rx="2" fill="#F2C14E" /><Rect x="28.5" y="34.5" width="7" height="6" fill="#15301F" />
+        <Rect x="6" y="45" width="52" height="7" rx="3.5" fill="#2C8F57" />
+        <Circle cx="44" cy="14" r="4" fill="#8FE0AE" /><Circle cx="40" cy="20" r="4" fill="#8FE0AE" /><Circle cx="48" cy="20" r="4" fill="#8FE0AE" /><Path d="M44 18c0 4 0 6-2 9" stroke="#8FE0AE" strokeWidth={1.8} fill="none" />
+      </G>
+    </Svg>
+  );
+}
+
+/** A rainbow that ends in a pot of gold. */
+function Rainbow({ width }: { width: number }) {
+  return (
+    <Svg width={width} height={width * 0.56} viewBox="0 0 200 112">
+      {['#E2574C', '#F2943D', '#F4CF4B', '#4FB477', '#4C8FD6', '#8A63C7'].map((c, i) => <Path key={c} d={`M${12 + i * 6} 100A${78 - i * 6} ${78 - i * 6} 0 0 1 ${168 - i * 6} 100`} stroke={c} strokeWidth={6.3} fill="none" />)}
+      {[[-14, 0], [-7, -5], [0, -1], [7, -6], [14, 0], [0, -9]].map(([x, y]) => <Circle key={`${x}`+y} cx={153 + x} cy={82 + y} r="6" fill="#F2C14E" stroke="#C98F14" strokeWidth={1} />)}
+      <Path d="M131 84h44c6 12 2 25-9 25h-26c-11 0-15-13-9-25Z" fill="#23282B" /><Rect x="127" y="81" width="52" height="7" rx="3.5" fill="#3B4347" />
+    </Svg>
+  );
 }
 
 function SantaFace({ size }: { size: number }) {
@@ -120,16 +199,16 @@ export function HolidayGreeting({ holiday, siteName, onPlay, onClose }: { holida
   const look = LOOKS[holiday.code];
   const [w, setW] = useState(0);
   return (
-    <View onLayout={(e) => setW(e.nativeEvent.layout.width)} style={{ backgroundColor: look.bg, borderRadius: 18, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', paddingTop: 16, paddingBottom: 8, paddingLeft: 12, paddingRight: 4, gap: 10 }}>
-      {w ? <Lights colors={look.lights} width={w} /> : null}
+    <View onLayout={(e) => setW(e.nativeEvent.layout.width)} style={{ backgroundColor: look.bg, borderRadius: 18, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', paddingTop: look.big ? 20 : 16, paddingBottom: look.big ? 16 : 8, paddingLeft: look.big ? 16 : 12, paddingRight: 4, gap: look.big ? 14 : 10 }}>
+      {w && look.lights.length ? <Lights colors={look.lights} width={w} /> : null}
       <Pressable accessibilityRole="button" accessibilityLabel={holiday.code === 'christmas' ? 'Play the snow again' : 'Play the holiday effect again'} onPress={onPlay} style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
-        {holiday.code === 'christmas' ? <SantaFace size={52} /> : holiday.code === 'new_year' ? (
+        {look.big ? <UsFlag width={w < 420 ? 68 : 92} /> : holiday.code === 'christmas' ? <SantaFace size={52} /> : holiday.code === 'st_patricks' ? <LuckyHat size={54} /> : holiday.code === 'easter' ? <ChocolateBunny size={52} /> : holiday.code === 'new_year' ? (
           <View style={{ flexDirection: 'row', gap: 4, transform: [{ rotate: '14deg' }] }}>{look.fall.slice(0, 3).map((c) => <Piece key={c} code="new_year" color={c} size={22} />)}</View>
         ) : <Piece code={holiday.code} color={look.lights[0]} size={40} />}
       </Pressable>
       <View style={{ flex: 1 }}>
-        <Txt bold size={17} color={look.ink}>{holiday.title}</Txt>
-        <Txt size={13} color={look.ink}>{`${holiday.text} From all of us at ${siteName}.`}</Txt>
+        <Txt bold size={look.big ? 20 : 17} color={look.ink}>{holiday.title}</Txt>
+        <Txt size={13} color={look.ink}>{`${holiday.text} ${holiday.signOff ?? 'From all of us at'} ${siteName}.`}</Txt>
       </View>
       {onClose ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Close the holiday greeting" onPress={onClose} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
@@ -172,7 +251,7 @@ function Falling({ code, w, h, onDone }: { code: HolidayCode; w: number; h: numb
     const size = code === 'christmas' ? 6 + r() * 10 : 14 + r() * 14;
     const start = (i / count) * 0.55, end = Math.min(1, start + 0.32 + r() * 0.13);
     const at = [0, 0.25, 0.5, 0.75, 1].map((p) => start + (end - start) * p);
-    const sway = 10 + r() * 22, dir = r() < 0.5 ? -1 : 1, turn = code === 'halloween' ? 20 : 360;
+    const sway = 10 + r() * 22, dir = r() < 0.5 ? -1 : 1, turn = code === 'halloween' || code === 'easter' ? 20 : code === 'memorial_day' ? 90 : 360;
     return (
       <Animated.View key={i} style={{
         position: 'absolute', top: 0, left: r() * w, opacity: 0.95,
@@ -191,6 +270,16 @@ function Falling({ code, w, h, onDone }: { code: HolidayCode; w: number; h: numb
   return (
     <>
       {pieces}
+      {code === 'july_4' ? <Fireworks clock={clock} w={w} h={h} /> : null}
+      {code === 'st_patricks' ? (
+        <Animated.View style={{
+          position: 'absolute', left: (w - Math.min(380, w * 0.85)) / 2, bottom: 0,
+          opacity: clock.interpolate({ inputRange: [0.03, 0.08, 0.36, 0.44], outputRange: [0, 0.95, 0.95, 0], extrapolate: 'clamp' }),
+          transform: [{ translateY: clock.interpolate({ inputRange: [0.03, 0.11, 0.14], outputRange: [140, -8, 0], extrapolate: 'clamp' }) }],
+        }}>
+          <Rainbow width={Math.min(380, w * 0.85)} />
+        </Animated.View>
+      ) : null}
       {code === 'christmas' ? (
         <Animated.View style={{
           position: 'absolute', left: 0, top: Math.min(250, h * 0.36),
@@ -203,6 +292,34 @@ function Falling({ code, w, h, onDone }: { code: HolidayCode; w: number; h: numb
           <Sleigh width={sleigh} />
         </Animated.View>
       ) : null}
+    </>
+  );
+}
+
+/** Bursts across the upper part of the page, one after another, driven by the same clock. */
+function Fireworks({ clock, w, h }: { clock: Animated.Value; w: number; h: number }) {
+  const bursts = useMemo(() => Array.from({ length: 9 }, (_, i) => ({
+    at: 0.02 + i * 0.095, x: w * (0.15 + Math.random() * 0.7), y: h * (0.12 + Math.random() * 0.4),
+    reach: Math.min(150, w * 0.24) * (0.7 + Math.random() * 0.5), color: ['#C62F3A', '#2D55A8', '#E0B13C'][i % 3], sparks: 18,
+  })), [h, w]);
+  return (
+    <>
+      {bursts.map((b, i) => (
+        <View key={i} style={{ position: 'absolute', left: b.x, top: b.y }}>
+          {Array.from({ length: b.sparks }, (_, n) => {
+            const angle = (n / b.sparks) * Math.PI * 2, far = b.reach * (n % 2 ? 1 : 0.62);
+            const range = [b.at, b.at + 0.05, b.at + 0.12];
+            const move = (d: number, fall: number) => clock.interpolate({ inputRange: range, outputRange: [0, d * 0.85, d + fall], extrapolate: 'clamp' });
+            return (
+              <Animated.View key={n} style={{
+                position: 'absolute', width: 7, height: 7, borderRadius: 4, backgroundColor: n % 2 ? b.color : '#FFFFFF', borderWidth: 1.5, borderColor: b.color,
+                opacity: clock.interpolate({ inputRange: [b.at - 0.001, b.at, b.at + 0.07, b.at + 0.12], outputRange: [0, 1, 1, 0], extrapolate: 'clamp' }),
+                transform: [{ translateX: move(Math.cos(angle) * far, 0) }, { translateY: move(Math.sin(angle) * far, 24) }],
+              }} />
+            );
+          })}
+        </View>
+      ))}
     </>
   );
 }

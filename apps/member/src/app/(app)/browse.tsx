@@ -8,6 +8,7 @@ import { tabStorage } from '../../lib/storage';
 import {
   Badge, Btn, Card, Check, ChipPicker, Field, Grid, H, Icon, Loading, Notice, PhotoTile, Txt, useTheme, useWide,
 } from '../../ui/kit';
+import { useHolidayLike } from '../../ui/Holiday';
 import { IdBadge } from '../../ui/IdCheck';
 import { HiddenCard, useHiddenFromDating } from '../../ui/HiddenNotice';
 
@@ -229,6 +230,7 @@ function PersonCard({ p, width, onOpen, onLiked }: { p: MemberCard; width: any; 
   const { api, me } = useSession();
   const units = me!.member.unitsResolved;
   const t = useTheme();
+  const like = useHolidayLike();
   return (
     <View style={{ width, backgroundColor: t.surface, borderWidth: p.vip ? 2 : 1, borderColor: p.vip ? t.alert : t.line, borderRadius: 18, overflow: 'hidden' }}>
       <Pressable accessibilityLabel={`View ${p.displayName}'s profile`} onPress={() => onOpen(p.id)}>
@@ -251,8 +253,9 @@ function PersonCard({ p, width, onOpen, onLiked }: { p: MemberCard; width: any; 
           <Pressable
             role="button" accessibilityLabel={p.likedByMe ? `Unlike ${p.displayName}` : `Like ${p.displayName}`}
             onPress={async () => { const r = await api.like(p.id, !p.likedByMe); onLiked(r.liked); }}
-            style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1.5, borderColor: p.likedByMe ? t.alert : t.line, backgroundColor: p.likedByMe ? '#FBEAE5' : t.surface, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="heart" size={20} color={t.alert} stroke={2.2} />
+            style={{ width: 44, height: 44, borderRadius: 22, borderWidth: 1.5, borderColor: like?.bg ?? (p.likedByMe ? t.alert : t.line), backgroundColor: p.likedByMe ? like?.bg ?? '#FBEAE5' : t.surface, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="heart" size={20} color={like ? (p.likedByMe ? like.heart : like.bg) : t.alert} stroke={2.2} />
+            {like?.topper(44)}
           </Pressable>
         </View>
         <Txt sub size={14} numberOfLines={2}>{p.place}{p.miles !== null ? ` · ${awayLabel(p.miles, units)}` : ''}</Txt>

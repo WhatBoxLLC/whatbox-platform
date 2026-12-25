@@ -8,6 +8,7 @@ import { Platform, Pressable, ScrollView, View } from 'react-native';
 import { useBilling } from '../../lib/billing';
 import { useSession } from '../../lib/session';
 import { Badge, Btn, Card, Chip, Grid, H, Icon, Loading, Notice, PhotoTile, relTime, Segmented, Silhouette, Txt, useTheme } from '../../ui/kit';
+import { useHolidayLike } from '../../ui/Holiday';
 import { IdBadge } from '../../ui/IdCheck';
 
 type Kind = 'likes' | 'views' | 'mine' | 'favorites';
@@ -24,6 +25,7 @@ export default function Activity() {
   const { api, me, site } = useSession();
   const billing = useBilling();
   const t = useTheme();
+  const like = useHolidayLike();
   const { tab } = useLocalSearchParams<{ tab?: string }>();
   const [kind, setKind] = useState<Kind>('likes');
   useEffect(() => { if (tab === 'likes' || tab === 'views' || tab === 'mine' || tab === 'favorites') setKind(tab); }, [tab]);
@@ -142,7 +144,7 @@ export default function Activity() {
                         ) : (
                           <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
                             <Btn size="sm" kind="secondary" icon="x" label="Pass" flex onPress={() => pass(p)} accessibilityLabel={`Pass on ${p.displayName}`} />
-                            <Btn size="sm" icon="heart" label="Like" flex onPress={() => likeBack(p)} accessibilityLabel={`Like ${p.displayName} back`} />
+                            <Btn size="sm" icon="heart" label="Like" flex dressed={like ? { bg: like.bg, fg: like.heart, border: like.bg, topper: like.topper } : undefined} onPress={() => likeBack(p)} accessibilityLabel={`Like ${p.displayName} back`} />
                           </View>
                         )
                       ) : null}

@@ -92,10 +92,12 @@ export function Eyebrow({ children }: { children: ReactNode }) {
 }
 
 type BtnProps = {
+  /** Holiday colors, with a hat or badge drawn over the icon (Like buttons). */
+  dressed?: { bg: string; fg: string; border: string; topper: (size: number) => ReactNode };
   label: string; onPress?: () => void; kind?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'soft';
   icon?: IconName; disabled?: boolean; busy?: boolean; size?: 'md' | 'lg' | 'sm'; style?: StyleProp<ViewStyle>; accessibilityLabel?: string; flex?: boolean;
 };
-export function Btn({ label, onPress, kind = 'primary', icon, disabled, busy, size = 'md', style, accessibilityLabel, flex }: BtnProps) {
+export function Btn({ label, onPress, kind = 'primary', icon, disabled, busy, size = 'md', style, accessibilityLabel, flex, dressed }: BtnProps) {
   const t = useTheme();
   const h = size === 'lg' ? 54 : size === 'sm' ? 40 : 48;
   const colors = {
@@ -105,6 +107,7 @@ export function Btn({ label, onPress, kind = 'primary', icon, disabled, busy, si
     danger: { bg: t.surface, fg: t.alert, border: t.line },
     soft: { bg: t.accentSoft, fg: t.accent, border: t.accentSoft },
   }[kind];
+  if (dressed) Object.assign(colors, { bg: dressed.bg, fg: dressed.fg, border: dressed.border });
   return (
     <Pressable
       role="button"
@@ -122,7 +125,7 @@ export function Btn({ label, onPress, kind = 'primary', icon, disabled, busy, si
         style,
       ]}
     >
-      {busy ? <ActivityIndicator color={colors.fg} /> : icon ? <Icon name={icon} size={20} color={colors.fg} /> : null}
+      {busy ? <ActivityIndicator color={colors.fg} /> : icon ? dressed ? <View style={{ width: 26, height: 26, alignItems: 'center', justifyContent: 'center' }}><Icon name={icon} size={20} color={colors.fg} />{dressed.topper(26)}</View> : <Icon name={icon} size={20} color={colors.fg} /> : null}
       <Text style={{ fontFamily: fonts(t).body, color: colors.fg, fontWeight: '700', fontSize: size === 'lg' ? 17 : size === 'sm' ? 14 : 16 }}>{label}</Text>
     </Pressable>
   );

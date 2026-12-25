@@ -49,11 +49,13 @@ const SWIPE_MIN = 30;
  * `pointerEvents: 'none'` (PhotoArrows does); they still work from the keyboard and screen readers.
  * Vertical drags are left to the page so it still scrolls.
  */
-export function usePhotoGestures({ count, onPrev, onNext, onTap }: {
+export function usePhotoGestures({ count, onPrev, onNext, onTap, phoneZone = 0.34 }: {
   count: number; onPrev: () => void; onNext: () => void; onTap?: () => void;
+  /** Share of the width each side's tap zone covers on phones. */
+  phoneZone?: number;
 }) {
-  const ref = useRef({ count, onPrev, onNext, onTap });
-  ref.current = { count, onPrev, onNext, onTap };
+  const ref = useRef({ count, onPrev, onNext, onTap, phoneZone });
+  ref.current = { count, onPrev, onNext, onTap, phoneZone };
   const view = useRef<ComponentRef<typeof View>>(null);
   // Where the photo sits across the screen, measured when a touch starts: the tap's position is
   // taken from the screen, since on the web the touch's own offsets are relative to whatever
@@ -66,14 +68,14 @@ export function usePhotoGestures({ count, onPrev, onNext, onTap }: {
     onPanResponderGrant: () => { measure(); },
     onPanResponderTerminationRequest: (_, g) => Math.abs(g.dy) > Math.abs(g.dx),
     onPanResponderRelease: (_, g) => {
-      const { count: n, onPrev: prev, onNext: nxt, onTap: tap } = ref.current;
+      const { count: n, onPrev: prev, onNext: nxt, onTap: tap, phoneZone: share } = ref.current;
       const ax = Math.abs(g.dx), ay = Math.abs(g.dy);
       if (n > 1 && ax >= SWIPE_MIN && ax > ay) { if (g.dx < 0) nxt(); else prev(); return; }
       if (ax > TAP_SLOP || ay > TAP_SLOP) return;
       const { x, w } = box.current;
       const at = g.x0 - x;
       const phone = Dimensions.get('window').width < 700;
-      const zone = n > 1 && w > 0 ? (phone ? w * 0.34 : 84) : 0;
+      const zone = n > 1 && w > 0 ? (phone ? w * share : 84) : 0;
       if (zone && at <= zone) prev();
       else if (zone && at >= w - zone) nxt();
       else tap?.();
@@ -104,11 +106,11 @@ export function PhotoArrows({ index, count, onPrev, onNext, size = 44 }: {
       accessibilityLabel={label}
       hitSlop={10}
       focusable
-      style={({ pressed, focused }: { pressed: boolean; focused?: boolean }) => ({
+      style={({ pressed }) => ({
         position: 'absolute', [side]: 10, pointerEvents: 'none', top: '50%', marginTop: -size / 2,
         width: size, height: size, borderRadius: size / 2,
         backgroundColor: 'rgba(255,255,255,0.9)',
-        alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1, borderWidth: focused ? 2 : 0, borderColor: '#1C2321',
+        alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.7 : 1,
         shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 3,
       })}
     >
@@ -147,16 +149,25 @@ export function PhotoViewer({ photo, photos, onClose, onChange, caption, actions
     const l = photos?.length ? photos : photo ? [photo] : [];
     return photo && !l.some((x) => x.id === photo.id) ? [photo, ...l] : l;
   }, [photos, photo]);
-  const [index, setIndex] = useState(0);
-  useEffect(() => {
-    if (photo) setIndex(Math.max(0, list.findIndex((x) => x.id === photo.id)));
-  }, [photo, list]);
+  // Which photo is showing, by id. It is set again only when a different photo is opened, never
+  // when the page behind hands in a fresh `photos` list: the member profile rebuilds its list on
+  // every render (onChange makes it render), which used to snap the viewer back to the photo first
+  // tapped, so it only ever went one step right and back.
+  const [showingId, setShowingId] = useState<string | undefined>(photo?.id);
+  useEffect(() => { if (photo) setShowingId(photo.id); }, [photo?.id]);
+  const found = list.findIndex((x) => x.id === showingId);
+  const index = Math.max(0, found);
   const count = list.length;
+  const latest = useRef({ list, index, onChange });
+  latest.current = { list, index, onChange };
+  // From the latest list and position, so quick taps between renders each count.
   const go = (d: number) => {
-    if (count < 2) return;
-    const i = (index + d + count) % count;
-    setIndex(i);
-    onChange?.(list[i]);
+    const { list: l, index: i0, onChange: changed } = latest.current;
+    if (l.length < 2) return;
+    const i = (i0 + d + l.length) % l.length;
+    latest.current.index = i;
+    setShowingId(l[i].id);
+    changed?.(l[i]);
   };
   const prev = () => go(-1);
   const next = () => go(1);
@@ -165,7 +176,9 @@ export function PhotoViewer({ photo, photos, onClose, onChange, caption, actions
   const insets = useAppInsets();
   const top = 18 + insets.top;
   useArrowKeys(open, prev, next, onClose);
-  const gestures = usePhotoGestures({ count, onPrev: prev, onNext: next, onTap: onClose });
+  // Full screen on a phone: the left and right 40% each step, so a thumb can't miss; the middle closes.
+  const gestures = usePhotoGestures({ count, onPrev: prev, onNext: next, onTap: onClose, phoneZone: 0.4 });
+  const phone = Dimensions.get('window').width < 700;
   const { style: gestureStyle, ...gestureHandlers } = gestures;
   const current = open ? list[index] ?? photo : null;
   const cap = current && caption ? caption(current) : null;
@@ -179,7 +192,7 @@ export function PhotoViewer({ photo, photos, onClose, onChange, caption, actions
           {current?.url
             ? <Image source={{ uri: current.url }} resizeMode="contain" style={{ width: '100%', height: '100%', maxWidth: 1100 }} accessibilityIgnoresInvertColors />
             : current ? <PhotoTile photo={current} style={{ width: 320, height: 320 }} /> : null}
-          <PhotoArrows index={index} count={count} onPrev={prev} onNext={next} size={48} />
+          <PhotoArrows index={index} count={count} onPrev={prev} onNext={next} size={phone ? 56 : 48} />
         </View>
         {cap ? (
           <View pointerEvents="none" style={{ position: 'absolute', bottom: count > 1 ? 44 : 14, left: 0, right: 0, alignItems: 'center' }}>

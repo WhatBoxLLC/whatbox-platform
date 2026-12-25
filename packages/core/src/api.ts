@@ -70,7 +70,8 @@ export interface MemberApi {
   geoCountries(): Promise<GeoCountry[]>;
   geoSearch(country: string | undefined, q: string): Promise<GeoPlace[]>;
   geoNear(lat: number, lng: number): Promise<GeoPlace>;
-  addPhoto(input: { kind: PhotoKind; rating?: PhotoRating; url?: string; tone?: [string, string]; consent?: boolean }): Promise<MyProfile>;
+  /** `replaces`: the photo (same kind) this one takes the place of. It is only removed once the new one is saved. */
+  addPhoto(input: { kind: PhotoKind; rating?: PhotoRating; url?: string; tone?: [string, string]; consent?: boolean; replaces?: string }): Promise<MyProfile>;
   updatePhoto(id: string, patch: { kind?: PhotoKind; rating?: PhotoRating; consent?: boolean }): Promise<MyProfile>;
   deletePhoto(id: string): Promise<MyProfile>;
   setTier(tier: Tier): Promise<MyProfile>; // preview and dev only

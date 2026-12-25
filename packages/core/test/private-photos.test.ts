@@ -31,7 +31,7 @@ async function setup(rating: PhotoCheck['rating'] = 'safe') {
     api.setToken(v.token);
     if (v.isNew) await api.updateMe({ about: 'Easygoing, kind and always up for a good chat.', displayName: name, birthYear: 1985, gender: 'woman', seeking: ['man'], postal: '80202', fields: { hsv_status: ['HSV-2'] } });
     const id = (await api.me()).member.id;
-    const add = async (input: { kind: 'main' | 'public' | 'private'; rating?: PhotoCheck['rating'] }) =>
+    const add = async (input: { kind: 'main' | 'public' | 'private'; rating?: PhotoCheck['rating']; replaces?: string }) =>
       mp.platform.addPhoto(await mp.platform.memberCtx(await mp.platform.resolveSite('afterh'), v.token, platform), { ...input, file });
     return { api, id, add, token: v.token };
   };
@@ -162,4 +162,37 @@ test('the content check moves a live public nude photo to private for review', a
   assert.equal(after.kind, 'private');
   assert.equal(after.status, 'pending');
   assert.equal(after.blur, BLUR);
+});
+
+test('Replace swaps one photo in its own spot, even when all 6 are used, and a refused one leaves the old photo alone', async () => {
+  const t = await setup('safe');
+  const ann = await t.join('swap@example.com', 'Swap');
+  let me = await ann.api.me();
+  for (let i = 0; i < 6; i++) { me = await ann.add({ kind: 'public' }); await new Promise((r) => setTimeout(r, 2)); }
+  const ids = (m: typeof me) => m.photos.filter((p) => p.kind === 'public').map((p) => p.id);
+  const before = ids(me);
+  await assert.rejects(ann.add({ kind: 'public' }), (e: ApiError) => e.code === 'photo_limit');
+  const after = ids(await ann.add({ kind: 'public', replaces: before[2] }));
+  assert.equal(after.length, 6);
+  assert.deepEqual(after.filter((_, i) => i !== 2), before.filter((_, i) => i !== 2), 'the other five stay where they were');
+  assert.ok(!before.includes(after[2]), 'the new photo is in the old spot');
+  assert.equal(await t.repo.getPhoto(before[2]), null);
+
+  // Not their photo, or a different kind of photo: refused.
+  const bea = await t.join('bea@example.com', 'Bea');
+  await assert.rejects(bea.add({ kind: 'public', replaces: after[0] }), (e: ApiError) => e.code === 'not_found');
+  await assert.rejects(ann.add({ kind: 'private', replaces: after[0] }), (e: ApiError) => e.code === 'not_found');
+
+  // A nude one goes to the private photos and doesn't take the public photo's place.
+  t.setCheck('explicit');
+  const moved = await ann.add({ kind: 'public', replaces: after[0] });
+  assert.deepEqual(ids(moved), after);
+  assert.equal(moved.photos.filter((p) => p.kind === 'private').length, 1);
+
+  // Refused by the site: nothing changes.
+  const site = (await t.mp.control.getSite('site_afterh'))!;
+  site.settings.explicitPhotosAllowed = false;
+  await t.mp.control.saveSite(site);
+  await assert.rejects(ann.add({ kind: 'public', replaces: after[1] }), (e: ApiError) => e.code === 'ai_explicit');
+  assert.deepEqual(ids(await ann.api.me()), after);
 });

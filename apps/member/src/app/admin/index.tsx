@@ -3,7 +3,7 @@
 import {
   ApiError, RATING_LABEL, cookieNoticeOf, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminCodeSend, AdminMemberRow, type ContactMatch, describeContactMatches, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_DEFAULT_RADIUS_MILES, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
-  type AdminFeedbackRow, FEEDBACK_TOPIC_LABEL, type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
+  type AdminFeedbackRow, FEEDBACK_TOPIC_LABEL, type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, HOLIDAYS, holidaySettings, type Holiday, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
   type MemberWatch, type WatchReason, WATCH_REASONS, type ModerationCounts, type ModerationType, MODERATION_TYPES,
   type ProfileFieldDef, type RiskFlag, STATURE_PHOTO, type StatureLook, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse, languageName, type Translation,
 } from '@whatbox/core';
@@ -25,6 +25,7 @@ import { confirmDiscard, confirmLeave, SaveBar, SaveState, UnsavedScope, useUnsa
 import { Translatable } from '../../ui/Translatable';
 import { GroupLogo, GroupLogoPicker } from '../../ui/GroupLogo';
 import { BrandSection } from '../../ui/BrandSection';
+import { HolidayFall, HolidayGreeting } from '../../ui/Holiday';
 import { DatePick, DURATIONS, DurationPick, PlacePick, TimePick } from '../../ui/DateTimePick';
 import { MemberGroupGuide, OrganizerGroupGuide } from '../../ui/GroupGuides';
 import { VetFlags } from '../../ui/VetFlags';
@@ -2773,6 +2774,7 @@ function Settings({ api, site, onSite, role }: { api: AdminApi; site: Site; onSi
             <Toggle label="Members can opt in to a public teaser" hint={site.settings.mode === 'sensitive' ? 'Always off on sensitive sites. Nothing about members is ever public.' : 'A first name, age, city and main photo on a crawlable page.'} value={site.settings.publicTeasers} onChange={(v) => site.settings.mode === 'sensitive' ? setError('Sensitive sites never show public teasers.') : save({ settings: { publicTeasers: v } })} />
           </>
         ))}
+        <HolidaySection site={site} save={save} />
       </SettingsPanel>
       <SettingsPanel tab="tracking" current={tab} onDirty={markDirty}>
         <CookieNoticeSection site={site} save={save} />
@@ -2834,6 +2836,37 @@ function ReachStyleSection({ site, save }: { site: Site; save: (p: Parameters<Ad
         <View style={{ flex: 1, minWidth: 180 }}><Field label="Gets a lot of attention" value={form.popularIn} onChangeText={(v) => setForm({ ...form, popularIn: v.replace(/\D/g, '') })} keyboardType="number-pad" hint="Different people per 30 days, for Popular" /></View>
         <SaveBar dirty={dirty} values={form} onSave={() => save({ settings: { reachStyle: { ...s, manyOut: Number(form.manyOut) || s.manyOut, popularIn: Number(form.popularIn) || s.popularIn } } })} />
       </View>
+    </Card>
+  );
+}
+/** Holiday looks inside the member app (ui/Holiday.tsx), with a preview of each one on any day of the year. */
+function HolidaySection({ site, save }: { site: Site; save: (p: Parameters<AdminApi['updateSite']>[1]) => Promise<boolean> }) {
+  const s = holidaySettings(site);
+  const [preview, setPreview] = useState<{ holiday: Holiday; n: number } | null>(null);
+  const show = (holiday: Holiday) => setPreview((p) => ({ holiday, n: (p?.n ?? 0) + 1 }));
+  return (
+    <Card style={{ gap: 10 }}>
+      <H size={18} level={2}>Holiday themes</H>
+      <Txt sub size={14}>On a holiday, signed-in members get a greeting on Discover, with snow, hearts or confetti falling for a few seconds the first time they open it that day. Members can close the greeting. Nothing shows on the public pages.</Txt>
+      <Toggle label="Show holiday themes" hint={s.enabled ? 'On for the holidays picked below.' : 'Off. No holidays show.'} value={s.enabled} onChange={(v) => save({ settings: { holidayThemes: { ...s, enabled: v } } })} />
+      {HOLIDAYS.map((h) => (
+        <View key={h.code} style={{ gap: 10 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, borderTopWidth: 1, borderColor: '#EFEAE2', paddingTop: 6 }}>
+          <View style={{ flex: 1, opacity: s.enabled ? 1 : 0.5 }}>
+            <Toggle label={h.label} hint={h.when} value={s.enabled && !s.off.includes(h.code)} onChange={(v) => { if (s.enabled) save({ settings: { holidayThemes: { ...s, off: v ? s.off.filter((c) => c !== h.code) : [...s.off, h.code] } } }); }} />
+          </View>
+          <Btn size="sm" kind="secondary" label="Preview" accessibilityLabel={`Preview ${h.label}`} onPress={() => show(h)} />
+        </View>
+        {preview?.holiday.code === h.code ? (
+          <View style={{ height: 340, borderRadius: 18, overflow: 'hidden', backgroundColor: site.theme.ground, padding: 16 }}>
+            <View style={{ maxWidth: 480, width: '100%', alignSelf: 'center' }}>
+              <HolidayGreeting holiday={preview.holiday} siteName={site.name} onPlay={() => show(preview.holiday)} onClose={() => setPreview(null)} />
+            </View>
+            <HolidayFall key={preview.n} code={preview.holiday.code} />
+          </View>
+        ) : null}
+        </View>
+      ))}
     </Card>
   );
 }

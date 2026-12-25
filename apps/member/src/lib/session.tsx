@@ -2,6 +2,7 @@ import type { MemberApi, MemberEvent, MyProfile, PublicSite } from '@whatbox/cor
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { registerForPush } from './push';
 import { AppState, Platform } from 'react-native';
+import { PLAYED } from './holiday-keys';
 import { brandFileUrl, DEFAULT_SITE, IS_PREVIEW, memberApi, ON_ADMIN_HOST } from './backend';
 import { storage, tabStorage } from './storage';
 
@@ -117,6 +118,7 @@ export function SessionProvider({ children, fallback }: { children: ReactNode; f
         try { await (opts?.everywhere ? api.signOutEverywhere() : api.signOut()); } catch {}
         await storage.set(tokenKey(siteKey), null);
         tabStorage.set(tokenKey(siteKey), null);
+        await storage.set(PLAYED, null); // the next sign-in gets the holiday snow again
         setMe(null); setSignedIn(false); setUnread(0);
       },
       async refreshMe() {

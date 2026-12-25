@@ -47,6 +47,7 @@ export * from './signin';
 export * from './signup-source';
 export * from './teach';
 export * from './reach-style';
+export * from './holidays';
 export * from './moderation-level';
 export * from './chat-check';
 export * from './language';

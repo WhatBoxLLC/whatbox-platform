@@ -8,6 +8,7 @@ import type { MemberNetwork, RiskFlag, Suspension } from './network-risk';
 import type { VetFlag } from './group-vetting';
 import type { IdCheck, IdCheckView, IdVerificationSettings } from './id-check';
 import type { ReachStats, ReachStyle, ReachStyleSettings } from './reach-style';
+import type { HolidayCode, HolidayThemeSettings } from './holidays';
 
 export type SiteMode = 'standard' | 'sensitive' | 'adult';
 export type ClientPlatform = 'web' | 'ios' | 'android';
@@ -141,6 +142,8 @@ export interface SiteSettings {
   idVerification?: IdVerificationSettings;
   /** "Reach-out style" on profiles (see reach-style.ts): shown to other members, never to the member. Off unless set. */
   reachStyle?: ReachStyleSettings;
+  /** Holiday looks for signed-in members (holidays.ts). Unset means on, with every holiday. */
+  holidayThemes?: HolidayThemeSettings;
 }
 
 export interface GroupSettings {
@@ -1205,6 +1208,8 @@ export interface PublicSite {
   signIn?: { password: boolean; passkeys: boolean; phone?: boolean };
   /** The uploaded logo and icons. Files are at /v1/brand/<slug>/<file> on the API and /brand/<file> on the public site. */
   brand: PublicBrand;
+  /** Holidays this site celebrates inside the member app (holidays.ts); empty when turned off. */
+  holidays?: HolidayCode[];
 }
 
 export interface SearchFilters {

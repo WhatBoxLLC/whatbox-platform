@@ -12,7 +12,7 @@ test('each holiday shows on its own days', () => {
   assert.equal(on(2026, 12, 11), 'christmas');
   assert.equal(on(2026, 12, 25), 'christmas');
   assert.equal(on(2026, 12, 26), null);
-  assert.equal(on(2026, 12, 31), null);
+  assert.equal(on(2026, 12, 31), 'new_year');
   assert.equal(on(2027, 1, 1), 'new_year');
   assert.equal(on(2027, 1, 2), null);
   assert.equal(on(2027, 2, 13), null);

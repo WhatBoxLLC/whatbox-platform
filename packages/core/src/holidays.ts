@@ -18,7 +18,7 @@ export interface Holiday {
 
 export const HOLIDAYS: Holiday[] = [
   { code: 'christmas', label: 'Christmas', when: 'Dec 11 to 25, worldwide', title: 'Happy Holidays!', text: 'Wishing you a warm and merry season.' },
-  { code: 'new_year', label: "New Year's", when: 'Jan 1, worldwide', title: 'Happy New Year!', text: 'Here’s to new people and good company.' },
+  { code: 'new_year', label: "New Year's", when: 'Dec 31 and Jan 1, worldwide', title: 'Happy New Year!', text: 'Here’s to new people and good company.' },
   { code: 'valentines', label: "Valentine's Day", when: 'Feb 14, US and Canada', title: 'Happy Valentine’s Day!', text: 'A lovely day to say hello to someone new.', countries: ['US', 'CA'] },
   { code: 'st_patricks', label: "St. Patrick's Day", when: 'Mar 17, US and Canada', title: 'Happy St. Patrick’s Day!', text: 'May luck be on your side today.', countries: ['US', 'CA'] },
   { code: 'canada_day', label: 'Canada Day', when: 'Jul 1, Canada only', title: 'Happy Canada Day!', text: 'Enjoy the day, wherever you’re celebrating.', countries: ['CA'] },
@@ -57,7 +57,7 @@ export function siteHolidays(site: Pick<Site, 'settings'>): HolidayCode[] {
 }
 
 /** The holiday showing on this date: a season (Christmas) runs two weeks ahead through the day, the rest show
- *  only on their day (Jeff, Dec 25 2026). (the date's own local day), if the site celebrates it. */
+ *  only on their day, plus New Year's Eve (Jeff, Dec 25 2026). (the date's own local day), if the site celebrates it. */
 export function holidayOn(date: Date, allowed: HolidayCode[], country?: string): Holiday | null {
   const md = (date.getMonth() + 1) * 100 + date.getDate();
   // The nth weekday (0 = Sunday) of a month, as MMDD.
@@ -65,7 +65,7 @@ export function holidayOn(date: Date, allowed: HolidayCode[], country?: string):
   const thanksgiving = nth(4, 4, 11), thanksgivingCa = nth(2, 1, 10);
   const code: HolidayCode | null =
     md >= 1211 && md <= 1225 ? 'christmas'
-    : md === 101 ? 'new_year'
+    : md === 1231 || md === 101 ? 'new_year'
     : md === 214 ? 'valentines'
     : md === 317 ? 'st_patricks'
     : md === 701 ? 'canada_day'

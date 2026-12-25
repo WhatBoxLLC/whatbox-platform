@@ -22,7 +22,7 @@ import { keptPrivate } from './income';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks, seeksBack } from './couples';
 import { normalizeFieldValue } from './seed';
 import { profileCompletion, requiredGaps } from './completion';
-import { siteHolidays, validateHolidaySettings } from './holidays';
+import { leprechaunOk, siteHolidays, validateHolidaySettings } from './holidays';
 import { reachSettings, reachStats, reachStyleOf, reachStyleView, REACH_WINDOW_DAYS, validateReachSettings, type ReachStats } from './reach-style';
 import { idCheckView, idRef, idSettings, idTriesLeft, isIdVerified, parseIdRef, type IdCheck, type IdResult, type IdVerifier, type IdVerificationSettings } from './id-check';
 import {
@@ -304,6 +304,7 @@ export class Platform {
       signIn: { password: true, passkeys: !!this.deps.passkeys, phone: this.canText(site) },
       brand: publicBrand(site),
       holidays: siteHolidays(site),
+      leprechaun: leprechaunOk(site),
     };
   }
 

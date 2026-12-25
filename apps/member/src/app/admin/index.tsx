@@ -3,7 +3,7 @@
 import {
   ApiError, RATING_LABEL, cookieNoticeOf, countryName, type AdminApi, type CampaignView, type MemberStatus, type AdminMemberFilter, type ImportedComeback, IMPORTED_COMEBACK_DAYS, type AdminEventRow, type AdminNewsRow, GENDERS, type Gender, type AdminMemberProfile, type AdminCodeSend, AdminMemberRow, type ContactMatch, describeContactMatches, findContactInfo, isoToZoned, zonedToIso,
   type AdminSiteSummary, type AdminGroupRow, type AdminGroupPost, GROUP_COLORS, GROUP_DEFAULT_RADIUS_MILES, GROUP_MOD_NUDGE_DAYS, GROUP_MOD_STEP_DOWN_DAYS, type AdminGroupMember, type GroupRole, type ContentPage, type ModerationDecision, type ModerationView, type PhotoView, type TakedownMatch,
-  type AdminFeedbackRow, FEEDBACK_TOPIC_LABEL, type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, HOLIDAYS, holidaySettings, type Holiday, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
+  type AdminFeedbackRow, FEEDBACK_TOPIC_LABEL, type AdminConversationRow, type AdminLikeRow, type AdminMessageRow, type SuspendReason, DEFAULT_ID_VERIFICATION, DEFAULT_REACH_STYLE, HOLIDAYS, holidaySettings, leprechaunOk, type Holiday, REACH_STYLES, REACH_MIN_PEOPLE, ID_PROVIDERS, type IdVerificationSettings,
   type MemberWatch, type WatchReason, WATCH_REASONS, type ModerationCounts, type ModerationType, MODERATION_TYPES,
   type ProfileFieldDef, type RiskFlag, STATURE_PHOTO, type StatureLook, type Site, type SiteStats, type SiteTheme, TIERS, type Tier, type TierPerms, canSortBrowse, languageName, type Translation,
 } from '@whatbox/core';
@@ -2862,7 +2862,7 @@ function HolidaySection({ site, save }: { site: Site; save: (p: Parameters<Admin
             <View style={{ maxWidth: 480, width: '100%', alignSelf: 'center' }}>
               <HolidayGreeting holiday={preview.holiday} siteName={site.name} onPlay={() => show(preview.holiday)} onClose={() => setPreview(null)} />
             </View>
-            <HolidayFall key={preview.n} code={preview.holiday.code} />
+            <HolidayFall key={preview.n} code={preview.holiday.code} leprechaun={leprechaunOk(site)} />
           </View>
         ) : null}
         </View>

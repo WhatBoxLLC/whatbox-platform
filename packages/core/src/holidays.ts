@@ -57,6 +57,12 @@ export function validateHolidaySettings(patch: Partial<HolidayThemeSettings>, cu
   };
 }
 
+/** St. Patrick's Day shows a leprechaun, except on a site for people with dwarfism, where it could read as mocking
+ *  its members. There a pint of beer stands beside the pot of gold instead (Jeff's idea). */
+export function leprechaunOk(site: Pick<Site, 'settings'>): boolean {
+  return site.settings.niche?.kind !== 'dwarfism';
+}
+
 /** The holidays this site celebrates. */
 export function siteHolidays(site: Pick<Site, 'settings'>): HolidayCode[] {
   const s = holidaySettings(site);

@@ -249,7 +249,7 @@ export default function Discover() {
       ) : null}
       </View>
     </ScrollView>
-    {look.holiday && look.playing ? <HolidayFall key={look.playing} code={look.holiday.code} /> : null}
+    {look.holiday && look.playing ? <HolidayFall key={look.playing} code={look.holiday.code} leprechaun={site.leprechaun} /> : null}
     </View>
   );
 }

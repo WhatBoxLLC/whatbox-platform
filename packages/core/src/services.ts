@@ -22,6 +22,7 @@ import { keptPrivate } from './income';
 import { agesOf, couplesOn, coupleMix, fieldValues, fitsAges, isCouple, seeks, seeksBack } from './couples';
 import { normalizeFieldValue } from './seed';
 import { profileCompletion, requiredGaps } from './completion';
+import { siteHolidays, validateHolidaySettings } from './holidays';
 import { reachSettings, reachStats, reachStyleOf, reachStyleView, REACH_WINDOW_DAYS, validateReachSettings, type ReachStats } from './reach-style';
 import { idCheckView, idRef, idSettings, idTriesLeft, isIdVerified, parseIdRef, type IdCheck, type IdResult, type IdVerifier, type IdVerificationSettings } from './id-check';
 import {
@@ -302,6 +303,7 @@ export class Platform {
       ...(cookieNoticeOf(site) === 'auto' ? { cookieConsent: 'auto' as const } : {}),
       signIn: { password: true, passkeys: !!this.deps.passkeys, phone: this.canText(site) },
       brand: publicBrand(site),
+      holidays: siteHolidays(site),
     };
   }
 
@@ -6537,7 +6539,7 @@ export class Platform {
       }
     }
     if (patch.settings) {
-      const { membership, mode, googleTags, metaPixel, redditPixel, idVerification, reachStyle, ...rest } = patch.settings;
+      const { membership, mode, googleTags, metaPixel, redditPixel, idVerification, reachStyle, holidayThemes, ...rest } = patch.settings;
       if (googleTags) site.settings.googleTags = validateGoogleTags(googleTags, site.settings.googleTags);
       if (metaPixel) site.settings.metaPixel = validateMetaPixel(metaPixel, site.settings.metaPixel);
       if (redditPixel) site.settings.redditPixel = validateRedditPixel(redditPixel, site.settings.redditPixel);
@@ -6546,6 +6548,7 @@ export class Platform {
       }
       if (rest.cookieNotice !== undefined) rest.cookieNoticeSetAt = this.iso();
       if (reachStyle) site.settings.reachStyle = validateReachSettings(reachStyle, site.settings.reachStyle);
+      if (holidayThemes) site.settings.holidayThemes = validateHolidaySettings(holidayThemes, site.settings.holidayThemes);
       if (idVerification) site.settings.idVerification = validateIdSettings(idVerification, site.settings.idVerification);
       if (mode && mode !== site.settings.mode && admin.role !== 'platform') {
         throw new RuleError('forbidden', 'Only WhatBox can change a site mode.', 403);

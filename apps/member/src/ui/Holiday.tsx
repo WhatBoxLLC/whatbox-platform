@@ -1,0 +1,205 @@
+// The holiday look on Discover: a greeting card, and for a few seconds something falling down the page (snow
+// with Santa's sleigh at Christmas, hearts on Valentine's Day...). Everything is drawn here, no image files.
+// The falling pieces never take a tap, so members can swipe and like right through them.
+import type { Holiday, HolidayCode } from '@whatbox/core';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Animated, Easing, Platform, Pressable, View } from 'react-native';
+import Svg, { Circle, Ellipse, G, Path, Rect } from 'react-native-svg';
+import { Icon, Txt } from './kit';
+
+const NATIVE = Platform.OS !== 'web';
+const SHOW_MS = 16_000;
+
+interface Look { bg: string; ink: string; lights: string[]; fall: string[]; pieces: number }
+const LOOKS: Record<HolidayCode, Look> = {
+  christmas: { bg: '#8E1F2B', ink: '#FFFFFF', lights: ['#FFD25E', '#7ED0A0', '#FFFFFF', '#8EC5F2'], fall: ['#FFFFFF'], pieces: 46 },
+  new_year: { bg: '#1F2A4D', ink: '#FFFFFF', lights: ['#FFD25E', '#FFFFFF', '#F2A0C0'], fall: ['#E0B13C', '#D9527E', '#4C8FD6', '#46A57A'], pieces: 46 },
+  valentines: { bg: '#A32A4C', ink: '#FFFFFF', lights: ['#FFC2D3', '#FFFFFF', '#FF8FAE'], fall: ['#D9365F', '#F07C9C', '#B3204A'], pieces: 28 },
+  st_patricks: { bg: '#1E6B40', ink: '#FFFFFF', lights: ['#FFD25E', '#BFE8CC', '#FFFFFF'], fall: ['#2F8F5B', '#1E6B40', '#5DB483'], pieces: 28 },
+  july_4: { bg: '#22396E', ink: '#FFFFFF', lights: ['#FF7B7B', '#FFFFFF', '#8EC5F2'], fall: ['#C62F3A', '#2D55A8', '#7FA7E0'], pieces: 32 },
+  halloween: { bg: '#3A2450', ink: '#FFFFFF', lights: ['#FF9A3D', '#C9A2EE', '#FFD25E'], fall: ['#3A2450', '#5A3B78', '#D9721E'], pieces: 24 },
+  thanksgiving: { bg: '#7A3E17', ink: '#FFFFFF', lights: ['#FFD25E', '#F2A65A', '#FFFFFF'], fall: ['#C4601D', '#D99A2B', '#8C3B1B'], pieces: 28 },
+};
+
+// ---------- Drawings ----------
+
+const SHAPES: Partial<Record<HolidayCode, string>> = { // 24 x 24
+  valentines: 'M12 21 3.6 12.6A5.3 5.3 0 0 1 12 6.2a5.3 5.3 0 0 1 8.4 6.4Z',
+  july_4: 'm12 2 3 6.6 7.2.8-5.4 4.9 1.5 7.1L12 17.8l-6.3 3.6 1.5-7.1L1.8 9.4 9 8.6Z',
+  halloween: 'M12 9.5c.8-1.6 1-2.6 1-3.8l1.3 1.1 1.3-1.1c0 1.7.4 2.6 1.5 2.6 1.6 0 3-.9 5.4-.7-1.8 1.5-2 3.8-2.1 5.6-1.6-1.2-3-.9-3.9.6-1.5-.9-3.2.2-4.5 3.3-1.3-3.1-3-4.2-4.5-3.3-.9-1.5-2.3-1.8-3.9-.6-.1-1.8-.3-4.1-2.1-5.6 2.4-.2 3.8.7 5.4.7 1.1 0 1.5-.9 1.5-2.6l1.3 1.1L11 5.7c0 1.2.2 2.2 1 3.8Z',
+  thanksgiving: 'M12 1.5 14.2 6l3.3-1.5-.8 4.7 4.8.3-3.3 3.7 2.3 2.8-5.7.7.5 2.3-2.7-.9V23h-1.2v-4.9L8.7 19l.5-2.3-5.7-.7 2.3-2.8L2.5 9.5l4.8-.3-.8-4.7L9.8 6Z',
+};
+
+function Piece({ code, color, size }: { code: HolidayCode; color: string; size: number }) {
+  // A white flake with a soft blue edge, so snow shows on light pages as well as on photos.
+  if (code === 'christmas') return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: '#FFFFFF', borderWidth: Math.max(1, size / 9), borderColor: '#BCD3E6' }} />;
+  if (code === 'new_year') return <View style={{ width: size * 0.5, height: size, borderRadius: 2, backgroundColor: color }} />;
+  if (code === 'st_patricks') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Circle cx="12" cy="6.8" r="4.6" fill={color} /><Circle cx="7" cy="13" r="4.6" fill={color} /><Circle cx="17" cy="13" r="4.6" fill={color} />
+        <Path d="M12 11c0 5-.5 8-3 11" stroke={color} strokeWidth={2} fill="none" strokeLinecap="round" />
+      </Svg>
+    );
+  }
+  return <Svg width={size} height={size} viewBox="0 0 24 24"><Path d={SHAPES[code]!} fill={color} /></Svg>;
+}
+
+function SantaFace({ size }: { size: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 64 64">
+      <Path d="M12 33C10 54 21 62 32 62s22-8 20-29Z" fill="#FFFFFF" />
+      <Ellipse cx="32" cy="33" rx="15.5" ry="13" fill="#F3C4A4" />
+      <Path d="M11 27C13 11 24 3 36 4c10 1 17 8 20 20l-5 1c-1-4-3-7-6-8 3 4 5 7 6 11Z" fill="#D2333F" />
+      <Rect x="9" y="22" width="45" height="9" rx="4.5" fill="#FFFFFF" />
+      <Circle cx="55" cy="26" r="5" fill="#FFFFFF" />
+      <Circle cx="25.5" cy="36" r="1.9" fill="#3A2A22" /><Circle cx="38.5" cy="36" r="1.9" fill="#3A2A22" />
+      <Circle cx="21.5" cy="41" r="2.8" fill="#EE9C86" opacity={0.7} /><Circle cx="42.5" cy="41" r="2.8" fill="#EE9C86" opacity={0.7} />
+      <Path d="M32 44c-3-3-10-2-13 2 5 3 10 2 13-1 3 3 8 4 13 1-3-4-10-5-13-2Z" fill="#FFFFFF" stroke="#DDE3E8" strokeWidth={1} />
+      <Path d="M28.5 48.5c2 2.5 5 2.5 7 0Z" fill="#B5434A" />
+      <Circle cx="32" cy="40.5" r="3" fill="#E79A7C" />
+    </Svg>
+  );
+}
+
+function Reindeer({ x, red }: { x: number; red?: boolean }) {
+  return (
+    <G x={x}>
+      <Path d="M10 42 2 52M15 43l-4 12M32 42l9 8M28 43l8 11" stroke="#6B4226" strokeWidth={3} strokeLinecap="round" fill="none" />
+      <Ellipse cx="21" cy="37" rx="14" ry="8" fill="#8A5A36" />
+      <Path d="M7 33 3 29" stroke="#8A5A36" strokeWidth={4} strokeLinecap="round" />
+      <Path d="M27 35 35 19l7 4-7 18Z" fill="#8A5A36" />
+      <Ellipse cx="42" cy="20" rx="8" ry="5" fill="#8A5A36" />
+      <Path d="M37 16C35 11 36 8 34 4M35.5 10l-5-2M40 15c1-5 3-7 3-11M41.5 9l5-3" stroke="#5B3820" strokeWidth={2} strokeLinecap="round" fill="none" />
+      <Circle cx="42" cy="18.5" r="1.2" fill="#20140C" />
+      <Circle cx="49.5" cy="20.5" r={red ? 2.8 : 2} fill={red ? '#E02B36' : '#20140C'} />
+      <Path d="M29 31 37 36" stroke="#D2333F" strokeWidth={2.5} />
+    </G>
+  );
+}
+
+/** Santa, his sack and two reindeer, flying to the right. */
+function Sleigh({ width }: { width: number }) {
+  return (
+    <Svg width={width} height={width * 0.32} viewBox="0 0 225 72">
+      <Path d="M62 40C90 30 110 30 140 34M140 34 205 34" stroke="#6B4226" strokeWidth={1.5} fill="none" />
+      <Reindeer x={98} /><Reindeer x={164} red />
+      <Path d="M8 34C4 18 18 10 27 17c8 5 6 14 4 20Z" fill="#9A6A3C" /><Path d="M15 16l9-3 2 5-9 1Z" fill="#7C5128" />
+      <Path d="M34 40c-1-12 4-18 12-18s13 7 12 18Z" fill="#D2333F" />
+      <Path d="M50 29 65 35" stroke="#D2333F" strokeWidth={6} strokeLinecap="round" /><Circle cx="67" cy="36" r="3.5" fill="#2E3A37" />
+      <Circle cx="47" cy="16" r="7" fill="#F3C4A4" /><Path d="M40 17c-1 10 6 13 10 12 5-1 6-6 5-11-3 3-10 3-15-1Z" fill="#FFFFFF" />
+      <Path d="M39 13c1-9 9-12 16-6l-4 6Z" fill="#D2333F" transform="scale(-1 1) translate(-94 0)" />
+      <Rect x="39" y="10.5" width="16" height="4" rx="2" fill="#FFFFFF" /><Circle cx="38" cy="7.5" r="2.8" fill="#FFFFFF" />
+      <Circle cx="51" cy="17" r="1.1" fill="#20140C" />
+      <Path d="M4 32c8 6 18 7 30 5 14-2 24-1 34-3 4 12-4 22-16 22H22C10 56 4 46 4 32Z" fill="#A61F2C" />
+      <Path d="M4 32c8 6 18 7 30 5 14-2 24-1 34-3" stroke="#F2C14E" strokeWidth={3} fill="none" strokeLinecap="round" />
+      <Path d="M20 56v7M52 56v7M8 64h58c7 0 10-4 9-9" stroke="#D9A62E" strokeWidth={3} fill="none" strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+/** A string of lights along the top edge of the greeting. */
+function Lights({ colors, width }: { colors: string[]; width: number }) {
+  const n = Math.max(6, Math.round(width / 26)), step = width / n;
+  let d = 'M0 2';
+  for (let i = 0; i < n; i++) d += ` q${step / 2} 7 ${step} 0`;
+  return (
+    <Svg width={width} height={15} style={{ position: 'absolute', top: 0, left: 0 }}>
+      <Path d={d} stroke="rgba(255,255,255,0.45)" strokeWidth={1} fill="none" />
+      {Array.from({ length: n }, (_, i) => <Ellipse key={i} cx={step * (i + 0.5)} cy={9} rx={2.6} ry={3.8} fill={colors[i % colors.length]} />)}
+    </Svg>
+  );
+}
+
+// ---------- Greeting ----------
+
+export function HolidayGreeting({ holiday, siteName, onPlay, onClose }: { holiday: Holiday; siteName: string; onPlay: () => void; onClose?: () => void }) {
+  const look = LOOKS[holiday.code];
+  const [w, setW] = useState(0);
+  return (
+    <View onLayout={(e) => setW(e.nativeEvent.layout.width)} style={{ backgroundColor: look.bg, borderRadius: 18, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', paddingTop: 16, paddingBottom: 8, paddingLeft: 12, paddingRight: 4, gap: 10 }}>
+      {w ? <Lights colors={look.lights} width={w} /> : null}
+      <Pressable accessibilityRole="button" accessibilityLabel={holiday.code === 'christmas' ? 'Play the snow again' : 'Play the holiday effect again'} onPress={onPlay} style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
+        {holiday.code === 'christmas' ? <SantaFace size={52} /> : holiday.code === 'new_year' ? (
+          <View style={{ flexDirection: 'row', gap: 4, transform: [{ rotate: '14deg' }] }}>{look.fall.slice(0, 3).map((c) => <Piece key={c} code="new_year" color={c} size={22} />)}</View>
+        ) : <Piece code={holiday.code} color={look.lights[0]} size={40} />}
+      </Pressable>
+      <View style={{ flex: 1 }}>
+        <Txt bold size={17} color={look.ink}>{holiday.title}</Txt>
+        <Txt size={13} color={look.ink}>{`${holiday.text} From all of us at ${siteName}.`}</Txt>
+      </View>
+      {onClose ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Close the holiday greeting" onPress={onClose} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="x" size={18} color={look.ink} />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+// ---------- Falling pieces ----------
+
+/** Fills its parent. Mount it with a new key to play it again; it takes itself away when it's done. */
+export function HolidayFall({ code }: { code: HolidayCode }) {
+  const [box, setBox] = useState<{ w: number; h: number } | null>(null);
+  const [done, setDone] = useState(false);
+  if (done) return null;
+  return (
+    <View aria-hidden pointerEvents="none" onLayout={(e) => { const { width: w, height: h } = e.nativeEvent.layout; setBox((b) => b ?? { w, h }); }}
+      style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, overflow: 'hidden', zIndex: 20 }}>
+      {box ? <Falling code={code} w={box.w} h={box.h} onDone={() => setDone(true)} /> : null}
+    </View>
+  );
+}
+
+function Falling({ code, w, h, onDone }: { code: HolidayCode; w: number; h: number; onDone: () => void }) {
+  const look = LOOKS[code];
+  // One clock moves every piece, which keeps older phones smooth.
+  const [clock] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    const run = Animated.timing(clock, { toValue: 1, duration: SHOW_MS, easing: Easing.linear, useNativeDriver: NATIVE });
+    run.start(({ finished }) => { if (finished) onDone(); });
+    return () => run.stop();
+  }, [clock]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Wider pages get more pieces, up to a point.
+  const count = Math.round(look.pieces * Math.min(2, Math.max(1, w / 500)));
+  const pieces = useMemo<ReactNode[]>(() => Array.from({ length: count }, (_, i) => {
+    const r = Math.random;
+    const size = code === 'christmas' ? 6 + r() * 10 : 14 + r() * 14;
+    const start = (i / count) * 0.55, end = Math.min(1, start + 0.32 + r() * 0.13);
+    const at = [0, 0.25, 0.5, 0.75, 1].map((p) => start + (end - start) * p);
+    const sway = 10 + r() * 22, dir = r() < 0.5 ? -1 : 1, turn = code === 'halloween' ? 20 : 360;
+    return (
+      <Animated.View key={i} style={{
+        position: 'absolute', top: 0, left: r() * w, opacity: 0.95,
+        transform: [
+          { translateY: clock.interpolate({ inputRange: [start, end], outputRange: [-40, h + 40], extrapolate: 'clamp' }) },
+          { translateX: clock.interpolate({ inputRange: at, outputRange: [0, sway * dir, 0, -sway * dir, 0], extrapolate: 'clamp' }) },
+          { rotate: clock.interpolate({ inputRange: [start, end], outputRange: ['0deg', `${turn * dir}deg`], extrapolate: 'clamp' }) },
+        ],
+      }}>
+        <Piece code={code} color={look.fall[i % look.fall.length]} size={size} />
+      </Animated.View>
+    );
+  }), [clock, code, count, h, look, w]);
+
+  const sleigh = Math.min(260, w * 0.56);
+  return (
+    <>
+      {pieces}
+      {code === 'christmas' ? (
+        <Animated.View style={{
+          position: 'absolute', left: 0, top: Math.min(250, h * 0.36),
+          transform: [
+            { translateX: clock.interpolate({ inputRange: [0.06, 0.5], outputRange: [-sleigh - 20, w + 20], extrapolate: 'clamp' }) },
+            { translateY: clock.interpolate({ inputRange: [0.06, 0.17, 0.28, 0.39, 0.5], outputRange: [30, 0, 18, -8, -30], extrapolate: 'clamp' }) },
+            { rotate: '-4deg' },
+          ],
+        }}>
+          <Sleigh width={sleigh} />
+        </Animated.View>
+      ) : null}
+    </>
+  );
+}

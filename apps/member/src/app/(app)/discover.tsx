@@ -5,7 +5,9 @@ import { router } from 'expo-router';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Animated, PanResponder, Platform, Pressable, ScrollView, View } from 'react-native';
 import { awayLabel } from '../../lib/distance';
+import { useHolidayLook } from '../../lib/holiday';
 import { useSession } from '../../lib/session';
+import { HolidayFall, HolidayGreeting } from '../../ui/Holiday';
 import { MyStatsCard, NewsList, ProfileCard } from '../../ui/HomeExtras';
 import { Badge, Btn, Card, H, Icon, Loading, Notice, PhotoTile, Txt, usePageHeight, useTheme, useWide, type IconName } from '../../ui/kit';
 import { IdBadge } from '../../ui/IdCheck';
@@ -36,6 +38,8 @@ export default function Discover() {
   const answered = useRef(new Set<string>()).current; // passed or liked here, even if the server hasn't heard yet
   const [dragging, setDragging] = useState(false);
 
+  const look = useHolidayLook();
+  const greeting = look.holiday ? <HolidayGreeting holiday={look.holiday} siteName={site.name} onPlay={look.play} onClose={look.close} /> : null;
   const [home, setHome] = useState<MemberHome | null>(null);
   const side = useWide(1000); // news and numbers beside the stack; on phones they go above and below it
   // Short phones (a folded iPhone Duo, iPhone SE): size the card so the photo, name and both buttons show without
@@ -143,6 +147,7 @@ export default function Discover() {
   const photos = top ? [top.mainPhoto, ...top.publicPhotos].filter(Boolean) : [];
 
   return (
+    <View style={{ flex: 1 }}>
     <ScrollView ref={scroller as any} contentContainerStyle={{ paddingBottom: 40 }} scrollEventThrottle={100} scrollEnabled={!dragging}
       // Put the scroll spot back once the page is tall enough to reach it.
       onContentSizeChange={(_, h) => {
@@ -159,6 +164,7 @@ export default function Discover() {
           {priority ? <Badge label={`★ ${ms.tiers.vip.label}: your likes go first`} tone="alert" /> : null}
         </View>
 
+        {!short ? greeting : null}
         {!side && !short && home ? <MyStatsCard stats={home.stats} profile={me?.completion} compact /> : null}
         {toast ? <Notice tone={toast.tone} icon={toast.tone === 'success' ? 'heart' : 'shield'}>{toast.text}</Notice> : null}
         {ms.paywallEnabled && !priority ? (
@@ -232,6 +238,7 @@ export default function Discover() {
             {Platform.OS === 'web' ? <Txt sub center size={13}>Keyboard: ← pass · → like. Tap the photo for more.</Txt> : <Txt sub center size={13}>Swipe right to like, left to pass. Tap the photo for more.</Txt>}
           </>
         )}
+        {short && greeting ? <View style={{ marginTop: 10 }}>{greeting}</View> : null}
         {short && home ? <View style={{ marginTop: 10 }}><MyStatsCard stats={home.stats} profile={me?.completion} compact /></View> : null}
         {!side && home ? <View style={{ marginTop: 10 }}><NewsList items={home.news} more={home.moreNews} /></View> : null}
       </View>
@@ -242,6 +249,8 @@ export default function Discover() {
       ) : null}
       </View>
     </ScrollView>
+    {look.holiday && look.playing ? <HolidayFall key={look.playing} code={look.holiday.code} /> : null}
+    </View>
   );
 }
 

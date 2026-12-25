@@ -2,12 +2,12 @@
 // Phones swipe; the web uses the X and heart buttons or the arrow keys.
 import { agesLabel, type DiscoverCard, type MemberHome } from '@whatbox/core';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Animated, PanResponder, Platform, Pressable, ScrollView, View } from 'react-native';
 import { awayLabel } from '../../lib/distance';
 import { useHolidayLook } from '../../lib/holiday';
 import { useSession } from '../../lib/session';
-import { HolidayFall, HolidayGreeting } from '../../ui/Holiday';
+import { HolidayFall, HolidayGreeting, holidayLike, LikeTopper } from '../../ui/Holiday';
 import { MyStatsCard, NewsList, ProfileCard } from '../../ui/HomeExtras';
 import { Badge, Btn, Card, H, Icon, Loading, Notice, PhotoTile, Txt, usePageHeight, useTheme, useWide, type IconName } from '../../ui/kit';
 import { IdBadge } from '../../ui/IdCheck';
@@ -39,6 +39,7 @@ export default function Discover() {
   const [dragging, setDragging] = useState(false);
 
   const look = useHolidayLook();
+  const like = look.holiday ? holidayLike(look.holiday.code) : null; // same button, dressed for the day
   const greeting = look.holiday ? <HolidayGreeting holiday={look.holiday} siteName={site.name} onPlay={look.play} onClose={look.close} /> : null;
   const [home, setHome] = useState<MemberHome | null>(null);
   const side = useWide(1000); // news and numbers beside the stack; on phones they go above and below it
@@ -233,7 +234,7 @@ export default function Discover() {
 
             <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 22, marginTop: 4 }}>
               <RoundBtn icon="x" label={`Pass on ${top.displayName}`} color="#9A4A2E" size={64} onPress={() => act('pass')} />
-              <RoundBtn icon="heart" label={`Like ${top.displayName}`} color="#FFFFFF" bg={t.alert} size={64} onPress={() => act('like')} />
+              <RoundBtn icon="heart" label={`Like ${top.displayName}`} color={like?.heart ?? '#FFFFFF'} bg={like?.bg ?? t.alert} size={64} onPress={() => act('like')} topper={like && look.holiday ? <LikeTopper code={look.holiday.code} /> : null} />
             </View>
             {Platform.OS === 'web' ? <Txt sub center size={13}>Keyboard: ← pass · → like. Tap the photo for more.</Txt> : <Txt sub center size={13}>Swipe right to like, left to pass. Tap the photo for more.</Txt>}
           </>
@@ -254,12 +255,13 @@ export default function Discover() {
   );
 }
 
-function RoundBtn({ icon, label, color, bg = '#FFFFFF', size, onPress }: { icon: IconName; label: string; color: string; bg?: string; size: number; onPress: () => void }) {
+function RoundBtn({ icon, label, color, bg = '#FFFFFF', size, onPress, topper }: { topper?: ReactNode; icon: IconName; label: string; color: string; bg?: string; size: number; onPress: () => void }) {
   const t = useTheme();
   return (
     <Pressable role="button" accessibilityLabel={label} onPress={onPress}
       style={({ pressed }) => ({ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, borderWidth: 1.5, borderColor: bg === '#FFFFFF' ? t.line : bg, alignItems: 'center', justifyContent: 'center', transform: [{ scale: pressed ? 0.94 : 1 }], shadowColor: '#1E2629', shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: 4 } })}>
       <Icon name={icon} size={size * 0.42} color={color} stroke={2.4} />
+      {topper}
     </Pressable>
   );
 }

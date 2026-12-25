@@ -347,3 +347,68 @@ function Fireworks({ clock, w, h }: { clock: Animated.Value; w: number; h: numbe
     </>
   );
 }
+
+// ---------- Like button ----------
+
+/** Colors for the Like button on a holiday, or null to leave it alone (Memorial Day and Veterans Day stay plain). */
+export function holidayLike(code: HolidayCode): { bg: string; heart: string } | null {
+  return LIKE[code] ?? null;
+}
+
+const LIKE: Partial<Record<HolidayCode, { bg: string; heart: string }>> = {
+  christmas: { bg: '#1F7A4C', heart: '#FFFFFF' },
+  new_year: { bg: '#1F2A4D', heart: '#FFD25E' },
+  valentines: { bg: '#D9365F', heart: '#FFFFFF' },
+  st_patricks: { bg: '#1E6B40', heart: '#FFFFFF' },
+  easter: { bg: '#8A5BB0', heart: '#FFFFFF' },
+  canada_day: { bg: '#B3202C', heart: '#FFFFFF' },
+  july_4: { bg: '#22396E', heart: '#FFFFFF' },
+  thanksgiving_ca: { bg: '#A9501A', heart: '#FFFFFF' },
+  halloween: { bg: '#D9661E', heart: '#FFFFFF' },
+  thanksgiving: { bg: '#A9501A', heart: '#FFFFFF' },
+};
+
+/** A small hat, ears or badge on the edge of the round Like button. It never covers the heart or takes the tap. */
+export function LikeTopper({ code }: { code: HolidayCode }) {
+  const top = (children: ReactNode) => (
+    <View aria-hidden pointerEvents="none" style={{ position: 'absolute', left: -9, top: -29, width: 80, height: 46 }}>
+      <Svg width={80} height={46} viewBox="0 0 80 46">{children}</Svg>
+    </View>
+  );
+  const badge = <View aria-hidden pointerEvents="none" style={{ position: 'absolute', right: -9, top: -9 }}><Badged code={code} /></View>;
+  switch (code) {
+    case 'christmas': return top(
+      <G>
+        <Path d="M20 36C22 14 38 4 58 10c8 3 11 9 12 17l-7-4c-1 4-2 8-3 13Z" fill="#D2333F" />
+        <Path d="M14 37c8-7 43-9 52-1 3 3 1 8-3 7-13-4-32-4-45 1-5 1-7-4-4-7Z" fill="#FFFFFF" stroke="#D9E2E8" strokeWidth={1} /><Circle cx="70" cy="29" r="5.5" fill="#FFFFFF" stroke="#D9E2E8" strokeWidth={1} />
+      </G>);
+    case 'new_year': return top(
+      <G transform="rotate(12 40 40)">
+        <Path d="M27 40 41 6l13 33c-8 4-19 5-27 1Z" fill="#D9527E" /><Path d="M32 28l17-3M29 35l22-3" stroke="#FFD25E" strokeWidth={3} />
+        <Circle cx="41" cy="7" r="5" fill="#FFD25E" />
+      </G>);
+    case 'st_patricks': return top(
+      <G transform="rotate(8 40 36)">
+        <Path d="M27 8h27l3 26H24Z" fill="#35A566" /><Path d="M25 24h31l1 9H24Z" fill="#15301F" /><Rect x="35" y="23" width="11" height="11" rx="2" fill="#F2C14E" /><Rect x="14" y="33" width="53" height="7" rx="3.5" fill="#2C8F57" />
+      </G>);
+    case 'easter': return top(
+      <G>
+        <Ellipse cx="27" cy="22" rx="8" ry="21" fill="#8A5230" transform="rotate(-12 27 22)" /><Ellipse cx="53" cy="22" rx="8" ry="21" fill="#8A5230" transform="rotate(12 53 22)" />
+        <Ellipse cx="27" cy="23" rx="4" ry="14" fill="#E9A9BE" transform="rotate(-12 27 23)" /><Ellipse cx="53" cy="23" rx="4" ry="14" fill="#E9A9BE" transform="rotate(12 53 23)" />
+      </G>);
+    case 'halloween': return top(
+      <G transform="rotate(-8 40 36)">
+        <Path d="M24 35 44 2l3 14 10 19c-10 3-23 3-33 0Z" fill="#3A2450" /><Path d="M25 30c10 3 20 3 30 0l3 6c-11 3-25 3-36 0Z" fill="#C9A2EE" /><Ellipse cx="40" cy="37" rx="30" ry="5" fill="#3A2450" />
+      </G>);
+    default: return badge;
+  }
+}
+
+function Badged({ code }: { code: HolidayCode }) {
+  const piece = { valentines: ['valentines', '#D9365F'], july_4: ['july_4', '#C62F3A'], canada_day: ['canada_day', '#B3202C'] }[code as string] ?? ['thanksgiving', '#C4601D'];
+  return (
+    <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E6DFD4', alignItems: 'center', justifyContent: 'center' }}>
+      <Piece code={piece[0] as HolidayCode} color={piece[1]} size={18} />
+    </View>
+  );
+}

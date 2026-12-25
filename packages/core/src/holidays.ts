@@ -3,7 +3,7 @@
 // The member's own device decides what day it is, so each member sees it on their local date.
 import type { Site } from './types';
 
-export type HolidayCode = 'christmas' | 'new_year' | 'valentines' | 'st_patricks' | 'july_4' | 'halloween' | 'thanksgiving';
+export type HolidayCode = 'christmas' | 'new_year' | 'valentines' | 'st_patricks' | 'canada_day' | 'july_4' | 'thanksgiving_ca' | 'halloween' | 'thanksgiving';
 
 export interface Holiday {
   code: HolidayCode;
@@ -12,18 +12,20 @@ export interface Holiday {
   when: string;
   title: string;
   text: string;
-  /** Only members who live in this country see it (ISO code). Unset: everyone. */
-  country?: string;
+  /** Only members who live in these countries see it (ISO codes). Unset: everyone, worldwide. */
+  countries?: string[];
 }
 
 export const HOLIDAYS: Holiday[] = [
-  { code: 'christmas', label: 'Christmas', when: 'Dec 18 to 26', title: 'Happy Holidays!', text: 'Wishing you a warm and merry season.' },
-  { code: 'new_year', label: "New Year's", when: 'Dec 31 and Jan 1', title: 'Happy New Year!', text: 'Here’s to new people and good company.' },
-  { code: 'valentines', label: "Valentine's Day", when: 'Feb 12 to 14', title: 'Happy Valentine’s Day!', text: 'A lovely day to say hello to someone new.' },
-  { code: 'st_patricks', label: "St. Patrick's Day", when: 'Mar 17', title: 'Happy St. Patrick’s Day!', text: 'May luck be on your side today.' },
-  { code: 'july_4', label: 'Fourth of July', when: 'Jul 3 and 4, US members only', title: 'Happy Fourth of July!', text: 'Enjoy the fireworks and stay safe.', country: 'US' },
-  { code: 'halloween', label: 'Halloween', when: 'Oct 29 to 31', title: 'Happy Halloween!', text: 'More treats than tricks, we hope.' },
-  { code: 'thanksgiving', label: 'Thanksgiving', when: 'The day and the day before, US members only', title: 'Happy Thanksgiving!', text: 'We’re thankful you’re here.', country: 'US' },
+  { code: 'christmas', label: 'Christmas', when: 'Dec 12 to 26, worldwide', title: 'Happy Holidays!', text: 'Wishing you a warm and merry season.' },
+  { code: 'new_year', label: "New Year's", when: 'Dec 31 and Jan 1, worldwide', title: 'Happy New Year!', text: 'Here’s to new people and good company.' },
+  { code: 'valentines', label: "Valentine's Day", when: 'Feb 12 to 14, US and Canada', title: 'Happy Valentine’s Day!', text: 'A lovely day to say hello to someone new.', countries: ['US', 'CA'] },
+  { code: 'st_patricks', label: "St. Patrick's Day", when: 'Mar 17, US and Canada', title: 'Happy St. Patrick’s Day!', text: 'May luck be on your side today.', countries: ['US', 'CA'] },
+  { code: 'canada_day', label: 'Canada Day', when: 'Jul 1, Canada only', title: 'Happy Canada Day!', text: 'Enjoy the day, wherever you’re celebrating.', countries: ['CA'] },
+  { code: 'july_4', label: 'Fourth of July', when: 'Jul 3 and 4, US only', title: 'Happy Fourth of July!', text: 'Enjoy the fireworks and stay safe.', countries: ['US'] },
+  { code: 'thanksgiving_ca', label: 'Canadian Thanksgiving', when: 'Second Monday of October and the day before, Canada only', title: 'Happy Thanksgiving!', text: 'We’re thankful you’re here.', countries: ['CA'] },
+  { code: 'halloween', label: 'Halloween', when: 'Oct 29 to 31, US and Canada', title: 'Happy Halloween!', text: 'More treats than tricks, we hope.', countries: ['US', 'CA'] },
+  { code: 'thanksgiving', label: 'Thanksgiving', when: 'Fourth Thursday of November and the day before, US only', title: 'Happy Thanksgiving!', text: 'We’re thankful you’re here.', countries: ['US'] },
 ];
 
 export interface HolidayThemeSettings {
@@ -57,19 +59,21 @@ export function siteHolidays(site: Pick<Site, 'settings'>): HolidayCode[] {
 /** The holiday showing on this date (the date's own local day), if the site celebrates it. */
 export function holidayOn(date: Date, allowed: HolidayCode[], country?: string): Holiday | null {
   const md = (date.getMonth() + 1) * 100 + date.getDate();
-  // Thanksgiving is the fourth Thursday of November.
-  const firstDay = new Date(date.getFullYear(), 10, 1).getDay();
-  const thanksgiving = 1100 + 22 + ((4 - firstDay + 7) % 7);
+  // The nth weekday (0 = Sunday) of a month, as MMDD.
+  const nth = (n: number, weekday: number, month: number) => month * 100 + 1 + ((weekday - new Date(date.getFullYear(), month - 1, 1).getDay() + 7) % 7) + (n - 1) * 7;
+  const thanksgiving = nth(4, 4, 11), thanksgivingCa = nth(2, 1, 10);
   const code: HolidayCode | null =
-    md >= 1218 && md <= 1226 ? 'christmas'
+    md >= 1212 && md <= 1226 ? 'christmas'
     : md === 1231 || md === 101 ? 'new_year'
     : md >= 212 && md <= 214 ? 'valentines'
     : md === 317 ? 'st_patricks'
+    : md === 701 ? 'canada_day'
     : md === 703 || md === 704 ? 'july_4'
+    : md === thanksgivingCa || md === thanksgivingCa - 1 ? 'thanksgiving_ca'
     : md >= 1029 && md <= 1031 ? 'halloween'
     : md === thanksgiving || md === thanksgiving - 1 ? 'thanksgiving'
     : null;
   if (!code || !allowed.includes(code)) return null;
   const h = HOLIDAYS.find((x) => x.code === code)!;
-  return h.country && h.country !== country ? null : h;
+  return h.countries && !(country && h.countries.includes(country)) ? null : h;
 }

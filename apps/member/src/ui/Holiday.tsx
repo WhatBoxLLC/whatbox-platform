@@ -19,15 +19,18 @@ const LOOKS: Record<HolidayCode, Look> = {
   july_4: { bg: '#22396E', ink: '#FFFFFF', lights: ['#FF7B7B', '#FFFFFF', '#8EC5F2'], fall: ['#C62F3A', '#2D55A8', '#7FA7E0'], pieces: 32 },
   halloween: { bg: '#3A2450', ink: '#FFFFFF', lights: ['#FF9A3D', '#C9A2EE', '#FFD25E'], fall: ['#3A2450', '#5A3B78', '#D9721E'], pieces: 24 },
   thanksgiving: { bg: '#7A3E17', ink: '#FFFFFF', lights: ['#FFD25E', '#F2A65A', '#FFFFFF'], fall: ['#C4601D', '#D99A2B', '#8C3B1B'], pieces: 28 },
+  thanksgiving_ca: { bg: '#7A3E17', ink: '#FFFFFF', lights: ['#FFD25E', '#F2A65A', '#FFFFFF'], fall: ['#C4601D', '#D99A2B', '#8C3B1B'], pieces: 28 },
+  canada_day: { bg: '#B3202C', ink: '#FFFFFF', lights: ['#FFFFFF', '#FFC9CD'], fall: ['#C62F3A', '#E0606A', '#9E1B26'], pieces: 28 },
 };
 
 // ---------- Drawings ----------
 
+const LEAF = 'M12 1.5 14.2 6l3.3-1.5-.8 4.7 4.8.3-3.3 3.7 2.3 2.8-5.7.7.5 2.3-2.7-.9V23h-1.2v-4.9L8.7 19l.5-2.3-5.7-.7 2.3-2.8L2.5 9.5l4.8-.3-.8-4.7L9.8 6Z';
 const SHAPES: Partial<Record<HolidayCode, string>> = { // 24 x 24
   valentines: 'M12 21 3.6 12.6A5.3 5.3 0 0 1 12 6.2a5.3 5.3 0 0 1 8.4 6.4Z',
   july_4: 'm12 2 3 6.6 7.2.8-5.4 4.9 1.5 7.1L12 17.8l-6.3 3.6 1.5-7.1L1.8 9.4 9 8.6Z',
   halloween: 'M12 9.5c.8-1.6 1-2.6 1-3.8l1.3 1.1 1.3-1.1c0 1.7.4 2.6 1.5 2.6 1.6 0 3-.9 5.4-.7-1.8 1.5-2 3.8-2.1 5.6-1.6-1.2-3-.9-3.9.6-1.5-.9-3.2.2-4.5 3.3-1.3-3.1-3-4.2-4.5-3.3-.9-1.5-2.3-1.8-3.9-.6-.1-1.8-.3-4.1-2.1-5.6 2.4-.2 3.8.7 5.4.7 1.1 0 1.5-.9 1.5-2.6l1.3 1.1L11 5.7c0 1.2.2 2.2 1 3.8Z',
-  thanksgiving: 'M12 1.5 14.2 6l3.3-1.5-.8 4.7 4.8.3-3.3 3.7 2.3 2.8-5.7.7.5 2.3-2.7-.9V23h-1.2v-4.9L8.7 19l.5-2.3-5.7-.7 2.3-2.8L2.5 9.5l4.8-.3-.8-4.7L9.8 6Z',
+  thanksgiving: LEAF, thanksgiving_ca: LEAF, canada_day: LEAF,
 };
 
 function Piece({ code, color, size }: { code: HolidayCode; color: string; size: number }) {

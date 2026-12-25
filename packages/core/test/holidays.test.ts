@@ -8,8 +8,8 @@ const all = HOLIDAYS.map((h) => h.code);
 const on = (y: number, m: number, d: number, country = 'US', allowed = all) => holidayOn(new Date(y, m - 1, d, 12), allowed, country)?.code ?? null;
 
 test('each holiday shows on its own days', () => {
-  assert.equal(on(2026, 12, 17), null);
-  assert.equal(on(2026, 12, 18), 'christmas');
+  assert.equal(on(2026, 12, 11), null);
+  assert.equal(on(2026, 12, 12), 'christmas');
   assert.equal(on(2026, 12, 25), 'christmas');
   assert.equal(on(2026, 12, 26), 'christmas');
   assert.equal(on(2026, 12, 27), null);
@@ -31,11 +31,23 @@ test('Thanksgiving is the fourth Thursday of November', () => {
   }
 });
 
-test('US holidays only for members in the US; the rest for everyone', () => {
-  assert.equal(on(2027, 7, 4, 'GB'), null);
-  assert.equal(on(2026, 11, 26, 'CA'), null);
+test('Christmas and New Year show worldwide; other holidays by country', () => {
+  for (const c of ['US', 'CA', 'GB', 'DE', 'AU']) {
+    assert.equal(on(2026, 12, 25, c), 'christmas', c);
+    assert.equal(on(2027, 1, 1, c), 'new_year', c);
+  }
+  assert.equal(on(2026, 11, 26, 'CA'), null, 'US Thanksgiving is US only');
+  assert.equal(on(2027, 7, 4, 'CA'), null);
+  assert.equal(on(2027, 7, 1, 'CA'), 'canada_day');
+  assert.equal(on(2027, 7, 1, 'US'), null);
+  for (const [y, d] of [[2026, 12], [2027, 11], [2028, 9]]) {
+    assert.equal(on(y, 10, d, 'CA'), 'thanksgiving_ca', `${y}`);
+    assert.equal(on(y, 10, d + 1, 'CA'), null);
+    assert.equal(on(y, 10, d, 'US'), null);
+  }
+  for (const c of ['US', 'CA']) assert.equal(on(2027, 10, 31, c), 'halloween');
+  assert.equal(on(2027, 10, 31, 'DE'), null);
   assert.equal(holidayOn(new Date(2027, 6, 4), all), null, 'no country known');
-  assert.equal(on(2026, 12, 25, 'GB'), 'christmas');
 });
 
 test('settings keep only real holidays', () => {

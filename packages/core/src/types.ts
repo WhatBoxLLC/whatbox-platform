@@ -1210,6 +1210,8 @@ export interface PublicSite {
   brand: PublicBrand;
   /** Holidays this site celebrates inside the member app (holidays.ts); empty when turned off. */
   holidays?: HolidayCode[];
+  /** St. Patrick's Day may show a leprechaun here (never on a dwarfism site). */
+  leprechaun?: boolean;
 }
 
 export interface SearchFilters {

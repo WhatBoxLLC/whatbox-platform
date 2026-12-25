@@ -116,13 +116,32 @@ function LuckyHat({ size }: { size: number }) {
   );
 }
 
-/** A rainbow that ends in a pot of gold. */
-function Rainbow({ width }: { width: number }) {
+/** A pot of gold with a dancing leprechaun beside it, or a pint of beer where the site doesn't show one. */
+function PotOfGold({ height, leprechaun }: { height: number; leprechaun: boolean }) {
   return (
-    <Svg width={width} height={width * 0.56} viewBox="0 0 200 112">
-      {['#E2574C', '#F2943D', '#F4CF4B', '#4FB477', '#4C8FD6', '#8A63C7'].map((c, i) => <Path key={c} d={`M${12 + i * 6} 100A${78 - i * 6} ${78 - i * 6} 0 0 1 ${168 - i * 6} 100`} stroke={c} strokeWidth={6.3} fill="none" />)}
-      {[[-14, 0], [-7, -5], [0, -1], [7, -6], [14, 0], [0, -9]].map(([x, y]) => <Circle key={`${x}`+y} cx={153 + x} cy={82 + y} r="6" fill="#F2C14E" stroke="#C98F14" strokeWidth={1} />)}
-      <Path d="M131 84h44c6 12 2 25-9 25h-26c-11 0-15-13-9-25Z" fill="#23282B" /><Rect x="127" y="81" width="52" height="7" rx="3.5" fill="#3B4347" />
+    <Svg width={height * 1.4} height={height} viewBox="0 0 168 120">
+      {leprechaun ? (
+        <G>
+          <Path d="M36 84 30 106M50 84l12 16" stroke="#F4F1E6" strokeWidth={7} strokeLinecap="round" />
+          <Path d="M20 105h14v8H18c-3 0-2-7 2-8ZM57 100l12-5 5 7-14 8c-5 2-7-7-3-10Z" fill="#23282B" /><Rect x="24" y="105" width="6" height="5" fill="#F2C14E" /><Rect x="62" y="98" width="6" height="5" fill="#F2C14E" transform="rotate(-24 65 100)" />
+          <Path d="M29 62 12 50M57 62 74 44" stroke="#2C8F57" strokeWidth={8} strokeLinecap="round" /><Circle cx="10" cy="48" r="4.5" fill="#F3C4A4" /><Circle cx="76" cy="42" r="4.5" fill="#F3C4A4" />
+          <Path d="M28 58h30l4 28H24Z" fill="#35A566" /><Path d="M43 58v28" stroke="#1E6B40" strokeWidth={1.5} /><Rect x="25" y="74" width="36" height="6" fill="#15301F" /><Rect x="38.5" y="72.5" width="9" height="9" rx="1.5" fill="#F2C14E" />
+          <Circle cx="43" cy="42" r="14" fill="#F3C4A4" />
+          <Path d="M28 38c-3 17 5 27 15 27s18-10 15-27c-2 6-5 8-8 8-2-2-5-2-7 0-2-2-5-2-7 0-3 0-6-2-8-8Z" fill="#D9722B" />
+          <Path d="M39 50c2 3 6 3 8 0Z" fill="#8E2F22" /><Circle cx="38" cy="39" r="1.7" fill="#2A170C" /><Circle cx="48" cy="39" r="1.7" fill="#2A170C" /><Circle cx="43" cy="43" r="2.4" fill="#E79A7C" />
+          <Path d="M32 6h22l3 24H29Z" fill="#35A566" /><Rect x="29" y="22" width="28" height="7" fill="#15301F" /><Rect x="38.5" y="20.5" width="9" height="9" rx="1.5" fill="#F2C14E" /><Rect x="21" y="28" width="44" height="6" rx="3" fill="#2C8F57" />
+        </G>
+      ) : (
+        <G>
+          <Path d="M66 56h8c10 0 12 8 11 17-1 10-6 16-15 16h-7" stroke="#C9DCE4" strokeWidth={6} fill="none" />
+          <Path d="M20 36h50l-4 74c0 3-2 4-4 4H28c-2 0-4-1-4-4Z" fill="#E3A025" /><Path d="M28 50l2 54M62 50l-2 54" stroke="#F6CF72" strokeWidth={4} strokeLinecap="round" />
+          <Circle cx="38" cy="66" r="2" fill="#FBE3A6" /><Circle cx="51" cy="80" r="2.4" fill="#FBE3A6" /><Circle cx="42" cy="94" r="1.8" fill="#FBE3A6" /><Circle cx="50" cy="60" r="1.6" fill="#FBE3A6" />
+          <Path d="M18 44c-6-8 0-17 8-16 2-9 14-11 19-5 6-6 17-2 17 5 9 0 13 9 9 16-1 6-7 6-9 2-1 11-9 11-10 2-6 5-14 4-17-1-4 5-15 5-17-3Z" fill="#FFFFFF" stroke="#E6DCC4" strokeWidth={1.5} />
+        </G>
+      )}
+      {[[-20, 0], [-10, -7], [0, -2], [10, -8], [20, 0], [0, -13]].map(([dx, dy]) => <Circle key={`${dx} ${dy}`} cx={123 + dx} cy={74 + dy} r="8.5" fill="#F2C14E" stroke="#C98F14" strokeWidth={1.5} />)}
+      <Path d="M91 78h64c9 18 3 36-13 36h-38c-16 0-22-18-13-36Z" fill="#23282B" /><Rect x="85" y="73" width="76" height="10" rx="5" fill="#3B4347" />
+      <G transform="translate(112 86) scale(0.95)"><Circle cx="12" cy="6.8" r="4.6" fill="#5DB483" /><Circle cx="7" cy="13" r="4.6" fill="#5DB483" /><Circle cx="17" cy="13" r="4.6" fill="#5DB483" /><Path d="M12 11c0 5-.5 8-3 11" stroke="#5DB483" strokeWidth={2} fill="none" /></G>
     </Svg>
   );
 }
@@ -222,19 +241,19 @@ export function HolidayGreeting({ holiday, siteName, onPlay, onClose }: { holida
 // ---------- Falling pieces ----------
 
 /** Fills its parent. Mount it with a new key to play it again; it takes itself away when it's done. */
-export function HolidayFall({ code }: { code: HolidayCode }) {
+export function HolidayFall({ code, leprechaun = false }: { code: HolidayCode; leprechaun?: boolean }) {
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   const [done, setDone] = useState(false);
   if (done) return null;
   return (
     <View aria-hidden pointerEvents="none" onLayout={(e) => { const { width: w, height: h } = e.nativeEvent.layout; setBox((b) => b ?? { w, h }); }}
       style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, overflow: 'hidden', zIndex: 20 }}>
-      {box ? <Falling code={code} w={box.w} h={box.h} onDone={() => setDone(true)} /> : null}
+      {box ? <Falling code={code} leprechaun={leprechaun} w={box.w} h={box.h} onDone={() => setDone(true)} /> : null}
     </View>
   );
 }
 
-function Falling({ code, w, h, onDone }: { code: HolidayCode; w: number; h: number; onDone: () => void }) {
+function Falling({ code, leprechaun, w, h, onDone }: { code: HolidayCode; leprechaun: boolean; w: number; h: number; onDone: () => void }) {
   const look = LOOKS[code];
   // One clock moves every piece, which keeps older phones smooth.
   const [clock] = useState(() => new Animated.Value(0));
@@ -266,6 +285,7 @@ function Falling({ code, w, h, onDone }: { code: HolidayCode; w: number; h: numb
     );
   }), [clock, code, count, h, look, w]);
 
+  const pot = Math.min(170, h * 0.32);
   const sleigh = Math.min(260, w * 0.56);
   return (
     <>
@@ -273,11 +293,15 @@ function Falling({ code, w, h, onDone }: { code: HolidayCode; w: number; h: numb
       {code === 'july_4' ? <Fireworks clock={clock} w={w} h={h} /> : null}
       {code === 'st_patricks' ? (
         <Animated.View style={{
-          position: 'absolute', left: (w - Math.min(380, w * 0.85)) / 2, bottom: 0,
-          opacity: clock.interpolate({ inputRange: [0.03, 0.08, 0.36, 0.44], outputRange: [0, 0.95, 0.95, 0], extrapolate: 'clamp' }),
-          transform: [{ translateY: clock.interpolate({ inputRange: [0.03, 0.11, 0.14], outputRange: [140, -8, 0], extrapolate: 'clamp' }) }],
+          position: 'absolute', left: w / 2 - pot * 0.7, bottom: 0,
+          opacity: clock.interpolate({ inputRange: [0.03, 0.06, 0.42, 0.48], outputRange: [0, 1, 1, 0], extrapolate: 'clamp' }),
+          transform: [
+            { translateY: clock.interpolate({ inputRange: [0.03, 0.09, 0.12, 0.42, 0.48], outputRange: [pot, -10, 0, 0, pot], extrapolate: 'clamp' }) },
+            // A little jig (the pint just sways).
+            { rotate: clock.interpolate({ inputRange: [0.12, 0.16, 0.2, 0.24, 0.28, 0.32, 0.36, 0.4], outputRange: ['0deg', '-4deg', '4deg', '-4deg', '4deg', '-4deg', '4deg', '0deg'].map((d) => (leprechaun ? d : d.replace('4', '2'))), extrapolate: 'clamp' }) },
+          ],
         }}>
-          <Rainbow width={Math.min(380, w * 0.85)} />
+          <PotOfGold height={pot} leprechaun={leprechaun} />
         </Animated.View>
       ) : null}
       {code === 'christmas' ? (

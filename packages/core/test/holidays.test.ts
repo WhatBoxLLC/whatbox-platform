@@ -87,3 +87,11 @@ test('on by default; owners can turn off one holiday or all, for their site only
   assert.deepEqual(await now('afterh'), []);
   assert.deepEqual(await now('hfriends'), all);
 });
+
+test('no leprechaun on DateALittle; other sites have one', async () => {
+  const mp = await createMemoryPlatform({ exposeDevCodes: true });
+  const of = async (slug: string) => mp.platform.publicSite(await mp.platform.resolveSite(slug)).leprechaun;
+  assert.equal(await of('datealittle'), false);
+  assert.equal(await of('afterh'), true);
+  assert.equal(await of('hfriends'), true);
+});

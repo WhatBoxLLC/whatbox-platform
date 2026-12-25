@@ -24,6 +24,14 @@ const LOOKS: Record<HolidayCode, Look> = {
   halloween: { bg: '#3A2450', ink: '#FFFFFF', lights: ['#FF9A3D', '#C9A2EE', '#FFD25E'], fall: ['#3A2450', '#5A3B78', '#D9721E'], pieces: 24 },
   thanksgiving: { bg: '#7A3E17', ink: '#FFFFFF', lights: ['#FFD25E', '#F2A65A', '#FFFFFF'], fall: ['#C4601D', '#D99A2B', '#8C3B1B'], pieces: 28 },
   thanksgiving_ca: { bg: '#7A3E17', ink: '#FFFFFF', lights: ['#FFD25E', '#F2A65A', '#FFFFFF'], fall: ['#C4601D', '#D99A2B', '#8C3B1B'], pieces: 28 },
+  hogmanay: { bg: '#17407E', ink: '#FFFFFF', lights: ['#FFD25E', '#FFFFFF', '#8EC5F2'], fall: ['#2F6DB5', '#E0B13C', '#C0392B', '#2E7D53'], pieces: 46 },
+  burns_night: { bg: '#4B2E66', ink: '#FFFFFF', lights: ['#D9B8F0', '#A8D8B0', '#FFFFFF'], fall: ['#8E56B5', '#A971CC', '#74429A'], pieces: 26 },
+  pancake_day: { bg: '#8A4F17', ink: '#FFFFFF', lights: ['#FFE08A', '#FFFFFF', '#F2B45A'], fall: ['#E0A552', '#E9C22F', '#D4913B'], pieces: 24 },
+  fete_musique: { bg: '#2B2F6B', ink: '#FFFFFF', lights: ['#FFD25E', '#F2A0C0', '#8EE0D0'], fall: ['#D9527E', '#4C6FD6', '#E0A32E', '#2F9C88'], pieces: 34 },
+  bastille_day: { bg: '#1F3A7A', ink: '#FFFFFF', lights: ['#8EC5F2', '#FFFFFF', '#FF8B8B'], fall: ['#2D55A8', '#FFFFFF', '#D8343F'], pieces: 34 },
+  la_tomatina: { bg: '#A3271C', ink: '#FFFFFF', lights: ['#FFC94D', '#FFFFFF', '#B8E08A'], fall: ['#D93A2B', '#E5533D', '#C22C20'], pieces: 32 },
+  oktoberfest: { bg: '#1F5FA8', ink: '#FFFFFF', lights: ['#FFFFFF', '#FFD25E', '#BFE0FF'], fall: ['#9A5A24', '#4C93DB', '#B06E30'], pieces: 28 },
+  bonfire_night: { bg: '#2A2140', ink: '#FFFFFF', lights: ['#FFB347', '#FF7B5A', '#FFE08A'], fall: ['#F08A24', '#E5533D', '#E9B52F'], pieces: 26 },
   canada_day: { bg: '#B3202C', ink: '#FFFFFF', lights: ['#FFFFFF', '#FFC9CD'], fall: ['#C62F3A', '#E0606A', '#9E1B26'], pieces: 28 },
 };
 
@@ -41,7 +49,8 @@ const SHAPES: Partial<Record<HolidayCode, string>> = { // 24 x 24
 function Piece({ code, color, size }: { code: HolidayCode; color: string; size: number }) {
   // A white flake with a soft blue edge, so snow shows on light pages as well as on photos.
   if (code === 'christmas') return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: '#FFFFFF', borderWidth: Math.max(1, size / 9), borderColor: '#BCD3E6' }} />;
-  if (code === 'new_year') return <View style={{ width: size * 0.5, height: size, borderRadius: 2, backgroundColor: color }} />;
+  if (code === 'bastille_day') return <View style={{ width: size * 0.5, height: size, borderRadius: 2, backgroundColor: color, borderWidth: color === '#FFFFFF' ? 1 : 0, borderColor: '#B9C6DA' }} />;
+  if (code === 'new_year' || code === 'hogmanay') return <View style={{ width: size * 0.5, height: size, borderRadius: 2, backgroundColor: color }} />;
   if (code === 'st_patricks' && color === '#E8B62C') { // a gold coin among the shamrocks
     return (
       <Svg width={size * 0.8} height={size * 0.8} viewBox="0 0 24 24">
@@ -65,6 +74,55 @@ function Piece({ code, color, size }: { code: HolidayCode; color: string; size: 
       </Svg>
     );
   }
+  if (code === 'burns_night') { // a thistle
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Path d="M12 18v5" stroke="#4E8B57" strokeWidth={2.2} strokeLinecap="round" /><Path d="M5 2l3.2 3L10 1l2 3.6L14 1l1.8 4L19 2l-2 9H7Z" fill={color} />
+        <Path d="M12 9c4 0 6.2 2.4 6.2 5.2S15.5 19.5 12 19.5s-6.2-2.5-6.2-5.3S8 9 12 9Z" fill="#4E8B57" /><Path d="M8 11.5l8 5M16 11.5l-8 5" stroke="#8CC79A" strokeWidth={1.2} />
+      </Svg>
+    );
+  }
+  if (code === 'pancake_day' && color === '#E9C22F') { // a slice of lemon
+    return (
+      <Svg width={size * 0.85} height={size * 0.85} viewBox="0 0 24 24">
+        <Circle cx="12" cy="12" r="11" fill={color} /><Circle cx="12" cy="12" r="8.8" fill="#FFF6C9" /><Path d="M12 4v16M5 8l14 8M19 8L5 16" stroke={color} strokeWidth={1.8} />
+      </Svg>
+    );
+  }
+  if (code === 'pancake_day') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Ellipse cx="12" cy="13" rx="11" ry="8.5" fill="#A8641F" /><Ellipse cx="12" cy="11.8" rx="11" ry="8.3" fill={color} /><Path d="M9 8l5-1 1.5 4-5 1.2Z" fill="#FFF0A8" />
+      </Svg>
+    );
+  }
+  if (code === 'fete_musique') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Path d="M8.5 18V5l11-2.5v13" stroke={color} strokeWidth={2.4} fill="none" strokeLinejoin="round" /><Path d="M8.5 8.5l11-2.5" stroke={color} strokeWidth={2.4} />
+        <Ellipse cx="5.7" cy="18.5" rx="4" ry="3.2" fill={color} /><Ellipse cx="16.7" cy="16" rx="4" ry="3.2" fill={color} />
+      </Svg>
+    );
+  }
+  if (code === 'la_tomatina') {
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24">
+        <Path d="M12 5.5c6-2 10.5 1.5 10.5 7.2S18 22.5 12 22.5 1.5 18.4 1.5 12.7 6 3.5 12 5.5Z" fill={color} /><Ellipse cx="7" cy="11" rx="2" ry="3" fill="#FFFFFF" opacity={0.35} />
+        <Path d="M12 1.5l1.2 3.2 4.3-.9-2.8 3 2 2.8L12 8.2 7.3 9.6l2-2.8-2.8-3 4.3.9Z" fill="#4E9A46" />
+      </Svg>
+    );
+  }
+  if (code === 'oktoberfest' && color === '#4C93DB') { // the blue and white diamonds of Bavaria
+    return <Svg width={size * 0.7} height={size} viewBox="0 0 17 24"><Path d="M8.5 1 16 12 8.5 23 1 12Z" fill={color} stroke="#FFFFFF" strokeWidth={1.5} /></Svg>;
+  }
+  if (code === 'oktoberfest') return <Pretzel size={size * 1.2} color={color} />;
+  if (code === 'bonfire_night') { // a spark
+    return (
+      <Svg width={size * 0.8} height={size * 0.8} viewBox="0 0 24 24">
+        <Path d="M12 0c.8 7 4.5 11 12 12-7.5 1-11.2 5-12 12-.8-7-4.5-11-12-12 7.5-1 11.2-5 12-12Z" fill={color} />
+      </Svg>
+    );
+  }
   // A red poppy, the American sign of remembrance.
   if (code === 'memorial_day') {
     return (
@@ -75,6 +133,83 @@ function Piece({ code, color, size }: { code: HolidayCode; color: string; size: 
     );
   }
   return <Svg width={size} height={size} viewBox="0 0 24 24"><Path d={SHAPES[code]!} fill={color} /></Svg>;
+}
+
+function Pretzel({ size, color }: { size: number; color: string }) {
+  const d = 'M16 27C7 23 2 17 4 10.5 6 4 13 4.5 16 11c3-6.5 10-7 12-.5 2 6.5-3 12.5-12 16.5M8 26c0-8 16-8 16-15M24 26c0-8-16-8-16-15';
+  return (
+    <Svg width={size} height={size} viewBox="0 0 32 32">
+      <Path d={d} stroke={color} strokeWidth={4.5} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+      {[[5, 11], [27, 11], [11, 7], [21, 7], [16, 18], [9, 21], [23, 21]].map(([x, y]) => <Circle key={`${x} ${y}`} cx={x} cy={y} r="1" fill="#FFF8E8" />)}
+    </Svg>
+  );
+}
+
+/** Two steins of beer, clinking. */
+function Steins({ height }: { height: number }) {
+  const stein = (
+    <G>
+      <Path d="M52 34h10c10 0 13 8 12 18-1 11-6 17-14 17h-8" stroke="#C9DCE4" strokeWidth={7} fill="none" />
+      <Path d="M6 24h48v62c0 4-3 6-6 6H12c-3 0-6-2-6-6Z" fill="#E3A025" /><Path d="M17 38v42M30 38v42M43 38v42" stroke="#F6CF72" strokeWidth={6} strokeLinecap="round" />
+      <Path d="M4 30c-6-8 0-16 7-15 2-9 13-11 18-5 6-6 16-3 17 4 9 0 13 9 9 16-2 6-8 5-9 1-2 9-9 9-10 1-6 5-13 4-16-1-4 5-14 5-16-1Z" fill="#FFFFFF" stroke="#E6DCC4" strokeWidth={1.5} />
+    </G>
+  );
+  return (
+    <Svg width={height * 1.6} height={height} viewBox="0 0 192 120">
+      <G transform="translate(96 0) scale(-1 1) translate(4 18) rotate(-10 30 50)">{stein}</G><G transform="translate(96 0) translate(4 18) rotate(-10 30 50)">{stein}</G>
+      <Path d="M96 14V2M84 16l-6-9M108 16l6-9" stroke="#E0B13C" strokeWidth={3.5} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+function Bonfire({ height }: { height: number }) {
+  return (
+    <Svg width={height} height={height} viewBox="0 0 120 120">
+      <Path d="M60 4c4 18 30 28 30 60 0 24-13 38-30 38S30 88 30 66c0-14 8-20 11-32 6 5 8 9 9 15C58 38 62 22 60 4Z" fill="#E5533D" />
+      <Path d="M61 32c3 14 19 22 19 42 0 17-9 26-20 26s-20-9-20-24c0-10 6-14 8-23 4 4 6 7 6 11 6-8 8-18 7-32Z" fill="#F29A2E" />
+      <Path d="M60 62c2 8 10 12 10 23 0 9-5 14-10 14s-11-5-11-13c0-10 9-13 11-24Z" fill="#FFE08A" />
+      <Path d="M18 112 98 92M102 112 22 92" stroke="#6B4226" strokeWidth={11} strokeLinecap="round" /><Path d="M14 113h92" stroke="#4E2F1A" strokeWidth={9} strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+function PancakeStack({ size }: { size: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 64 64">
+      <Ellipse cx="32" cy="53" rx="29" ry="7" fill="#FFFFFF" />
+      {[48, 40, 32].map((y) => <G key={y}><Ellipse cx="32" cy={y + 2} rx="22" ry="7.5" fill="#A8641F" /><Ellipse cx="32" cy={y - 1} rx="22" ry="7.5" fill="#E9B463" /></G>)}
+      <Path d="M14 30c4-7 32-8 36 0 1 4-2 4-3 9-1 4-5 4-5 0s-4-3-5 1-6 3-6-2-6-3-8 0-4 1-4-2-6-2-5-6Z" fill="#C46F12" /><Path d="M25 23l12-2 3 6-12 3Z" fill="#FFF0A8" />
+    </Svg>
+  );
+}
+
+function FryingPan({ width }: { width: number }) {
+  return (
+    <Svg width={width} height={width * 0.3} viewBox="0 0 200 60">
+      <Path d="M120 24 192 10" stroke="#5B3820" strokeWidth={11} strokeLinecap="round" /><Path d="M4 20h128c-3 20-16 30-34 30H38C20 50 7 40 4 20Z" fill="#23282B" /><Ellipse cx="68" cy="20" rx="66" ry="9" fill="#444D52" />
+    </Svg>
+  );
+}
+
+/** The French cockade: blue, white and red. */
+function Cockade({ size }: { size: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 32 32">
+      <Path d="M11 18 7 31l5-2.5L15 31l1-10ZM21 18l4 13-5-2.5L17 31l-1-10Z" fill="#2D55A8" />
+      <Circle cx="16" cy="13" r="12.5" fill="#D8343F" /><Circle cx="16" cy="13" r="8.5" fill="#FFFFFF" /><Circle cx="16" cy="13" r="4.8" fill="#2D55A8" />
+    </Svg>
+  );
+}
+
+/** A burst tomato. */
+function Splat({ size }: { size: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 64 64">
+      <Path d="M32 8c5 0 4 9 9 10s9-7 13-3-4 8-2 12 11 3 10 8-10 2-13 6 4 11 0 14-8-6-13-5-4 12-9 11 0-10-4-13-11 3-13-2 8-6 8-11-11-5-9-10 9 1 13-2-2-15 10-15Z" fill="#D93A2B" />
+      <Circle cx="32" cy="33" r="10" fill="#EE6A52" /><Ellipse cx="28" cy="31" rx="1.6" ry="2.6" fill="#FFE3A0" /><Ellipse cx="35" cy="35" rx="1.6" ry="2.6" fill="#FFE3A0" /><Ellipse cx="36" cy="29" rx="1.6" ry="2.6" fill="#FFE3A0" />
+      <Circle cx="9" cy="50" r="2.5" fill="#D93A2B" /><Circle cx="56" cy="8" r="2.5" fill="#D93A2B" />
+    </Svg>
+  );
 }
 
 /** The US flag, true to its proportions: 13 stripes, 50 stars. */
@@ -222,9 +357,10 @@ export function HolidayGreeting({ holiday, siteName, onPlay, onClose }: { holida
     <View onLayout={(e) => setW(e.nativeEvent.layout.width)} style={{ backgroundColor: look.bg, borderRadius: 18, overflow: 'hidden', flexDirection: 'row', alignItems: 'center', paddingTop: look.big ? 20 : 16, paddingBottom: look.big ? 16 : 8, paddingLeft: look.big ? 16 : 12, paddingRight: 4, gap: look.big ? 14 : 10 }}>
       {w && look.lights.length ? <Lights colors={look.lights} width={w} /> : null}
       <Pressable accessibilityRole="button" accessibilityLabel={holiday.code === 'christmas' ? 'Play the snow again' : 'Play the holiday effect again'} onPress={onPlay} style={{ minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' }}>
-        {look.big ? <UsFlag width={w < 420 ? 68 : 92} /> : holiday.code === 'christmas' ? <SantaFace size={52} /> : holiday.code === 'st_patricks' ? <LuckyHat size={54} /> : holiday.code === 'easter' ? <ChocolateBunny size={52} /> : holiday.code === 'new_year' ? (
-          <View style={{ flexDirection: 'row', gap: 4, transform: [{ rotate: '14deg' }] }}>{look.fall.slice(0, 3).map((c) => <Piece key={c} code="new_year" color={c} size={22} />)}</View>
-        ) : <Piece code={holiday.code} color={look.lights[0]} size={40} />}
+        {look.big ? <UsFlag width={w < 420 ? 68 : 92} /> : holiday.code === 'christmas' ? <SantaFace size={52} /> : holiday.code === 'st_patricks' ? <LuckyHat size={54} /> : holiday.code === 'easter' ? <ChocolateBunny size={52} /> : holiday.code === 'new_year' || holiday.code === 'hogmanay' ? (
+          <View style={{ flexDirection: 'row', gap: 4, transform: [{ rotate: '14deg' }] }}>{look.fall.slice(holiday.code === 'hogmanay' ? 1 : 0).slice(0, 3).map((c) => <Piece key={c} code="new_year" color={c} size={22} />)}</View>
+        ) : holiday.code === 'pancake_day' ? <PancakeStack size={52} /> : holiday.code === 'bastille_day' ? <Cockade size={46} /> : holiday.code === 'oktoberfest' ? <Steins height={36} /> : holiday.code === 'bonfire_night' ? <Bonfire height={48} />
+          : holiday.code === 'la_tomatina' ? <Piece code="la_tomatina" color="#F0604C" size={44} /> : <Piece code={holiday.code} color={look.lights[0]} size={40} />}
       </Pressable>
       <View style={{ flex: 1 }}>
         <Txt bold size={look.big ? 20 : 17} color={look.ink}>{holiday.title}</Txt>
@@ -271,7 +407,7 @@ function Falling({ code, leprechaun, w, h, onDone }: { code: HolidayCode; leprec
     const size = code === 'christmas' ? 6 + r() * 10 : 14 + r() * 14;
     const start = (i / count) * 0.55, end = Math.min(1, start + 0.32 + r() * 0.13);
     const at = [0, 0.25, 0.5, 0.75, 1].map((p) => start + (end - start) * p);
-    const sway = 10 + r() * 22, dir = r() < 0.5 ? -1 : 1, turn = code === 'halloween' || code === 'easter' ? 20 : code === 'memorial_day' ? 90 : 360;
+    const sway = 10 + r() * 22, dir = r() < 0.5 ? -1 : 1, turn = code === 'halloween' || code === 'easter' || code === 'fete_musique' || code === 'burns_night' ? 20 : code === 'memorial_day' ? 90 : 360;
     return (
       <Animated.View key={i} style={{
         position: 'absolute', top: 0, left: r() * w, opacity: 0.95,
@@ -291,20 +427,12 @@ function Falling({ code, leprechaun, w, h, onDone }: { code: HolidayCode; leprec
   return (
     <>
       {pieces}
-      {code === 'july_4' ? <Fireworks clock={clock} w={w} h={h} /> : null}
-      {code === 'st_patricks' ? (
-        <Animated.View style={{
-          position: 'absolute', left: w / 2 - pot * 0.7, bottom: 0,
-          opacity: clock.interpolate({ inputRange: [0.03, 0.06, 0.42, 0.48], outputRange: [0, 1, 1, 0], extrapolate: 'clamp' }),
-          transform: [
-            { translateY: clock.interpolate({ inputRange: [0.03, 0.09, 0.12, 0.42, 0.48], outputRange: [pot, -10, 0, 0, pot], extrapolate: 'clamp' }) },
-            // A little jig (the pint just sways).
-            { rotate: clock.interpolate({ inputRange: [0.12, 0.16, 0.2, 0.24, 0.28, 0.32, 0.36, 0.4], outputRange: ['0deg', '-4deg', '4deg', '-4deg', '4deg', '-4deg', '4deg', '0deg'].map((d) => (leprechaun ? d : d.replace('4', '2'))), extrapolate: 'clamp' }) },
-          ],
-        }}>
-          <PotOfGold height={pot} leprechaun={leprechaun} />
-        </Animated.View>
-      ) : null}
+      {FIREWORKS[code] ? <Fireworks clock={clock} w={w} h={h} colors={FIREWORKS[code]!} /> : null}
+      {code === 'st_patricks' ? <Centerpiece clock={clock} w={w} width={pot * 1.4} height={pot} sway={leprechaun ? 4 : 2}><PotOfGold height={pot} leprechaun={leprechaun} /></Centerpiece> : null}
+      {code === 'oktoberfest' ? <Centerpiece clock={clock} w={w} width={pot * 1.6} height={pot} sway={4}><Steins height={pot} /></Centerpiece> : null}
+      {code === 'bonfire_night' ? <Centerpiece clock={clock} w={w} width={pot} height={pot} sway={1}><Bonfire height={pot} /></Centerpiece> : null}
+      {code === 'pancake_day' ? <PancakeFlip clock={clock} w={w} width={pot * 1.3} /> : null}
+      {code === 'la_tomatina' ? <Splats clock={clock} w={w} h={h} /> : null}
       {code === 'christmas' ? (
         <Animated.View style={{
           position: 'absolute', left: 0, top: Math.min(250, h * 0.36),
@@ -321,12 +449,72 @@ function Falling({ code, leprechaun, w, h, onDone }: { code: HolidayCode; leprec
   );
 }
 
+/** Something bigger that pops up at the bottom of the page, dances (or just sways) and drops away. */
+function Centerpiece({ clock, w, width, height, sway, children }: { clock: Animated.Value; w: number; width: number; height: number; sway: number; children: ReactNode }) {
+  return (
+    <Animated.View style={{
+      position: 'absolute', left: (w - width) / 2, bottom: 0,
+      opacity: clock.interpolate({ inputRange: [0.03, 0.06, 0.42, 0.48], outputRange: [0, 1, 1, 0], extrapolate: 'clamp' }),
+      transform: [
+        { translateY: clock.interpolate({ inputRange: [0.03, 0.09, 0.12, 0.42, 0.48], outputRange: [height, -10, 0, 0, height], extrapolate: 'clamp' }) },
+        { rotate: clock.interpolate({ inputRange: [0.12, 0.16, 0.2, 0.24, 0.28, 0.32, 0.36, 0.4], outputRange: [0, -1, 1, -1, 1, -1, 1, 0].map((n) => `${n * sway}deg`), extrapolate: 'clamp' }) },
+      ],
+    }}>
+      {children}
+    </Animated.View>
+  );
+}
+
+/** A frying pan tossing a pancake, three times. */
+function PancakeFlip({ clock, w, width }: { clock: Animated.Value; w: number; width: number }) {
+  const tosses = [0.12, 0.22, 0.32], at = tosses.flatMap((t) => [t, t + 0.02, t + 0.04, t + 0.06, t + 0.08]);
+  return (
+    <Centerpiece clock={clock} w={w} width={width} height={width * 0.9} sway={0}>
+      <View style={{ width, height: width * 0.9, justifyContent: 'flex-end' }}>
+        <Animated.View style={{
+          position: 'absolute', left: width * 0.14, bottom: width * 0.13,
+          transform: [
+            { translateY: clock.interpolate({ inputRange: at, outputRange: tosses.flatMap(() => [0, -0.75, -1, -0.75, 0].map((n) => n * width * 0.48)), extrapolate: 'clamp' }) },
+            { rotate: clock.interpolate({ inputRange: at, outputRange: tosses.flatMap((_, i) => [0, 90, 180, 270, 360].map((d) => `${d + i * 360}deg`)), extrapolate: 'clamp' }) },
+          ],
+        }}>
+          <Svg width={width * 0.4} height={width * 0.14} viewBox="0 0 80 28"><Ellipse cx="40" cy="16" rx="39" ry="11" fill="#A8641F" /><Ellipse cx="40" cy="12" rx="39" ry="11" fill="#E9B463" /><Ellipse cx="30" cy="11" rx="10" ry="3" fill="#D4913B" /></Svg>
+        </Animated.View>
+        <FryingPan width={width} />
+      </View>
+    </Centerpiece>
+  );
+}
+
+/** Tomatoes that hit the page, stay a moment and fade. */
+function Splats({ clock, w, h }: { clock: Animated.Value; w: number; h: number }) {
+  const hits = useMemo(() => Array.from({ length: 9 }, (_, i) => ({ at: 0.04 + i * 0.075, x: w * (0.05 + Math.random() * 0.75), y: h * (0.12 + Math.random() * 0.68), size: 60 + Math.random() * 50, turn: Math.random() * 360 })), [h, w]);
+  return (
+    <>
+      {hits.map((b, i) => (
+        <Animated.View key={i} style={{
+          position: 'absolute', left: b.x, top: b.y,
+          opacity: clock.interpolate({ inputRange: [b.at - 0.001, b.at, b.at + 0.1, b.at + 0.17], outputRange: [0, 0.92, 0.92, 0], extrapolate: 'clamp' }),
+          transform: [{ rotate: `${b.turn}deg` }, { scale: clock.interpolate({ inputRange: [b.at, b.at + 0.008, b.at + 0.014], outputRange: [0.2, 1.12, 1], extrapolate: 'clamp' }) }],
+        }}><Splat size={b.size} /></Animated.View>
+      ))}
+    </>
+  );
+}
+
+const FIREWORKS: Partial<Record<HolidayCode, string[]>> = {
+  july_4: ['#C62F3A', '#2D55A8', '#E0B13C'],
+  bastille_day: ['#2D55A8', '#D8343F', '#8FB4E8'],
+  bonfire_night: ['#F08A24', '#7A4FC0', '#2F9C88'],
+  hogmanay: ['#2F6DB5', '#E0B13C', '#C0392B'],
+};
+
 /** Bursts across the upper part of the page, one after another, driven by the same clock. */
-function Fireworks({ clock, w, h }: { clock: Animated.Value; w: number; h: number }) {
+function Fireworks({ clock, w, h, colors }: { clock: Animated.Value; w: number; h: number; colors: string[] }) {
   const bursts = useMemo(() => Array.from({ length: 9 }, (_, i) => ({
     at: 0.02 + i * 0.095, x: w * (0.15 + Math.random() * 0.7), y: h * (0.12 + Math.random() * 0.4),
-    reach: Math.min(150, w * 0.24) * (0.7 + Math.random() * 0.5), color: ['#C62F3A', '#2D55A8', '#E0B13C'][i % 3], sparks: 18,
-  })), [h, w]);
+    reach: Math.min(150, w * 0.24) * (0.7 + Math.random() * 0.5), color: colors[i % colors.length], sparks: 18,
+  })), [colors, h, w]);
   return (
     <>
       {bursts.map((b, i) => (
@@ -371,6 +559,14 @@ const LIKE: Partial<Record<HolidayCode, { bg: string; heart: string }>> = {
   thanksgiving_ca: { bg: '#A9501A', heart: '#FFFFFF' },
   halloween: { bg: '#D9661E', heart: '#FFFFFF' },
   thanksgiving: { bg: '#A9501A', heart: '#FFFFFF' },
+  hogmanay: { bg: '#17407E', heart: '#FFD25E' },
+  burns_night: { bg: '#6B3F8C', heart: '#FFFFFF' },
+  pancake_day: { bg: '#A8601A', heart: '#FFFFFF' },
+  fete_musique: { bg: '#3B41A0', heart: '#FFFFFF' },
+  bastille_day: { bg: '#1F3A7A', heart: '#FFFFFF' },
+  la_tomatina: { bg: '#C22C20', heart: '#FFFFFF' },
+  oktoberfest: { bg: '#1F5FA8', heart: '#FFFFFF' },
+  bonfire_night: { bg: '#C4541A', heart: '#FFFFFF' },
 };
 
 /** A small hat, ears or badge on the edge of the round Like button. It never covers the heart or takes the tap. */
@@ -388,7 +584,7 @@ function LikeTopper({ code, size }: { code: HolidayCode; size: number }) {
         <Path d="M20 36C22 14 38 4 58 10c8 3 11 9 12 17l-7-4c-1 4-2 8-3 13Z" fill="#D2333F" />
         <Path d="M14 37c8-7 43-9 52-1 3 3 1 8-3 7-13-4-32-4-45 1-5 1-7-4-4-7Z" fill="#FFFFFF" stroke="#D9E2E8" strokeWidth={1} /><Circle cx="70" cy="29" r="5.5" fill="#FFFFFF" stroke="#D9E2E8" strokeWidth={1} />
       </G>);
-    case 'new_year': return top(
+    case 'new_year': case 'hogmanay': return top(
       <G transform="rotate(12 40 40)">
         <Path d="M27 40 41 6l13 33c-8 4-19 5-27 1Z" fill="#D9527E" /><Path d="M32 28l17-3M29 35l22-3" stroke="#FFD25E" strokeWidth={3} />
         <Circle cx="41" cy="7" r="5" fill="#FFD25E" />
@@ -406,15 +602,26 @@ function LikeTopper({ code, size }: { code: HolidayCode; size: number }) {
       <G transform="rotate(-8 40 36)">
         <Path d="M24 35 44 2l3 14 10 19c-10 3-23 3-33 0Z" fill="#3A2450" /><Path d="M25 30c10 3 20 3 30 0l3 6c-11 3-25 3-36 0Z" fill="#C9A2EE" /><Ellipse cx="40" cy="37" rx="30" ry="5" fill="#3A2450" />
       </G>);
+    case 'burns_night': return top( // a tartan tam o' shanter
+      <G transform="rotate(-6 40 36)">
+        <Path d="M10 27C12 10 66 8 70 25c1 8-14 10-30 10S9 35 10 27Z" fill="#B3262F" />
+        <Path d="M24 13v21M40 10v25M56 12v21M12 21c18-5 38-6 56-2M11 29c18 4 40 4 58-1" stroke="#1F5A3A" strokeWidth={3.5} fill="none" opacity={0.8} /><Path d="M32 11v23M48 11v23M11 25c18-1 40-2 58-2" stroke="#F2C14E" strokeWidth={1.2} fill="none" />
+        <Path d="M20 33c12 4 28 4 40 0l-1 6c-12 3-26 3-38 0Z" fill="#1B2A4A" /><Circle cx="40" cy="9" r="6" fill="#D93A3A" />
+      </G>);
+    case 'oktoberfest': return top( // a Bavarian felt hat with a feather
+      <G transform="rotate(6 40 36)">
+        <Path d="M55 25C58 12 66 4 73 3c0 9-6 19-15 25Z" fill="#F2F2EC" stroke="#C9CDBF" strokeWidth={1} /><Path d="M21 34c0-16 6-26 12-26 4 0 5 3 8 3s4-3 8-3c6 0 10 12 11 26Z" fill="#4F7A4A" />
+        <Path d="M21 28c12 3 26 3 38 0l1 6c-12 3-28 3-40 0Z" fill="#E0B13C" /><Path d="M9 34c18 5 44 5 62 0 3 6-12 8-31 8S6 40 9 34Z" fill="#3E6640" />
+      </G>);
     default: return badge;
   }
 }
 
 function Badged({ code, scale }: { code: HolidayCode; scale: number }) {
-  const piece = { valentines: ['valentines', '#D9365F'], july_4: ['july_4', '#C62F3A'], canada_day: ['canada_day', '#B3202C'] }[code as string] ?? ['thanksgiving', '#C4601D'];
+  const piece = { valentines: ['valentines', '#D9365F'], july_4: ['july_4', '#C62F3A'], canada_day: ['canada_day', '#B3202C'], pancake_day: ['pancake_day', '#E0A552'], fete_musique: ['fete_musique', '#D9527E'], la_tomatina: ['la_tomatina', '#D93A2B'], bonfire_night: ['bonfire_night', '#F08A24'] }[code as string] ?? ['thanksgiving', '#C4601D'];
   return (
     <View style={{ width: 28 * scale, height: 28 * scale, borderRadius: 14 * scale, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E6DFD4', alignItems: 'center', justifyContent: 'center' }}>
-      <Piece code={piece[0] as HolidayCode} color={piece[1]} size={18 * scale} />
+      {code === 'bastille_day' ? <Cockade size={20 * scale} /> : <Piece code={piece[0] as HolidayCode} color={piece[1]} size={18 * scale} />}
     </View>
   );
 }

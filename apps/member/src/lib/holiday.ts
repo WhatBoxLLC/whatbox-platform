@@ -15,7 +15,7 @@ const NEW_VISIT_MS = 30 * 60_000;
 /** Today's holiday for this member, or null. */
 export function useHoliday(): Holiday | null {
   const { me, site } = useSession();
-  return me ? holidayOn(new Date(), site.holidays ?? [], me.member.country || 'US') : null;
+  return me ? holidayOn(new Date(), site.holidays ?? [], me.member.country || 'US', me.member.region) : null;
 }
 
 export interface HolidayLook {
@@ -40,7 +40,7 @@ export function useHolidayVisit(hold: boolean): HolidayLook {
   const today = new Date();
   const who = `${site.id}:${me?.member.id ?? ''}:${code ?? ''}`;
   // New Year's runs over two years, so count its first day with the next one.
-  const closedKey = `${who}:${today.getFullYear() + (code === 'new_year' && today.getMonth() === 11 ? 1 : 0)}`;
+  const closedKey = `${who}:${today.getFullYear() + ((code === 'new_year' || code === 'hogmanay') && today.getMonth() === 11 ? 1 : 0)}`;
   const [open, setOpen] = useState(false);
   const [playing, setPlaying] = useState(0);
   const [visits, setVisits] = useState(0);
